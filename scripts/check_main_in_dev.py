@@ -8,12 +8,14 @@ first (CONTRIBUTING.md, "Changes that go to `main` first"); whoever merged it th
 `main` into `dev` within a day, so that the next promotion has nothing to resolve. After v0.2.0 that
 was not done: 21 pull requests went into `main` in four days, and on 2026-12-26 a merge of `main`
 into `dev` conflicted in 77 files, where a merge after each pull request would have conflicted in
-none for 11 of the 21 and in 39 at most.
+none for 9 of the 21 and in 39 at most.
 
 A commit of `main` (first parent: one pull request each) counts as missing when it is not an ancestor
 of `dev`. A cherry-pick or a second pull request with the same change does not count as having it: it
 leaves the two histories apart, which is what conflicts later. A promotion is not missing: its commit
-on `main` has the files of a commit of `dev`, so nothing is to be brought back.
+on `main` has the files of the commit of `dev` that it promoted (the newest one that both have), so
+nothing is to be brought back. The same files as any other commit of `dev` prove nothing: a port has
+the files of the work branch that it carries over when that branch began at the promoted commit.
 
 Only commit objects are read, so a clone without trees or files (`git fetch --filter=tree:0`) is
 enough; a shallow clone is not.
@@ -73,16 +75,24 @@ def git(root: Path, *args: str) -> str:
     return done.stdout
 
 
+def is_promotion(root: Path, sha: str, tree: str, dev: str) -> bool:
+    """Whether the commit has the files of the commit of `dev` that it brought to `main`."""
+    promoted = git(root, "merge-base", "--all", sha, dev).split()
+    return bool(promoted) and tree in git(root, "log", "--no-walk", "--format=%T", *promoted).split()
+
+
 def missing(root: Path, main: str, dev: str) -> list[Missing]:
     """The commits of `main` that `dev` does not have, oldest first."""
     if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
         raise GitError("the clone is shallow, so the common history of the branches is not known")
     listed = git(root, "log", "--first-parent", "--reverse", "--format=%H%x00%T%x00%ct%x00%s", main, f"^{dev}")
-    rows = [line.split("\0", 3) for line in listed.splitlines()]
-    if not rows:
-        return []
-    of_dev = set(git(root, "log", "--format=%T", dev).split())
-    return [Missing(sha, int(merged), subject) for sha, tree, merged, subject in rows if tree not in of_dev]
+    # Not splitlines(): it also splits at characters that a subject may hold, such as U+2028.
+    rows = [line.split("\0", 3) for line in listed.split("\n") if line]
+    return [
+        Missing(sha, int(merged), subject)
+        for sha, tree, merged, subject in rows
+        if not is_promotion(root, sha, tree, dev)
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

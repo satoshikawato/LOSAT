@@ -89,6 +89,10 @@ cargo test --all-features
 cargo build --release
 ```
 
+`--all-features` also turns on `blastx-worker-probe`, a diagnostic that writes a line to the file that
+`LOSAT_BLASTX_WORKER_LOG` names for each start and end of a search thread and of a subject of a BLASTX
+search. The tests do not need the variable; without it nothing is recorded.
+
 For manual and documentation changes:
 
 ```bash
@@ -165,7 +169,7 @@ Before opening a PR, please check:
 
 - `dev` is the integration branch. Work branches start from `origin/dev` and their pull requests target `dev`.
 - `dev` goes to `main` once a week, in one pull request from a branch `promote/<date>` at a `dev` commit (a promotion with no change of its own). From the promotion of v0.2.0 on, a session of the release line opens it on Tuesday (JST):
-  1. Pick the newest `dev` commit whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running.
+  1. Pick the newest `dev` commit that has `main` (`git merge-base --is-ancestor origin/main <sha>`) and whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running. The release `web-engine` must hold the web engine of that commit before the merge, or https://losat.app is not published; if it is missing, start its build on `promote/<date>` after step 2 ([web/deploy/README.md](web/deploy/README.md), "Before a merge into `main`").
   2. `git push origin <sha>:refs/heads/promote/<YYYY-MM-DD>` and `gh pr create --draft --base main --head promote/<YYYY-MM-DD>`. The body lists the pull requests merged into `dev` since the last promotion (`git log --first-parent --merges <last promotion>..<sha>`).
   3. The repository owner marks it ready. `platform checks result` runs the pull-request set (every `outputs (<id>)` job, the compare job and every `cargo test (<id>)` job), and auto-merge merges the pull request when it and the other required checks pass, unless the pull request changes `.github/` or has 3,000 or more changed files, in which case a maintainer merges it or dispatches Auto-merge on `main`.
   4. The push to `main` runs the full set of platform checks (five platforms) when the engine, the Cargo files or the workflow changed, as they do in a promotion. With the weekly run (Sunday 19:23 UTC) these are the two full-set runs that the switch lifetime rule counts (`AGENTS.md`, "Lifetime").
@@ -184,11 +188,21 @@ Before opening a PR, please check:
 
 ### Changes that go to `main` first
 
-`dev` has every change of `main`, apart from the last day's, in its history, so that a promotion has nothing to resolve.
+`dev` is to have every change of `main`, apart from the last day's, in its history, so that a promotion has nothing to resolve.
 
-- A change goes to `main` before the promotion only when the repository owner names it for `main`, when it records a release (`RELEASE.md`, "Release checklist"), or when it is a security update by Dependabot; and in one pull request:
-  - a change that `dev` does not have: a branch from `origin/main`, with `--base main`. There is no second pull request with the same change into `dev`;
-  - a change that `dev` already has: a branch from `origin/main` that carries it over, with `(port of #<n>)` in the title. Open it as a draft as soon as the change is meant for `main`: the open pull request is the reminder.
-- Within a day of the merge, whoever made the pull request (for Dependabot's, the release line) merges `main` into `dev`: a branch from `origin/dev`, `git merge --no-ff origin/main`, and a pull request into `dev`. One such merge covers every change that `main` got until then. For a port, `dev`'s side of a conflict is the right one. A cherry-pick or a squash does not do: the histories stay apart and the next merge meets the same conflicts again.
-- A promotion needs no such merge: its commit on `main` has the files of a `dev` commit.
+- These changes go to `main` before the promotion, each in one pull request; everything else waits for it:
+  - a change that the repository owner names for `main`;
+  - the texts and figures of a release, and after its tag a fix that changes `.github/` only (`RELEASE.md`, "Release checklist" and "Publish");
+  - a security update by Dependabot.
+- The branch starts from `origin/main`, with `--base main`:
+  - a change that `dev` does not have gets no second pull request into `dev`;
+  - a change that `dev` already has is carried over with `(port of #<n>)` in the title. Open it as a draft as soon as the change is meant for `main`: the open pull request is the reminder. While `main` is frozen for a release (`RELEASE.md`, "Publish"), no port is merged.
+- Whoever made the pull request marks it ready, and auto-merge merges it; one that changes `.github/` waits for a maintainer, as does Dependabot's.
+- Within a day of the merge, whoever made the pull request merges `main` into `dev` (for Dependabot's, or when its maker works no longer, the release line does): a branch from `origin/dev`, `git merge --no-ff origin/main`, and a pull request into `dev`. One such merge covers every change that `main` got until then.
+  - For a port, `dev`'s side is the right one, also in files that merge without a conflict: read `git diff origin/dev` before the commit.
+  - A change that `dev` must not have is merged all the same and undone in that merge.
+  - A decision fragment that came with a pull request into `main` keeps its name and content (`LOSAT/tests/check_decision_fragments.py --main`).
+  - When the merge changes `.github/`, a maintainer merges it, so mark it ready the same day.
+  - A cherry-pick or a squash does not do: the histories stay apart and the next merge meets the same conflicts again.
+- A promotion of a commit that has `main` needs no such merge: its commit on `main` has the files of that `dev` commit.
 - `.github/workflows/main-release-state.yml` runs `scripts/check_main_in_dev.py` every day, which fails while `main` holds a change for more than 24 hours that `dev` does not have, and names its pull request.

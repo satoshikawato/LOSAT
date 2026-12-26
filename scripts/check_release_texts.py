@@ -13,23 +13,27 @@ version `vX.Y.Z`; its date is the day of its publication in Japan, the maintaine
 the branch given by --ref (the files are read from Git, not from the working tree):
 
 - every tag `v*` is annotated, except those of LIGHTWEIGHT;
-- docs/release/<tag>.md: the line `Status:` says that the release is published, with its date, its
+- docs/release/<tag>.md: the line `Status:` says `published on GitHub on <date>`, with the release's
   tag and its commit on `main` (the tag's commit, or that commit's parent when the tag is on a
   release source, a child of `main`'s commit);
 - CHANGELOG.md has the section `## [<tag>] - <date>`;
 - every file that gives a package's version gives the one of LOSAT/Cargo.toml, which is the
   release's or, while the next release is prepared, a higher one;
-- SECURITY.md, the first section of CHANGELOG.md, README.md, the manual and the packages' READMEs
-  name the release's version, or the one being prepared.
+- SECURITY.md, which is written after the publication, names the release's version;
+- the first section of CHANGELOG.md, README.md, the manual and the packages' READMEs name the
+  release's version, or the one being prepared.
 
 Usage:
   check_release_texts.py [--root .] [--ref origin/main] [--repository OWNER/NAME]
                          [--release TAG --date YYYY-MM-DD]
       `gh` reads the newest release (GH_TOKEN in a workflow); --release and --date give it instead
   check_release_texts.py --new-tag TAG [--root .] [--ref origin/main]
-      before a new tag is pushed: the local tag is annotated, carries the version of LOSAT/Cargo.toml
-      and is on a commit of `main` or on a child of one. A pushed tag `v*` can be neither moved nor
-      deleted (the repository's ruleset "release tags")
+      before a new tag is pushed: the local tag is annotated and is on the release source of a commit
+      of `main` (scripts/release_source.py). The files at the tag, which nobody can correct later,
+      agree with it: the packages' versions, the pages, the section of CHANGELOG.md, and the record,
+      whose line `Status:` links the record on `main`. `vX.Y.Z-<n>`, a second tag of a release, is
+      held to the same but for that line. A pushed tag `v*` can be neither moved nor deleted (the
+      repository's ruleset "release tags")
 
 Exit status: 0 agreement, 1 a disagreement, 2 the release or the repository could not be read.
 """
@@ -51,6 +55,8 @@ REPOSITORY = "satoshikawato/LOSAT"
 LIGHTWEIGHT = frozenset({"v0.2.0"})
 VERSION = r"\d+\.\d+\.\d+"
 RELEASE_TAG = re.compile(rf"v({VERSION})")
+# What `--new-tag` takes: also a further tag of the same version (RELEASE.md, "Publish").
+NEW_TAG = re.compile(rf"(v({VERSION}))(-[1-9]\d*)?")
 JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
 MANIFEST = "LOSAT/Cargo.toml"
@@ -63,12 +69,14 @@ PACKAGES = (
     ("packaging/bioconda/meta.yaml.template", rf'set version = "({VERSION})"'),
 )
 # The pages that users read, and how a page names the current release: an archive, the crate, the
-# program's own version line, or a link to a file of the release's tag.
-PAGES = ("README.md", "docs/manual/src", "python/README.md", "web/packages/losat/README.md")
+# program's own version line, a link to a file of the release's tag, or that it is published.
+PAGES = ("README.md", "LOSAT/README.md", "docs/manual/src", "python/README.md", "web/packages/losat/README.md")
 CURRENT = re.compile(
     rf"LOSAT-({VERSION})-|losat-({VERSION})\.crate|\(LOSAT ({VERSION})\)|`losat ({VERSION})`"
-    rf"|satoshikawato/LOSAT/(?:blob|tree)/v({VERSION})/"
+    rf"|satoshikawato/LOSAT/(?:blob|tree)/v({VERSION})/|LOSAT v({VERSION}) is published"
 )
+# Where the status line at a tag sends its reader: that line cannot follow the publication.
+RECORDS_ON_MAIN = f"https://github.com/{REPOSITORY}/blob/main/docs/release"
 # The page that must name the release's archives, whatever else changes.
 INSTALLATION = "docs/manual/src/installation.md"
 
@@ -144,18 +152,42 @@ def tag_problems(repo: Repository) -> list[str]:
 
 
 def new_tag_problems(repo: Repository, tag: str) -> list[str]:
-    found = RELEASE_TAG.fullmatch(tag)
+    found = NEW_TAG.fullmatch(tag)
     if not found:
-        return [f"{tag} is not a release's tag vX.Y.Z"]
+        return [f"{tag} is not a release's tag vX.Y.Z or vX.Y.Z-<n>"]
+    release, version, further = found.groups()
     problems = []
     if repo.object_type(tag) != "tag":
         problems.append(f"tag {tag} is not annotated (git tag -a)")
     if repo.released_commit(tag) is None:
         problems.append(f"tag {tag} is neither on a commit of {repo.ref} nor on a child of one")
-    version = manifest_version(Repository(repo.root, f"refs/tags/{tag}"))
-    if version != found[1]:
-        problems.append(f"tag {tag} is on a commit whose {MANIFEST} has version {version}")
+    elif not is_release_source(repo.root, tag):
+        problems.append(f"tag {tag} is not on a release source (scripts/release_source.py)")
+    tagged = Repository(repo.root, f"refs/tags/{tag}")
+    at_tag = manifest_version(tagged)
+    if at_tag != version:
+        problems.append(f"tag {tag} is on a commit whose {MANIFEST} has version {at_tag}")
+    problems += package_problems(tagged, at_tag) + page_problems(tagged, release, {version})
+    if not changelog_sections(tagged).get(version):
+        problems.append(f"CHANGELOG.md has no section [{release}] at the tag")
+    path = f"docs/release/{release}.md"
+    status = record_status(tagged, path)
+    if status is None:
+        problems.append(f"{path} is missing at the tag, or has no line `Status:`")
+    elif not further and (f"{RECORDS_ON_MAIN}/{release}.md" not in status or "not published" in status):
+        problems.append(
+            f"{path}: at the tag the status is that of the tag for good: it links "
+            f"{RECORDS_ON_MAIN}/{release}.md and does not say `not published`"
+        )
     return problems
+
+
+def is_release_source(root: Path, tag: str) -> bool:
+    """Whether scripts/release_source.py makes the tag's commit from its parent."""
+    script = Path(__file__).resolve().with_name("release_source.py")
+    if script.parents[1] != root.resolve():
+        raise ReadError(f"{script} reads its own repository, not {root}")
+    return subprocess.run([sys.executable, "-I", str(script), "verify", tag]).returncode == 0
 
 
 def manifest_version(repo: Repository) -> str:
@@ -165,16 +197,20 @@ def manifest_version(repo: Repository) -> str:
     return found[1]
 
 
+def record_status(repo: Repository, path: str) -> str | None:
+    """The line `Status:` of a release record; None when the record or the line is not there."""
+    lines = repo.file(path).splitlines() if repo.files(path) else []
+    return next((line for line in lines if line.startswith("Status:")), None)
+
+
 def record_problems(repo: Repository, tag: str, date: str) -> list[str]:
     path = f"docs/release/{tag}.md"
-    if not repo.files(path):
-        return [f"{path} is missing"]
-    status = next((line for line in repo.file(path).splitlines() if line.startswith("Status:")), None)
+    status = record_status(repo, path)
     if status is None:
-        return [f"{path} has no line `Status:`"]
+        return [f"{path} is missing, or has no line `Status:`"]
     problems = []
-    if not re.search(rf"\bpublished\b.*\b{date}\b", status):
-        problems.append(f"{path}: the status does not say `published ... {date}`")
+    if f"published on GitHub on {date}" not in status or "not published" in status:
+        problems.append(f"{path}: the status does not say `published on GitHub on {date}`")
     if tag not in status:
         problems.append(f"{path}: the status does not name the tag {tag}")
     commit = repo.released_commit(tag)
@@ -185,26 +221,35 @@ def record_problems(repo: Repository, tag: str, date: str) -> list[str]:
     return problems
 
 
+def changelog_sections(repo: Repository) -> dict[str, list[str]]:
+    """The dates of CHANGELOG.md's sections by version, the first section first."""
+    sections: dict[str, list[str]] = {}
+    for version, when in re.findall(rf"^## \[v({VERSION})\] - (.+)$", repo.file("CHANGELOG.md"), re.M):
+        sections.setdefault(version, []).append(when.strip())
+    return sections
+
+
 def changelog_problems(repo: Repository, tag: str, date: str, allowed: set[str]) -> list[str]:
-    sections = re.findall(rf"^## \[v({VERSION})\] - (.+)$", repo.file("CHANGELOG.md"), re.M)
+    sections = changelog_sections(repo)
     problems = []
-    dates = [when.strip() for version, when in sections if f"v{version}" == tag]
+    dates = sections.get(tag.removeprefix("v"), [])
     if dates != [date]:
         problems.append(f"CHANGELOG.md: section [{tag}] has the date {', '.join(dates) or 'none'}, not {date}")
-    if sections and sections[0][0] not in allowed:
-        problems.append(f"CHANGELOG.md: the first section is v{sections[0][0]}, not {tag}")
+    first = next(iter(sections), None)
+    if first and first not in allowed:
+        problems.append(f"CHANGELOG.md: the first section is v{first}, not {tag}")
     return problems
 
 
-def security_problems(repo: Repository, tag: str, allowed: set[str]) -> list[str]:
+def security_problems(repo: Repository, tag: str) -> list[str]:
     text = " ".join(repo.file("SECURITY.md").split())
     released = re.findall(rf"\bv({VERSION}) is published", text)
     lines = re.findall(r"currently `v(\d+\.\d+)\.x`", text)
-    minors = {version.rpartition(".")[0] for version in allowed}
+    version = tag.removeprefix("v")
     problems = []
-    if not released or set(released) - allowed:
+    if set(released) != {version}:
         problems.append(f"SECURITY.md: `v... is published` names {', '.join(released) or 'no version'}, not {tag}")
-    if not lines or set(lines) - minors:
+    if set(lines) != {version.rpartition(".")[0]}:
         problems.append(f"SECURITY.md: the supported version is {', '.join(lines) or 'not given'}, not of {tag}")
     return problems
 
@@ -246,7 +291,7 @@ def text_problems(repo: Repository, tag: str, date: str) -> list[str]:
     return [
         *record_problems(repo, tag, date),
         *changelog_problems(repo, tag, date, allowed),
-        *security_problems(repo, tag, allowed),
+        *security_problems(repo, tag),
         *package_problems(repo, version),
         *page_problems(repo, tag, allowed),
     ]

@@ -44,6 +44,7 @@ def texts(version: str = "0.2.1", date: str = DATE) -> dict[str, str]:
         "CHANGELOG.md": f"# Changelog\n\n## [Unreleased]\n\n## [v{version}] - {date}\n\n## [v0.1.0] - Initial\n",
         "SECURITY.md": f"LOSAT v{version} is published. Fixes go to the latest\nminor version (currently `v{minor}.x`).\n",
         "README.md": f"Version line `BLASTN (LOSAT {version})`.\n",
+        "LOSAT/README.md": f"LOSAT v{version} is published on GitHub Releases.\n",
         INSTALLATION: f"| `LOSAT-{version}-x86_64-unknown-linux-gnu.tar.gz` |\n`losat-{version}.crate`\n",
         "docs/manual/src/from-losat-v0-1.md": "Coming from LOSAT v0.1.0.\n",
         "python/README.md": f"https://github.com/satoshikawato/LOSAT/blob/v{version}/CONTRIBUTING.md\n",
@@ -115,6 +116,9 @@ class Release(unittest.TestCase):
             (RECORD, "tagged `v0.2.1`", "tagged", "does not name the tag"),
             (RECORD, self.released, "0" * 40, "does not name the released commit"),
             (RECORD, "Status:", "State:", "no line `Status:`"),
+            (RECORD, "**published on GitHub on 2027-01-05**", "not published yet (draft of 2027-01-05)",
+             "does not say `published"),
+            (RECORD, "tagged `v0.2.1`", "tagged `v0.2.1`; not published on PyPI", "does not say `published"),
             ("CHANGELOG.md", DATE, "2027-01-03", "has the date 2027-01-03"),
             ("SECURITY.md", "v0.2.1 is published", "v0.2.0 is published", "names 0.2.0"),
             ("SECURITY.md", "v0.2.x", "v0.1.x", "supported version is 0.1"),
@@ -124,6 +128,7 @@ class Release(unittest.TestCase):
             ("web/app/package.json", '"losat": "0.2.1"', '"losat": "0.2.0"', "version 0.2.0"),
             ("packaging/bioconda/meta.yaml.template", "0.2.1", "0.2.0", "version 0.2.0"),
             ("README.md", "0.2.1", "0.2.0", "README.md:1"),
+            ("LOSAT/README.md", "0.2.1", "0.2.0", "LOSAT/README.md:1"),
             (INSTALLATION, "losat-0.2.1.crate", "losat-0.2.0.crate", f"{INSTALLATION}:2"),
             (INSTALLATION, "LOSAT-0.2.1-", "LOSAT-", "names no archive"),
             ("python/README.md", "0.2.1", "0.2.0", "python/README.md:1"),
@@ -160,12 +165,17 @@ class Release(unittest.TestCase):
     def test_next_release_in_preparation(self) -> None:
         prepared = texts("0.3.0", "2027-02-01")
         prepared["CHANGELOG.md"] = prepared["CHANGELOG.md"].replace("## [v0.1.0]", f"## [v0.2.1] - {DATE}\n\n## [v0.1.0]")
+        security = prepared.pop("SECURITY.md")
         self.commit(prepared)
         code, output = self.check()
         self.assertEqual(code, 0, output)
         self.assertIn("main prepares v0.3.0", output)
         self.replace("CITATION.cff", "0.3.0", "0.2.1")
         self.assert_problem("CITATION.cff", "version 0.2.1")
+        self.replace("CITATION.cff", "0.2.1", "0.3.0")
+        self.commit({"SECURITY.md": security})
+        code, output = self.check()
+        self.assertEqual((code, output.count("error: SECURITY.md")), (1, 2), output)
 
     def test_version_below_the_release(self) -> None:
         self.commit(texts("0.2.0"))
@@ -188,17 +198,87 @@ class Release(unittest.TestCase):
         with mock.patch.object(checker, "run", return_value="[]"), self.assertRaises(checker.ReadError):
             checker.newest_release("o/r")
 
+    def tag_source(self, tag: str, *options: str) -> None:
+        """`tag` on a child of `main`'s commit, as on a release source."""
+        self.git("switch", "-q", "--detach", "main")
+        self.commit({"LOSAT/src.rs": f"{tag}\n"})
+        self.git("tag", *(options or ("-a", "-m", tag)), tag)
+        self.git("switch", "-q", "main")
+
+    def new_tag(self, tag: str, source: bool = True) -> tuple[int, list[str]]:
+        with mock.patch.object(checker, "is_release_source", return_value=source):
+            code, output = self.run_main("--new-tag", tag)
+        return code, [line for line in output.splitlines() if line.startswith("error: ")]
+
+    def prepare(self, version: str) -> None:
+        """`main` ready for the tag of `version`: every text but SECURITY.md, and the record as of the tag."""
+        files = texts(version)
+        del files["SECURITY.md"]
+        link = f"https://github.com/satoshikawato/LOSAT/blob/main/docs/release/v{version}.md"
+        files[f"docs/release/v{version}.md"] = f"Status: the record as of the tag; the publication is in [the record on `main`]({link}).\n"
+        self.commit(files)
+
     def test_new_tag(self) -> None:
-        self.assertEqual(self.run_main("--new-tag", "v0.2.1"), (0, "tag v0.2.1: in agreement\n"))
-        self.commit(texts("0.2.2"))
-        self.git("tag", "v0.2.2")
-        self.git("tag", "-a", "v0.2.3", "-m", "x")
-        for tag, part in (("v0.2.2", "is not annotated"), ("v0.2.3", "has version 0.2.2"), ("0.2.1", "not a release's tag")):
-            with self.subTest(tag=tag):
-                code, output = self.run_main("--new-tag", tag)
-                self.assertEqual(code, 1)
-                self.assertIn(part, output)
+        self.prepare("0.2.2")
+        self.tag_source("v0.2.2")
+        self.assertEqual(self.new_tag("v0.2.2"), (0, []))
+        code, problems = self.new_tag("v0.2.2", source=False)
+        self.assertEqual((code, len(problems)), (1, 1))
+        self.assertIn("is not on a release source", problems[0])
         self.assertEqual(self.run_main("--new-tag", "v9.9.9")[0], 2)
+
+    def test_new_tag_of_a_wrong_kind_name_or_commit(self) -> None:
+        self.prepare("0.2.2")
+        self.tag_source("v0.2.2", "--no-sign")
+        self.tag_source("v0.2.3")
+        self.git("switch", "-q", "--detach", "v0.2.2")
+        self.commit({"LOSAT/src2.rs": "work\n"})
+        self.git("tag", "-a", "-m", "x", "v0.2.2-1")
+        self.git("switch", "-q", "main")
+        for tag, part in (
+            ("v0.2.2", "is not annotated"),
+            ("v0.2.3", "has version 0.2.2"),
+            ("v0.2.2-1", "neither on a commit of main nor on a child of one"),
+            ("0.2.1", "not a release's tag"),
+            ("v0.2.2-0", "not a release's tag"),
+        ):
+            with self.subTest(tag=tag):
+                code, problems = self.new_tag(tag)
+                self.assertEqual(code, 1)
+                self.assertIn(part, "\n".join(problems))
+
+    def test_new_tag_reads_every_text_at_the_tag(self) -> None:
+        self.prepare("0.2.2")
+        record = "docs/release/v0.2.2.md"
+        for number, (path, old, new, part) in enumerate((
+            ("python/Cargo.toml", "0.2.2", "0.2.1", "python/Cargo.toml: version 0.2.1"),
+            ("LOSAT/README.md", "0.2.2", "0.2.1", "LOSAT/README.md:1"),
+            ("CHANGELOG.md", "[v0.2.2]", "[v0.2.1]", "CHANGELOG.md has no section [v0.2.2]"),
+            (record, "Status:", "State:", f"{record} is missing at the tag, or has no line"),
+            (record, "/blob/main/", "/blob/v0.2.2/", f"{record}: at the tag the status"),
+            (record, "Status:", "Status: not published yet;", f"{record}: at the tag the status"),
+        ), 1):
+            with self.subTest(path=path, new=new):
+                self.replace(path, old, new)
+                self.tag_source("v0.2.2", "-f", "-a", "-m", "x")
+                # Corrected on `main` afterwards: the tag keeps what it had.
+                self.replace(path, new, old)
+                code, problems = self.new_tag("v0.2.2")
+                self.assertEqual((code, len(problems)), (1, 1), problems)
+                self.assertIn(part, problems[0])
+
+    def test_further_tag_of_a_release_has_the_published_record(self) -> None:
+        self.tag_source("v0.2.1-1")
+        self.assertEqual(self.new_tag("v0.2.1-1"), (0, []))
+
+    def test_release_source_is_asked_of_the_script(self) -> None:
+        with self.assertRaises(checker.ReadError):
+            checker.is_release_source(self.root, "v0.2.1")
+        for code in (0, 1):
+            with mock.patch.object(checker.subprocess, "run") as run:
+                run.return_value.returncode = code
+                self.assertEqual(checker.is_release_source(ROOT, "v0.2.1"), code == 0)
+            self.assertEqual(run.call_args[0][0][2:], [str(ROOT / "scripts/release_source.py"), "verify", "v0.2.1"])
 
     def test_release_and_date_go_together(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

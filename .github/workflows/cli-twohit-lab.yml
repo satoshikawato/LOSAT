@@ -1,65 +1,24 @@
-name: Two-hit single CPU release and validation
+name: One-thread comparison with verified binaries
 on:
   push:
     branches: [codex/twohit-cli-ffe0b454]
 permissions:
   contents: read
+  actions: read
 env:
   RUST_MIN_STACK: '8388608'
   MALLOC_ARENA_MAX: '2'
   NCBI_DONT_USE_NCBIRC: '1'
   NCBI_DONT_USE_LOCAL_CONFIG: '1'
   BLAST_USAGE_REPORT: 'false'
-  CARGO_PROFILE_RELEASE_LTO: 'off'
-  CARGO_PROFILE_RELEASE_DEBUG: '0'
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
 jobs:
-  build:
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [dev,trial]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT/src
-            LOSAT/build
-            LOSAT/tests/fasta
-            LOSAT/tests/fixtures/wording
-            LOSAT/examples
-            studies
-      - run: |
-          mkdir -p bin
-          nproc; free -mh || true
-          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
-          $S apt-get update -qq
-          $S apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev python3 git
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.92.0
-          . "$HOME/.cargo/env"
-          rustc -Vv
-          if [ "${{ matrix.version }}" = trial ]; then git apply studies/shared_two_hit.patch; python3 studies/driver.py .; fi
-          cd LOSAT
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../bin/${{ matrix.version }}
-          sha256sum ../bin/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.version }}
-          path: bin/
-          retention-days: 2
   measure:
-    runs-on: ubuntu-slim
-    needs: build
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
     strategy:
       fail-fast: false
-      max-parallel: 5
       matrix:
-        run: [smoke,pairs,near,diverse,variants,dbnear,dbdiverse,diag,replicate,bigend]
+        run: [panels, scaling]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,20 +30,27 @@ jobs:
         with:
           name: dev
           path: bin
+          run-id: '51893208039'
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: trial
           path: bin
+          run-id: '51893208039'
+          github-token: ${{ github.token }}
       - run: |
+          echo 'd601701bc85e414de0a48682c63f82c1654b84ac1874fbe10bbafc1ded100bab  bin/dev' | sha256sum -c -
+          echo '9bd2ea964086ee3704d382c8fb1ae221c0369c023f3fea886f406c51ea426417  bin/trial' | sha256sum -c -
           chmod +x bin/dev bin/trial
-          sha256sum bin/*
-          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
-          $S apt-get update -qq
-          $S apt-get install -y --no-install-recommends ncbi-blast+ python3-numpy util-linux
-          lscpu; cat /sys/fs/cgroup/cpu.max || true
-          blastp -version
+          lscpu
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ncbi-blast+ python3-numpy
           makeblastdb -version
-          python3 studies/single.py ${{ matrix.run }}
+          if [ "${{ matrix.run }}" = panels ]; then
+            for task in pairs replicate variants diag; do /usr/bin/python3 studies/single.py "$task"; done
+          else
+            for task in near diverse dbnear dbdiverse; do /usr/bin/python3 studies/single.py "$task"; done
+          fi
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -92,4 +58,4 @@ jobs:
           path: |
             evidence/
             data/*.json
-          retention-days: 3
+          retention-days: 5

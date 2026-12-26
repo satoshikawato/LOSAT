@@ -3257,7 +3257,7 @@ pub(crate) fn set_row_masks(
     pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
-    use crate::report::query_anchored::LocRow;
+    use crate::report::query_anchored::{shown_residue, LocRow};
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
         if html_masks.is_some() {
@@ -3284,10 +3284,7 @@ pub(crate) fn set_row_masks(
                 // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
                 // residue, or in blast_formatter a column that the Seq-align gives the row past
                 // the end of the Bioseq read for it).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || query_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), query_stored),
                 (hit.hit.q_start, hit.hit.q_end),
                 1,
             )
@@ -3307,10 +3304,7 @@ pub(crate) fn set_row_masks(
             LocRow::of_ends(
                 row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || subject_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), subject_stored),
                 (hit.hit.s_start, hit.hit.s_end),
                 width,
             )
@@ -5564,8 +5558,10 @@ fn open_search_database(
                 )
             };
             let database = database.with_mt_stop_at_negative(mt_stop);
+            // rpsblast: its search units read the statistics where the formatter reads the
+            // database (`rps_hooks::with_units`, `make_formatter`).
             let database = if rps {
-                rps_hooks::with_units(resolved, database)?
+                rps_hooks::with_units(resolved, database)
             } else {
                 database
             };
@@ -5593,17 +5589,6 @@ fn open_search_database(
                     !rps && args.dbsize.is_some_and(|size| size > 0),
                     resolved.program_name(),
                 )?;
-            }
-            // rpsblast: what the application and each batch's RPS set-up set in the options
-            // handle, which the requests of the archive and of the search strategy hold.
-            if let (Some(rps), Some(handle)) = (
-                resolved.rps_search.as_deref(),
-                args.archive
-                    .as_ref()
-                    .map(crate::report::archive::ArchiveHandle::options)
-                    .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-            ) {
-                rps_hooks::note_handle_sets(handle, rps, resolved, &database)?;
             }
             Some(database)
         }
@@ -7897,11 +7882,6 @@ fn blastp_subject_source<'a>(
     match database {
         Some(database) => BlastpSubjectSource::Database(database),
         None => {
-            // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked
-            // where a volume is opened (`seqdb::Volume::open`).
-            if crate::seqdb::x_dbidxread() != crate::seqdb::XDbIdxRead::Off {
-                crate::utils::xreach::x_reach!("LOSAT_X_DBIDXREAD", false);
-            }
             // LOSAT_X_BPDBKEEP acts on the preliminary stage of `-db` (`database/x_db_keep.rs`).
             if crate::seqdb::x_bp_db_keep() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", false);
@@ -7978,9 +7958,22 @@ fn make_formatter(
     }
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database, for every
     // caller (`BlastpDatabase::read_at_formatter`): a search that ended before reads none (line
-    // D35-E1).
+    // D35-E1). rpsblast's search units are built there, from the statistics read (line WQA-LOG
+    // item D35-RPSOID0).
     if let Some(database) = database {
         database.read_at_formatter()?;
+        // rpsblast: what the application and each batch's RPS set-up set in the options handle,
+        // which the requests of the archive and of the search strategy hold (written batch by
+        // batch, after this point): the database's length is its search units'.
+        if let (Some(rps), Some(handle)) = (
+            args.rps_search.as_deref(),
+            args.archive
+                .as_ref()
+                .map(crate::report::archive::ArchiveHandle::options)
+                .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
+        ) {
+            rps_hooks::note_handle_sets(handle, rps, args, database)?;
+        }
     }
     Ok(Formatter { batch_size })
 }
@@ -8822,9 +8815,10 @@ fn search_after_formatter(
             // batch's first query holds a redone match, a query chunk split again or without a
             // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
             // (`blastinput::app::ErrorAfterBatchReports`), and rpsblast's refusals of a batch's
-            // reports (`rps_hooks::batch_report_error`). LOSAT searches all batches together: the
-            // batches before are searched again alone. A failure that the first search meets
-            // before its redo (unified P-values refused for a batch,
+            // search and of its reports (`rps_hooks::batch_report_error`: a refusal of a volume's
+            // search at the first batch with a valid query, the first one NCBI searches). LOSAT
+            // searches all batches together: the batches before are searched again alone. A
+            // failure that the first search meets before its redo (unified P-values refused for a batch,
             // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
             // redo finds (`-use_sw_tback`): the search again then fails at that earlier batch,
             // which NCBI reached first, and the batches before it are searched again in turn
@@ -10180,6 +10174,7 @@ fn write_reports_without_queries(
                     global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
+                    row_ranges: Vec::new(),
                     strandless_query_rows: Vec::new(),
                     unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
@@ -14032,9 +14027,6 @@ fn search_call<'a>(
     // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the titles of the reported subjects only, and the
     // letters from the stored residues (`database/x_listed_lean.rs`).
     let x_listed_lean = database::x_bp_listed_lean();
-    if listed_subjects.is_some() && database.is_some() && x_listed_lean {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPLISTEDLEAN", true);
-    }
     report_prep::read_shown_residues(
         &args,
         reports,
@@ -14049,6 +14041,9 @@ fn search_call<'a>(
     )?;
     let reads = database::CallTitles::new(database, &query_batches);
     let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    if let (true, Some(titles)) = (timing_enabled, &listed_titles) {
+        titles.x_print_shown();
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
     // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a
     // UTF8String header there: where the call's reader messages came before it

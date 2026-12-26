@@ -50,7 +50,9 @@ def setup(*cmd):
 tools=["makeblastdb","blastp"]+([] if cfg.smoke else ["blastdbcmd","segmasker","blastx","tblastn"])
 for name in tools:
     assert shutil.which(name),name
-    assert "2.17.0+" in setup(name,"-version"),name
+    version=setup(name,"-version")
+    expected="Package: blast 2.17.0," if name=="segmasker" else "2.17.0+"
+    assert expected in version,(name,version)
 note(modes=modes,executables={str(p):sha(p.read_bytes()) for p in [cfg.dev,cfg.trial,cfg.diag,cfg.diag_base] if p})
 rng=random.Random(95603)
 residues="ARNDCQEGHILKMFPSTWYV"

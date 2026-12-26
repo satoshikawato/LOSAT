@@ -1,0 +1,93 @@
+name: BLAST compatibility and Rust tests
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths:
+      - '.github/workflows/r26check.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Wait for release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in {1..80}; do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51941658401/artifacts" --jq '[.artifacts[]|select(.name|startswith("r26-"))]|length')
+            if [[ "$count" == 5 ]]; then exit 0; fi
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51941658401" --jq .status)
+            if [[ "$state" == completed ]]; then break; fi
+            sleep 30
+          done
+          exit 1
+  trial:
+    needs: ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/r26
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51941658401
+          github-token: ${{ github.token }}
+          pattern: r26-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Check binaries and run paired trials
+        run: |
+          set -euo pipefail
+          ln -s bin build
+          sha256sum -c bin/*.sha256
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          bash scripts/r26/run.sh "${{ matrix.part }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r26-verified
+          path: |
+            results/
+            work/*/*.json
+            work/*/make.log
+          retention-days: 5
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT
+            docs/agents
+            scripts/r26
+      - name: Check transitions, ordered word expansion and f64 bits
+        run: |
+          set -euo pipefail
+          git apply --check scripts/r26/v3all.patch
+          git apply scripts/r26/v3all.patch
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          export RUST_MIN_STACK=8388608 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_OPT_LEVEL=1
+          cargo +1.92.0 test --locked --manifest-path LOSAT/Cargo.toml --lib -- k26_logs_match_each_scalar_bit x_deadline_general_transitions x_five_emits_each_cell_in_order

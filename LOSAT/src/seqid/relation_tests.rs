@@ -1526,6 +1526,28 @@ fn a_weak_match_takes_the_better_handle_or_the_later_packed_one() {
     );
 }
 
+// `weak_match_ends` gives every holder that the walk of `weak_match_choice` may end at, once each,
+// in the order of `held`, and `None` where it takes no handle (item wm-wdb of line RG-KB, for
+// makeblastdb's feature lookups): every handle of one unpacked group of two trees may end it; of
+// `gb|AB000001.1|NAMEB` and the packed `gb|AB000001.1|`, the walk takes the packed one first.
+#[test]
+fn the_walk_s_ends_are_every_holder_it_may_end_at() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let ends = |ids: &[ParsedSeqId], holders: &[usize]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_ends(&held)
+    };
+    assert_eq!(ends(&[], &[]), vec![None]);
+    let trees = ids(&["gb|LOCUSY.1|", "tpg|LOCUSY.2|", "dbj|LOCUSY.1|N"]);
+    assert_eq!(ends(&trees, &[7, 4, 7]), vec![Some(7), Some(4)]);
+    let named = ids(&["gb|AB000001.1|NAMEB", "gb|AB000001.1|"]);
+    assert_eq!(ends(&named, &[0, 1]), vec![Some(0)]);
+    assert_eq!(
+        weak_match_choice(&[(&named[0], 0), (&named[1], 1)]),
+        Some(0)
+    );
+}
+
 // A PDB id without a chain compares equal to an id of another chain of its molecule
 // (`CPDB_seq_id::Match`), so NCBI's data loader keeps such a sequence that the lookup gives for
 // it, but its handle matches only its own molecule and chain: the scope finds no Bioseq of the

@@ -706,8 +706,9 @@ pub(super) struct BlastpDbExtent<'a> {
     /// (`BLAST_GapAlignSetUp`): `total_db_len` and `num_subjects`, or an RPS search's first unit's
     /// without `x_AdjustDbSize`'s `DbSeqNum`.
     pub(super) setup_numbers: (i64, i32),
-    /// rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    /// first unit's numbers these are (`rps_hooks::RpsSetup`) and whose search reads each unit's.
+    /// rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    /// line RG D1a-4), whose first unit's numbers these are (`rps_hooks::RpsSetup`) and whose
+    /// search reads each unit's.
     pub(super) rps_units: Option<&'a crate::algorithm::rps_search::volumes::RpsUnits>,
 }
 
@@ -734,8 +735,9 @@ pub(super) fn db_extent<'a>(
             .sum::<i64>(),
         Some(database) => database.total_letters(),
     };
-    // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
+    // rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    // line RG D1a-4), whose first unit's numbers the set-up reads in place of the database's
+    // (`rps_hooks::RpsSetup`).
     let rps_units = database
         .filter(|_| args.rps_search.is_some())
         .and_then(BlastpDatabase::rps_units);

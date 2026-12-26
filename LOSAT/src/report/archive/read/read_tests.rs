@@ -2235,8 +2235,8 @@ fn ber_integer(marked: &str, content: &[u8]) -> Ber {
 
 /// The INTEGERs of positions in an archive's binary: NCBI's `Int4` of a query row's Dense-seg
 /// start and `Uint4` of a query mask's and a query row's Std-seg interval read each encoding as
-/// NCBI's reader does, the value or its exception at its byte (objistrasnb.cpp:488, 493, 499 of
-/// `ReadStdSigned`, :527 and 537 of `ReadStdUnsigned`). A subject row's of the Seq-aligns of the
+/// NCBI's reader does, the value or its exception at its byte (objistrasnb.cpp:488, 493, 499 (`ReadStdSigned`),
+/// :527, 537 (`ReadStdUnsigned`)). A subject row's of the Seq-aligns of the
 /// results (a long subject's, Owner 2026-11-30 Q-LS-OUT=A) is the same type widened to eight
 /// bytes: a value past NCBI's only where the encoding is that of a larger value (five to eight
 /// content bytes, or more whose extra bytes are zero, the first of the last eight below 0x80);

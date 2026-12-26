@@ -541,6 +541,65 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
     assert_eq!(pick_of([0, 4]), (QueryPick::One(0), (false, Vec::new())));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-939
+/// WKFL3-17k10 (probe cells `Z1`, `Z3`, `Z4` and `Z5`, NCBI BLAST+ 2.17.0 rc 0 under five settings
+/// of the allocator): the candidates of a pick by address are the Bioseqs that hold a handle at
+/// which NCBI's walk may end, not those of another handle that the id matches, and all of them.
+#[test]
+fn a_tie_is_among_the_holders_of_the_handles_that_the_walk_ends_at() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    const X: &str = "local str \"6\"";
+    const Y: &str = "local str \"7\"";
+    const G1: &str = "genbank { accession \"AB000021\", version 1 }";
+    const G2: &str = "genbank { accession \"AB000021\", version 2 }";
+    const V0: &str = "genbank { accession \"AB000021\" }";
+    const V0_NAMED: &str = "genbank { name \"NAMEX\", accession \"AB000021\" }";
+    const PIR: &str = "pir { accession \"AB12\" }";
+    const PIR_NAMED: &str = "pir { name \"NAMEP\", accession \"AB12\" }";
+    const GB_NAME: &str = "genbank { name \"AB12\" }";
+    let (store, earlier) = (EarlierStore::default(), EarlierQueries::default());
+    let loaders = LoaderRun::default();
+    // The positions of the Bioseqs that a lookup of `asked` in the data source of the Bioseqs of
+    // the Seq-ids `one` and `other` may take, where the scope touched `touched` of them.
+    let among = |asked: &str, one: &[&str], other: &[&str], touched: &[(usize, bool)]| {
+        let values = bioseq_values(&[one, other, &[asked]]);
+        let [one, other, asked] =
+            [0, 1, 2].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
+        let own = [one, other];
+        let id = asked.ids().next().expect("its Seq-id");
+        let untouched = TouchedBioseqs::default();
+        let sources = ScopeSources::new(&store, &earlier, (&own, 0), &loaders, [], untouched);
+        let source = sources.sources.last().expect("the object's data source");
+        match sources.touched_finds(source, touched.to_vec(), &OwnKeys::of(id), id) {
+            None => Vec::new(),
+            Some(SourcePick::One(at)) => vec![at],
+            Some(SourcePick::ByAddress { of, .. }) => of,
+        }
+    };
+    // `Z1`, reversed, and `Z3`: the best handle is one Bioseq's alone.
+    assert_eq!(among(V0, &[X, G1, G2], &[Y, G1], &[]), [0]);
+    assert_eq!(among(V0, &[Y, G1], &[X, G1, G2], &[]), [1]);
+    assert_eq!(among(V0_NAMED, &[X, G1, V0], &[Y, V0], &[]), [0]);
+    // `Z5`: one handle of both.
+    assert_eq!(among(V0, &[X, G1], &[Y, G1], &[]), [0, 1]);
+    // `Z4`, in either order: the walk may end at a name that both hold.
+    assert_eq!(
+        among(PIR, &[X, PIR_NAMED, GB_NAME], &[Y, GB_NAME], &[]),
+        [0, 1]
+    );
+    assert_eq!(
+        among(PIR, &[Y, GB_NAME], &[X, PIR_NAMED, GB_NAME], &[]),
+        [0, 1]
+    );
+    // Of touched Bioseqs, a bound one goes before the others that hold the same handle, not
+    // before one that holds another handle at which the walk may end.
+    let touched = [(0, false), (1, true)];
+    assert_eq!(among(V0, &[X, G1], &[Y, G1], &touched), [1]);
+    assert_eq!(among(PIR, &[X, PIR_NAMED], &[Y, GB_NAME], &touched), [0, 1]);
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3330
 /// Rows `wkfl3_ds7_*` (NCBI BLAST+ 2.17.0 rc 0, twice): XML2/JSON's one scope looks up a handle
 /// again after a lookup that found nothing, and keeps the first Bioseq found.

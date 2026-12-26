@@ -87,3 +87,54 @@ blastp -version
 ```
 
 In LOSAT's benchmark, 21 complete runs of 14 published tools (ABRicate, AMRFinderPlus, Biopython, BUSCO, Easyfig, ECTyper, Kaptive, mlst, MOB-suite, OrthoFinder, Prokka, pyani ANIb, SISTR, ViPTreeGen) gave the same results as with NCBI BLAST+ 2.17.0, with dates, folder names, version lines and OrthoFinder's orthogroup numbers masked. Where BLAST+'s own output changes with its thread count, as in BUSCO and QIIME 2, LOSAT writes BLAST+'s 1-thread output ([Threads, speed and memory](performance.md#inside-published-tools)).
+
+### Compare a pipeline on BLAST+ and LOSAT
+
+To compare your own pipeline on both programs—final results, time and smallest memory limit—wrap it in a script that writes all outputs into the directory given as `$1`. The example below (`pipeline.sh`, executable) runs `blastp` and summarizes its hits; replace it with your own tool or script:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+mkdir -p "$1"
+blastp -query proteins.faa -db swissprot -evalue 1e-5 -num_threads 4 \
+  -outfmt "6 qseqid sseqid pident length evalue bitscore" > "$1/hits.tsv"
+awk -F'\t' '!($1 in n) {best[$1] = $2 "\t" $3 "\t" $6; order[++k] = $1} {n[$1]++}
+  END {for (i = 1; i <= k; i++) print order[i] "\t" n[order[i]] "\t" best[order[i]]}' \
+  "$1/hits.tsv" > "$1/summary.tsv"
+```
+
+Run it once with BLAST+'s `bin` directory (`NCBI_BIN`) and once with LOSAT's shims (`SHIMS`, from `losat --install-shims DIR`), then compare the entire output directories and print wall time and peak memory:
+
+```bash
+for arm in ncbi losat; do
+  [ $arm = ncbi ] && bin=$NCBI_BIN || bin=$SHIMS
+  PATH="$bin:$PATH" /usr/bin/time -v -o $arm.time ./pipeline.sh $arm; echo "$arm: exit $?"
+done
+diff -r ncbi losat && echo "same results"
+grep -E "Elapsed|Maximum resident" ncbi.time losat.time
+```
+
+`diff -r` checks the final results (`summary.tsv`), not only the BLAST table; mask or ignore dates, version lines and output paths if your tool writes them. `/usr/bin/time -v` reports the largest single process (`Maximum resident set size`), not the sum of all processes in the pipeline.
+
+To find the smallest memory limit across the whole pipeline (needs Linux with systemd and cgroup v2), first print `memory.max` once inside a scope to make sure limits take effect (it must print `1073741824`; under WSL 2 and on cgroup v1 systems, `systemd-run` accepts the option without setting a limit):
+
+```bash
+systemd-run --user --scope -q -p MemoryMax=1G -p MemorySwapMax=0 \
+  sh -c 'cat "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.max"'
+```
+
+Then step down through limits (adjust the list and the `timeout` cap to your pipeline):
+
+```bash
+for arm in ncbi losat; do
+  [ $arm = ncbi ] && bin=$NCBI_BIN || bin=$SHIMS
+  for mib in 1024 512 256 128 64 32; do
+    PATH="$bin:$PATH" systemd-run --user --scope -q -p MemoryMax=${mib}M -p MemorySwapMax=0 \
+      timeout 5m ./pipeline.sh $arm.$mib; rc=$?
+    [ $rc = 0 ] && diff -rq ncbi $arm.$mib && echo "$arm $mib MiB: finished, same results" \
+      || echo "$arm $mib MiB: failed (exit $rc)"
+  done
+done
+```
+
+Each line shows whether the run exited `0` with the same output as the unlimited run. Both checks are needed because some tools continue and exit `0` with different results after a search process is killed; keep `timeout` in place because a run near its memory limit can slow down without end.

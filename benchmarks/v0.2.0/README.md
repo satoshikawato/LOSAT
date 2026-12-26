@@ -375,17 +375,17 @@ Tables: [`snapshot/memory_limit.tsv`](snapshot/memory_limit.tsv), [`snapshot/que
 
 | Search | Program | 0.5 GiB | 1 GiB | 2 GiB | 4 GiB | 8 GiB | 16 GiB | No limit |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `megablast`, 1M reads vs 16S rRNA | LOSAT | 7.79 s | 7.78 s | 7.84 s | 7.81 s | 7.83 s | 9.04 s | 7.89 s |
-| | BLAST+ | not finished | 39.1 s (10 parts) | 39.3 s (10 parts) | 16.0 s (8 thr) | 12.2 s | 11.1 s | 11.3 s |
-| `megablast`, 10M reads vs 16S rRNA | LOSAT | – | 79.9 s | 76.9 s | 75.1 s | – | – | 77.3 s |
-| | BLAST+ | – | 889 s (1 thr) | 885 s (1 thr) | 881 s (1 thr) | 282 s (4 thr) | – | 94.0 s |
-| `megablast`, 210 contigs vs `ref_prok` | LOSAT | 59.0 s | 58.8 s | – | 57.7 s | – | – | 48.4 s |
-| | BLAST+ | 191 s | 189 s | – | 185 s | – | – | 96.0 s |
+| `megablast`, 1M reads vs 16S rRNA | LOSAT | 7.79 s | 7.84 s | 7.88 s | 7.81 s | 7.83 s | 7.91 s | 7.89 s |
+| | BLAST+ | not finished | 39.1 s (10 parts) | 39.3 s (10 parts) | 16.2 s (8 thr) | 12.8 s | 11.2 s | 11.9 s |
+| `megablast`, 10M reads vs 16S rRNA | LOSAT | – | 78.1 s | 76.1 s | 75.5 s | – | – | 76.5 s |
+| | BLAST+ | – | 889 s (1 thr) | 885 s (1 thr) | 881 s (1 thr) | 282 s (4 thr) | – | 94.2 s |
+| `megablast`, 210 contigs vs `ref_prok` | LOSAT | 62.9 s | 58.8 s | – | 57.0 s | – | – | 47.9 s |
+| | BLAST+ | 191 s | 189 s | – | 185 s | – | – | 94.2 s |
 | `megablast`, 210 contigs vs `core_nt` | LOSAT | – | 506 s | – | 495 s | – | – | – |
 | | BLAST+ | – | 1,149 s | – | 1,152 s | – | – | – |
-| `tblastn`, 20 proteins vs zebrafish | LOSAT | 4.44 s | 4.42 s | 4.36 s | 4.36 s | 4.41 s | 4.36 s | 4.67 s |
-| | BLAST+ | 89.2 s (2 thr) | 24.7 s (8 thr) | 17.2 s | 17.1 s | 17.0 s | 17.0 s | 17.1 s |
-| `tblastn`, 20 proteins vs GRCh38 | LOSAT | not finished | 44.9 s (4 thr) | 12.0 s | 11.9 s | 12.0 s | 11.9 s | 12.0 s |
+| `tblastn`, 20 proteins vs zebrafish | LOSAT | 4.47 s | 4.43 s | 4.37 s | 4.47 s | 4.43 s | 4.37 s | 4.68 s |
+| | BLAST+ | 89.1 s (2 thr) | 24.7 s (8 thr) | 17.1 s | 17.1 s | 17.0 s | 16.9 s | 16.9 s |
+| `tblastn`, 20 proteins vs GRCh38 | LOSAT | not finished | 44.7 s (4 thr) | 12.0 s | 11.9 s | 11.8 s | 11.9 s | 12.0 s |
 | | BLAST+ | – | 5,271 s (2 thr) | 3,493 s (4 thr) | 2,314 s (8 thr) | – | – | – |
 | `blastp-fast`, 23,879 proteins vs Swiss-Prot | LOSAT | – | not finished | > 20 min (1 thr) | 179 s | – | – | 178 s |
 | | BLAST+ | – | 642 s | 640 s | – | – | – | – |
@@ -394,13 +394,38 @@ Tables: [`snapshot/memory_limit.tsv`](snapshot/memory_limit.tsv), [`snapshot/que
 
 </details>
 
-- **Short reads against 16S rRNA (a, b).** On 1M reads (**a**), LOSAT finished at 16 threads from 0.5 GiB up (7.78 to 9.04 s; 286 to 299 MiB private memory). BLAST+ dropped to 8 threads at 4 GiB (16.0 s, LOSAT 2.0× faster) and needed ten query parts at 16 threads at 1 and 2 GiB (39.1 and 39.3 s, LOSAT 5.0× faster; whole-query runs needed 1 and 2 threads). At 0.5 GiB, BLAST+ could not finish with the settings tried (1 to 16 threads whole, or 1, 4 and 16 threads in ten parts). On 10M reads (**b**), LOSAT kept 16 threads down to 1 GiB (75.1 to 79.9 s), whereas BLAST+ dropped to 4 threads at 8 GiB (282 s) and 1 thread at 1 to 4 GiB (881 to 889 s, LOSAT 11× to 12× faster, against 1.2× faster without a limit).
-- **Large mapped databases (c, d).** Against `ref_prok_rep_genomes` (27 GB, **c**) and `core_nt` (319 GB, **d**), both programs kept 16 threads at every limit tried, because the kernel drops BLAST+'s mapped database pages as needed. Reading dropped pages back slowed BLAST+ more: on `ref_prok_rep_genomes`, LOSAT was 3.2× faster at 0.5, 1 and 4 GiB (57.7 to 59.0 s against 185 to 191 s), compared with 2.0× faster without a limit (48.4 against 96.0 s). On `core_nt` at 1 and 4 GiB, LOSAT took 506 and 495 s against BLAST+'s 1,149 and 1,152 s (2.3× faster; BLAST+'s page tables alone took 521 MiB against LOSAT's 1.2 MiB).
-- **Translated searches (e, f).** Against the zebrafish genome (**e**), LOSAT finished at 16 threads down to 0.5 GiB (4.36 to 4.67 s), while BLAST+ dropped to 8 threads at 1 GiB (24.7 s, LOSAT 5.6× faster) and 2 threads at 0.5 GiB (89.2 s, LOSAT 20× faster). Against GRCh38 (**f**), LOSAT could not finish at 0.5 GiB with the settings tried (1 to 16 threads; BLAST+ was not tried at 0.5 GiB). At 1 GiB, LOSAT dropped to 4 threads (44.9 s) and BLAST+ to 2 threads (5,271 s; 1 thread did not finish within 2.5 h); at 2 and 4 GiB, LOSAT kept 16 threads (12.0 and 11.9 s) while BLAST+ needed 4 threads (3,493 s; 1 and 2 threads did not finish within 2.5 h) and 8 threads (2,314 s). Without a limit, BLAST+ took 2,112 s at 16 threads in the same search (`search_cases.tsv`, case `D1T_tbn_hsap`), so its slow runs on GRCh38 are mostly the search itself.
+- **Short reads against 16S rRNA (a, b).** On 1M reads (**a**), LOSAT finished at 16 threads from 0.5 GiB up (7.79 to 7.91 s; 285 to 299 MiB private memory). BLAST+ dropped to 8 threads at 4 GiB (16.2 s, LOSAT 2.1× faster) and needed ten query parts at 16 threads at 1 and 2 GiB (39.1 and 39.3 s, LOSAT 5.0× faster; whole-query runs needed 1 and 2 threads). At 0.5 GiB, BLAST+ could not finish with the settings tried (1 to 16 threads whole, or 1, 4 and 16 threads in ten parts). On 10M reads (**b**), LOSAT kept 16 threads down to 1 GiB (75.5 to 78.1 s), whereas BLAST+ dropped to 4 threads at 8 GiB (282 s) and 1 thread at 1 to 4 GiB (881 to 889 s, LOSAT 11× to 12× faster, against 1.2× faster without a limit).
+- **Large mapped databases (c, d).** Against `ref_prok_rep_genomes` (27 GB, **c**) and `core_nt` (319 GB, **d**), both programs kept 16 threads at every limit tried, because the kernel drops BLAST+'s mapped database pages as needed. Reading dropped pages back slowed BLAST+ more: on `ref_prok_rep_genomes`, LOSAT was 3.0× to 3.2× faster at 0.5, 1 and 4 GiB (57.0 to 62.9 s against 185 to 191 s), compared with 2.0× faster without a limit (47.9 against 94.2 s). On `core_nt` at 1 and 4 GiB, LOSAT took 506 and 495 s against BLAST+'s 1,149 and 1,152 s (2.3× faster; BLAST+'s page tables alone took 521 MiB against LOSAT's 1.2 MiB).
+- **Translated searches (e, f).** Against the zebrafish genome (**e**), LOSAT finished at 16 threads down to 0.5 GiB (4.37 to 4.68 s), while BLAST+ dropped to 8 threads at 1 GiB (24.7 s, LOSAT 5.6× faster) and 2 threads at 0.5 GiB (89.1 s, LOSAT 20× faster). Against GRCh38 (**f**), LOSAT could not finish at 0.5 GiB with the settings tried (1 to 16 threads; BLAST+ was not tried at 0.5 GiB). At 1 GiB, LOSAT dropped to 4 threads (44.7 s) and BLAST+ to 2 threads (5,271 s; 1 thread did not finish within 2.5 h); at 2 and 4 GiB, LOSAT kept 16 threads (12.0 and 11.9 s) while BLAST+ needed 4 threads (3,493 s; 1 and 2 threads did not finish within 2.5 h) and 8 threads (2,314 s). Without a limit, BLAST+ took 2,112 s at 16 threads in the same search (`search_cases.tsv`, case `D1T_tbn_hsap`), so its slow runs on GRCh38 are mostly the search itself.
 - **Where LOSAT loses: many protein queries (g).** In `blastp-fast` of 23,879 proteins against Swiss-Prot, BLAST+ finished at 16 threads at 1 and 2 GiB (642 and 640 s; private memory 650 and 634 MiB). LOSAT could not finish at 1 GiB with the settings tried (1 to 16 threads). At 2 GiB, LOSAT was stopped at 2 to 16 threads and did not finish within 20 min at 1 thread. LOSAT finished at 4 GiB and without a limit at 16 threads (179 and 178 s; private memory 3.1 GiB).
 - **Private memory as queries grow (h).** In the 16-thread runs of Figure 3**b** (`query_volume.tsv`), LOSAT's private memory in `blastp` against Swiss-Prot grows with the number of queries: 19.2 MiB for 100 proteins, 231 MiB for 1,000, and 2.0 GiB for 10,000, passing BLAST+'s 85.9 MiB, 244 MiB and 972 MiB (213% of BLAST+'s at 10,000 proteins). In `megablast` against RefSeq 16S rRNA, LOSAT's private memory grew more slowly: 179 MiB for 100,000 reads, 279 MiB for 1,000,000, and 743 MiB for 10,000,000, staying at 18% (1/5.6), 5.5% (1/18) and 8.5% (1/12) of BLAST+'s 1,006 MiB, 5.0 GiB and 8.5 GiB.
-- **Machine, builds and repeats.** LOSAT `6739af03d` and BLAST+ 2.17.0 on the Intel Xeon Gold 6338 machine (Builds and machine), using 16 cores of one processor with memory bound to that NUMA node. Values are medians: five runs are planned for settings that took at most 100 s, three for at most 600 s, and one for longer runs (their runs under other limits at the same thread count differed by under 1%). This table still holds three runs where five are planned while two more rounds run, so the times of those short rows may shift slightly.
+- **Machine, builds and repeats.** LOSAT `6739af03d` and BLAST+ 2.17.0 on the Intel Xeon Gold 6338 machine (Builds and machine), using 16 cores of one processor with memory bound to that NUMA node. Values are medians of five runs for settings of at most 100 s, three for at most 600 s, and one for longer runs (their runs under other limits at the same thread count differed by under 1%).
 - **Output.** Every finished run gave the same output as BLAST+ without a limit, or as BLAST+ under a limit in the three cases where BLAST+ did not run without one (`megablast` on `core_nt` at 1 and 4 GiB, `tblastn` on GRCh38 at 1, 2 and 4 GiB, and `blastp-fast` against Swiss-Prot at 1 and 2 GiB).
+
+### Published tools
+
+Of the 21 runs of Figure 2, LOSAT finished at a smaller memory limit than BLAST+ in two: AMRFinderPlus on a full *E. coli* genome (0.375 against 0.75 GiB, 50% (1/2)) and SISTR (0.375 against 0.5 GiB, 75% (1/1.3)); in @@N_SAME@@ both programs finished at the same smallest limit (11 of them at 0.25 GiB, the lowest tried); in none did LOSAT need a larger one.
+
+Tables: [`snapshot/whole_tool_memory_limit.tsv`](snapshot/whole_tool_memory_limit.tsv), [`snapshot/whole_tool.tsv`](snapshot/whole_tool.tsv). Summary: [Memory](../../docs/manual/src/performance.md#memory).
+
+| Tool and data | Same results | Whole run: LOSAT / BLAST+ | Smallest limit (GiB): LOSAT / BLAST+ |
+| --- | --- | ---: | ---: |
+| **AMRFinderPlus (full E. coli)** | yes | 1.38 / 28.7 s | 0.375 / 0.75 |
+| SISTR (Salmonella 00_0163) | yes | 7.76 / 10.5 s | 0.375 / 0.5 |
+| MOB-suite (mob_recon) | yes | 14.3 / 24.3 s | 0.75 / 0.75 |
+| OrthoFinder (ExampleData) | yes | 13.4 / 19.9 s | 0.75 / 0.75 |
+| **OrthoFinder (3 eukaryotes)** | yes | 68.4 / 205 s | 1 / 1 |
+| BUSCO (test eukaryota) | yes | 38.9 / 39.6 s | 1.5 / 1.5 |
+| **Prokka (E. coli MG1655)** | yes | 49.1 / 74.7 s | 2 / 2 |
+| ECTyper (E. coli Sakai) | yes | 6.81 / 8.95 s | 3 / 3 |
+| **BUSCO (S. cerevisiae R64)** | yes | 339 / 348 s | 4 / 4 |
+| pyani ANIb (4 genomes) | yes | 54.7 / 94.7 s | @@PYANI_LOSAT@@ / @@PYANI_NCBI@@ |
+
+Bold: full-size data. Whole-run times and result checks are from the unlimited runs of §2 (`whole_tool.tsv`). In the other 11 runs—all with the same results as BLAST+ (times in §2)—both programs finished at 0.25 GiB, the lowest limit tried: ABRicate (9 DBs), ABRicate (ncbi DB), AMRFinderPlus (test DNA), AMRFinderPlus (test prot), Biopython (blastx + XML), Easyfig (E. coli phage ex2), Kaptive (2 Klebsiella), **mlst (4 E. coli genomes)**, mlst (3 test genomes), ViPTreeGen (Begomovirus 40), and ViPTreeGen (ssDNA 8).
+
+- **How limits were tested.** Each run placed the whole tool and all of its processes under one Linux cgroup v2 limit (`memory.max`, no swap) at §2's thread count, after dropping the tool's files, inputs and databases from the page cache. Limits tried came from 0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24 and 32 GiB, starting at the largest limit at or below the run's private memory without a limit, stepping up until it finished and down while it still finished, with one run per limit.
+- **What counts as finished.** A run counted as finished only with exit status 0, the same final output as without a limit, and no process killed. Some tools exit 0 with another result after a search or other child process is killed—for example, MOB-suite at 0.5 GiB with both BLAST+ and LOSAT, ECTyper at 2 GiB, OrthoFinder (3 eukaryotes) at 0.75 GiB, and SISTR with BLAST+ at 0.375 GiB—and those runs count as not finished. A run that no longer advanced because it only waited for memory was stopped by the system or at the time cap and likewise counts as not finished.
+- **When another step sets the limit.** Where another step of the tool sets the memory—as in BUSCO, ECTyper, Prokka and OrthoFinder on three eukaryotes, where neither program's peak fell inside a BLAST call (`peak_in_blast_*` in `whole_tool.tsv`), and in MOB-suite and OrthoFinder on `ExampleData`, where LOSAT's peak fell outside BLAST—the smallest limit is the tool's own, not BLAST's.
 
 ## Reproducing the tables and figures
 

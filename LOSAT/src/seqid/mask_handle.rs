@@ -538,6 +538,135 @@ fn textseq_fields_key(
     true
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1581-1628
+/// The compact form ([`compact_handle_key_into`]) of a Textseq-id with an accession, read back:
+/// what `CSeq_id_Textseq_Tree::FindReverseMatch` compares of two handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AccessionForm<'f> {
+    tree: u8,
+    /// `None`: a packed handle, which keeps no alternative.
+    alternative: Option<u8>,
+    /// Without case.
+    accession: &'f [u8],
+    version: Option<i32>,
+    /// Whether the id has a name or a release (never a packed handle's).
+    named: bool,
+}
+
+impl<'f> AccessionForm<'f> {
+    /// The form `form`; `None` for the handle of any other id.
+    pub(crate) fn of(form: &'f [u8]) -> Option<Self> {
+        let mut rest = form;
+        let tree = take_byte(&mut rest)?;
+        if !TEXT_TREES.contains(&tree) {
+            return None;
+        }
+        // The order of `textseq_fields_key`.
+        if take_byte(&mut rest)? == b'P' {
+            return Some(Self {
+                tree,
+                alternative: None,
+                accession: take_bytes(&mut rest)?,
+                version: take_opt(&mut rest, take_i32)?,
+                named: false,
+            });
+        }
+        let alternative = Some(take_byte(&mut rest)?);
+        let accession = take_opt(&mut rest, take_bytes)??;
+        let name = take_opt(&mut rest, take_bytes)?;
+        let release = take_opt(&mut rest, take_bytes)?;
+        Some(Self {
+            tree,
+            alternative,
+            accession,
+            version: take_opt(&mut rest, take_i32)?,
+            named: name.is_some() || release.is_some(),
+        })
+    }
+
+    /// The tree and the accession: ids that differ in them match nothing of each other.
+    pub(crate) fn accession_key(&self) -> (u8, Vec<u8>) {
+        (self.tree, self.accession.to_vec())
+    }
+
+    /// Whether the handle packs (`m_Packed`), so that its form keeps no alternative.
+    pub(crate) fn packs(&self) -> bool {
+        self.alternative.is_none()
+    }
+
+    /// Whether `FindReverseMatch` of this id gives the handle `held`: one of the same tree with
+    /// the accession, whatever its name, release and alternative, and with the version or none.
+    pub(crate) fn reverse_matches(&self, held: &AccessionForm<'_>) -> bool {
+        self.tree == held.tree
+            && self.accession == held.accession
+            && (held.version.is_none() || held.version == self.version)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
+    /// The compact form of this id without its name and release, which `x_GetSynonyms` adds to the
+    /// synonyms of an id with a version; `None` for an id that has neither or no version.
+    pub(crate) fn nameless(&self) -> Option<Vec<u8>> {
+        let alternative = self.alternative.filter(|_| self.named)?;
+        self.version?;
+        let mut form = vec![self.tree];
+        textseq_fields_key(
+            alternative,
+            Some(self.accession),
+            self.version,
+            None,
+            None,
+            &mut CompactKey(&mut form),
+        );
+        Some(form)
+    }
+}
+
+/// The next byte of a compact form ([`AccessionForm::of`]).
+fn take_byte(rest: &mut &[u8]) -> Option<u8> {
+    let (&byte, after) = rest.split_first()?;
+    *rest = after;
+    Some(byte)
+}
+
+/// The next number of a compact form ([`CompactKey`]'s LEB128).
+fn take_leb128(rest: &mut &[u8]) -> Option<u64> {
+    let (mut value, mut shift) = (0u64, 0);
+    loop {
+        let byte = take_byte(rest)?;
+        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
+        if byte < 0x80 {
+            return Some(value);
+        }
+        shift += 7;
+    }
+}
+
+/// The next `push_opt_i32`'s number (zigzag-coded).
+fn take_i32(rest: &mut &[u8]) -> Option<i32> {
+    let coded = take_leb128(rest)? as u32;
+    Some((coded >> 1) as i32 ^ -((coded & 1) as i32))
+}
+
+/// The next `push_bytes`' or `push_lower`'s bytes.
+fn take_bytes<'f>(rest: &mut &'f [u8]) -> Option<&'f [u8]> {
+    let length = usize::try_from(take_leb128(rest)?).ok()?;
+    let (bytes, after) = rest.split_at_checked(length)?;
+    *rest = after;
+    Some(bytes)
+}
+
+/// The next optional field, read by `take` where it is present.
+fn take_opt<'f, T>(
+    rest: &mut &'f [u8],
+    take: impl FnOnce(&mut &'f [u8]) -> Option<T>,
+) -> Option<Option<T>> {
+    match take_byte(rest)? {
+        0 => Some(None),
+        _ => take(rest).map(Some),
+    }
+}
+
 /// `m_Packed` of the handle (0: the id has an info of its own). `CSeq_id_Handle::operator<` orders
 /// handles by one less than `m_Packed`, as an unsigned number ([`mask_handle_order`]), then by the
 /// info's address; `CSeq_loc::Add` with `fMerge_All` and `fSort` puts the ranges of each handle

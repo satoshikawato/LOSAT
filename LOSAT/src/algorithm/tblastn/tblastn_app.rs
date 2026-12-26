@@ -24,6 +24,7 @@ use crate::blastinput::query_batch::QueryBatches;
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::archive::requests::RunRequests;
+use crate::report::diag_log::Posts;
 use crate::report::tabular::SubjectFetch;
 
 /// Whether `error` may fail one batch, after the reports of the batches before, rather than the
@@ -1907,12 +1908,13 @@ impl SubjectFound {
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
             let run = SeenRun {
-                shows: writers.shows_shown() && !ranged,
+                can_show: !ranged,
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: true,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: false,
                 // No record is loaded.
                 loads_found: false,
@@ -2091,12 +2093,13 @@ impl FoundCheck<'_> {
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
+                can_show: !self.ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: true,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,
@@ -2262,6 +2265,12 @@ fn tblastn_query_scopes(
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
+            .with_batch_keys(
+                has_database
+                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
                         outputs.formats.iter().map(|format| format.outfmt),
                     ),
             )
@@ -2521,6 +2530,13 @@ fn own_query_warnings(
     // line of `later_lines`.
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
+        let identity = crate::report::query_warnings::IdentityReset::of_call(
+            identity_warned,
+            query_validity,
+            query_batch_skipped.first() == Some(&true),
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            |query| queries[query].seq().is_empty(),
+        );
         crate::blastinput::query_batch::fix_run_repeats(
             batches.query_scopes.as_ref(),
             call_queries,
@@ -2531,7 +2547,7 @@ fn own_query_warnings(
                     crate::report::query_warnings::QueryRead::Protein,
                     Some(repeat),
                     query_validity[index],
-                    index < identity_warned,
+                    identity.filter(|_| index < identity_warned),
                     filtered_empty && !query_batch_skipped[index],
                 );
                 let text = query_warning_text(
@@ -3192,7 +3208,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
@@ -3613,9 +3629,7 @@ fn search(
                                 // prefetch warning without loading any subject.
                                 prefetch_posts.push((
                                     span.start,
-                                    crate::report::diag_log::Posts::of_lines(prefetch_warning(
-                                        "tblastn",
-                                    )),
+                                    Posts::of_lines(prefetch_warning("tblastn")),
                                 ));
                             } else if taxdb_found || database.parsed_seqids() {
                                 let prefetched = |query: usize| {
@@ -3763,7 +3777,7 @@ fn search(
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => {
-                    reads.stop_titles(&span);
+                    reads.stop_titles(&span)?;
                     failed = Some((span, failure.error));
                 }
                 Err(error) => return Err(error),
@@ -3884,6 +3898,18 @@ fn search(
                 spans: &batch_spans,
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
+        // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
+        // failed batch, nor after the report whose load ended the run (`HitLoads::reaches_batch`,
+        // the one answer of every program's batch reach, whose `HitLoads::prefetches` TBLASTN's
+        // walk answers as `HitLoads::reaches`: it holds no report, so no run ends at a report's
+        // arrival; without reports, a walk of none). Only theirs post the titles their Seq-aligns
+        // read, or raise LOSAT's refusal of them (`take_title_posts`).
+        let no_walk = crate::report::db_subject::HitLoads::default();
+        let walk = reported
+            .as_ref()
+            .map_or(&no_walk, |reported| &reported.loads);
+        let ended = failed.as_ref().map(|(range, _)| range.start);
+        let batch_reached = |first: usize| walk.reaches_batch(first, ended);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).
@@ -3897,7 +3923,7 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts()?,
+            reads.take_title_posts(batch_reached)?,
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),

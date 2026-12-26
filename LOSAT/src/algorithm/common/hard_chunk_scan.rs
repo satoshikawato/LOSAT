@@ -373,7 +373,7 @@ pub(crate) fn last_range_overlap_merge_refusal(
 // conversion in NCBI BLAST+.
 /// LOSAT's refusal (in `program`'s name) of a sequence of OID `oid` (and optional translated
 /// reading `frame`), where merging two alignments across a chunk overlap produces a zero
-/// query-length sum or an out-of-range scaled score (`core::blast_hits::ChunkMergeUndefined`).
+/// length sum or an out-of-range scaled score (`core::blast_hits::ChunkMergeUndefined`).
 #[cold]
 #[inline(never)]
 pub(crate) fn chunk_merge_undefined_refusal(
@@ -385,9 +385,18 @@ pub(crate) fn chunk_merge_undefined_refusal(
         Some(frame) => format!("sequence of OID {oid}, frame {frame}"),
         None => format!("sequence of OID {oid}"),
     };
+    chunk_merge_undefined_refusal_of(&target, program)
+}
+
+/// [`chunk_merge_undefined_refusal`] of the sequence that `target` names (RPSBLAST and
+/// RPSTBLASTN: the query or its frame, the subject of their preliminary stage, whose merge sums
+/// profile lengths).
+#[cold]
+#[inline(never)]
+pub(crate) fn chunk_merge_undefined_refusal_of(target: &str, program: &str) -> anyhow::Error {
     ShortChunkSeedRefusal(format!(
         "{program}: {target} has alignments across a chunk overlap whose merged score calculation \
-         is undefined in NCBI BLAST+ (zero query-length sum or out-of-range scaled score); \
+         is undefined in NCBI BLAST+ (zero length sum or out-of-range scaled score); \
          LOSAT's {program} does not support it"
     ))
     .into()

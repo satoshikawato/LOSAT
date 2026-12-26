@@ -65,8 +65,10 @@ pub struct RpsblastArgs {
     pub xdrop_gap: Option<f64>,
     pub xdrop_gap_final: Option<f64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:240-244
-    /// `-sum_stats`: `false` is rpsblast's default; `true` is refused where the search starts
-    /// (`rps_hooks::rps_search`), after NCBI's errors of the options, the database and the files.
+    /// `-sum_stats`: `false` is rpsblast's default; `true` is refused in the search of a query
+    /// whose preliminary list keeps an HSP (`rps_search::engine::sum_stats_refusal`), after the
+    /// reports of the batches before; a query without one is NCBI's report where the setup passes
+    /// (`RpsUnit::setup_error`).
     pub sum_stats: Option<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:804-806
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:879-899 and 892-899

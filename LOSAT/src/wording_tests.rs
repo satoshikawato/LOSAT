@@ -1374,7 +1374,9 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     use crate::seqdb::Oid;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
-    use crate::writedb::asn_defline::generate_asn_bioseq_title;
+    use crate::writedb::asn_defline::{
+        generate_asn_bioseq_title, no_ref_chain, BioseqShape, TitleBioseq, TitleFlags,
+    };
     use crate::writedb::WriteDbError;
 
     let punct = b", ,";
@@ -1482,14 +1484,20 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     let mut noop_warn = |_: &[u8]| {};
     let asn_msg = match generate_asn_bioseq_title(
         0,
-        &[gb_id],
-        &descr,
-        &[],
-        &inst,
-        true,
-        false,
-        2,
-        10,
+        &TitleBioseq {
+            ids: &[gb_id],
+            bio_descr: &descr,
+            ancestors: &[],
+            inst: &inst,
+            shape: BioseqShape {
+                is_aa: true,
+                is_na: false,
+                repr: 2,
+                length: 10,
+            },
+            refs: &no_ref_chain,
+            flags: TitleFlags::default(),
+        },
         None,
         &mut noop_warn,
     ) {

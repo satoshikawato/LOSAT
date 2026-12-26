@@ -42,7 +42,7 @@ use crate::report::blast_xml::{
     XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{QueryWarnings, EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
+use crate::report::query_warnings::{messages_of, QueryRead, QueryWarnings};
 use crate::report::serial::seqalign::{read_num_ident, seqalign_evalue};
 use crate::utils::genetic_code::GeneticCode;
 
@@ -67,27 +67,24 @@ fn gap_costs(matrix: Option<&std::ffi::OsStr>) -> (i32, i32) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:85-101
 /// The messages of a query's result (the warnings the other formats write to standard error,
-/// `report::query_warning`; `run_batch_loop` makes them for both): those of its set-up
-/// (`setup_messages`; `past_first`: the query's read past its earlier record), the
-/// Karlin-Altschul message of a batch NCBI did not search (a translated query posts it only when
-/// no context of the batch is valid, for every query of the batch, the query read past its
-/// earlier record too) and the message of a list that left the database empty. TBLASTX posts
-/// nothing for an invalid query of a searched batch (blast_stat.c:2783-2790), the query read past
-/// its earlier record included.
+/// `report::query_warning`; `run_batch_loop` makes them for both), in `messages_of`'s order: the
+/// Karlin-Altschul message of a batch NCBI did not search, for every query of the batch, the
+/// message of its set-up (`setup_messages`; `past_first`: the query's read past its earlier
+/// record) and that of a list that left the database empty.
 pub(super) fn query_messages(
     query: &FastaRecord,
     past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     searched: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
-    let mut messages = setup_messages(query, past_first);
-    if !searched {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    if filtered_empty && searched {
-        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
-    }
-    messages
+    messages_of(
+        query.seq(),
+        QueryRead::Translated,
+        past_first,
+        searched,
+        None,
+        filtered_empty && searched,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
@@ -99,13 +96,12 @@ pub(super) fn setup_messages(
     query: &FastaRecord,
     repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<String> {
-    use crate::report::query_warnings::{messages_of, QueryRead};
     messages_of(
         query.seq(),
         QueryRead::Translated,
         repeat,
         true,
-        false,
+        None,
         false,
     )
 }
@@ -315,8 +311,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
+            // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+            // (`StructuredXml::reads_run_scope`; decision KB-65-PERFMT).
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen,
+                query_bioseqs: run.seen.in_scope(
+                    crate::blastinput::query_batch::QueryScopeSpan::of(
+                        false,
+                        document.reads_run_scope(),
+                    ),
+                ),
                 protein: false,
             },
         },

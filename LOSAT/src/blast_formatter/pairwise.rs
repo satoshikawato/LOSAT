@@ -2110,6 +2110,17 @@ fn note_shown_subjects_read(
         if loaders.subjects_read() {
             return;
         }
+        // Every read below is of a source of the query's runs, and one that loads the subject alone
+        // builds no class that one extracting its definition lines does not: where none of them
+        // builds one, the order of the hits (a sort) decides nothing.
+        let read = SubjectRead::Extracts(scope);
+        if !pq
+            .runs
+            .iter()
+            .any(|&at| sources[at as usize].builds_deflines(read))
+        {
+            continue;
+        }
         let order = HitOrder::of(pq, (sort, tblastx));
         // The ids that the display compares (`previousId`): only a sort's hits or runs whose ids
         // can `Match` an earlier run's (`IdMatches::shared`) put a hit after one whose ids it

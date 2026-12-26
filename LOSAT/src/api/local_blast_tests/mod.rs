@@ -18,6 +18,7 @@ mod lib_child_support;
 mod outfmt13_14;
 mod phi;
 mod scope_spans;
+mod stop;
 mod support;
 mod tblastn;
 mod tblastx;

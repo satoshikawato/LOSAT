@@ -338,6 +338,10 @@ impl SpanCalls {
         held: &mut Option<((bool, usize), anyhow::Error)>,
         result: anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        // A stop of the caller's ends the call now, whatever a later search would give.
+        if matches!(&result, Err(error) if error.is::<crate::utils::stop::Stopped>()) {
+            return result;
+        }
         let Some(calls) = calls else {
             return result;
         };

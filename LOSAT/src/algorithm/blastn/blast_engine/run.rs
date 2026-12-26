@@ -12297,7 +12297,9 @@ fn write_reports_untimed(
     let writes_archive = output_formats.contains(&BlastnOutputFormat::Archive);
     let x_search_masks = writes_archive && x_archive_dust();
     let x_dust_again = if x_search_masks {
-        let serial = crate::utils::threading::SearchPool::x_serial();
+        let signal = crate::utils::stop::current();
+        let serial =
+            crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::of(&signal));
         let again = archive::dust_again(
             args,
             query_records,
@@ -12319,7 +12321,10 @@ fn write_reports_untimed(
                     .collect()
             }
             None => {
-                let serial = crate::utils::threading::SearchPool::x_serial();
+                let signal = crate::utils::stop::current();
+                let serial = crate::utils::threading::SearchPool::x_serial(
+                    crate::utils::stop::Stop::of(&signal),
+                );
                 super::super::coordination::apply_dust_masking(
                     args,
                     query_records,

@@ -614,6 +614,7 @@ fn test_final_link_replay_parallel_matches_sequential_complete_payloads() {
             cutoff_big_gap: 20,
             gap_prob: 0.5,
         },
+        stop: crate::utils::stop::Stop::NONE,
     };
     let hits: Vec<_> = (0..96)
         .map(|index| {

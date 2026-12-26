@@ -851,7 +851,7 @@ pub(super) fn x_search_batches<'p>(
                 // LOSAT_X_TBNKEEPFEW keeps the plans of a search with batches side by side
                 // (x_searched_side_by_side).
                 debug_assert!(x_subject_side.is_some());
-                let x_serial = SearchPool::x_serial();
+                let x_serial = SearchPool::x_serial(pool.stop());
                 let x_serial_with_plans;
                 let x_serial = match x_subject_side.as_ref() {
                     Some(side) => {
@@ -907,13 +907,17 @@ pub(super) fn x_search_batches<'p>(
         let side = x_subject_side.as_ref();
         let search_in = &search_in;
         let pools = x_own_pools.len();
+        // Each thread runs a part of this call: its pool reads the call's signal there.
+        let signal = crate::utils::stop::current();
         let reports: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = x_own_pools
                 .iter()
                 .enumerate()
                 .map(|(index, range)| {
                     let own = x_own_pool_threads(threads, pools, index);
+                    let signal = signal.clone();
                     scope.spawn(move || {
+                        let _signal = crate::utils::stop::enter(signal);
                         with_search_pool(own, "tblastn", |own_pool| match side {
                             Some(side) => search_in(range.clone(), &own_pool.x_with_ext(side)),
                             None => search_in(range.clone(), own_pool),

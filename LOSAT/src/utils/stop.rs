@@ -1,0 +1,223 @@
+//! The request of a library call's caller to stop its search, and the one place that reads it.
+//!
+//! NCBI's engine calls the caller's `TInterruptFnPtr` between its units of work, and a search
+//! whose callback says so ends with `BLASTERR_INTERRUPTED`. LOSAT's caller sets a
+//! [`StopSignal`] from any thread, and the engine reads it at the same places and at some more
+//! ([`Stop`]).
+//!
+//! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+//! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_message.h:159
+
+use std::cell::RefCell;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Asks a running search to stop. The caller gives it to a search with
+/// [`Inputs::stop`](crate::api::Inputs::stop), keeps it or a clone (every clone is the same
+/// signal), and calls [`stop`](Self::stop) from any thread; the call then returns
+/// [`Error::Stopped`](crate::api::Error::Stopped).
+///
+/// A signal that was set stays set: a new search takes a new signal. One signal may be given to
+/// several searches, which it stops together.
+#[derive(Clone, Debug, Default)]
+pub struct StopSignal(Arc<Signal>);
+
+/// The flag of a [`StopSignal`]. It is only ever set: a look that saw it set is followed by no look
+/// that does not.
+#[derive(Debug, Default)]
+pub(crate) struct Signal {
+    asked: AtomicBool,
+    /// The looks so far, and the look that sets the flag (0: none).
+    #[cfg(test)]
+    looks: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    at: usize,
+}
+
+impl StopSignal {
+    /// A signal that nobody has set.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks the searches that hold this signal to stop. It returns at once; the searches end at
+    /// their next look.
+    pub fn stop(&self) {
+        self.0.asked.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`stop`](Self::stop) was called.
+    pub fn is_stopped(&self) -> bool {
+        self.0.asked.load(Ordering::Relaxed)
+    }
+
+    /// The signal that the `look`-th look (1-based) of the engine sets.
+    #[cfg(test)]
+    pub(crate) fn at_look(look: usize) -> Self {
+        StopSignal(Arc::new(Signal {
+            at: look,
+            ..Signal::default()
+        }))
+    }
+
+    /// The looks of the engine so far.
+    #[cfg(test)]
+    pub(crate) fn looks(&self) -> usize {
+        self.0.looks.load(Ordering::SeqCst)
+    }
+}
+
+impl Signal {
+    #[inline]
+    fn look(&self) -> bool {
+        #[cfg(test)]
+        if self.looks.fetch_add(1, Ordering::SeqCst) + 1 == self.at {
+            self.asked.store(true, Ordering::Relaxed);
+        }
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:571, 851
+// NCBI: `if (interrupt_search && (*interrupt_search)(progress_info) == TRUE)`
+/// What the engine holds of its call's signal: the one owner of a look at it. `NONE` is NCBI's
+/// NULL callback (the command line, LOSAT Web, a library call without a signal).
+///
+/// A search that is asked to stop leaves its loops as at their normal end, and its results are
+/// dropped at the next `check`:
+///
+/// 1. A thread never leaves by `return`, `?` or `break` where another waits for it: the unit is
+///    taken, its work skipped, and it is reported done (`unit`).
+/// 2. After a stage's join, `check` comes before anything reads the stage's results.
+/// 3. Where the reader runs beside the makers, it asks (`asked`) after it received an item and
+///    before it uses it. Relaxed loads are enough: the hand-over of the item (a lock, or Release
+///    and Acquire) orders the maker's look before the reader's, and a later look at a flag that is
+///    only ever set cannot say no.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop<'a>(Option<&'a Signal>);
+
+impl<'a> Stop<'a> {
+    /// Nobody can ask.
+    pub const NONE: Stop<'static> = Stop(None);
+
+    /// The looks at `signal`, the call's (`current`).
+    pub(crate) fn of(signal: &'a Option<StopSignal>) -> Self {
+        Stop(signal.as_ref().map(|signal| &*signal.0))
+    }
+
+    /// Whether the caller asked to stop.
+    #[inline]
+    pub(crate) fn asked(self) -> bool {
+        match self.0 {
+            None => false,
+            Some(signal) => signal.look(),
+        }
+    }
+
+    /// `work()`, or `empty()` once the caller asked to stop: for each unit of a loop whose place
+    /// must be filled or counted.
+    #[inline]
+    pub(crate) fn unit<T>(self, empty: impl FnOnce() -> T, work: impl FnOnce() -> T) -> T {
+        if self.asked() {
+            empty()
+        } else {
+            work()
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:150-262
+    /// [`Stopped`] once the caller asked to stop: after the join of a stage.
+    pub(crate) fn check(self) -> anyhow::Result<()> {
+        if self.asked() {
+            return Err(Stopped.into());
+        }
+        Ok(())
+    }
+}
+
+/// The error of a search that its caller stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stopped;
+
+impl Stopped {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:178-181
+    /// NCBI's text of `BLASTERR_INTERRUPTED`.
+    pub(crate) const MESSAGE: &'static str = "BLAST search interrupted at user's request";
+}
+
+impl fmt::Display for Stopped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(Self::MESSAGE)
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+thread_local! {
+    /// The signal of the library call whose code this thread runs (`enter`).
+    static CURRENT: RefCell<Option<StopSignal>> = const { RefCell::new(None) };
+}
+
+/// The signal of the library call that this thread runs for; `None` without one.
+/// `utils::threading::with_search_pool` reads it once for each search, and the engine's code gets
+/// it from its pool (`SearchPool::stop`). A thread that the engine starts itself and that opens a
+/// pool enters its parent's first.
+pub(crate) fn current() -> Option<StopSignal> {
+    CURRENT.with(|current| current.borrow().clone())
+}
+
+/// This thread runs a call with `signal` until the guard is dropped, which gives the thread back
+/// the signal it had.
+pub(crate) fn enter(signal: Option<StopSignal>) -> StopGuard {
+    StopGuard {
+        before: CURRENT.with(|current| current.replace(signal)),
+    }
+}
+
+/// The guard of `enter`.
+pub(crate) struct StopGuard {
+    before: Option<StopSignal>,
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        let before = self.before.take();
+        CURRENT.with(|current| *current.borrow_mut() = before);
+    }
+}
+
+// No NCBI counterpart: NCBI's formatter does not look at the callback.
+/// A report's writer in a call with a signal: once the caller asked to stop, a write fails, so
+/// that a long report ends too. The error's kind is never `Interrupted`, which `write_all`
+/// repeats.
+pub(crate) struct StoppingWriter<W> {
+    inner: W,
+    signal: Option<StopSignal>,
+}
+
+impl<W: std::io::Write> StoppingWriter<W> {
+    pub(crate) fn new(inner: W, signal: StopSignal) -> Self {
+        StoppingWriter {
+            inner,
+            signal: Some(signal),
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for StoppingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if Stop::of(&self.signal).asked() {
+            return Err(std::io::Error::other(Stopped));
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod tests;

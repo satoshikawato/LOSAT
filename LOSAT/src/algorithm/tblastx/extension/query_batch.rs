@@ -81,7 +81,7 @@ const NULLB_SCORE: i32 = BLAST_SCORE_MIN;
 #[derive(Clone, Copy)]
 pub(crate) struct QueryBatch<'a> {
     contexts: &'a [QueryContext],
-    failure: &'a XReadFailure,
+    failure: &'a XReadFailure<'a>,
     /// The unit path's note of a right walk that went on past a NULLB (`QueryBatch::noting`;
     /// x_pair_par.rs, `x_units_in_order`), or None.
     passed: Option<&'a AtomicBool>,
@@ -97,7 +97,7 @@ impl<'a> QueryBatch<'a> {
     /// As `new`, and where `passed` is given, every right walk that goes on past a NULLB sets it.
     pub(crate) fn noting(
         contexts: &'a [QueryContext],
-        failure: &'a XReadFailure,
+        failure: &'a XReadFailure<'a>,
         passed: Option<&'a AtomicBool>,
     ) -> Self {
         Self {

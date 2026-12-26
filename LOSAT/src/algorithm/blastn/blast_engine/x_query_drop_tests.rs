@@ -66,7 +66,7 @@ fn through_parts(
     let records = if threads > 1 {
         crate::utils::threading::with_search_pool(threads, "blastn", take).expect("take")
     } else {
-        take(&SearchPool::x_serial()).expect("take")
+        take(&SearchPool::x_serial(crate::utils::stop::Stop::NONE)).expect("take")
     };
     (records, format!("{end:?}"), count)
 }
@@ -158,7 +158,7 @@ fn records_read_into_parts_are_the_readers_records() {
 #[test]
 fn the_loop_takes_its_batches_with_their_letters() {
     let (records, held) = store();
-    let serial = SearchPool::x_serial();
+    let serial = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for range in [0..3, 3..6, 6..9] {
         let batch = held.take(range.clone(), &serial).expect("take");
         assert_eq!(&batch[..], &records[range]);
@@ -186,7 +186,7 @@ fn parts_store_keeps_repeated_earlier_records_across_batches() {
     assert_eq!(listed, vec![0, 2]);
     let store = Store::from_parts(parts, config.id_prefix, false)
         .with_earlier(Some(EarlierRecords::held(Keep::Listed(listed))));
-    let serial = SearchPool::x_serial();
+    let serial = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let batch1 = store.take(0..3, &serial).expect("batch 1");
     assert_eq!(batch1, expected[0..3]);
     let batch2 = store.take(3..5, &serial).expect("batch 2");

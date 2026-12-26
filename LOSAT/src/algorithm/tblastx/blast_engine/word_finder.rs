@@ -80,7 +80,7 @@ pub(super) struct WordFinderCx<'a> {
     pub(super) offset_array_size: i32,
     pub(super) tbx_sent: bool,
     pub(super) scan_debug_range: Option<(i32, i32)>,
-    pub(super) x_read_failure: &'a XReadFailure,
+    pub(super) x_read_failure: &'a XReadFailure<'a>,
     /// The query batch as the extensions read it past a context's ends (its refusals go to
     /// `x_read_failure`; extension/query_batch.rs).
     pub(super) query_batch: QueryBatch<'a>,
@@ -922,6 +922,7 @@ fn scan_chunk_plain<S: TbxScore>(
     // The subject's values through the frame (`FrameCx::cx`: the batch's, or their copy with the
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
+    let stop = cx.x_read_failure.stop();
     let &WordFinderCx {
         wordsize,
         scan_debug_range,
@@ -1031,6 +1032,10 @@ fn scan_chunk_plain<S: TbxScore>(
 
         // Continue scanning while the active scan range is non-empty.
         while scan_range[1] <= scan_range[2] {
+            // A scan call gives at most a few thousand pairs: one look before each.
+            if stop.asked() {
+                break;
+            }
             let prev_scan_left = scan_range[1];
             // One scan call (`scan_next_hits`); `None` ends the scan.
             let Some(hits) = scan_next_hits(
@@ -1144,6 +1149,7 @@ fn scan_chunk_bucketed<S: TbxScore>(
     // The subject's values through the frame (`FrameCx::cx`: the batch's, or their copy with the
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
+    let stop = cx.x_read_failure.stop();
     let &WordFinderCx {
         wordsize,
         diag_mask,
@@ -1242,6 +1248,10 @@ fn scan_chunk_bucketed<S: TbxScore>(
 
         // Continue scanning while the active scan range is non-empty.
         while scan_range[1] <= scan_range[2] {
+            // A scan call gives at most a few thousand pairs: one look before each.
+            if stop.asked() {
+                break;
+            }
             let prev_scan_left = scan_range[1];
             // One scan call (`scan_next_hits`); `None` ends the scan.
             let Some(hits) = scan_next_hits(
@@ -1364,6 +1374,7 @@ fn scan_chunk_one_hit<S: TbxScore, const WIDE: bool, const AROUND: bool>(
     // The subject's values through the frame (`FrameCx::cx`: the batch's, or their copy with the
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
+    let stop = cx.x_read_failure.stop();
     let &WordFinderCx {
         window,
         wordsize,
@@ -1464,6 +1475,10 @@ fn scan_chunk_one_hit<S: TbxScore, const WIDE: bool, const AROUND: bool>(
         let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
         // Continue scanning while the active scan range is non-empty.
         while scan_range[1] <= scan_range[2] {
+            // A scan call gives at most a few thousand pairs: one look before each.
+            if stop.asked() {
+                break;
+            }
             let prev_scan_left = scan_range[1];
             // Scan the subject for lookup hits into `offset_pairs` (NCBI `scansub`).
             let hits = crate::algorithm::tblastx::x_scan_bf::x_scan_subject(

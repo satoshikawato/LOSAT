@@ -1,4 +1,5 @@
 //! Search-scoped execution; NCBI owns search semantics, Rayon only schedules.
+use super::stop::{self, Stop};
 use anyhow::{ensure, Context, Result};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
@@ -13,20 +14,25 @@ pub struct SearchPool<'a> {
     // owner of the search attaches for the stages below. It only lets stages share a value instead
     // of computing it again; it does not change any value NCBI computes.
     x_ext: Option<&'a (dyn std::any::Any + Send + Sync)>,
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+    // NCBI's engine functions take `interrupt_search`; LOSAT's take the pool.
+    stop: Stop<'a>,
 }
 
-impl SearchPool<'static> {
+impl<'a> SearchPool<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:253-261
     // NCBI runs a search without the thread launch when it is not multithreaded. This pool is what a
     // search that is itself one task of a parallel loop gets: it runs on one thread, in the NCBI
     // order. Scheduling only.
-    /// The pool a one-thread search gets, for a search that is itself one task of a parallel loop.
-    pub fn x_serial() -> Self {
+    /// The pool a one-thread search gets, for a search that is itself one task of a parallel loop;
+    /// `stop` is that of the pool or batch it belongs to.
+    pub fn x_serial(stop: Stop<'a>) -> Self {
         SearchPool {
             requested: &1,
             #[cfg(feature = "parallel")]
             pool: None,
             x_ext: None,
+            stop,
         }
     }
 }
@@ -44,6 +50,7 @@ impl<'a> SearchPool<'a> {
             #[cfg(feature = "parallel")]
             pool: self.pool,
             x_ext: Some(ext),
+            stop: self.stop,
         }
     }
 
@@ -52,6 +59,11 @@ impl<'a> SearchPool<'a> {
     /// TBLASTN subject plans (was LOSAT_X_TBNSSIDE): the attached state, if it is a `T`.
     pub fn x_ext<T: std::any::Any>(&self) -> Option<&'a T> {
         self.x_ext.and_then(|ext| ext.downcast_ref::<T>())
+    }
+
+    /// The request of the search's caller to stop it.
+    pub fn stop(&self) -> Stop<'a> {
+        self.stop
     }
 }
 
@@ -134,6 +146,9 @@ where
     R: Send,
 {
     validate_threads(requested)?;
+    // The signal of the call that this thread runs, for every thread of the search.
+    let signal = stop::current();
+    let stop = Stop::of(&signal);
     #[cfg(feature = "parallel")]
     if requested > 1 {
         // The run's pool was reported once, when the run built it.
@@ -142,6 +157,7 @@ where
                 requested: &requested,
                 pool: Some(pool),
                 x_ext: None,
+                stop,
             });
         }
         ensure!(
@@ -168,6 +184,7 @@ where
                     requested: &requested,
                     pool: Some(&pool),
                     x_ext: None,
+                    stop,
                 };
                 search.install(|| work.take().expect("one search per pool")(&search))
             }));
@@ -234,6 +251,7 @@ where
         #[cfg(feature = "parallel")]
         pool: None,
         x_ext: None,
+        stop,
     })
 }
 

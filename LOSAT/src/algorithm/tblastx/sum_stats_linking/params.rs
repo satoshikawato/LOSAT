@@ -32,10 +32,12 @@ impl LinkHspCutoffs {
 /// (the small-gap and big-gap cutoffs come from the link-HSP parameters)
 /// Per-subject state computed before search and shared by both linking passes.
 #[derive(Debug, Clone)]
-pub struct LinkingParams {
+pub struct LinkingParams<'s> {
     pub subject_len_nucl: i64,
     pub gap_decay_rate: f64,
     pub cutoffs: LinkHspCutoffs,
+    /// The request of the search's caller to stop it.
+    pub stop: crate::utils::stop::Stop<'s>,
 }
 
 /// Find Karlin parameters with smallest Lambda from a list of context parameters

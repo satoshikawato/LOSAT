@@ -102,8 +102,10 @@ impl OutputSink<'_> {
     // 4 at the prolog, before the search, where every program writes it; otherwise with the report.
     /// Opens the sink for writing the report. A run opens a `File` sink as its `KeptFile`
     /// (`Kept`; every program's run goes through `ReportOutputs::run_records`), never as itself.
+    ///
+    /// In a library call with a signal the writer stops with the search (`StoppingWriter`).
     pub(crate) fn open(&mut self) -> io::Result<Box<dyn Write + '_>> {
-        Ok(match self {
+        let writer: Box<dyn Write + '_> = match self {
             OutputSink::Stdout => Box::new(BufWriter::new(io::stdout())),
             OutputSink::File(_) => {
                 unreachable!("a File sink is opened as its run's KeptFile (run_records)")
@@ -112,6 +114,10 @@ impl OutputSink<'_> {
             OutputSink::Out(out) => Box::new(&mut **out),
             OutputSink::Kept(kept) => Box::new(kept.open()?),
             OutputSink::Report(stream) => Box::new(&mut **stream),
+        };
+        Ok(match crate::utils::stop::current() {
+            Some(signal) => Box::new(crate::utils::stop::StoppingWriter::new(writer, signal)),
+            None => writer,
         })
     }
 

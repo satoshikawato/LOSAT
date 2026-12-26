@@ -134,7 +134,9 @@ impl<'a> IndexSeeds<'a> {
     /// error, which is kept for [`Self::check`]. The preliminary stage searches the volumes before
     /// the sequences ([`Self::search_volumes`]); a volume searched here runs on one thread.
     fn volume(&self, at: usize) -> Option<&VolumeSeeds> {
-        match self.volumes[at].get_or_init(|| self.search_volume(at, &SearchPool::x_serial())) {
+        match self.volumes[at].get_or_init(|| {
+            self.search_volume(at, &SearchPool::x_serial(crate::utils::stop::Stop::NONE))
+        }) {
             Ok(seeds) => Some(seeds),
             Err(what) => {
                 self.fail(at, 0, what.clone());

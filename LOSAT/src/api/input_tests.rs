@@ -627,3 +627,10 @@ fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
         "outfmt 1, refused first"
     );
 }
+
+/// `Inputs` stays a value that any thread takes, with a stop signal too.
+#[test]
+fn inputs_are_copied_and_shared_between_threads() {
+    fn takes<T: Copy + Send + Sync + std::panic::UnwindSafe>(_: T) {}
+    takes(Inputs::new(&[], &[]).stop(&crate::api::StopSignal::new()));
+}

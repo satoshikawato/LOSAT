@@ -115,7 +115,7 @@ pub(super) fn spawn_writer(
 /// a subject loop without a writer thread keeps (`local_collector`).
 pub(super) struct SubjectEmit<'a> {
     pub(super) fetch_excluded: Option<&'a FetchExcluded<'a>>,
-    pub(super) x_read_failure: &'a XReadFailure,
+    pub(super) x_read_failure: &'a XReadFailure<'a>,
     pub(super) local_collector: &'a std::sync::Mutex<Option<HitCollector>>,
 }
 

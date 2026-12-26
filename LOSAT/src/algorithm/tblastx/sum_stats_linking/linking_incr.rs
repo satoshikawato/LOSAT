@@ -198,6 +198,7 @@ use crate::stats::sum_statistics::{
 };
 
 use super::params::LinkHspCutoffs;
+use crate::utils::stop::Stop;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-467
 // The same expressions over the default gap_size and overlap_size of HSP linking.
@@ -519,6 +520,7 @@ pub(super) fn link_hsp_group_incr(
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
     log_k_by_ctx: &[f64],
+    stop: Stop<'_>,
 ) -> Vec<UngappedHit> {
     link_hsp_group_incr_slice(
         &mut group_hits,
@@ -529,6 +531,7 @@ pub(super) fn link_hsp_group_incr(
         length_adj_per_context,
         eff_searchsp_per_context,
         log_k_by_ctx,
+        stop,
     );
     group_hits
 }
@@ -549,6 +552,7 @@ pub(super) fn link_hsp_group_incr_slice(
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
     log_k_by_ctx: &[f64],
+    stop: Stop<'_>,
 ) {
     let n = group_hits.len();
     let stats_on = stats_enabled() && n > 0;
@@ -568,6 +572,7 @@ pub(super) fn link_hsp_group_incr_slice(
         eff_searchsp_per_context,
         log_k_by_ctx,
         IncrOptions::from_env(),
+        stop,
     );
     if let Some(started) = started {
         crate::report::ostream::diag_line!(
@@ -710,6 +715,7 @@ pub(super) fn link_hsp_group_incr_with(
         eff_searchsp_per_context,
         log_k_by_ctx,
         options,
+        Stop::NONE,
     );
     (group_hits, stats)
 }
@@ -730,7 +736,12 @@ pub(super) fn link_hsp_group_incr_with_slice(
     eff_searchsp_per_context: &[i64],
     log_k_by_ctx: &[f64],
     options: IncrOptions,
+    stop: Stop<'_>,
 ) -> IncrStats {
+    // A group after the caller stopped the search stays unlinked, in its place.
+    if stop.asked() {
+        return IncrStats::default();
+    }
     let n = group_hits.len();
     assert!(
         n < 1 << 31,
@@ -750,6 +761,7 @@ pub(super) fn link_hsp_group_incr_with_slice(
             eff_searchsp_per_context,
             log_k_by_ctx,
             options,
+            stop,
         );
         stats.wide_groups = 1;
         stats
@@ -764,6 +776,7 @@ pub(super) fn link_hsp_group_incr_with_slice(
             eff_searchsp_per_context,
             log_k_by_ctx,
             options,
+            stop,
         );
         stats
     }
@@ -786,6 +799,7 @@ fn link_group<'g, K: LinkKey>(
     eff_searchsp_per_context: &[i64],
     log_k_by_ctx: &[f64],
     options: IncrOptions,
+    stop: Stop<'_>,
 ) -> (&'g mut [UngappedHit], IncrStats) {
     let mut stats = IncrStats::default();
     let n = group_hits.len();
@@ -932,7 +946,13 @@ fn link_group<'g, K: LinkKey>(
     let mut remaining = n;
     let mut first_pass = true;
     let mut path_changed = true;
+    let mut turn = 0u32;
     while remaining > 0 {
+        // A group of a long subject takes seconds: a look every 256 rounds.
+        turn = turn.wrapping_add(1);
+        if turn % 256 == 0 && stop.asked() {
+            break;
+        }
         let round = LinkRounds {
             n,
             c,

@@ -110,8 +110,8 @@
 //!   carries its message alone: any start messages before it were in the
 //!   call's diagnostics, which an error does not return; [`run()`] has written them to its writer.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
-//!   between batches and stops the search by not asking for the next one. Inside a batch only
-//!   the host can stop it, by ending the thread or the process. A run that ends with exit status
+//!   between batches and stops the search by not asking for the next one. Any search call stops
+//!   inside a batch with a [`StopSignal`] ([`Inputs::stop`]), and gives [`Error::Stopped`]. A run that ends with exit status
 //!   0 and no message in a batch (a database header record that ends before NCBI's read enters
 //!   its elements) ends with that batch: it carries no HSPs and its diagnostics.
 //! - The records are read before the search. [`read_inputs`] reads every query record or fails
@@ -220,6 +220,8 @@ pub use tools::{
     run_makembindex, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+pub use crate::utils::stop::StopSignal;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/version.hpp:49-57
 /// The version of the engine: what `losat --version` prints after the name.

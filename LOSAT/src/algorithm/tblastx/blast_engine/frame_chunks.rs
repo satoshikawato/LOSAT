@@ -326,7 +326,7 @@ pub(super) struct ChunkDrive {
 /// merge overlap past its list) and would join HSPs across the split (`add_chunk_result`).
 #[derive(Clone, Copy)]
 pub(super) struct HardChunkMerge<'s> {
-    pub(super) failure: &'s crate::algorithm::tblastx::subjects::XReadFailure,
+    pub(super) failure: &'s crate::algorithm::tblastx::subjects::XReadFailure<'s>,
     pub(super) s_idx: usize,
     pub(super) oid: crate::seqdb::Oid,
 }

@@ -37,6 +37,7 @@ use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
 use crate::report::PairwiseHit;
+use crate::utils::stop::{self, Stop};
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
 /// `-outfmt`, and where each HSP of `Outcome::hsps` lies in them.
@@ -801,8 +802,17 @@ pub(super) fn run_local(
     // `run_batches` after another's of another call, too), and its searches' workers with it
     // (`utils::threading::with_search_pool`).
     let _run = start.enter();
+    // The call's signal, which each of its searches reads on this thread (`with_search_pool`).
+    let signal = inputs.stop.cloned();
+    let stop = Stop::of(&signal);
+    let _signal = stop::enter(signal.clone());
     let pssm_streams = own_pssm_streams(&command);
-    let result = run_local_entry(command, inputs, outputs, start);
+    // A signal that is set by the time the engine has returned makes the call a stopped one,
+    // whatever the engine returned: a unit that was skipped never passes as a whole result.
+    let result = stop
+        .check()
+        .and_then(|()| run_local_entry(command, inputs, outputs, start));
+    let result = stop.check().and(result);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
     // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
     // Then a call that is a run of its own ends its PSSM streams, as the command line's

@@ -44,14 +44,15 @@ use crate::stats::karlin::evalue_from_raw_score;
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:774-783 (in
 /// `BlastHitSavingParametersNew`)
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1456
-pub(super) fn subject_linking_params(
+pub(super) fn subject_linking_params<'s>(
     sum_stats: bool,
     avg_query_length: i32,
     subject_len_nucl: i64,
     link_db_length_nucl: i64,
     cutoff_score_min: i32,
     linking_params_for_cutoff: &KarlinParams,
-) -> Option<LinkingParams> {
+    stop: crate::utils::stop::Stop<'s>,
+) -> Option<LinkingParams<'s>> {
     sum_stats.then(|| LinkingParams {
         subject_len_nucl,
         gap_decay_rate: BLAST_GAP_DECAY_RATE,
@@ -62,6 +63,7 @@ pub(super) fn subject_linking_params(
             cutoff_score_min,
             linking_params_for_cutoff,
         ),
+        stop,
     })
 }
 

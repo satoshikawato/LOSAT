@@ -218,7 +218,9 @@ fn frames(seed: &mut u64, n: usize, len: usize) -> Vec<QueryFrame> {
 
 /// `f` on a one-thread pool and on pools of 4 and 8 threads.
 fn on_pools(f: impl Fn(&crate::utils::threading::SearchPool<'_>) + Sync) {
-    f(&crate::utils::threading::SearchPool::x_serial());
+    f(&crate::utils::threading::SearchPool::x_serial(
+        crate::utils::stop::Stop::NONE,
+    ));
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     for threads in [4usize, 8] {
         crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
@@ -738,7 +740,7 @@ fn a_range_past_its_lent_room_gives_the_same_table() {
     // sources: more than the room.
     let sources = XWideSources::new(&q.prepared.concat_query, &tables, 3);
     assert!(sources.cells.len() / 4 * 28usize.pow(3) > room);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let build = |buffers: Option<XWideBuffers<'_>>| {
         serial.install(|| {
             q.x_build_tables_wide_with(&tables, XWideOn::Here(1), None, None, false, buffers)
@@ -776,7 +778,7 @@ fn a_build_leaves_no_buffer_to_the_next() {
     let q = XPairLutQuery::x_prepare_for(&query, 11, true, ScoringMatrix::Blosum62, 4)
         .expect("the joint builder covers 4 letters");
     let tables = [q.prepared.lookup_locations.clone()];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let build = |buffers: Option<XWideBuffers<'_>>| {
         serial.install(|| {
             q.x_build_tables_wide_with(&tables, XWideOn::Here(1), None, None, false, buffers)
@@ -830,7 +832,7 @@ fn a_dropped_table_s_blocks_go_to_the_next_build() {
         .expect("the joint builder covers 4 letters")
         .prepared;
     let q = XPairLutQuery::x_from_prepared(prepared, i32::MIN, matrix, 4);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let build = || serial.install(|| q.x_build_full_wide_with(XWideOn::Here(1), Some(pools)));
     let mut first = build();
     x_assert_same_table_as("first build:", &first, &full);

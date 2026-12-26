@@ -50,7 +50,7 @@ fn search_masked(
             two_hits,
         },
         masks,
-        &SearchPool::x_serial(),
+        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
     )
     .unwrap()
 }
@@ -428,7 +428,7 @@ fn any_round_limit_and_thread_count_give_the_same_seeds() {
                 word_size: 16,
                 two_hits,
             };
-            let serial = SearchPool::x_serial();
+            let serial = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
             let of = |pool: &SearchPool<'_>, limit: u64| {
                 search_with_limit(&volume, &query, &segments, options, masks, pool, limit).unwrap()
             };

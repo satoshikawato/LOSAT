@@ -87,3 +87,14 @@ fn an_exception_of_a_report_s_writer_is_the_command_line_s_report_of_it() {
     let native = crate::cli::NativeError::caught(&error).expect("CATCH_ALL's report");
     assert_eq!((native.exit, &native.message[..]), (255, expected));
 }
+
+#[test]
+fn a_stop_is_its_own_kind_with_ncbis_text() {
+    let error = Error::search(&crate::utils::stop::Stopped.into());
+    assert_eq!(error, Error::Stopped);
+    assert_eq!(
+        error.message(),
+        b"BLAST search interrupted at user's request"
+    );
+    assert_eq!(format!("{error:?}"), "Stopped");
+}

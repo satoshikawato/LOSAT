@@ -31,7 +31,7 @@ fn the_shape_of_the_units_is_the_shape_of_the_batch_as_one_unit() {
     let records: Vec<_> = [3000, 301, 7000, 2, 5000, 1, 4999, 90].map(record).to_vec();
     let ranges = super::super::query_setup::batch_ranges(&records, 6000);
     assert!(ranges.len() > 2);
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for strand in ["both", "plus", "minus"] {
         let mut options = super::super::stage_c_tests::options();
         options.strand = strand.into();
@@ -76,7 +76,7 @@ fn the_units_carry_the_sum_statistics_of_their_reader_batch() {
     let records: Vec<_> = [3000, 301, 7000, 2, 5000, 1, 4999, 90].map(record).to_vec();
     let ranges = super::super::query_setup::batch_ranges(&records, 6000);
     assert!(ranges.len() > 2);
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut options = super::super::stage_c_tests::options();
     options.evalue = 1e-5;
     let numbers = SubjectNumbers {
@@ -120,7 +120,7 @@ fn the_units_carry_the_sum_statistics_of_their_reader_batch() {
 #[test]
 fn whether_a_unit_has_no_data_is_its_reader_batchs() {
     let options = super::super::stage_c_tests::options();
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let valid: Vec<_> = [12000, 0, 0].map(record).to_vec();
     let ranges = super::super::query_setup::batch_ranges(&valid, 10002);
     assert_eq!(ranges, [0..1, 1..3]);

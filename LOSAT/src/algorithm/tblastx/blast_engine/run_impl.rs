@@ -823,7 +823,7 @@ fn adjust_tblastx_chunk_subject_offsets(hits: &mut [UngappedHit], offset: usize)
 /// (`frame_chunks::ChunkSums::one_hit`).
 #[derive(Clone, Copy)]
 struct OneHitChunkMerge<'a> {
-    failure: &'a crate::algorithm::tblastx::subjects::XReadFailure,
+    failure: &'a crate::algorithm::tblastx::subjects::XReadFailure<'a>,
     s_idx: usize,
     window: i32,
 }
@@ -6581,6 +6581,7 @@ fn search_query_batch<S: TbxScore>(
         query_frames,
         t_read_queries,
     } = batch_setup::query_frames(args, queries_raw, &query_code, parallel_pool)?;
+    parallel_pool.stop().check()?;
 
     // The batch's lookup table, its contexts and their X-dropoffs (`batch_setup::batch_lookup`).
     let batch_setup::BatchLookup {
@@ -6820,8 +6821,10 @@ fn search_query_batch<S: TbxScore>(
     // changed or damaged after the check, an error of the file system): the batch fails with it
     // once every subject before it is searched (`XReadFailure`, whose refusals name the running
     // application).
-    let x_read_failure =
-        crate::algorithm::tblastx::subjects::XReadFailure::named(args.app().name());
+    let x_read_failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
+        args.app().name(),
+        parallel_pool.stop(),
+    );
     // The average subject length check, then the cutoffs, length adjustments and search spaces of
     // every context, the queries' report statistics and the smallest-Lambda block of the linking
     // cutoffs (`context_cutoffs::context_cutoffs`).
@@ -6959,7 +6962,8 @@ fn search_query_batch<S: TbxScore>(
         let x_units_stage = x_seed_batch.units.enter(s_idx);
         let lookup_ref: &crate::algorithm::tblastx::lookup::BlastAaLookupTable =
             x_seed_stage.tables();
-        // A subject after a read of the database that failed is not searched; it leaves through
+        // A subject after a read of the database that failed, or after the caller stopped the
+        // search, is not searched; it leaves through
         // the stages above, as a subject too short to search does.
         if x_read_failure.skips(s_idx) {
             subject_emit.emit(st, s_idx);
@@ -7109,6 +7113,7 @@ fn search_query_batch<S: TbxScore>(
             link_db_length_nucl,
             statistics.cutoff_score_min,
             &linking_params_for_cutoff,
+            parallel_pool.stop(),
         );
 
         // NCBI: Each subject frame gets its own init_hitlist that is reset between frames.
@@ -7448,6 +7453,8 @@ fn search_query_batch<S: TbxScore>(
         x_t_collect,
         x_link_timer: &x_link_timer,
     });
+    // Before anything reads the lists: a subject, a unit or a link group may have been skipped.
+    parallel_pool.stop().check()?;
     if let Some(error) = x_read_failure.take() {
         return Err(error);
     }

@@ -393,7 +393,7 @@ pub(crate) fn x_search_unit_serial<'a>(
         records,
         subjects,
         options,
-        &crate::utils::threading::SearchPool::x_serial(),
+        &crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE),
         prep,
         scan_end,
     )

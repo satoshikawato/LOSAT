@@ -1388,7 +1388,7 @@ pub(super) struct XSubject<'a> {
     pub s_len: usize,
     /// The search's failure: an extension that LOSAT refuses fails the search at this subject
     /// (extension/query_batch.rs).
-    pub failure: &'a crate::algorithm::tblastx::subjects::XReadFailure,
+    pub failure: &'a crate::algorithm::tblastx::subjects::XReadFailure<'a>,
     /// Where the units note a right walk that went on past a NULLB (`run_subject_units` gives
     /// its units one; None elsewhere).
     pub passed: Option<&'a std::sync::atomic::AtomicBool>,
@@ -2303,8 +2303,10 @@ impl<M: TbxScore> XPairPar<M> {
         let t_units = timing().then(Instant::now);
         // The units refuse into a failure of their own and note a right walk past a NULLB
         // (`x_units_in_order`).
-        let failure =
-            crate::algorithm::tblastx::subjects::XReadFailure::named(inp.failure.program());
+        let failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
+            inp.failure.program(),
+            inp.failure.stop(),
+        );
         let passed = std::sync::atomic::AtomicBool::new(false);
         let units_inp = XSubject {
             failure: &failure,
@@ -2489,6 +2491,7 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        let stop = inp.failure.stop();
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
@@ -2517,6 +2520,10 @@ impl<M: TbxScore> XPairPar<M> {
                     let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
                     // Scan batches until the current subject offset advances past the end bound.
                     while scan_range[1] <= scan_range[2] {
+                        // A scan call gives at most a few thousand pairs: one look before each.
+                        if stop.asked() {
+                            break;
+                        }
                         if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, false, 0>(
                             table,
                             subject,
@@ -2797,7 +2804,7 @@ impl<M: TbxScore> XPairPar<M> {
     // above `X_MAPPED_BYTES`, rule 3: at one thread nothing is retained, mapping only costs).
     // EXPERIMENT (LOSAT_X_TBXKMERGE, x_kmerge.rs item 1): with `sort` each unit's list is sorted
     // in the unit's own task, after its scan, by the comparator of the chunk's init sort.
-    fn run_units<T: Send + Sync + x_kmerge::XUnitSort>(
+    fn run_units<T: Send + Sync + Default + x_kmerge::XUnitSort>(
         &self,
         units: &[XUnit],
         inp: &XSubject<'_>,
@@ -2805,12 +2812,16 @@ impl<M: TbxScore> XPairPar<M> {
         unit_fn: impl Fn(&Self, &XUnit, &XSubject<'_>, &mut XScratch) -> T + Sync,
         sort: bool,
     ) -> Vec<T> {
+        let stop = inp.failure.stop();
         let run = |unit: &XUnit, scratch: &mut XScratch| {
-            let mut list = unit_fn(self, unit, inp, scratch);
-            if sort {
-                list.x_sort_in(scratch);
-            }
-            list
+            // A unit after the caller stopped the search has the empty list, in its place.
+            stop.unit(T::default, || {
+                let mut list = unit_fn(self, unit, inp, scratch);
+                if sort {
+                    list.x_sort_in(scratch);
+                }
+                list
+            })
         };
         #[cfg(all(
             feature = "parallel",
@@ -3190,6 +3201,7 @@ impl<M: TbxScore> XPairPar<M> {
             query_batch: inp.query_batch(),
         };
 
+        let stop = inp.failure.stop();
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (interior_start, interior_end) in scan_interiors {
@@ -3207,6 +3219,10 @@ impl<M: TbxScore> XPairPar<M> {
             let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
             // Scan batches until the current subject offset advances past the end bound.
             while scan_range[1] <= scan_range[2] {
+                // A scan call gives at most a few thousand pairs: one look before each.
+                if stop.asked() {
+                    break;
+                }
                 // One batch per call (`x_unit_batch`: its own function on wasm32 only).
                 if !x_unit_batch::<S, P, C, _, PF, BF, STEP, SENT>(
                     group,

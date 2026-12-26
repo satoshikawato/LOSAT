@@ -12303,7 +12303,8 @@ fn run_resolved_in_pool(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-172
     let x_neg_window_pool;
     let blastp_parallel_pool = if args.window_size < 0 {
-        x_neg_window_pool = crate::utils::threading::SearchPool::x_serial();
+        x_neg_window_pool =
+            crate::utils::threading::SearchPool::x_serial(blastp_parallel_pool.stop());
         &x_neg_window_pool
     } else {
         blastp_parallel_pool

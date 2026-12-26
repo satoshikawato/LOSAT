@@ -296,7 +296,7 @@ pub(super) struct GroupArgs<'a> {
     pub(super) diag_enabled: bool,
     pub(super) params: &'a KarlinParams,
     pub(super) cutoffs: &'a LinkHspCutoffs,
-    pub(super) linking_params: &'a LinkingParams,
+    pub(super) linking_params: &'a LinkingParams<'a>,
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) subject_frame_bases: &'a [i32],
     pub(super) length_adj_per_context: &'a [i64],

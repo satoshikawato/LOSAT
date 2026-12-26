@@ -214,7 +214,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
     let narrow = aa("AKLE");
     let (matrix, word) = (sc.matrix(), sc.word());
     let params = lookup_protein_params_ungapped(matrix);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut rng = Rng(seed);
     let mut records = 0usize;
     let mut cut_groups = 0usize;

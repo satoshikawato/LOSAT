@@ -1406,7 +1406,7 @@ const FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
 fn direct_groups_equal_build_groups_for_one_query() {
     let mut rng = Rng(0x0dd5_eed5_1234_5678);
     let alphabets = [aa("ACDEKW"), aa("AW"), aa("ACDEFGHIKLMNPQRSTVWY")];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut with_entries = 0usize;
     let mut empty_groups = 0usize;
     for case_no in 0..90 {
@@ -1434,7 +1434,7 @@ fn direct_groups_equal_build_groups_for_one_query() {
 fn direct_groups_equal_build_groups_at_threshold_int_min() {
     let mut rng = Rng(0x7357_0000_0000_0001);
     let alphabet = aa("ACDEFGHIKLMNPQRSTVWY");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for n_ctx in [1usize, 4, 6] {
         let frames: Vec<QueryFrame> = (0..n_ctx)
             .map(|c| random_masked_frame(&mut rng, FRAMES[c], 9, &alphabet))
@@ -1462,7 +1462,7 @@ fn direct_groups_equal_build_groups_at_threshold_int_min() {
 fn direct_groups_equal_build_groups_for_several_queries() {
     let mut rng = Rng(0x0bad_cafe_dead_beef);
     let alphabets = [aa("ACDEKW"), aa("ACDEFGHIKLMNPQRSTVWY")];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut six_groups = 0usize;
     for case_no in 0..24 {
         let alphabet = &alphabets[case_no % alphabets.len()];
@@ -1504,7 +1504,7 @@ fn direct_groups_equal_build_groups_for_several_queries() {
 fn direct_groups_of_contexts_without_words_are_empty() {
     let mut rng = Rng(0x00c0_ffee_0000_0042);
     let alphabet = aa("ACDEKLMNPQRSTVWY");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let frames = vec![
         masked_frame(1, &random_residues(&mut rng, 80, &alphabet), &[(10, 20)]),
         masked_frame(2, &random_residues(&mut rng, 70, &alphabet), &[(0, 70)]),
@@ -1945,7 +1945,7 @@ fn the_one_thread_line_keeps_the_units_from_5000_letters() {
 fn the_stub_is_taken_once() {
     let mut rng = Rng(9);
     let alphabet = aa("ACDEKW");
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let queries = vec![vec![
         frame(1, &random_residues(&mut rng, 50, &alphabet)),
         frame(2, &random_residues(&mut rng, 40, &alphabet)),
@@ -2001,7 +2001,7 @@ struct CompactCase {
     s_frames: Vec<QueryFrame>,
     cutoff_scores: Vec<i32>,
     x_dropoff_per_context: Vec<i32>,
-    failure: crate::algorithm::tblastx::subjects::XReadFailure,
+    failure: crate::algorithm::tblastx::subjects::XReadFailure<'a>,
 }
 
 impl CompactCase {
@@ -2232,7 +2232,7 @@ const COMPACT_ALPHABETS: [&str; 3] = ["ACDEKW", "AW", "ACDEFGHIKLMNPQRSTVWY"];
 #[test]
 fn seed_compact_unit_records_expand_to_todays_lists() {
     let mut rng = Rng(0x5eed_c0de_0000_0001);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut seen = CompactSeen::default();
     for case_no in 0..150 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
@@ -2252,7 +2252,7 @@ fn seed_compact_unit_records_expand_to_todays_lists() {
 #[test]
 fn seed_compact_merge_with_several_chunks_per_frame_is_todays_merge() {
     let mut rng = Rng(0x5eed_c0de_0000_0002);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut seen = CompactSeen::default();
     for case_no in 0..36 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
@@ -2389,7 +2389,7 @@ fn seed_compact_one_record_and_context_indices_above_16_bits_round_trip() {
 #[test]
 fn seed_compact_test_listing_is_run_subject_units() {
     let mut rng = Rng(0x5eed_c0de_0000_0004);
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for case_no in 0..20 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
         let case = CompactCase::random(&mut rng, &alphabet, 3, 300);
@@ -2833,7 +2833,7 @@ fn units_equal_the_masked_reference(
     let (mut units, mut sent_units, mut masked_units) = (0usize, 0usize, 0usize);
     let (mut saved, mut short_frames, mut merged) = (0usize, 0usize, 0usize);
     let mut outcomes = [0usize; 7];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     // The sentinel walks take words of 2 and 3 letters (`prepare`).
     let sent_expected = on && matches!(word, 2 | 3);
     // Every knob (matrix, alphabet, window, threshold, masked unit tables) is its own draw
@@ -3252,7 +3252,7 @@ fn direct_groups_of_2_letter_words_equal_build_groups() {
         ScoringMatrix::Blosum45,
         ScoringMatrix::Pam250,
     ];
-    let serial = crate::utils::threading::SearchPool::x_serial();
+    let serial = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let (mut with_entries, mut empty_groups, mut six_groups) = (0usize, 0usize, 0usize);
     for case_no in 0..48 {
         let alphabet = &alphabets[case_no % alphabets.len()];
@@ -3374,7 +3374,9 @@ fn wide_groups_of_4_letter_words_equal_build_groups() {
             6
         );
     };
-    check(&crate::utils::threading::SearchPool::x_serial());
+    check(&crate::utils::threading::SearchPool::x_serial(
+        crate::utils::stop::Stop::NONE,
+    ));
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     for threads in [4usize, 8] {
         crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {

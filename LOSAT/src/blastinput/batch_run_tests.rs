@@ -643,7 +643,7 @@ fn expected(fail: Option<Fail>, batches: usize) -> (String, Vec<Committed>, usiz
 /// `run`, against NCBI's writes; `what` names the class.
 fn check_class(what: &str, fail: Option<Fail>, batches: usize) {
     let (tape, committed, reads) = expected(fail, batches);
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for plan in PLANS {
         for by_step in [true, false] {
             let ran = ran(Fake::new(plan, fail), batches, by_step, &pool);
@@ -1049,7 +1049,7 @@ fn each_class_writes_what_ncbi_writes_before_the_error() {
 
 #[test]
 fn the_first_batch_of_a_window_is_written_before_its_search() {
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let mut program = Fake::new(PLANS[0], None);
     program.seen = Some(Mutex::default());
     let ran = ran(program, BATCHES, true, &pool);
@@ -1071,7 +1071,7 @@ fn a_closed_pipe_stops_before_the_next_batch_is_read() {
         stage: Stage::Write,
         batch: 1,
     };
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let ran = ran(Fake::new(PLANS[0], Some(fail)), BATCHES, false, &pool);
     let error = ran.error.expect("the run's error");
     assert!(ends_at_report_failure(&error), "{error:#}");
@@ -1089,7 +1089,7 @@ fn a_fused_search_error_falls_on_the_first_batch_of_its_unit() {
         stage: Stage::Search,
         batch: 3,
     };
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     // Units of 2 ([0, 1], [2, 3], [4]), and units of 3 that batch 2 starts ([0, 1], [2, 3, 4]).
     for plan in [PLANS[3], PLANS[5]] {
         for by_step in [true, false] {
@@ -1122,7 +1122,7 @@ fn a_search_that_fails_after_its_results_stops_at_the_last_batch_of_its_unit() {
         stage: Stage::Search,
         batch: 2,
     };
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     // One batch at a time: batch 2's search fails after its result. Units of 2 ([0, 1], [2, 3],
     // [4]): the search of the unit from batch 2 fails after the results of batches 2 and 3.
     for (plan, stops) in [(PLANS[0], 2), (PLANS[3], 3)] {
@@ -1147,7 +1147,7 @@ fn a_search_that_fails_after_its_results_stops_at_the_last_batch_of_its_unit() {
 
 #[test]
 fn a_window_search_with_more_or_fewer_results_than_units_is_an_internal_error() {
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for plan in PLANS {
         // The units of the first window.
         let units = plan.window.min(BATCHES.div_ceil(plan.unit));
@@ -1179,7 +1179,7 @@ fn a_window_search_with_more_or_fewer_results_than_units_is_an_internal_error() 
 
 #[test]
 fn a_run_left_by_a_panic_gives_no_more_batches() {
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     for plan in PLANS {
         let mut program = Fake {
             panics: Some(1),
@@ -1220,7 +1220,7 @@ fn a_run_left_by_a_panic_gives_no_more_batches() {
 
 #[test]
 fn a_batch_read_ahead_is_requested_after_the_batch_before_is_noted() {
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let order: Vec<String> = (0..BATCHES)
         .flat_map(|batch| [format!("request {batch}"), format!("note {batch}")])
         .collect();
@@ -1262,7 +1262,7 @@ fn a_batch_read_ahead_is_requested_after_the_batch_before_is_noted() {
 
 #[test]
 fn the_size_of_each_read_follows_the_reports_before_it() {
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let ran = ran(Fake::new(PLANS[0], None), 3, true, &pool);
     assert!(ran.error.is_none());
     assert_eq!(ran.sizes, [100, 101, 102, 103]);

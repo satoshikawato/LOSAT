@@ -8,6 +8,7 @@ use crate::stats::sum_statistics::{
 };
 use crate::stats::KarlinParams;
 use crate::utils::glibc_fma_libm::GlibcLibm;
+use crate::utils::stop::Stop;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -631,6 +632,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                             &log_k_by_ctx,
                             &mut pool.lh_helpers,
                             &mut pool.hsp_links,
+                            linking_params.stop,
                         )
                     };
                     (group_idx, processed)
@@ -683,6 +685,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     &log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             };
             ordered.extend(processed);
@@ -731,6 +734,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
                     &log_k_by_ctx,
                     &mut pools.lh_helpers,
                     &mut pools.hsp_links,
+                    linking_params.stop,
                 )
             };
             ordered.extend(processed);
@@ -1060,6 +1064,7 @@ fn link_hsp_group_incremental(
     log_k_by_ctx: &[f64],
     pool_lh_helpers: &mut Vec<LhHelper>,
     pool_hsp_links: &mut Vec<HspLink>,
+    stop: Stop<'_>,
 ) -> Vec<UngappedHit> {
     // No NCBI counterpart: the incremental kernel's large-gap sweep assumes every end is after its
     // start (`linking_incr.rs`). A list that holds an HSP of the one-hit word finder of length 0 or
@@ -1095,6 +1100,7 @@ fn link_hsp_group_incremental(
         length_adj_per_context,
         eff_searchsp_per_context,
         log_k_by_ctx,
+        stop,
     );
     if let Some(expected) = expected {
         assert_same_linking(&expected, &linked);
@@ -1124,6 +1130,7 @@ fn link_hsp_group_incremental_slice(
     log_k_by_ctx: &[f64],
     pool_lh_helpers: &mut Vec<LhHelper>,
     pool_hsp_links: &mut Vec<HspLink>,
+    stop: Stop<'_>,
 ) {
     // No NCBI counterpart: the incremental kernel's large-gap sweep assumes every end is after its
     // start (`linking_incr.rs`). A list that holds an HSP of the one-hit word finder of length 0 or
@@ -1159,6 +1166,7 @@ fn link_hsp_group_incremental_slice(
         length_adj_per_context,
         eff_searchsp_per_context,
         log_k_by_ctx,
+        stop,
     );
     if let Some(expected) = expected {
         assert_same_linking(&expected, group_hits);

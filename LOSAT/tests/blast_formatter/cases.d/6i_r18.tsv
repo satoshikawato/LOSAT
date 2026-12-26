@@ -9,3 +9,5 @@
 6i_bnfq0aa_1	-archive in/6i_bnfq0aa.asn -outfmt 1
 6i_bnfq0aa_2	-archive in/6i_bnfq0aa.asn -outfmt 2
 6i_bnfq0aa_4	-archive in/6i_bnfq0aa.asn -outfmt 4
+# Row of review R-6IR-12 (item 6i, agent 6I-R19 of ad-RG-F3-109, 2026-12-27; remaining-gaps-20261112/F/f3/tmp/s108/6ir19/RECORD.md), NCBI as above. 6i_v_sA_1: in/l2q_bu5.asn's protein query aligned with itself and then, one subject letter alone, with the archive's nucleotide query Bioseq: NCBI crashes (SIGSEGV) on the second alignment; the first alone is written (refused/).
+6i_v_sA_1	-archive in/6i_v_sA.asn -outfmt 1

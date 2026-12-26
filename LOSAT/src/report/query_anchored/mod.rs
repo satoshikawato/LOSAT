@@ -366,7 +366,8 @@ impl Hsps {
     /// (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query and whose
     /// Bioseq is not a protein (`other_queries`). The writer (`write_unreadable_section`)
     /// and blast_formatter's checks before the object's first byte (`refuse_other_row_merge`,
-    /// `merge_stop`) mark the same section so, and refuse its failed merge in one text.
+    /// `merge_stop`) mark the same section so, and refuse its failed merge in one text, but where
+    /// `merge_stop` finds the query's own Bioseq to be the cause (`MergeStop::Aborts`).
     pub(crate) fn set_query_unreadable(&mut self, program: &str) {
         self.other_queries.push((SeqKey::Query, false));
         self.unreadable_program = Some(program.into());
@@ -1464,8 +1465,8 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiFreesSegment => {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
-        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, in a section with a
-        // query row of the other molecule, to the writer's refusal (`merge_error`), and
+        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, where a query row of the
+        // other molecule is the cause, to the writer's refusal (`merge_error`), and
         // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
         // reached only by input that none of them asks: a translated row's segments have their
         // HSP's frame, or an untranslated section of an edited archive whose subjects' found
@@ -1804,16 +1805,19 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // A section with query rows of the other molecule than the subjects' or the section's
             // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
             // writer's refusal of its merge (`merge_error`), one text for this check and the
-            // writer (also for its null row below). Where the merge stops on the query's own Bioseq
-            // whatever the molecule of its rows, that Bioseq is the cause, not the mark
-            // (blast_formatter row `6i_tna700oth_1`: kb12h_tn_a700_db_1's query of the molecule
-            // `other`).
+            // writer (also for its null row below). Where the merge of the same HSPs, every row of
+            // the program's molecules, stops on the query's own Bioseq too, that Bioseq is the
+            // cause, not the mark (blast_formatter row `6i_tna700oth_1`: kb12h_tn_a700_db_1's
+            // query of the molecule `other`). The subjects' found molecules go with the marks: a
+            // subject of the other molecule marks the query row too, and is the cause itself in
+            // the row `6i_v_sA_1`.
             Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
-                let unmarked = Hsps {
+                let of_program = Hsps {
                     other_queries: Vec::new(),
+                    subject_proteins: Vec::new(),
                     ..hsps.clone()
                 };
-                return match aln_mix::merge(&unmarked, indices) {
+                return match aln_mix::merge(&of_program, indices) {
                     Err(aln_mix::MixError::NcbiAborts | aln_mix::MixError::NcbiNullSecondRow) => {
                         Ok(Some(MergeStop::Aborts))
                     }

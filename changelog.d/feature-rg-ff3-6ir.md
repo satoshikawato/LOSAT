@@ -23,4 +23,5 @@
   NCBI BLAST+ 2.17.0 does; LOSAT showed them.
 - `blast_formatter -archive`: the message of an archive that LOSAT refuses at `-outfmt` 1 to 4 because NCBI BLAST+
   2.17.0 cannot merge the alignments of a query id that names a sequence of the other kind (nucleotide or protein)
-  now says so for every program.
+  now says so for every program. LOSAT now also refuses such a tblastn, blastx or tblastx archive where NCBI BLAST+
+  crashes on it; for a tblastn archive it wrote a report of its own before.

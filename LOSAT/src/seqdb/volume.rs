@@ -1599,12 +1599,23 @@ impl Volume {
     // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
     // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
     /// Gives the volume the database's mark of its OID list (`SeqDb::set_tree_oids`), which a
-    /// failed filtered read of a header sets (`Volume::filtered_mask`).
+    /// failed filtered read of a header sets (`Volume::failed_filtered_read`).
     pub(super) fn set_oid_list_mark(
         &mut self,
         mark: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
         self.oid_list_mark = Some(mark);
+    }
+
+    /// The `error` of a read of a header that the volume filters (`filtered_mask`), after the mark
+    /// that NCBI built the OID list before it (`set_oid_list_mark`). Only a failed read comes
+    /// here: a read that succeeds tests nothing for the mark.
+    #[cold]
+    fn failed_filtered_read(&self, error: SeqDbError) -> SeqDbError {
+        if let Some(mark) = &self.oid_list_mark {
+            mark.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        error
     }
 
     /// Whether the alias files attached id lists to this volume (`m_VolumeGiLists` not empty).
@@ -1750,20 +1761,6 @@ impl Volume {
         oid: u32,
         set: &crate::seqid::DeflineSet,
     ) -> Result<Option<Vec<bool>>, SeqDbError> {
-        let mask = self.filtered_mask_of(oid, set);
-        // NCBI built the OID list before the read that failed (`set_oid_list_mark`).
-        if let (Err(_), Some(mark)) = (&mask, &self.oid_list_mark) {
-            mark.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        mask
-    }
-
-    /// `filtered_mask` before its mark of a failure.
-    fn filtered_mask_of(
-        &self,
-        oid: u32,
-        set: &crate::seqid::DeflineSet,
-    ) -> Result<Option<Vec<bool>>, SeqDbError> {
         let memb_kept = self.memb_mask(set)?;
         let mut mask = match self.list_mask(oid, set, memb_kept.as_deref())? {
             Some(mask) => mask,
@@ -1825,7 +1822,8 @@ impl Volume {
     /// [`Volume::filtered_mask`] for a read of the sequence `oid` (volume-relative): LOSAT's
     /// refusal (`no_line_kept`) where a seqid rule keeps no line.
     fn line_mask(&self, oid: u32, set: &crate::seqid::DeflineSet) -> Result<Vec<bool>, SeqDbError> {
-        self.filtered_mask(oid, set)?
+        self.filtered_mask(oid, set)
+            .map_err(|error| self.failed_filtered_read(error))?
             .ok_or_else(|| self.no_line_kept(oid))
     }
 
@@ -1860,11 +1858,14 @@ impl Volume {
             return Ok((kept, false));
         }
         let set = self.with_header_record(oid, decode_full)?;
-        let kept = self.filtered_mask(oid, &set)?.is_some_and(|mask| {
-            mask.iter()
-                .zip(&set.deflines)
-                .any(|(&keep, defline)| keep && !defline.ids.is_empty())
-        });
+        let kept = self
+            .filtered_mask(oid, &set)
+            .map_err(|error| self.failed_filtered_read(error))?
+            .is_some_and(|mask| {
+                mask.iter()
+                    .zip(&set.deflines)
+                    .any(|(&keep, defline)| keep && !defline.ids.is_empty())
+            });
         Ok((kept, set.utf8))
     }
 

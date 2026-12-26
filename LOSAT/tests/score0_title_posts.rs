@@ -435,15 +435,21 @@ fn a_title_whose_slot_an_open_load_may_take_is_refused_blastn() {
 }
 
 // DELTABLAST makes the Seq-aligns of all of a batch's queries before the batch's one prefetch:
-// the load of x257 (Q1) comes after Q2's read of x1 and takes its slot, so the title posts again
-// at Q3, in the next batch.
+// the load of x257 (Q1) comes after Q2's read of x1 and may take its slot (LOSAT does not model
+// deltablast's loads), so Q3's read in the next batch is refused, after the rows of the batch
+// before (NCBI: a second post there).
 #[test]
-fn a_title_posts_again_after_a_load_of_its_batch_deltablast() {
+fn a_title_is_refused_after_a_load_of_its_batch_deltablast() {
     delta_batches(
         &[("BATCH_SIZE", "20")],
         &[DELTA_BOTH, DELTA_ZERO, DELTA_ZERO],
     )
-    .check("delta_batch_of_two", &["Q1 x5", "Q1 x257"], x1_posts(2));
+    .check_end(
+        "delta_batch_of_two",
+        &["Q1 x5", "Q1 x257"],
+        x1_posts(1),
+        Some(&NOT_MODELLED.replace("BLASTN", "DELTABLAST")),
+    );
 }
 
 // And both queries' reads of x1 follow each other where Q1 meets it too, after x257.

@@ -6278,9 +6278,12 @@ pub(super) fn report_values<'a>(
     // traceback hit lists before `PruneSeqalign` cuts them to `-max_target_seqs`: note the first
     // subject rank with a replaced title byte per query before the cut, and the reads
     // (`ListedTitles::title_posts`; empty when no reader met such a title, zero work on clean
-    // databases).
+    // databases). Also where the format cuts nothing (outfmt 11 and 18), whose batches' prefetch
+    // may stop as well (`ListedTitles::prefetch_failure`).
     let traceback_titles = match (listed_titles.as_ref(), database) {
-        (Some(titles), Some(database)) if prunes_lists && database.seqdb().replaced_titles() => {
+        (Some(titles), Some(database))
+            if args.app.prunes_after_traceback() && database.seqdb().replaced_titles() =>
+        {
             titles.traceback_titles(hit_lists)
         }
         _ => Vec::new(),

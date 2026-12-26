@@ -221,7 +221,7 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
         ),
     )
     .unwrap();
-    for outfmt in ["0", "6"] {
+    for outfmt in ["0", "6", "18"] {
         let output = run(&dir, "psiblast", (&query, &[]), (&list(""), None), outfmt);
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
@@ -243,7 +243,7 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
 #[test]
 fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
     const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
-    const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "RKKEKREREKRRKKEKKKQ");
+    const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "VKRREELRREEELRNNERRRVKKRR");
     let dir = temp_dir("score0");
     let rpsdb = fixtures().join("dlz/dg");
     let rounds = ["-num_iterations", "2"];
@@ -277,7 +277,13 @@ fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
         std::fs::write(&headers, bytes).unwrap();
         let multidb = fixtures().join("multidb");
         let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
-        for outfmt in ["6", "0"] {
+        // The formats 6 and 0 cut the lists after the traceback, 18 does not.
+        let formats = if program == "blastp" {
+            &["6", "0"][..]
+        } else {
+            &["6", "0", "18"]
+        };
+        for outfmt in formats {
             let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
             let output = losat()
                 .args([program, "-query"])

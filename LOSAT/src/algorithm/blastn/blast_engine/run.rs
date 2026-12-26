@@ -10602,7 +10602,7 @@ fn run_in_pool(
     // before in NCBI's scope: where the loop does not hold the input records (not
     // `x_query_stream::Queries::Records`), the scope of the batches read (`QueryIndex`, numbered
     // in the order read, `QueryIndex::extend`), kept where a prefetch of the run can stop
-    // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
+    // (`BlastnDatabase::prefetch_can_stop`; BLASTX's `BatchScopes` also under -parse_deflines).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
     let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
     // The records of the batches before that such a run against a database keeps for a later

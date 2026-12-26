@@ -3486,6 +3486,55 @@ fn the_scope_holds_the_line_of_a_load_and_the_loader_every_line() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// Line DBID pig-rps-range (rows db.dlz.rtpig.two.qxyz.mts1): NCBI's scope finds a query of the
+// batch that holds a subject's Seq-align id before it asks the BLAST database's data loader, so an
+// id whose lookup would throw is not looked up: no warning, and the reports load nothing one by one.
+#[test]
+fn a_prefetch_does_not_fail_at_an_id_that_the_batch_scope_finds_as_a_query() {
+    let cwd = empty_cwd("prefetch_throws_query");
+    let db = db_search("nz_pc", None, &cwd);
+    let parsed = parsed_subjects(&db);
+    let throws =
+        parsed[1]
+            .clone()
+            .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::isam::OBJECT_ID_GET_ID,
+                    "Invalid choice selection",
+                ),
+            )));
+    assert!(throws.prefetch_fails());
+    let own = || crate::seqid::relation::QueryIndex::of_shown([(0, throws.alignment_id())]);
+    let other = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed[0].alignment_id())]);
+    let posts = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
+        batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(1, Some(&throws))],
+            "RPSTBLASTN",
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+        .map(|posts| String::from_utf8(posts.text()).unwrap())
+        .unwrap()
+    };
+    assert_eq!(posts(&own), "");
+    assert_eq!(
+        posts(&other),
+        "Warning: [rpstblastn] Error pre-fetching sequence data\n"
+    );
+    let fails = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
+        BatchPrefetch::prefetch_fails_in(
+            [(1, Some(&throws))],
+            std::convert::identity,
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+    };
+    assert!(!fails(&own));
+    assert!(fails(&other));
+}
+
 #[test]
 fn a_prefetch_with_a_failed_lookup_takes_a_load_of_the_cache_slot_as_made_or_not() {
     // Line NP item O4b2-3, review 1 F1: NCBI's prefetch ends its loads at a Seq-align id whose

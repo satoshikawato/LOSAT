@@ -4862,7 +4862,7 @@ impl ListedTitles<'_> {
         shared::BatchPrefetch::prefetch_fails_in(
             Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
             |rank| self.listed.ordinals[rank],
-            (self.seen(), span),
+            &shared::PrefetchQueries::of_finds(self.seen(), span),
         )
     }
 
@@ -5006,6 +5006,11 @@ impl ListedTitles<'_> {
             let Some(subject) = self.parsed_subject(rank) else {
                 continue;
             };
+            // A query of the batch's scope takes its place: the prefetch reads nothing of it
+            // (`shared::PrefetchQueries::hides`).
+            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
+                continue;
+            }
             // A failing prefetch may have loaded each other subject of the batch, beyond the cut
             // too, before its failure (`ReportRead::prefetch_fails`, `HitLoads::prefetched`):
             // where one of them holds an id that NCBI's places take for the Seq-align id that
@@ -5024,11 +5029,6 @@ impl ListedTitles<'_> {
                         self.program,
                     ));
                 }
-            }
-            // A query of the batch's scope takes its place: the prefetch reads nothing of it
-            // (`shared::PrefetchQueries::hides`).
-            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
-                continue;
             }
             if subject.prefetch_fails() || subject.prefetch_stops().is_some() {
                 continue;

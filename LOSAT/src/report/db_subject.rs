@@ -6335,11 +6335,14 @@ impl ParsedSubject {
     /// id itself (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
     /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
     /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
-    /// the data loader's load of it gives no Bioseq or throws at the build of one
+    /// the data loader's load of it gives no Bioseq, throws at the build of one
     /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
-    /// pfoff-9). Such a subject is neither loaded nor looked up at the prefetch: it stops nothing,
-    /// and nothing of it is read there. The one rule of a query that hides a subject at the
-    /// prefetch (the stop, `common::database::batch_stops`; the loads,
+    /// pfoff-9) or throws on the id itself (`ParsedSubject::prefetch_fails`; line DBID
+    /// pig-rps-range, rows db.dlz.rtpig.two.qxyz.mts1). Such a subject is neither loaded nor looked
+    /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one
+    /// rule of a query that hides a subject at the prefetch (the stop,
+    /// `common::database::batch_stops`; the failure,
+    /// `common::database::BatchPrefetch::prefetch_fails_in`; the loads,
     /// `common::database::batch_prefetch`; psiblast's traceback lists, BLASTX's reported subjects).
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
@@ -6349,7 +6352,10 @@ impl ParsedSubject {
         &self,
         scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
     ) -> bool {
-        (self.load_throws || self.scope_finds_none || self.bioseq_load_throws())
+        (self.load_throws
+            || self.scope_finds_none
+            || self.bioseq_load_throws()
+            || self.prefetch_fails())
             && scope().surely_finds(self.reported_keys())
     }
 

@@ -581,13 +581,16 @@ pub(crate) fn search_sets(
 /// descriptions and alignments are within it), after outfmt 7 has counted the HSPs of the whole
 /// list. A profile left out among them is LOSAT's refusal of the batch (the D1a-4 entry of
 /// PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences; DECISIONS D1a4-4 of
-/// line RG), one
-/// text for `rpsblast` and `rpstblastn` (`program`). A profile left out past the cut (several
-/// volumes, whose merged lists are longer than the hit list size) leaves its list: nothing reads
-/// it again but its header, which NCBI's Seq-aligns read by OID (a header file that fails there
-/// is the batch's error, as NCBI's), and its HSPs, which outfmt 7's count and the prefetch's
-/// limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`; `None` where no
-/// list lost a profile). Nothing changes where the ordinal ids are the OIDs
+/// line RG), one text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's
+/// lookup throws on the id itself, which NCBI's reports write as an included one
+/// (`Found::ThrowsOnId`). A profile left out past the cut (several volumes, whose merged lists
+/// are longer than the hit list size) leaves its list, but one whose Seq-align id's lookup
+/// throws on the id, which NCBI's prefetch meets as it meets an included one and keeps its list
+/// under its ordinal id past the included ones (`past_cut_ordinal`): nothing reads it again but
+/// its header, which NCBI's Seq-aligns read by OID (a header file that fails there is the
+/// batch's error, as NCBI's) and its prefetch looks up, and its HSPs, which outfmt 7's count and
+/// the prefetch's limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`;
+/// `None` where no list lost a profile). Nothing changes where the ordinal ids are the OIDs
 /// (`SeqDb::ordinal_ids_are_oids`: no range).
 ///
 /// The alias files' `OID_MASK_TYPE` (line RG D1b-2) reaches the Seq-aligns of a database of one
@@ -654,6 +657,8 @@ pub(crate) fn report_ordinal_ids(
     };
     // Each profile's read of the bare volumes' erasure, once (as `keeps_line` above).
     let erases_a_line = LineCheck::reading(db, SeqDb::erases_a_line_of_oid);
+    // The lookup of the Seq-align ids past the cut (`past_cut_ordinal`), made at its first use.
+    let mut lookup = None;
     for (index, slot) in lists.iter_mut().enumerate() {
         let Some(list) = slot.as_mut() else {
             continue;
@@ -700,10 +705,11 @@ pub(crate) fn report_ordinal_ids(
                 }
             }
             // A reported profile out of the range is found where an included copy of its record
-            // holds its Seq-align id (`found_as_copy`).
+            // holds its Seq-align id, and kept under its own OID where the lookup of that id
+            // throws on the id (`found_as_copy`).
             let ordinal = match db.included_ordinal(hsp_list.oid) {
                 None if reported => match found_as_copy(db, hsp_list.oid) {
-                    Ok(Found::Copy(ordinal)) => Some(ordinal),
+                    Ok(Found::Copy(ordinal) | Found::ThrowsOnId(ordinal)) => Some(ordinal),
                     Ok(Found::Nothing) => {
                         failed = Some(anyhow::anyhow!(
                             "a hit of the profile of OID {} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST (NCBI BLAST+ 2.17.0's report does not find it: Unknown, or a null pointer exception) is not supported by LOSAT's {program}",
@@ -725,6 +731,17 @@ pub(crate) fn report_ordinal_ids(
                         return true;
                     }
                 },
+                // Past the cut, one whose Seq-align id's lookup throws keeps its list
+                // (`past_cut_ordinal`).
+                None => match past_cut_ordinal(db, &mut lookup, hsp_list.oid, bare) {
+                    Ok(ordinal) => ordinal,
+                    Err(error) => {
+                        failed = Some(crate::algorithm::common::database::database_error(
+                            error, program,
+                        ));
+                        return true;
+                    }
+                },
                 included => included,
             };
             match ordinal {
@@ -736,17 +753,6 @@ pub(crate) fn report_ordinal_ids(
                     true
                 }
                 None => {
-                    let header = if bare {
-                        db.read_stored_header_of_oid(hsp_list.oid)
-                    } else {
-                        db.read_header_of_oid(hsp_list.oid)
-                    };
-                    if let Err(error) = header {
-                        failed = Some(crate::algorithm::common::database::database_error(
-                            error, program,
-                        ));
-                        return true;
-                    }
                     // Every HSP of the RPS traceback scores above 0: each is a Seq-align.
                     dropped_hsps += hsp_list.hsps.len();
                     dropped_gap_start |= starts_with_gap(hsp_list);
@@ -794,6 +800,13 @@ enum Found {
     /// An included profile of another record, or of other letters, holds its Seq-align id (this
     /// OID).
     Other(u32),
+    /// The lookup of its Seq-align id throws on the id itself (`SeqidLookup::throws_on_id`), as it
+    /// would for an included profile: NCBI's reports write it as they write such a profile
+    /// (probes of line DBID pig-rps-range: `FIRST_OID`, `LAST_OID` or `OIDLIST` over `dpig`, every
+    /// outfmt as over `dpig` itself). The reports read it by this ordinal id, past the included
+    /// ones (`SeqDb::outside_ordinal`), and give it `FoundInstead::ThrowsOnId` where they look the
+    /// id up (`common::database::HeaderReader::resolution`).
+    ThrowsOnId(u32),
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
@@ -809,7 +822,10 @@ enum Found {
 /// profile's HSPs, whose identities LOSAT counts on this profile's consensus
 /// (`traceback::formatter_identities`), so a profile of the same definition lines and other
 /// letters is refused as another record is (`report::db_subject`'s `fetched` refuses such a
-/// subject in blastp's reports; review C of D1a-4, N4).
+/// subject in blastp's reports; review C of D1a-4, N4). A lookup that throws on the id itself (a
+/// `gnl|PIG|abc` that makeblastdb stores with a text tag, `CObject_id::GetId`'s exception) throws
+/// before the ranges count, as for an included profile (`Found::ThrowsOnId`); one that fails on a
+/// file is the error.
 fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError> {
     use crate::seqdb::SequenceHeader;
     let SequenceHeader::Parsed(set) = db.read_header_of_oid(oid)? else {
@@ -818,7 +834,12 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let Some(id) = set.alignment_id() else {
         return Ok(Found::Nothing);
     };
-    let Some(&found) = db.seqid_lookup()?.seqid_to_oids(id, false)?.first() else {
+    let lookup = db.seqid_lookup()?;
+    if let Some(ordinal) = thrown_ordinal(db, &lookup, oid, id) {
+        return Ok(Found::ThrowsOnId(ordinal));
+    }
+    let found = lookup.seqid_to_oids(id, false)?;
+    let Some(&found) = found.first() else {
         return Ok(Found::Nothing);
     };
     let record = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {
@@ -846,6 +867,64 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
         Some(ordinal) if copy => Found::Copy(ordinal),
         _ => Found::Other(found),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
+// at `seqdb::SeqidLookup::seqid_to_oids`)
+/// The ordinal id past the included ones (`SeqDb::outside_ordinal`) by which the reports read the
+/// profile of OID `oid`, which the alias files' ranges leave out, where NCBI's lookup of its
+/// Seq-align id `id` throws on the id itself (`SeqidLookup::throws_on_id`), before the ranges
+/// count: NCBI's reports and prefetch meet it as they meet an included profile whose id throws
+/// (`found_as_copy`'s `Found::ThrowsOnId`, `past_cut_ordinal`). `None` where the lookup does not
+/// throw (it then finds the included profiles only, or nothing), and past `u32`, which no
+/// database's OIDs reach (they are NCBI's `int`s).
+fn thrown_ordinal(
+    db: &SeqDb,
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    oid: u32,
+    id: &crate::seqid::ParsedSeqId,
+) -> Option<u32> {
+    lookup.throws_on_id(id)?;
+    db.outside_ordinal(oid)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-679 (cited at
+// `blastx::empty_rows::prefetch_reads_unranged_row`)
+/// The ordinal id of the profile of OID `oid`, which the alias files' ranges leave out, in a
+/// list past the formatter's cut (`report_ordinal_ids`): NCBI's Seq-aligns read its header by
+/// OID (the stored header where the volumes are searched bare, `bare`), and its prefetch looks up
+/// the Seq-align id of every Seq-align of the batch, past the cut too, and catches the exception
+/// of one whose lookup throws on the id with its warning (`common::database::batch_prefetch`, at
+/// the subjects of its `prefetch_selection`; the reports ask `BatchPrefetch::prefetch_fails_in`).
+/// Such a profile keeps its list, under the ordinal id past the included
+/// ones that the reports read it by (`thrown_ordinal`), so that their prefetch meets it as it
+/// meets an included one (probe x13 of review 1 of line DBID pig-rps-range: `rpsblast` and
+/// `rpstblastn -max_target_seqs 1` over `DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`, whose
+/// left-out `gnl|PIG|xyz` is past the cut: NCBI's `Error pre-fetching sequence data`). `None`
+/// for any other, which leaves its list; a header that cannot be read is the error. `lookup` is
+/// the batch's lookup, made at its first use.
+fn past_cut_ordinal<'a>(
+    db: &'a SeqDb,
+    lookup: &mut Option<crate::seqdb::lookup::SeqidLookup<'a>>,
+    oid: u32,
+    bare: bool,
+) -> Result<Option<u32>, crate::seqdb::SeqDbError> {
+    let header = if bare {
+        db.read_stored_header_of_oid(oid)?
+    } else {
+        db.read_header_of_oid(oid)?
+    };
+    let crate::seqdb::SequenceHeader::Parsed(set) = header else {
+        return Ok(None);
+    };
+    let Some(id) = set.alignment_id() else {
+        return Ok(None);
+    };
+    let lookup = match lookup {
+        Some(lookup) => lookup,
+        None => lookup.insert(db.seqid_lookup()?),
+    };
+    Ok(thrown_ordinal(db, lookup, oid, id))
 }
 
 /// The number of HSP lists at the start of `list` that NCBI's formatter keeps in its cut to `cut`

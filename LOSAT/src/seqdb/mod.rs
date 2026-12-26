@@ -4059,16 +4059,57 @@ impl SeqDb {
     }
 
     /// The place of the ordinal id `ordinal`: the place of its OID ([`SeqDb::locate_oid`]),
-    /// named by `ordinal`.
+    /// named by `ordinal`; also of an ordinal id past the included ones that names a profile the
+    /// filter leaves out ([`SeqDb::outside_ordinal`], `find_outside`).
     fn find_volume(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
         if ordinal >= self.num_seqs {
-            return Err(SeqDbError::Range(format!(
-                "ordinal id {ordinal} is outside the database ({} sequences)",
-                self.num_seqs
-            )));
+            return self.find_outside(ordinal);
         }
+        self.find_included(ordinal)
+    }
+
+    /// The place of the included ordinal id `ordinal` (below `num_seqs`), named by it.
+    #[inline]
+    fn find_included(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
         let at = self.locate_oid(self.oid(ordinal).get())?;
         Ok(SeqLocation { id: ordinal, ..at })
+    }
+
+    /// `find_volume` of an ordinal id past the included ones, out of line (only RPS-BLAST's
+    /// reports read one, and the errors): the place of the OID that it names past them
+    /// (`OidFilter::outside_oid`, [`SeqDb::outside_ordinal`]), else the error of an ordinal id
+    /// outside the database.
+    #[cold]
+    #[inline(never)]
+    fn find_outside(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
+        match self
+            .filter
+            .as_deref()
+            .and_then(|filter| filter.outside_oid(ordinal))
+        {
+            Some(oid) => {
+                let at = self.locate_oid(oid)?;
+                Ok(SeqLocation { id: ordinal, ..at })
+            }
+            None => Err(SeqDbError::Range(format!(
+                "ordinal id {ordinal} is outside the database ({} sequences)",
+                self.num_seqs
+            ))),
+        }
+    }
+
+    /// The place of the ordinal id `ordinal` where a block starts ([`SeqDb::next_block`],
+    /// `x_next_blocks`, [`SeqDb::x_block_range`]): an included one only (below `num_seqs`), so
+    /// that the blocks hold the sequences the search reads and end at the last of them. An
+    /// ordinal id past the included ones that names a profile the filter leaves out
+    /// ([`SeqDb::outside_ordinal`], which [`SeqDb::find_volume`] finds for the reports' reads of
+    /// one sequence) starts none: its block would end where it starts, at its excluded OID
+    /// (`included_end`), and the loops that read blocks until there is none would never end.
+    fn find_block_start(&self, ordinal: u32) -> Option<SeqLocation> {
+        if ordinal >= self.num_seqs {
+            return None;
+        }
+        self.find_included(ordinal).ok()
     }
 
     /// The ordinal id of the OID `oid` (`SeqDb::locate_oid`), `None` where the alias files' ranges
@@ -4081,6 +4122,17 @@ impl SeqDb {
             None => (oid < self.num_oids()).then_some(oid),
             Some(filter) => filter.contains(oid).then(|| filter.rank(oid)),
         }
+    }
+
+    /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
+    /// files' ranges or a list leave out (`included_ordinal` gives none), where NCBI's lookup of
+    /// its Seq-align id throws on the id itself, so that NCBI's reports write it as they write an
+    /// included profile whose id throws (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
+    /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
+    /// volumes.
+    pub fn outside_ordinal(&self, oid: u32) -> Option<u32> {
+        self.filter.as_deref()?.outside_ordinal(oid)
     }
 
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
@@ -4124,7 +4176,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volumes[volume]
             .block_end(first, max_bytes)
             .unwrap_or(first + 1)
@@ -4177,11 +4229,11 @@ impl SeqDb {
         let mut window_volume = usize::MAX;
         let mut next_ordinal = first_ordinal;
         while blocks.len() < max {
-            let Ok(SeqLocation {
+            let Some(SeqLocation {
                 volume,
                 vol_oid: first,
                 ..
-            }) = self.find_volume(next_ordinal)
+            }) = self.find_block_start(next_ordinal)
             else {
                 break;
             };
@@ -4218,7 +4270,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volume_ranges[volume]
             .locals()
             .end

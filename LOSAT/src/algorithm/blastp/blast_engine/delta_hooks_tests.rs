@@ -168,3 +168,63 @@ fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
         fill(Vec::new()).unwrap();
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+/// `domain_profile` maps the ordinal id that names a domain search's hit list
+/// (`rps_search::volumes::report_ordinal_ids`) back to its OID, whose header gives the Seq-align id
+/// and whose lookup and columns the PSSM input reads, over aliases of `tests/db_search/dlz/dmx2`
+/// (`lcl|one`, `gnl|PIG|abc`, `lcl|two`) and `dtie` (`gnl|PIG|abc`, `lcl|tin`, `gnl|PIG|xyz`) whose
+/// ranges leave profiles out (rows `db.dlz.dlr.*`): an included profile's ordinal id is its rank,
+/// a left-out one's is past the included ones (`SeqDb::outside_ordinal`); read as an OID, either
+/// names another profile. The left-out `gnl|PIG|abc`'s lookup then throws NCBI's exception (exit
+/// status 255), and an included profile's id finds its own OID.
+#[test]
+fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
+    use crate::algorithm::rps_search::cdd_input::Hit;
+    use crate::cli::NativeError;
+    use crate::seqdb::{SeqDb, SeqType};
+    use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+    fn profile(seqdb: &SeqDb, ordinal: u32) -> (u32, ParsedSeqId) {
+        super::domain_profile(seqdb, ordinal).unwrap()
+    }
+    let local = |tag: &str| ParsedSeqId::Local(ObjectId::Str(tag.as_bytes().to_vec()));
+    let pig = |tag: &str| {
+        ParsedSeqId::General(Dbtag {
+            db: b"PIG".to_vec(),
+            tag: ObjectId::Str(tag.as_bytes().to_vec()),
+        })
+    };
+    let hit = |id: ParsedSeqId, oid: u32| Hit {
+        id,
+        oid,
+        e_value: 1e-5,
+        segments: Vec::new(),
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let open =
+        |name: &str| SeqDb::open(dir.join(name).to_str().unwrap(), SeqType::Protein).unwrap();
+    // dmx2_f3 (FIRST_OID 3): OID 2 is the one included profile (ordinal id 0); OID 1 is named 1 + 1.
+    let seqdb = open("dmx2_f3");
+    assert_eq!(seqdb.outside_ordinal(1), Some(2));
+    assert_eq!(profile(&seqdb, 0), (2, local("two")));
+    assert_eq!(profile(&seqdb, 2), (1, pig("abc")));
+    let error = super::fill_oids(&seqdb, &[hit(pig("abc"), 1)]).unwrap_err();
+    assert_eq!(
+        NativeError::caught(&error).map(|native| native.exit),
+        Some(255),
+        "{error:#}"
+    );
+    super::fill_oids(&seqdb, &[hit(local("two"), 2)]).unwrap();
+    // dtie_r (FIRST_OID 2, LAST_OID 2): OID 1 is included, the one OID of NCBI's list, whose bits
+    // the range clears outside it (seqdboidlist.cpp: the volume's filter is ANDed with the
+    // range); OIDs 0 and 2 are named past it, 1 + 0 and 1 + 2.
+    let seqdb = open("dtie_r");
+    assert_eq!(
+        (seqdb.outside_ordinal(0), seqdb.outside_ordinal(2)),
+        (Some(1), Some(3))
+    );
+    assert_eq!(profile(&seqdb, 0), (1, local("tin")));
+    assert_eq!(profile(&seqdb, 1), (0, pig("abc")));
+    assert_eq!(profile(&seqdb, 3), (2, pig("xyz")));
+}

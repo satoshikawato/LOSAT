@@ -482,7 +482,7 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
         BatchPrefetch::prefetch_fails_in(
             subjects.iter().copied(),
             std::convert::identity,
-            (seen.numbered_from(0), batch),
+            &PrefetchQueries::of_finds(seen.numbered_from(0), batch),
         )
     };
     // 4 throws on its id, 5 does not, 6 has no parsed Seq-ids.
@@ -495,7 +495,7 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     assert!(BatchPrefetch::prefetch_fails_in(
         reported,
         std::convert::identity,
-        (Default::default(), 0..3)
+        &PrefetchQueries::of_finds(Default::default(), 0..3)
     ));
     assert!(BatchPrefetch::prefetch_fails_among(
         reported.map(|(_, parsed)| parsed)

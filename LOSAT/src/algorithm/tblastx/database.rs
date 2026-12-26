@@ -1296,7 +1296,7 @@ pub(crate) fn batches_prefetch(
                     .iter()
                     .map(|hsp| (hsp.hit.s_idx, titled_parsed(titles, hsp.hit.s_idx as usize))),
                 std::convert::identity,
-                (seen, span),
+                &shared::PrefetchQueries::of_finds(seen, span),
             )
         },
     )

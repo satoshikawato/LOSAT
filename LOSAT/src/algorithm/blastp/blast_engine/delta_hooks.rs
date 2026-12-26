@@ -959,10 +959,10 @@ impl DomainSide {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:335-376
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
     /// The Seq-aligns of the domain search (one for each HSP, in the lists' order) as `CHit`s: the
-    /// domain's Seq-align id, the HSP's E-value as the Seq-align stores it, and its aligned runs
-    /// (the gaps of either sequence are dropped), at the record's query positions: the list's
-    /// searched positions plus `offset`, the start of a `-query_loc` range in its record (0
-    /// without one).
+    /// domain's OID and Seq-align id (`domain_profile`), the HSP's E-value as the Seq-align stores
+    /// it, and its aligned runs (the gaps of either sequence are dropped), at the record's query
+    /// positions: the list's searched positions plus `offset`, the start of a `-query_loc` range in
+    /// its record (0 without one).
     fn hits(&self, list: Option<&BlastpHitList>, offset: usize) -> Result<Vec<Hit>> {
         let offset = i32::try_from(offset)
             .map_err(|_| anyhow!("LOSAT internal error: a query range past i32 positions"))?;
@@ -970,13 +970,14 @@ impl DomainSide {
             return Ok(Vec::new());
         };
         let count = list.hsplist_count.min(list.hsplist_array.len());
-        let mut ids: BTreeMap<u32, ParsedSeqId> = BTreeMap::new();
+        let seqdb = self.database.seqdb();
+        let mut ids: BTreeMap<u32, (u32, ParsedSeqId)> = BTreeMap::new();
         let mut hits = Vec::new();
         for hsp_list in &list.hsplist_array[..count] {
-            let id = match ids.entry(hsp_list.oid) {
+            let (oid, id) = match ids.entry(hsp_list.oid) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(self.alignment_id(hsp_list.oid)?)
+                    entry.insert(domain_profile(seqdb, hsp_list.oid)?)
                 }
             };
             for hsp in &hsp_list.hsps {
@@ -1005,36 +1006,13 @@ impl DomainSide {
                 }
                 hits.push(cdd_input::hit_of_segments(
                     id.clone(),
-                    hsp_list.oid,
+                    *oid,
                     crate::report::serial::seqalign::seqalign_evalue(hsp.e_value),
                     aligned,
                 ));
             }
         }
         Ok(hits)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-    /// The Seq-align id of the profile `oid` (the ordinal id of a database whose profiles have no
-    /// parsed Seq-ids), which the PSSM input looks up again (`fill_oids`).
-    fn alignment_id(&self, oid: u32) -> Result<ParsedSeqId> {
-        use crate::seqdb::SequenceHeader;
-        let header = self
-            .database
-            .seqdb()
-            .read_header_of_oid(oid)
-            .map_err(|error| anyhow!("{error}"))?;
-        Ok(match header {
-            SequenceHeader::Parsed(set) => set.alignment_id().cloned().ok_or_else(|| {
-                anyhow!(
-                    "a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST"
-                )
-            })?,
-            SequenceHeader::Ordinal(_) => ParsedSeqId::General(Dbtag {
-                db: b"BL_ORD_ID".to_vec(),
-                tag: ObjectId::Id(oid as i32),
-            }),
-        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
@@ -1074,6 +1052,35 @@ impl DomainSide {
         *files = Some(Arc::clone(&opened));
         Ok(opened)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-813 (cited at
+// `rps_search::volumes::report_ordinal_ids`)
+/// The OID and the Seq-align id of the profile that the domain search's hit list names by the
+/// ordinal id `ordinal` (`rps_search::volumes::report_ordinal_ids` renamed the lists' OIDs so for
+/// the reports: an included profile's ordinal id, or one past the included ones for a profile that
+/// the alias files' ranges or list leave out, `SeqDb::outside_ordinal`), the one place where
+/// deltablast maps it back (`SeqDb::oid`): NCBI's Seq-aligns name every profile by the header
+/// that its OID reads, whatever the ranges include, and the PSSM's lookup (`fill_oids`) and
+/// columns (`cdd_input::build_msa`, `.wcounts` and `.obsr` by OID) read that OID's. A database
+/// whose profiles have no parsed Seq-ids names them `gnl|BL_ORD_ID|<OID>`.
+fn domain_profile(seqdb: &crate::seqdb::SeqDb, ordinal: u32) -> Result<(u32, ParsedSeqId)> {
+    use crate::seqdb::SequenceHeader;
+    let oid = seqdb.oid(ordinal).get();
+    let header = seqdb
+        .read_header_of_oid(oid)
+        .map_err(|error| anyhow!("{error}"))?;
+    let id = match header {
+        SequenceHeader::Parsed(set) => set.alignment_id().cloned().ok_or_else(|| {
+            anyhow!("a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST")
+        })?,
+        SequenceHeader::Ordinal(_) => ParsedSeqId::General(Dbtag {
+            db: b"BL_ORD_ID".to_vec(),
+            tag: ObjectId::Id(oid as i32),
+        }),
+    };
+    Ok((oid, id))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236

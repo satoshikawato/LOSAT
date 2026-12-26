@@ -702,7 +702,7 @@ impl BlastnDatabase {
     /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
     /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
     /// Seq-ids whose lookups can fail so. The gate of the outfmt 5 scope of the batches before,
-    /// as BLASTX's (`blastx::native::BatchScopes`).
+    /// which BLASTX (`blastx::native::BatchScopes`) also keeps under -parse_deflines.
     pub(super) fn prefetch_can_stop(&self) -> bool {
         self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
     }
@@ -2339,7 +2339,7 @@ pub(super) fn batches_prefetch(
                         )
                     }),
                 std::convert::identity,
-                (seen, span),
+                &shared::PrefetchQueries::of_finds(seen, span),
             )
         },
     )

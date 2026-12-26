@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "dbone",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "one.faa",
+  "number-of-letters": 36,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T15:19:00",
+  "number-of-volumes": 1,
+  "bytes-total": 281,
+  "bytes-to-cache": 118,
+  "files": [
+    "dbone.phr",
+    "dbone.pin",
+    "dbone.pog",
+    "dbone.psd",
+    "dbone.psi",
+    "dbone.psq"
+  ]
+}

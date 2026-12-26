@@ -2163,6 +2163,55 @@ fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_a
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The run alone of the formats of the other answer of `s_PreFetchSeqs` resets its scope after each
+// batch as its own formatter does (never in outfmt 5), whatever the call's first format does: at
+// one query a batch, with an offset past the end of `taxdb.btd`, the later format's receiver holds
+// the offset errors of its run alone (NCBI BLAST+ 2.17.0, one run per format: tm_gi21, outfmt 8
+// none, 5 eleven, row `db.tm.bp.gi21.q2b1.5`; pslotscope_t5, outfmt 8 none, 0 two with the
+// warning of its failed prefetch, row `db.o4b2_10.bp.pslotscope.b1.0`), and where LOSAT refuses
+// the later format alone (rows `db.tm.bp.gi21.q2b1.6.reject`, `db.o4b2_10.bp.pslotscope.b1.5.reject`)
+// the call refuses that format and writes outfmt 8 (line WQA's walk F2, 2026-12-26).
+#[test]
+fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
+    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = taxdb.join("tests/seqdb/taxdb/offset_last_past_end");
+    let taxdb = taxdb.display().to_string();
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    for (name, query, evalue, (written, offsets), refused) in [
+        ("tm_gi21", "tm_hd_q2.faa", "10", ("5", 11), "6"),
+        (
+            "ids/pslotscope_t5",
+            "ids/pordslotscope_q.faa",
+            "1e-10",
+            ("0", 2),
+            "5",
+        ),
+    ] {
+        let database = db_search_volumes(&[name]);
+        let query = format!("tests/db_search/{query}");
+        let argv = [
+            "losat", "blastp", "-query", &query, "-db", &database, "-evalue", evalue,
+        ];
+        let later = assert_later_receivers_as_alone(&argv, &["8", written]);
+        let own = String::from_utf8_lossy(&later[1]);
+        assert_eq!(
+            own.matches("Offset error at end of taxdb file").count(),
+            offsets,
+            "{name}: outfmt {written}'s receiver: {own:?}"
+        );
+        let refusals = assert_refusals_as_alone(&argv, &["8", refused]);
+        assert!(
+            refusals[0].is_none() && refusals[1].is_some(),
+            "{name}: {refusals:?}"
+        );
+    }
+}
+
 /// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
 /// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
 fn later_reads_argv(database: &str) -> [&str; 10] {

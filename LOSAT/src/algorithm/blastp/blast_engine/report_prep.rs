@@ -2238,7 +2238,14 @@ pub(super) fn prefetch_reported_subjects(
     // (`TaxdbRun::as_answer_run`; line WQA's walk F2, piece (d), open points 2 and 3).
     let mut other_posts = Vec::new();
     if let (Some(other), Some(database)) = (other_reads.as_ref(), database) {
+        use crate::report::query_bioseq::FormatRefusals as _;
         for (answer, of) in (answers.answers().iter().enumerate()).filter(|(_, of)| of.by_other) {
+            // The runs alone of formats that failed ended there.
+            if answer_formats(&answers, format_plans.len(), answer)
+                .all(|format| refusals.refused(format))
+            {
+                continue;
+            }
             // The answer's reports read the subjects one by one as its first format does, whose
             // walk is the answer's (`call_hit_loads`); none where the call's held reports make
             // the loads (`held_reads`, as the call's own reads).
@@ -2261,8 +2268,21 @@ pub(super) fn prefetch_reported_subjects(
                         reports_unchanged_by_load_throws,
                     )
                 },
-            )?;
-            other_posts.push((answer, posts));
+            );
+            match posts {
+                Ok(posts) => other_posts.push((answer, posts)),
+                // A stop or a refusal there ends the runs alone of those formats only.
+                Err(error) => {
+                    let (Ok((_, error)) | Err(error)) =
+                        crate::algorithm::common::database::batch_loads_failure(0..0, error);
+                    let mut refusal = crate::report::query_bioseq::SharedRefusal::of(error);
+                    for format in answer_formats(&answers, format_plans.len(), answer) {
+                        if !refusals.refused(format) {
+                            refusals.check(format, Err(refusal.own()))?;
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(ReportedPrefetch {
@@ -2301,6 +2321,10 @@ pub(super) fn prefetch_reported_subjects(
 /// Such a walk loads no subject of parsed Seq-ids, so that no record before changes it and it
 /// notes nothing in one; and no load finds another's holder, whether its batch prefetches or
 /// not, so that answers that differ in their batches alone share it too (lead decision L19 (1)).
+/// But a format whose batches prefetch by the other answer keeps its own: its prefetch looks up
+/// the taxids of subjects without parsed Seq-ids too, whose texts its run alone writes
+/// (`other_answer_prefetch_posts`; NCBI BLAST+ 2.17.0, a database of `makeblastdb -taxid 99990`
+/// without `-parse_seqids`: one offset error in outfmt 0, 5 and 6, none in 8).
 fn call_answers(
     prep: &ReportPrep<'_, '_>,
     read_outfmts: &[std::borrow::Cow<'_, [u8]>],
@@ -2318,13 +2342,12 @@ fn call_answers(
         .is_some_and(|titles| titles.parsed.is_empty())
         && held_in.iter().all(|hit| hit.subject.is_none())
         && reports.batch_pass.is_empty();
-    if throws_none {
+    let by_other =
+        |format: usize| (prep.other_batches).is_some_and(|other| other.batches.by_other(format));
+    if throws_none && !(0..read_outfmts.len()).any(by_other) {
         return FormatAnswers::one(FormatThrow::Unread);
     }
-    run_answers(args, read_outfmts, |format| {
-        prep.other_batches
-            .is_some_and(|other| other.batches.by_other(format))
-    })
+    run_answers(args, read_outfmts, by_other)
 }
 
 /// The call's `-outfmt` values `formats` as their writers read the subjects (`plans`, the read
@@ -2749,6 +2772,11 @@ fn other_answer_prefetch_posts(
         (taxids || db.scope_utf8_seen()) && *rows != crate::report::tabular::SubjectFetch::Never
     });
     for batch in prep.query_batches {
+        // The batch before ended with NCBI's reset of its scope (psiblast's after a query's
+        // rounds, `psi_round::run_queries`), which the first batch's does not change.
+        if prep.reports.psi_round.is_none() {
+            database.reset_scope();
+        }
         let span = batch.searched.clone();
         if span.start >= end || !walk.prefetches(span.start) {
             break;

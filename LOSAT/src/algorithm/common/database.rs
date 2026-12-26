@@ -10137,8 +10137,8 @@ impl TaxdbRun {
     /// stream's walk had and record their batch ([`TaxdbRun::loads_before`]), so that both paths
     /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record. The
     /// record of the first format's throw answer (`report::db_subject::FormatAnswers::FIRST`): a
-    /// later format whose batches stop where the first goes on fails with the error of its search
-    /// alone (`api::alone::AloneStop`).
+    /// later format whose batches stop where the first goes on is refused there, and its run alone
+    /// gives its error (`api::alone`, `ReportOutputs::search_formats_alone`).
     pub(crate) fn loads_at_stop<'s>(
         &self,
         before: impl IntoIterator<Item = (usize, PrefetchSubject<'s>)>,

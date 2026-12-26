@@ -838,7 +838,7 @@ pub struct HitPosts<'t> {
     /// caught (`blast_xml::writer::caught_post`), after every other post of the report.
     caught: Vec<u8>,
     /// The exception that ends the run after these posts (`DocumentPosts::ends_run`).
-    ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    ends_run: Option<Box<crate::report::blast_xml::writer::RunEnding>>,
     /// The failed write of a side file that ends the run after these posts
     /// (`DocumentPosts::failed`).
     failed: Option<crate::cli::NativeError>,
@@ -1177,9 +1177,7 @@ pub fn write_posts_part(
     }
     write_after(writer, sink, &hits.caught)?;
     match &hits.ends_run {
-        Some(thrown) if !caught => Err(crate::report::blast_xml::writer::run_ending_exception(
-            thrown,
-        )),
+        Some(thrown) if !caught => Err(thrown.error()),
         _ => Ok(()),
     }
 }

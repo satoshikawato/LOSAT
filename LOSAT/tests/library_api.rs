@@ -141,6 +141,35 @@ fn command(binary: &str) -> Command {
     command
 }
 
+/// Runs the test `test` of this file alone in a child process of this test binary with the variables
+/// `set`, which the library reads from the process's environment, where other tests run at once.
+/// The caller's own `NCBI*`, `BATCH_SIZE`, `BLASTDB` and `PRE_FETCH_SEQS_LIMIT` do not reach the
+/// child: until 2026-12-27 the tests passed without a run where one of those that they looked at was
+/// set (two of the four looked at `NCBI*` and `BATCH_SIZE` only).
+fn run_in_child(test: &str, set: &[(&str, &str)]) {
+    let mut child = command(std::env::current_exe().unwrap().to_str().unwrap());
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.starts_with("NCBI")
+            || matches!(&*text, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+        {
+            child.env_remove(&name);
+        }
+    }
+    let test = format!("library_api::{test}");
+    let child = child
+        .envs(set.iter().copied())
+        .args([&*test, "--exact", "--nocapture", "--test-threads", "1"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 /// The command line's report for one `-outfmt`, and its standard error.
 fn cli(case: &Case, query: &Path, subject: &Path, outfmt: &str) -> (Vec<u8>, Vec<u8>) {
     let out = temp_path("cli.out");
@@ -1672,6 +1701,67 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     assert_eq!(error.to_string(), refusal.to_string(), "qid [6, 0, 7]");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
+/// TBLASTX over two assemblies that hold one id (`contig_1`, 600 letters and 750 or 752, with the
+/// match on either strand): the reports that look the second one up show the first one's record,
+/// whose length NCBI's minus frames are numbered by there, and the Seq-aligns (outfmt 8, 9, 11 and
+/// 12), which look nothing up, keep the second one's own length. Each format of a call of both
+/// kinds, in either order, writes its command line's bytes (until 2026-12-27 the Seq-aligns of
+/// such a call took the first one's length: `from 0, to 299` for `from 150, to 449`).
+#[test]
+fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_length() {
+    for names in [
+        ["nctg_a", "nctg_g"],
+        ["nctg_g", "nctg_a"],
+        ["nctg_m", "nctg_mg"],
+    ] {
+        let db = names
+            .map(|name| engine_tests(&format!("db_search/ids/{name}")))
+            .join(" ");
+        let query = engine_tests("db_search/ids/nctg_q.fna");
+        let options = ["-evalue", "1e-5"];
+        let search = validate(Program::Tblastx, &options).unwrap();
+        let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), b"").unwrap();
+        let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+        let cli = |outfmt: &str| {
+            let output = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["tblastx", "-query", &query, "-db", &db, "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .expect("run the command line");
+            assert!(output.status.success(), "{names:?} -outfmt {outfmt}");
+            output.stdout
+        };
+        let alone: std::collections::BTreeMap<&str, Vec<u8>> =
+            ["0", "5", "6", "7", "8", "9", "11", "12"]
+                .map(|outfmt| (outfmt, cli(outfmt)))
+                .into();
+        for formats in [
+            ["11", "6"],
+            ["6", "11"],
+            ["8", "6"],
+            ["6", "8"],
+            ["5", "11"],
+            ["7", "11"],
+            ["9", "6"],
+            ["12", "5"],
+            ["0", "8"],
+            ["11", "0"],
+        ] {
+            let outcome = run_collect(&search, inputs, &formats)
+                .unwrap_or_else(|error| panic!("{names:?} {formats:?}: {error}"));
+            for (report, outfmt) in outcome.reports.iter().zip(formats) {
+                assert!(
+                    report.bytes == alone[outfmt],
+                    "{names:?} {formats:?}: -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(&alone[outfmt])
+                );
+            }
+        }
+    }
+}
+
 /// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
 /// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
 /// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
@@ -1824,31 +1914,9 @@ const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 /// whose other tests run at once.
 #[test]
 fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI") || name == "BATCH_SIZE"
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("BATCH_SIZE", "1")
-        .env(LATER_BATCH_CHILD, "1")
-        .args([
-            "library_api::run_batches_later_batch_finds_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "run_batches_later_batch_finds_child",
+        &[("BATCH_SIZE", "1"), (LATER_BATCH_CHILD, "1")],
     );
 }
 
@@ -1931,31 +1999,9 @@ const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 /// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI") || name == "BATCH_SIZE"
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("BATCH_SIZE", "1")
-        .env(ARCHIVE_FIRST_FIND_CHILD, "1")
-        .args([
-            "library_api::run_archive_of_a_first_batch_find_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "run_archive_of_a_first_batch_find_child",
+        &[("BATCH_SIZE", "1"), (ARCHIVE_FIRST_FIND_CHILD, "1")],
     );
 }
 
@@ -4024,34 +4070,14 @@ const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
 // this one, whose other tests run at once.
 #[test]
 fn a_psiblast_call_of_a_held_report_and_a_table_answers_as_each_format_alone() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI")
-            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
     let directory = TempPath::keep_on_failure(temp_path("held_and_table"));
     std::fs::create_dir_all(&directory).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("PRE_FETCH_SEQS_LIMIT", "0")
-        .env(HELD_AND_TABLE_CHILD, directory.path())
-        .args([
-            "library_api::psiblast_held_and_table_call_without_prefetch",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "psiblast_held_and_table_call_without_prefetch",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "0"),
+            (HELD_AND_TABLE_CHILD, directory.path().to_str().unwrap()),
+        ],
     );
 }
 
@@ -4130,10 +4156,12 @@ fn psiblast_held_and_table_call_without_prefetch() {
 // writes outfmt 15 and 6. NCBI's run of outfmt 15 alone makes the JSON report's `Hit` of that
 // sequence at its epilog, after the formatter emptied the scope: the load there throws and the
 // `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
-// found query's row. One search cannot make both answers: the call searches the two formats
-// apart, each as its run alone, and writes for each format the bytes of LOSAT's command line of
-// that format alone: the test compares the call with those bytes, not with NCBI's (whose outfmt 15
-// differs in the program's version line).
+// found query's row. One search cannot make both answers (the call was refused before any byte
+// until #2221 and line RG-XT X7-2h unit U1b): the call searches the two formats apart, each as its
+// run alone (`api::alone`), and writes for each format, in either order, the bytes of a call of
+// that format alone, which are those of LOSAT's command line of that format alone: the test
+// compares the call with those bytes, not with NCBI's (whose outfmt 15 differs in the program's
+// version line).
 #[test]
 fn a_psiblast_call_of_outfmt_15_and_6_writes_each_format_alone_where_a_found_query_load_throws() {
     const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";
@@ -4142,28 +4170,41 @@ fn a_psiblast_call_of_outfmt_15_and_6_writes_each_format_alone_where_a_found_que
     let (records, none) = read_inputs(&search, fasta.as_bytes(), b"").unwrap();
     assert!(none.is_empty());
     let db = engine_tests("db_search/pdbchain/pdbdual");
-    let outcome = run_collect(&search, Inputs::database(&records, &db), &["15", "6"])
-        .unwrap_or_else(|error| panic!("the call: {error}"));
-    let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
-    assert!(json.contains("\"id\": \"pdb|1AB1|A\""), "{json}");
+    let inputs = || Inputs::database(&records, &db);
     let directory = TempPath::keep_on_failure(temp_path("pdb_load_15_6"));
     std::fs::create_dir_all(&directory).unwrap();
     let query = directory.join("q.faa");
     std::fs::write(&query, &fasta).unwrap();
-    for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
-        let cli = command(env!("CARGO_BIN_EXE_losat"))
-            .args(["psiblast", "-parse_deflines", "-db", db.as_str(), "-query"])
-            .arg(&query)
-            .args(["-outfmt", format])
-            .output()
-            .unwrap();
-        assert!(cli.status.success(), "outfmt {format}: {cli:?}");
-        assert!(!cli.stdout.is_empty(), "outfmt {format}");
-        assert_eq!(
-            String::from_utf8_lossy(&report.bytes),
-            String::from_utf8_lossy(&cli.stdout),
-            "outfmt {format}"
-        );
+    for formats in [["15", "6"], ["6", "15"]] {
+        let outcome = run_collect(&search, inputs(), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (&format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, inputs(), &[format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format \
+                 alone"
+            );
+            if format == "15" {
+                let json = String::from_utf8_lossy(&report.bytes);
+                assert!(json.contains("\"id\": \"pdb|1AB1|A\""), "{json}");
+            }
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["psiblast", "-parse_deflines", "-db", db.as_str(), "-query"])
+                .arg(&query)
+                .args(["-outfmt", format])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+            assert!(!cli.stdout.is_empty(), "outfmt {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&cli.stdout),
+                "{formats:?}: outfmt {format}"
+            );
+        }
     }
 }
 
@@ -4264,10 +4305,12 @@ fn a_database_fails_as_on_the_command_line() {
 /// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
 /// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
 /// are made after NCBI drops the query and show the database's sequence: the two cannot both be
-/// exact in one call. The library can request several formats in one call (the command line writes
-/// one stream per call, so no row reaches this).
+/// exact in one search. The library can request several formats in one call (the command line
+/// writes one stream per call, so no row reaches this): each format that the call's search cannot
+/// serve is its run alone (line RG-XT X7-2h unit U1b, `api::alone`; the call was refused until
+/// then), so every format of these calls is that of a call of it alone.
 #[test]
-fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_found_query() {
     let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
     let db = engine_tests("db_search/kb12c/kcp");
     let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
@@ -4280,9 +4323,10 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
         let outcome = run_collect(&search, inputs(), formats).unwrap();
         assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
     }
-    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
-    // are those of the call with that format alone (the pairwise report is refused by the dropped
-    // hits' own check, `refuse_dropped_hits`).
+    // The table with the XML2 or JSON report, in either order, and the XML2 or JSON report with
+    // BLAST XML, which shows the query that NCBI's scope finds for the sequence: written, and each
+    // format's bytes are those of the call with that format alone (the pairwise report is refused
+    // by the dropped hits' own check, `refuse_dropped_hits`).
     for formats in [
         ["15", "6"],
         ["6", "15"],
@@ -4290,6 +4334,9 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
         ["11", "16"],
         ["15", "7"],
         ["7", "15"],
+        ["15", "5"],
+        ["5", "15"],
+        ["16", "5"],
     ] {
         let outcome = run_collect(&search, inputs(), &formats).unwrap();
         assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
@@ -4314,18 +4361,6 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
             }
         }
     }
-    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
-    // the sequence, in either order: refused after the search, with the words of the refusal.
-    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
-        let error = run_collect(&search, inputs(), &formats).unwrap_err();
-        let text = error.to_string();
-        assert!(
-            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
-                && text.contains("finds a query for a reported database sequence")
-                && text.contains("this is not supported by LOSAT's PSIBLAST"),
-            "{formats:?}: {text}"
-        );
-    }
 }
 
 /// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
@@ -4345,38 +4380,21 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // search of the formats above 4 goes first (`api::run`'s `search_groups`), whose error the call
 // holds while the later search's format may come before it; [6, 0] with outfmt 6's. The child also
 // runs the rows of the same kind for psiblast (also with the archive at rounds after the table),
-// for BLASTN (where outfmt 0 alone fails at the `-db` sums check before the search, so [6, 0]
-// gives outfmt 6's error where one search of both in that order would give outfmt 0's), and the
-// known difference of one search of both formats (`-num_descriptions 500`, formats above 4 first).
+// for BLASTN (where outfmt 0 alone fails at the `-db` sums check before the search), and for every
+// program the rows of one search of both formats (`-num_descriptions 500`: the search takes the
+// formats above 4 first), whose call fails with the same format's error, and in which outfmt 0,
+// refused at the sums check, writes no byte, as alone (line PSIR's search-order-error-pick,
+// 2026-12-26: until then such a call gave outfmt 6's error in both orders, and the report of
+// outfmt 0 held its prolog).
 #[test]
 fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI")
-            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("PRE_FETCH_SEQS_LIMIT", "1")
-        .env("BATCH_SIZE", "1")
-        .env(SPLIT_THROW_CHILD, "1")
-        .args([
-            "library_api::blastp_split_call_whose_lookup_throws",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "blastp_split_call_whose_lookup_throws",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "1"),
+            ("BATCH_SIZE", "1"),
+            (SPLIT_THROW_CHILD, "1"),
+        ],
     );
 }
 
@@ -4480,39 +4498,15 @@ fn blastp_split_call_whose_lookup_throws() {
     // it, whose format comes first in the list, and gives outfmt 0's alone error.
     let counted = psiblast(&["-num_descriptions", "3"]);
     for formats in [&["0", "6"][..], &["6", "0"]] {
-        split_row(&mut wrong, "psiblast nd3", &counted, inputs, formats, 0);
+        split_row(&mut wrong, "psiblast nd3", &counted, inputs, formats);
     }
     // The same with the archive after the table at rounds (`-num_iterations 2`), which joins the
     // table's search (`joined_archives`): that search fails with outfmt 6's error, which the call
     // holds through the archive's step of `call_steps` (its end, or its own search where the shared
     // one stopped) to the pairwise search, as above. The archive alone writes.
     let rounds = psiblast(&["-num_descriptions", "3", "-num_iterations", "2"]);
-    split_row(
-        &mut wrong,
-        "psiblast nd3 it2",
-        &rounds,
-        inputs,
-        &["0", "6", "11"],
-        0,
-    );
-    // A known difference of the rule of 2026-12-14 (pull request #2221's records): with
-    // `-num_descriptions 500` both formats' hit list sizes are 500, so the call is one search,
-    // whose formats `search_groups` orders above 4 before 0 to 4, and that search gives the error
-    // of its first format that fails, outfmt 6's, in both orders.
-    for (name, search) in [
-        (
-            "blastp nd500",
-            validate(Program::Blastp, &["-num_descriptions", "500"]).unwrap(),
-        ),
-        ("psiblast nd500", psiblast(&["-num_descriptions", "500"])),
-    ] {
-        let records = read_fasta(search.program(), Role::Query, fasta.as_bytes()).unwrap();
-        let inputs = Inputs::database(&records, &db);
-        for formats in [&["0", "6"][..], &["6", "0"]] {
-            let table = formats.iter().position(|&format| format == "6").unwrap();
-            split_row(&mut wrong, name, &search, inputs, formats, table);
-        }
-    }
+    let formats = &["0", "6", "11"];
+    split_row(&mut wrong, "psiblast nd3 it2", &rounds, inputs, formats);
     // BLASTN: against `l5e18 l5e18 ldan ldpn` outfmt 0 alone fails at the check of
     // the `-db` list's sums (`common::database::check_formats_report_sums`), and outfmt 6 alone at
     // the lookup that throws beside ldan; with `-num_descriptions 3` the table's search goes first,
@@ -4525,61 +4519,104 @@ fn blastp_split_call_whose_lookup_throws() {
     let records = read_fasta(Program::Blastn, Role::Query, nucleotides.as_bytes()).unwrap();
     let sums = engine_tests("db_search/dbcounts/l5e18");
     let ldn = ["ldan", "ldpn"].map(|name| engine_tests(&format!("db_search/multidb/{name}")));
-    let db = format!("{sums} {sums} {}", ldn.join(" "));
-    let inputs = Inputs::database(&records, &db);
+    let ldn = ldn.join(" ");
+    let sums_ldn = format!("{sums} {sums} {ldn}");
+    let inputs = Inputs::database(&records, &sums_ldn);
     let search = validate(Program::Blastn, &["-num_descriptions", "3"]).unwrap();
     for formats in [&["0", "6"][..], &["6", "0"]] {
-        split_row(&mut wrong, "blastn nd3", &search, inputs, formats, 0);
+        split_row(&mut wrong, "blastn nd3", &search, inputs, formats);
+    }
+    // One search of every format, those above 4 first (`-num_descriptions 500`: each format's hit
+    // list size is 500), of each program: against the lists of the rows above, and with the sums
+    // that outfmt 0 refuses before the search (`db`: the protein list of the first rows). Outfmt 0
+    // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row.
+    let sums_ld = format!("{sums} {sums} {db}");
+    for (name, program, nucleotide_query, lists) in [
+        ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
+        ("psiblast", Program::Psiblast, false, &[&db, &sums_ld][..]),
+        ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
+        ("blastx", Program::Blastx, true, &[&sums_ld][..]),
+        ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn][..]),
+        ("tblastx", Program::Tblastx, true, &[&ldn, &sums_ldn][..]),
+    ] {
+        let search = validate(program, &["-num_descriptions", "500"]).unwrap();
+        let query = match nucleotide_query {
+            true => &nucleotides,
+            false => &fasta,
+        };
+        let records = read_fasta(program, Role::Query, query.as_bytes()).unwrap();
+        for list in lists {
+            let name = format!("{name} nd500 {}", list.contains("l5e18"));
+            let inputs = Inputs::database(&records, list);
+            for formats in [&["0", "6"][..], &["6", "0"], &["0", "6", "11"]] {
+                split_row(&mut wrong, &name, &search, inputs, formats);
+            }
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A row of [`blastp_split_call_whose_lookup_throws`]: each format of `formats` alone fails, the
-/// first two with different errors, and the call fails, through `run_collect` and `run`, with the
-/// alone error of the format at `expected` (the first of the list where the call keeps list
-/// order). What is wrong goes into `wrong`; each row's errors go to standard error.
+/// A row of [`blastp_split_call_whose_lookup_throws`]: outfmt 0 of `formats` alone fails, with an
+/// error that outfmt 6 alone does not give, and the call fails, through `run_collect` and `run`,
+/// with the alone error of the first of `formats` that fails alone; what the failed call wrote of
+/// each format is a start of what that format alone writes (nothing where it writes nothing). What
+/// is wrong goes into `wrong`; each row's errors go to standard error.
 fn split_row(
     wrong: &mut Vec<String>,
     name: &str,
     search: &losat::api::Search,
     inputs: Inputs<'_>,
     formats: &[&str],
-    expected: usize,
 ) {
-    let alone: Vec<Option<String>> = formats
+    let write = |formats: &[&str]| -> (Vec<Vec<u8>>, Option<String>) {
+        let mut writers: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+        let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+            .iter()
+            .zip(writers.iter_mut())
+            .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn std::io::Write + Send)))
+            .collect();
+        let failed = run(search, inputs, &mut reports, &mut Vec::new()).err();
+        (writers, failed.map(|error| error.to_string()))
+    };
+    let alone: Vec<(Vec<u8>, Option<String>)> = formats
         .iter()
         .map(|format| {
-            (run_collect(search, inputs, &[*format]).err()).map(|error| error.to_string())
+            let (mut writers, error) = write(&[*format]);
+            (writers.remove(0), error)
         })
         .collect();
+    let errors: Vec<&Option<String>> = alone.iter().map(|(_, error)| error).collect();
     let collected = (run_collect(search, inputs, formats).err()).map(|error| error.to_string());
-    let mut writers: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-    let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
-        .iter()
-        .zip(writers.iter_mut())
-        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn std::io::Write + Send)))
-        .collect();
-    let written =
-        (run(search, inputs, &mut reports, &mut Vec::new()).err()).map(|error| error.to_string());
-    eprintln!("{name} {formats:?}: alone {alone:?}; run_collect {collected:?}; run {written:?}");
+    let (reports, written) = write(formats);
+    eprintln!("{name} {formats:?}: alone {errors:?}; run_collect {collected:?}; run {written:?}");
     let mut check = |ok: bool, what: &str| {
         if !ok {
             wrong.push(format!("{name} {formats:?}: {what}"));
         }
     };
+    let of = |outfmt: &str| {
+        let at = formats.iter().position(|&format| format == outfmt);
+        errors[at.expect("the row's format")]
+    };
+    check(of("0").is_some(), "outfmt 0 alone fails");
+    check(of("0") != of("6"), "outfmt 6 alone ends otherwise");
+    let expected = errors.iter().copied().flatten().next();
     check(
-        alone[..2].iter().all(Option::is_some) && alone[0] != alone[1],
-        "the first two formats alone fail with different errors",
-    );
-    check(alone[expected].is_some(), "the expected format alone fails");
-    check(
-        collected == alone[expected],
-        "run_collect gives the expected alone error",
+        collected.as_ref() == expected,
+        "run_collect gives the alone error of the first format that fails alone",
     );
     check(
-        written == alone[expected],
-        "run gives the expected alone error",
+        written.as_ref() == expected,
+        "run gives the alone error of the first format that fails alone",
     );
+    for ((format, report), (bytes, _)) in formats.iter().zip(&reports).zip(&alone) {
+        let what = format!(
+            "outfmt {format}: {} bytes, a start of its alone {}",
+            report.len(),
+            bytes.len()
+        );
+        check(bytes.starts_with(report), &what);
+    }
 }
 
 /// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG

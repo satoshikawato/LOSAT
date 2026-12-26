@@ -2531,9 +2531,13 @@ pub(crate) fn blastn_app_batch_sizes(total_length: i64) -> Result<LoopBatchSizes
 /// prolog_bytes`), which a run that ends before its first batch's reports writes after the prologs
 /// (`write_pairwise_prologs`) and before its error: one whose batch sizes BLASTN's application
 /// cannot take or whose first batch has no query (`search_after_formatter`), or one whose first
-/// batch fails (`BatchReports::write_before_failed_batch`).
+/// batch fails (`BatchReports::write_before_failed_batch`). A format that failed alone before has
+/// none, as its run alone ended there.
 fn write_document_starts(outputs: &mut ReportOutputs<'_>) -> Result<()> {
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let report::TblastxOutputFormat::Xml2(kind) = report::output_format(format.outfmt) {
             let mut writer = format.sink.open()?;
             writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
@@ -2548,13 +2552,17 @@ fn write_document_starts(outputs: &mut ReportOutputs<'_>) -> Result<()> {
 /// Writes and flushes the outfmt 0 prolog of every outfmt 0 sink and outfmt 20's line of the field
 /// names with its formatter's warning (`tabular::write_tabular_prolog`) before the search (a
 /// library `File` sink is kept for the run, `api::local_blast::KeptFile`), before NCBI reads the
-/// first query batch (a failed write stops the run there).
+/// first query batch (a failed write stops the run there). A format that failed alone before (the
+/// `-db` list's sums) has none, as its run alone ended there.
 fn write_pairwise_prologs(
     outputs: &mut ReportOutputs<'_>,
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
 ) -> Result<()> {
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let report::TblastxOutputFormat::CustomTabular(spec) =
             report::output_format(format.outfmt)
         {
@@ -6227,6 +6235,7 @@ impl BatchReports<'_> {
                     reported_subjects.records.as_slice(),
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
+                        own_lengths: &reported_subjects.own_lengths,
                         stores: &reported_subjects.stores,
                         bioseqs: &reported_subjects.bioseqs,
                     },

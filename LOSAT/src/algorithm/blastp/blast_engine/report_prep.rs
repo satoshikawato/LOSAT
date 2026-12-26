@@ -1826,8 +1826,7 @@ pub(super) fn prefetch_reported_subjects(
             .as_ref()
             .filter(|_| answers.answers()[answer].by_other)?;
         let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
-        let formats: Vec<usize> = answer_formats(&answers, format_plans.len(), answer).collect();
-        Some(other_stop_error(prep, span, formats, &ranks_of))
+        Some(other_stop_error(prep, span, &ranks_of))
     };
     let (shown_records, answer_records) = check_call_reports(
         prep,
@@ -2653,36 +2652,32 @@ fn batch_scope_posts(
     (search_posts, scope_posts)
 }
 
-/// The failure of the formats `formats` (positions in the call, ascending) of a throw answer
-/// whose batches prefetch by the other answer and stop at the batch of the searched queries
-/// `span` (`OtherCallReads::stop`) where the call's first format goes on (lead decision
-/// ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): an `api::alone::AloneStop`, whose error the
-/// library's entry makes by the run of such a format alone, the search of the format alone
-/// (`ReportOutputs::alone_stop_errors`; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of
-/// ad-RG-XT-80): that run's error is the error with which it ends, as that run makes it, every
-/// text it writes before its stop with it (the taxonomy texts of `taxdb.bti`, NCBI's warnings of
-/// a UTF8String header and of a failed prefetch, psiblast's traceback lists, the refusals of a
-/// table that reads nothing at the prefetches of the batches before), and no model of that run
-/// in the call answers for it. The format writes nothing, as every format that fails in a call
-/// (`FormatRefusal`). `ranks_of` is that of `prefetch_reported_subjects`: what the stopping
-/// batch's prefetch reads, for LOSAT's refusal of that stop (`AloneStop::refusal`). Only a
-/// refusal path reaches it.
+/// The failure of the formats of a throw answer whose batches prefetch by the other answer and
+/// stop at the batch of the searched queries `span` (`OtherCallReads::stop`) where the call's first
+/// format goes on (lead decision ad-RG-XT-78 of line RG item X7-2h PR 2 step b2): LOSAT's refusal
+/// of that stop (`ListedTitles::stop_refusal`), the error with which the call's model of that run
+/// stops it. The run's own error is that run's, with every text it writes before its stop (the
+/// taxonomy texts of `taxdb.bti`, NCBI's warnings of a UTF8String header and of a failed prefetch,
+/// psiblast's traceback lists, the refusals of a table that reads nothing at the prefetches of the
+/// batches before; lead items L2-STOPTEXT of ad-RG-XT-78 and Left 2 of ad-RG-XT-80), and no model
+/// of that run in the call answers for it: in a call of several formats of the library or LOSAT
+/// Web the refusal diverges the format, whose run alone then gives its bytes and error
+/// (`api::alone`, `ReportOutputs::search_formats_alone`). The format writes nothing more, as every
+/// format that fails in a call (`FormatRefusal`). `ranks_of` is that of
+/// `prefetch_reported_subjects`: what the stopping batch's prefetch reads. Only a refusal path
+/// reaches it.
 #[cold]
 #[inline(never)]
 fn other_stop_error(
     prep: &ReportPrep<'_, '_>,
     span: Range<usize>,
-    formats: Vec<usize>,
     ranks_of: &dyn Fn(Option<&[Vec<usize>]>, Range<usize>) -> Vec<usize>,
 ) -> anyhow::Error {
     let ranks = ranks_of(prep.answer_batches(true).psiblast_prefetched, span);
     let Some(titles) = prep.listed_titles.as_ref() else {
         unreachable!("a prefetch's stop is a database's")
     };
-    anyhow::Error::new(crate::api::alone::AloneStop {
-        formats,
-        refusal: titles.stop_refusal(ranks),
-    })
+    titles.stop_refusal(ranks)
 }
 
 /// What the run alone of the formats whose batches prefetch by the other answer (`OtherBatches`)

@@ -6,14 +6,15 @@ driver measures LOSAT's own library call (`api::run` with several `(outfmt, writ
 `library_command_line -outfmt A -outfmt B -out F`, which writes the n-th report to `F.<n>`) against the same
 formats one call each (`-outfmt A`, standard output). It reads and writes nothing of the repository.
 
-Cells. The rows of the families x7, x72, x72c, x73 and x76 of `db_search_manifest` (`db_search_fixtures.
+Cells. The rows of the families x7, x72, x72c, x73, x76 and hlb of `db_search_manifest` (`db_search_fixtures.
 read_manifest`; `--families`: these by default, `all` or others by name; the completion matrix's `--matrix-prepare`
 takes every family by default, `families_for`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell
 stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpsblast, rpstblastn, deltablast, a PSSM or
 alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
 settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
 are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
-it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11. Two
+it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
+of the family hlb also run `RECORD_SET_LISTS`. Two
 scope cases of the line's item (a) are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
 (both orders, lists with outfmt 5 beside another format) and queries that repeat an id across batches, with
 and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx.
@@ -25,7 +26,9 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
   COLLATERAL      the format passes alone, the multi call fails and another format of the list fails alone
                   (one call error of the library, `FailsCall`: not an over-refusal)
   BOTH-REFUSE     the format fails alone and the multi call fails; if it is the list's first format (in list
-                  order) to fail alone, the call's standard error is that format's alone standard error
+                  order) to fail alone, the call's standard error is that format's alone standard error (after the posts
+                  of the list's first format where that one writes alone: the call's diagnostics are its, and the
+                  failing format's own warnings may be missing: `fails_as_alone`)
   ERROR-TEXT      the list's first format to fail alone, the multi call fails with another standard error: the
                   call error of a library call that refuses (`FailsCall`) is the first refused format's own
                   error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
@@ -125,6 +128,7 @@ import concurrent.futures
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -138,12 +142,40 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db_search_fixtures as fixtures  # noqa: E402
 
 ENGINE = fixtures.ENGINE
-FAMILIES = ("x7", "x72", "x72c", "x73", "x76")
+FAMILIES = ("x7", "x72", "x72c", "x73", "x76", "hlb")
 # The programs of the library call (deltablast is refused by `api::Program`).
 PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast")
 LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "7", "18"), ("0", "17")]
 # The formats every program of PROGRAMS has a report for.
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
+# A table of fields that read nothing of the subject (`db_subject::FormatThrow::Unread`): its throw answer is another
+# than that of a format that reads the subject, and its walk loads no subject.
+UNREAD_TABLE = "6 qseqid evalue bitscore"
+# Tables that read the subject's ids, titles and lengths, and its taxids, by (query, rank) (rows db.hlb.ps.o2.q12.c6 and
+# .tx).
+IDS_TABLE = "6 qseqid sseqid sacc saccver stitle slen sgi sallseqid"
+TAXIDS_TABLE = "6 qseqid sseqid slen staxid staxids"
+# The lists of the cells of the family hlb (line DBID hlb 2c, review rv2c3 N1): the split records of a subject whose
+# Seq-align id another database sequence holds in some query batches only, with prefetch off, in a call whose throw
+# answers give two record sets or more (`blastp::report_prep::ReportedPrefetch::record_sets`). A table of a later set
+# reads that set's records (`ReportedPrefetch::records_of`): its subject ids, refused where a holder's ids throw
+# (`SetWrites::tabular_ids`, `ListedTitles::tabular_subject_ids`), and its taxids (`report_call`'s view of each
+# format's answer, `ListedTitles::tabular_taxonomy`). `UNREAD_TABLE` first makes its answer, which writes no record,
+# the first set, and the table after it a later set's.
+RECORD_SET_LISTS = [
+    ("0", "6"),
+    ("6", "15"),
+    (UNREAD_TABLE, "6"),
+    (UNREAD_TABLE, "7"),
+    (UNREAD_TABLE, "10"),
+    (UNREAD_TABLE, IDS_TABLE),
+    (UNREAD_TABLE, TAXIDS_TABLE),
+    (TAXIDS_TABLE, UNREAD_TABLE),
+    ("0", TAXIDS_TABLE),
+    ("15", "7", TAXIDS_TABLE),
+]
+# Lines of warnings that a program posts, each whole.
+OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
@@ -153,16 +185,10 @@ WEB_STOP_CLASSES = (*STOP_CLASSES, "OVER-REFUSAL", "POSTS-DIFFER")
 CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "POSTS-DIFFER", "BYTES-DIFFER",
            "ERROR-TEXT", "MULTI-ONLY-WRITE")
 # The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
-# format whose alone error the call gives. PR #2098's body, "What stays", row 5, a known difference (v0.2.1).
-# There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
-# because a subject record has a query's Seq-id under -parse_deflines, fails with outfmt 0's alone error. By cell,
-# not by count: any other call that fails with another format's error is ERROR-TEXT, and so is one of these whose
-# error becomes a third text.
-KEPT_ERROR_TEXT = {
-    ("scope.repeat.tblastn.find.batches", "[5,0]"): "0",
-    ("scope.repeat.tblastn.find.onebatch", "[5,0]"): "0",
-    ("scope.repeat.blastx.find.onebatch", "[5,0]"): "0",
-}
+# format whose alone error the call gives. Empty since PR #2285, whose calls give the first refused format's error: the
+# three calls of PR #2098's body, "What stays", row 5 (a tblastn or blastx `-subject` call of outfmt 5 and then 0) did
+# not. By cell, not by count: a call that fails with another format's error is ERROR-TEXT.
+KEPT_ERROR_TEXT: dict[tuple[str, str], str] = {}
 # The stop rows the summary lists (the table has every row).
 STOP_SHOWN = 200
 COLUMNS = ["stem", "list", "format", "class", "program", "alone_rc", "multi_rc", "alone_bytes", "multi_bytes",
@@ -261,6 +287,8 @@ def manifest_cases(env: dict[str, str], programs: set[str],
         if stems[stem] > 1:
             stem = f"{stem}#{stems[stem]}"
         lists = lists_of(program, cell["formats"])
+        if fixtures.row_family(row["row_id"]) == "hlb":
+            lists += [one for one in RECORD_SET_LISTS if one not in lists]
         if lists:
             argv = fixtures.search_argv(row)[:-2]
             cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
@@ -429,11 +457,25 @@ def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[s
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
     first_refused = next(other for other in formats if alone[other].rc != 0)
-    if format != first_refused or multi.stderr == one.stderr:
+    lead = None if position == 0 else alone[formats[0]].stderr
+    if format != first_refused or fails_as_alone(one.stderr, multi.stderr, lead):
         return "BOTH-REFUSE"
     if kept is not None and multi.stderr == alone[kept].stderr:
         return "ERROR-TEXT-KEPT"
     return "ERROR-TEXT"
+
+
+def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
+    """Whether the standard error `multi` of a failed library call is that of its first refused format's run alone,
+    `alone`. `lead`: the standard error of the call's first format, where that one writes alone and the refused format
+    is a later one: its posts are the call's, and the refused format's own warnings (`OWN_WARNINGS`) before its error go
+    to no one (`-sorthits` beside a format above 4)."""
+    if lead is None:
+        return multi == alone
+    if not multi.startswith(lead):
+        return False
+    error = multi[len(lead):]
+    return alone == error or bool(error) and alone.endswith(error) and bool(OWN_WARNINGS.fullmatch(alone[:-len(error)]))
 
 
 def first_line(data: bytes) -> str:

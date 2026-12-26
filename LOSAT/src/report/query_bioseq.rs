@@ -2525,14 +2525,22 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
             return Ok(false);
         }
         // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here; the
-        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error.
+        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error. A
+        // format of a call's shared search (`Diverges`) that diverges holds a mark of it, which
+        // diverges the format where `apply_alone` gives it to its check.
         let mut refusal = match &self.formats[format].refusal {
             FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
             FormatRefusal::FailsCallAt(place) => FormatRefusal::FailsCallAt(place.clone()),
+            FormatRefusal::Diverges(diverging) => FormatRefusal::Diverges(diverging.clone()),
             _ => FormatRefusal::FailsCall,
         };
         let written = refusal.check(checked)?;
-        if let FormatRefusal::Refused(error) = refusal {
+        let held = match refusal {
+            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Diverged(_) => Some(crate::api::alone::Diverging::mark()),
+            _ => None,
+        };
+        if let Some(error) = held {
             if self.alone.is_empty() {
                 self.alone.resize_with(self.formats.len(), || None);
             }

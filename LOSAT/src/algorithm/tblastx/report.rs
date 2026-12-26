@@ -383,6 +383,9 @@ pub(crate) enum SubjectLetters<'a> {
     /// counts those of the re-evaluation (`database::ReportedStore`).
     Database {
         lengths: &'a [u32],
+        /// The lengths that the Seq-aligns take (`database::ReportedSubjects::own_lengths`; empty:
+        /// `lengths`).
+        own_lengths: &'a [u32],
         stores: &'a [super::database::ReportedStore],
         /// The rank whose store the query-anchored rows read for each rank
         /// (`database::ReportedSubjects::bioseqs`; empty: its own).
@@ -397,6 +400,18 @@ impl<'a> SubjectLetters<'a> {
             Self::Records(records) => records[s_idx].seq().len(),
             Self::Stored { stores, ordinals } => stores[ordinals[s_idx] as usize].len(),
             Self::Database { lengths, .. } => lengths[s_idx] as usize,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
+    /// The number of bases of subject `s_idx` itself, which the search read: its Seq-aligns' (NCBI
+    /// makes them before any report looks the subject up and may find another sequence for it).
+    pub(crate) fn searched_length(&self, s_idx: usize) -> usize {
+        match self {
+            Self::Database { own_lengths, .. } if !own_lengths.is_empty() => {
+                own_lengths[s_idx] as usize
+            }
+            _ => self.length(s_idx),
         }
     }
 

@@ -280,7 +280,12 @@ fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
         ];
         crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
         let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
-        assert_eq!(run.unwrap_err(), error, "{threads}");
+        assert_eq!(
+            run.unwrap_err(),
+            error,
+            "{threads} threads (an engine with `parallel` here: LOSAT and this crate were built in \
+             one target directory, where both write deps/liblosat.rlib)"
+        );
         assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
         let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
         let file = vec![(b"run.log".to_vec(), log.as_bytes().to_vec())];

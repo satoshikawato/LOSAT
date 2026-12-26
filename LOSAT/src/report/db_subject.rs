@@ -9780,13 +9780,17 @@ impl FormatThrow {
     /// where the formats of the whole call refuse the throw together, `self` with those that the
     /// call's other searches write (`others`, their `-outfmt` values of `program` in `app`'s
     /// application, with the call's `-html` where `html`: `api::run`'s searches by hit list size,
-    /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. A call has one result: the rule is the call's, so that
-    /// the split of its formats by `-num_descriptions` and `-num_alignments` does not change it
-    /// (review 3 of line DBID pfoff-3, N2), in the programs whose formats of one search take one
-    /// answer (BLASTN, BLASTX, TBLASTN and TBLASTX); BLASTP's programs answer each format of a
-    /// search as its run alone, so a search of theirs is its formats' runs whatever the call's
-    /// other searches write (`blastp::report_prep::run_answers`). A search whose own formats read
-    /// nothing keeps `Unread` where the call does not refuse.
+    /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. The rule is the
+    /// call's in the shared search, so that the split of its formats by `-num_descriptions` and
+    /// `-num_alignments` does not change it (review 3 of line DBID pfoff-3, N2), in the programs
+    /// whose formats of one search take one answer (BLASTN, BLASTX, TBLASTN and TBLASTX); the
+    /// call's refusal diverges each format that the shared search refuses so, and that format's run
+    /// alone, of no other format (`other_outfmts` empty), decides it (`api::alone`,
+    /// `ReportOutputs::search_formats_alone`, through which every caller of several searches
+    /// searches): the call never returns it. BLASTP's programs answer each format of a search as
+    /// its run alone, so a search of theirs is its formats' runs whatever the call's other searches
+    /// write (`blastp::report_prep::run_answers`). A search whose own formats read nothing keeps
+    /// `Unread` where the call does not refuse.
     pub fn of_search(
         self,
         others: &[&str],

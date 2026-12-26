@@ -8,6 +8,7 @@ mod blastn;
 mod blastp;
 mod blastx;
 mod database_refusal;
+mod diverge;
 mod file_sink;
 mod format_refusal;
 mod later_warnings;

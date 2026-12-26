@@ -4388,7 +4388,7 @@ impl QueryScopes {
 
     /// Whether the run's scope keeps the find of the Seq-id `id` (`keep_finds`).
     fn keeps(&self, id: &crate::seqid::ParsedSeqId) -> bool {
-        if self.adding.kept.is_empty() {
+        if self.adding.kept.is_empty() && self.adding.masked_named.is_empty() {
             return false;
         }
         let mut handle = Vec::new();
@@ -4509,7 +4509,8 @@ impl QueryScopes {
                 AccessionForm::of(held).is_some_and(|held| held.accession_key() == accession)
             })
             .collect();
-        if held.len() < 2 {
+        // The first holder's own handles may be dropped (`end_reading`).
+        if !held.iter().any(|&(record, _)| record != first) {
             return Vec::new();
         }
         // A holder of the handle that is not at hand any more may be of any type.
@@ -4600,10 +4601,9 @@ impl QueryScopes {
         id: &crate::seqid::ParsedSeqId,
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Option<usize> {
-        if self.adding.kept.is_empty() || !self.keeps(id) {
-            return self.first_read_by(id, best);
-        }
-        None
+        (!self.keeps(id))
+            .then(|| self.first_read_by(id, best))
+            .flatten()
     }
 
     /// `later_own_handle`, whether or not the scope keeps the find of `id`.

@@ -894,7 +894,12 @@ impl FoundShown {
             writers.is_none_or(|writers| writers.writers.iter().any(of))
         };
         self.joined.ids_shown = shown(|writer| writer.shows_found_ids());
-        self.joined.record_shown = shown(|writer| writer.shows_found_record());
+        // BLASTN's table of the default fields takes its identities from the HSPs, the others' from
+        // the found query's letters.
+        let nucleotide = writers
+            .is_some_and(|writers| writers.program == crate::blastinput::app::Program::Blastn);
+        self.joined.record_shown = shown(|writer| writer.shows_found_record())
+            || (!nucleotide && shown(|writer| matches!(writer, FoundWriter::Table(_))));
     }
 
     /// The earlier query of the queries of `holders` with an own key of the reported id `id`, where
@@ -1881,8 +1886,8 @@ impl FoundWriter<'_> {
         }
     }
 
-    /// Whether the report shows a found query's title, letters or length: every report but the
-    /// tables of the default fields and the Seq-annots.
+    /// Whether the report shows a found query's title or length: every report but the tables of
+    /// the default fields and the Seq-annots.
     fn shows_found_record(&self) -> bool {
         !matches!(self, FoundWriter::Table(None) | FoundWriter::Annots)
     }

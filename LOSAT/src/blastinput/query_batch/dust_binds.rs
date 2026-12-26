@@ -134,6 +134,8 @@ struct Walk {
     asked: FxHashSet<usize>,
     /// The synonyms resolved to another Bioseq, in the order of NCBI's warnings of them.
     failed: Vec<FailedBind>,
+    /// The ids taken without their name, in order (`scope_warnings::Texts::nameless`).
+    nameless: Vec<(usize, usize)>,
     /// Whether a synonym is one that LOSAT does not follow.
     unexplained: bool,
 }
@@ -292,13 +294,13 @@ impl QueryScopes {
                 }
             }
         }
-        let mut same_accession: FxHashMap<(u8, Vec<u8>), Vec<&[u8]>> = FxHashMap::default();
+        let mut same_accession: FxHashMap<(u8, Vec<u8>), Vec<Vec<u8>>> = FxHashMap::default();
         let of_batch = peers.iter().flat_map(|peer| &peer.forms);
         for held in existing.iter().map(|(form, _)| form).chain(of_batch) {
             if let Some(form) = AccessionForm::of(held) {
                 let forms = same_accession.entry(form.accession_key()).or_default();
-                if !forms.contains(&held.as_slice()) {
-                    forms.push(held);
+                if !forms.contains(held) {
+                    forms.push(held.clone());
                 }
             }
         }
@@ -341,17 +343,20 @@ impl QueryScopes {
             walk.asked.insert(record);
             let forms = forms_at(place).iter().enumerate();
             for (at, id) in forms.filter_map(|(at, form)| Some((at, AccessionForm::of(form)?))) {
-                for &held in same_accession
-                    .get(&id.accession_key())
-                    .into_iter()
-                    .flatten()
-                {
+                let accession = id.accession_key();
+                for held in same_accession.get(&accession).into_iter().flatten() {
                     if AccessionForm::of(held).is_some_and(|held| id.reverse_matches(&held)) {
                         walk.bind(held, record, Synonyms::Matching(at));
                     }
                 }
                 if let Some(nameless) = id.nameless() {
+                    walk.nameless.push((record, at));
                     walk.bind(&nameless, record, Synonyms::Nameless(at));
+                    // A handle from now on, which a later query's ids reverse-match.
+                    let forms = same_accession.entry(accession).or_default();
+                    if !forms.contains(&nameless) {
+                        forms.push(nameless);
+                    }
                 }
             }
         }
@@ -360,6 +365,8 @@ impl QueryScopes {
             before,
             earlier: &earlier,
             read_earlier: asks.earlier,
+            nameless: &walk.nameless,
+            first_ids: self.span == QueryScopeSpan::Batch && self.starts.is_empty(),
         };
         let warnings = match texts.warnings(&mut walk.failed, self.program) {
             Some(lines) if !walk.unexplained && (!asks.archive || texts.exact(&walk.failed)) => {
@@ -406,8 +413,8 @@ impl QueryScopes {
     /// scope from the batches before, each once, in the order in which they came, with the record
     /// that the scope resolved each to: the one kept for it, or the record whose own Seq-loc id it
     /// is, which its batch looked up. `None` for another id of a record (`gb|X.1|` of
-    /// `gi|7|gb|X.1|`), which nothing may have looked up, and under `-query_loc`, whose skipped
-    /// records nothing did. And the Seq-ids of those records (`earlier`, `DustAsks::earlier`).
+    /// `gi|7|gb|X.1|`), which nothing may have looked up, and of a record without an interval of
+    /// letters under `-query_loc`, which nothing did where the range skips it. And the Seq-ids of those records (`earlier`, `DustAsks::earlier`).
     #[allow(clippy::type_complexity)]
     fn earlier_handles(
         &self,
@@ -471,11 +478,14 @@ impl QueryScopes {
                 .filter_map(|(record, ids)| Some((record, ids?)))
                 .collect()
         };
-        let ranged = self.reading.query_range.is_some();
+        let searched = |record: usize| {
+            let (from, to) = (self.reading).interval(self.adding.own_letter_count(record));
+            self.reading.query_range.is_none() || from < to
+        };
         let mut best = Vec::new();
         let mut looked_up = |record: usize, handle: &[u8]| {
             best.clear();
-            !ranged
+            searched(record)
                 && ids.get(&record).is_some_and(|ids| {
                     crate::seqid::relation::query_handle_into(&ids.best, &mut best)
                         && best == handle

@@ -3109,6 +3109,87 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(!batch.finds_kept);
 }
 
+// Line RG-XT item pp-names-distinct-bioseq (rows `db.ppn.*.dbnameoff.sub.*`): blastp's `-subject`
+// run is read by the find of a record that the first batch's report may tell, and that find holds
+// only where a report before the later query's batch tells it.
+#[test]
+fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let records = parsed_records(b">gb|KCW91010.1|KCNA a\nMKVL\n>gb|KCW91010.1| b\nMKV\n");
+    let id = &records[1].believed().expect("a parsed id").best;
+    let read = |range, finds, ahead| {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+            .with_query_range(range)
+            .with_record_finds(true);
+        scopes.keep_finds_ahead(finds, ahead);
+        for (at, record) in records.iter().enumerate() {
+            let batch = std::slice::from_ref(record);
+            scopes.add_batch(batch, &[false], at).unwrap();
+        }
+        scopes
+    };
+    let base = read(None, Vec::new(), false);
+    let expected = base.record_finds_to_expect([id]);
+    assert_eq!(expected.len(), 1);
+    assert_eq!(expected[0].query, 0);
+    assert!(!base.record_find_untold(id, &[]));
+    let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 };
+    let ranged = read(Some(range), Vec::new(), false);
+    assert!(ranged.record_finds_to_expect([id]).is_empty());
+    let run = read(None, expected.clone(), true);
+    assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
+    assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
+    let told = run.record_find_to_keep(id, 0).expect("told again");
+    assert_eq!(told, expected[0]);
+    assert!(!run.record_find_untold(id, &[(told.clone(), 1)]));
+    // Told by no report, or by one of the later query's own batch.
+    assert!(run.record_find_untold(id, &[]));
+    assert!(run.record_find_untold(id, &[(told, 2)]));
+}
+
+// Fuzz x3 750 of line RG-XT item pp-names-distinct-bioseq (row search-mixed-alternative-sseqid): a
+// table's Seq-id types where an earlier batch held the accession in two queries under another type.
+#[test]
+fn a_later_query_of_another_type_after_two_of_its_accession_is_refused_in_a_table_of_types() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let refusal = |batches: &[&[u8]], span, types| {
+        let mut scopes = QueryScopes::new(span, "BLASTP").with_id_types(types);
+        let mut first = 0;
+        for batch in batches {
+            let batch = parsed_records(batch);
+            if let Err(error) = scopes.add_batch(&batch, &vec![false; batch.len()], first) {
+                return Some(error.to_string());
+            }
+            first += batch.len();
+        }
+        None
+    };
+    let pair: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNB b\nMKV\n";
+    let (one, other): (&[u8], &[u8]) =
+        (b">gb|KCW91010.1| c\nMKVL\n", b">emb|KCW91010.1| d\nMKVL\n");
+    let batch = QueryScopeSpan::Batch;
+    let refused = refusal(&[pair, one, other], batch, true).expect("a refusal");
+    assert!(refused.contains("emb|KCW91010.1|"), "{refused}");
+    assert_eq!(refusal(&[pair, one, other], batch, false), None);
+    assert_eq!(refusal(&[pair, one, one], batch, true), None);
+    assert_eq!(refusal(&[one, other], batch, true), None);
+}
+
+// Reviews RVPPOE E3 and RVPPOC N4: the records that an input read once keeps for the later ones.
+#[test]
+fn each_first_record_of_a_handle_is_kept_for_a_later_one_of_its_key() {
+    let listed = |fasta: &[u8]| super::repeated_earlier(&parsed_records(fasta), "BLASTN");
+    let of = |ids: &[&str]| {
+        let fasta: String = ids.iter().map(|id| format!(">{id} x\nMK\n")).collect();
+        listed(fasta.as_bytes())
+    };
+    let (named, other) = ("gb|KCW91010.1|KCNA", "emb|KCW91010.1|");
+    assert_eq!(of(&[named, other, other]), [0, 1]);
+    assert_eq!(of(&[named, other, "gb|KCW91010.1|KCNB"]), [0, 1]);
+    assert_eq!(of(&[named, "lcl|a", other]), [0]);
+    assert_eq!(of(&[named, "lcl|a", "gb|KCW91011.1|"]), [0; 0]);
+}
+
 // Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
 // each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
 // says of which batch a record that the scope finds is (its number in the scope, which counts the

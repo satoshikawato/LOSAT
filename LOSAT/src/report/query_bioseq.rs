@@ -3838,7 +3838,7 @@ pub(crate) fn check(
             .dust_bound((query, first), subject.alignment_id())
             .filter(|_| !several_kept_refused(named, run, batch)),
         // A `-subject` record that a report of an earlier batch showed as a query.
-        Named::Record(_) if run.shows() => scopes.record_kept(subject.alignment_id()),
+        Named::Record(_) if run.shows() => scopes.record_shown(subject.alignment_id()),
         _ => None,
     };
     if let Some(holder) = bound {

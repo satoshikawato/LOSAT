@@ -7202,6 +7202,19 @@ impl<'r> RunReader<'r> {
         // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
         // the run where the read's refusal did (`resolve_subject_finds`).
         let mut batches = batches;
+        // The finds of those records that the first batch's reports may tell: the run is read by
+        // them, and its reports' check refuses one that they do not tell (`check_subject_finds`).
+        let expected = (batches.query_scopes.as_ref())
+            .filter(|_| database.is_none() && !self.finds_ahead)
+            .map_or_else(Vec::new, |scopes| {
+                expected_record_finds(args, &subjects.records, scopes)
+            });
+        if !expected.is_empty() {
+            self.finds_ahead = true;
+            let run = self.read(args, (subjects, database), outputs, &expected);
+            self.finds_ahead = false;
+            return run;
+        }
         if database.is_none() {
             args.subject_finds = resolve_subject_finds(
                 args,
@@ -7920,6 +7933,35 @@ fn resolve_subject_finds(
         .map(Arc::new)
 }
 
+/// The finds of the `-subject` records `subjects` by which NCBI may read a later batch's query of
+/// the run whose queries' scopes are `scopes` (`QueryScopes::record_finds_to_expect`).
+#[cold]
+#[inline(never)]
+fn expected_record_finds(
+    args: &ResolvedBlastpArgs,
+    subjects: &[FastaRecord],
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+) -> Vec<crate::blastinput::query_batch::KeptFind> {
+    let Some(scope) = args.id_scope.as_deref().filter(|scope| scope.differs()) else {
+        return Vec::new();
+    };
+    let parsed = crate::report::db_subject::parsed_records(
+        subjects
+            .iter()
+            .map(|record| (record.believed(), record.title.as_slice())),
+        args.show_gis,
+    );
+    // Those that the resolution asks (`SubjectFinds::resolve`).
+    let differs = |ids: &[crate::seqid::ParsedSeqId]| {
+        let collision = scope.collision(ids, "subject");
+        matches!(collision, crate::seqid::id_scope::Collision::Differs { .. })
+    };
+    let ids = (parsed.iter().flatten())
+        .filter(|subject| differs(subject.bioseq_ids()))
+        .map(|subject| subject.alignment_id());
+    scopes.record_finds_to_expect(ids)
+}
+
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of
 /// the PSSM's query when the reports show its ids (`PsiSearch::query_record`); the query
 /// scopes that `search_after_formatter` reads its batches with (`QueryScopes::of_search`).
@@ -7950,6 +7992,20 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
+            .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
+                outputs.formats.iter().map(|format| format.outfmt),
+                false,
+            ))
+            // Not psiblast's or deltablast's rounds, nor a library call of one batch of a run.
+            .with_record_finds(
+                database.is_none()
+                    && args.psi_rounds.is_none()
+                    && args.delta.is_none()
+                    && args.psi_search.is_none()
+                    && crate::blastinput::query_batch::outfmts_look_records_up(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
             // A search of outfmt 5 alone reads a later batch by the finds of the reports before it
             // (`kept_finds::Settling`, `psi_round::search_rounds`).
             .with_finds_kept(
@@ -9247,11 +9303,15 @@ fn x_query_block_plan(
     // (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each reported pair is checked
     // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
     // knows its own queries alone, would refuse where NCBI writes the found query. So is a run whose
-    // reports may tell how a later batch is read (`QueryScopes::may_keep_finds`), whose batches are
+    // reports may tell how a later batch is read (`QueryScopes::reads_by_finds`), whose batches are
     // read again before any report is written (`kept_finds::Settling`).
+    let reported = |id: &_| {
+        (subject_source.database())
+            .is_some_and(|database: &database::BlastpDatabase| database.may_hold(id))
+    };
     if args.subject_finds.is_some()
         || (batches.query_scopes.as_ref())
-            .is_some_and(crate::blastinput::query_batch::QueryScopes::may_keep_finds)
+            .is_some_and(|scopes| scopes.reads_by_finds(queries, reported))
         || args.query_range.is_some()
         || args.window_size < 0
         || args.psi_pssm.is_some()
@@ -12985,6 +13045,8 @@ fn check_subject_finds(
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let mut seen = crate::report::query_bioseq::FoundShown::default();
+    // The finds that the reports told, each with the end of its batch's input records.
+    let mut told = Vec::new();
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -13007,7 +13069,7 @@ fn check_subject_finds(
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
-        let mut check = |queries: std::ops::Range<usize>,
+        let mut check = |(queries, input_end): (std::ops::Range<usize>, usize),
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|
          -> Result<()> {
             for query in queries {
@@ -13038,6 +13100,7 @@ fn check_subject_finds(
                     )?;
                 }
             }
+            told.extend((seen.take_finds_kept().into_iter()).map(|find| (find, input_end)));
             Ok(())
         };
         // The holders of a batch's pairs are the queries up to the batch's last, as
@@ -13053,11 +13116,11 @@ fn check_subject_finds(
                     shown: run.shown.clone(),
                     ..run
                 };
-                check(batch.searched.clone(), &batch_run)?;
+                check((batch.searched.clone(), batch.input.end), &batch_run)?;
                 checked = checked.max(batch.searched.end);
             }
         }
-        check(checked..hit_lists.len(), &run)
+        check((checked..hit_lists.len(), usize::MAX), &run)
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -13066,6 +13129,17 @@ fn check_subject_finds(
     // the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
+    // A later batch's query read as the first batch's query that no report before it showed the
+    // record as: NCBI reads that query as itself.
+    for &index in finds.finds() {
+        let subject = records_parsed.get(index as usize).and_then(Option::as_ref);
+        if let Some(id) = subject.map(|subject| subject.alignment_id()) {
+            if scopes.run().record_find_untold(id, &told) {
+                let name = args.app.name();
+                return Err(crate::seqid::id_scope::subject_find_refusal(id, name));
+            }
+        }
+    }
     Ok(Some((seen, scopes.first())))
 }
 

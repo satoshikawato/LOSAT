@@ -298,3 +298,56 @@ fn an_archive_of_warnings_in_no_sure_order_is_refused() {
     let (_, refusal) = read(&mut scopes, &[first, later]);
     assert!(refusal.is_some_and(|text| text.contains("a warning of its scope")));
 }
+
+// Review RVPPOC N2: every line that NCBI writes, with NCBI's text. The id without its name that one
+// query's synonyms made is a handle that the next one's ids match; a handle's text has the type,
+// and in the set of an id's matches the letter case, of the id that made its info.
+#[test]
+fn the_warnings_have_each_handle_with_the_text_of_the_id_that_made_it() {
+    let lines_of = |fasta: &[u8], asks: (bool, bool)| {
+        let batch = nucleotides(fasta);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+        let (_, refusal, warnings) = read_batches(&mut scopes, std::slice::from_ref(&batch), asks);
+        (refusal.is_some(), warnings)
+    };
+    let two = b">gb|ZZZ91010.1|C c\nACGTAAAACG\n>gb|ZZZ91010.1|A a\nACGTAAAACG\n";
+    let (c, a) = ("gb|ZZZ91010.1|C", "gb|ZZZ91010.1|A");
+    let nameless = warning(a, "gb|ZZZ91010.1|", c);
+    let lines = warning(c, a, a) + &nameless + &warning(a, c, c) + &nameless;
+    assert_eq!(lines_of(two, (true, true)), (false, lines));
+    let cased = b">gb|ZZZ91010.1| a\nACGT\n>gb|zzz91010.1|a b\nACGTAAAACG\n";
+    let line = |id| warning("gb|zzz91010.1|a", id, "gb|ZZZ91010.1|");
+    let lines = line("gb|ZZZ91010.1|") + &line("gb|zzz91010.1|");
+    assert_eq!(lines_of(cased, (false, false)), (false, lines));
+    let typed =
+        b">gb|ZZZ91011.1| a\nACG\n>emb|ZZZ91010.1| b\nACGT\n>gb|ZZZ91010.1|A c\nACGTAAAACG\n";
+    let line = warning(a, "gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
+    assert_eq!(lines_of(typed, (false, false)), (false, line.repeat(2)));
+    // The archive holds them only where no id of the run may give a handle another text.
+    for fasta in [&cased[..], typed] {
+        assert!(lines_of(fasta, (false, true)).0);
+    }
+}
+
+// Review RVPPOC N4: under `-query_loc` an earlier record with letters in the range was looked up, a
+// skipped one was not; a handle that DUST bound to another record has that record's own text.
+#[test]
+fn the_warnings_know_the_earlier_batches_handles() {
+    let read = |batches: &[&[u8]], range| {
+        let batches: Vec<_> = batches.iter().map(|batch| nucleotides(batch)).collect();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_query_range(range);
+        let (_, refusal, warnings) = read_batches(&mut scopes, &batches, (false, false));
+        (refusal.is_some(), warnings)
+    };
+    let range = |from, to| Some(crate::blastinput::seq_range::SequenceRange { from, to });
+    let later = b">gb|ZZZ91010.1|B b\nACGTAAAACG\n";
+    let first = b">gb|ZZZ91010.1|A a\nACGT\n";
+    let line = |id, held| warning("gb|ZZZ91010.1|B", id, held);
+    let of_a = line("gb|ZZZ91010.1|A", "gb|ZZZ91010.1|A");
+    assert_eq!(read(&[first, later], range(0, 9)), (false, of_a));
+    assert!(read(&[first, later], range(4, 9)).0);
+    let pair = b">gb|ZZZ91010.1| a\nACGTAAAACG\n>gb|ZZZ91010.1|A b\nACGT\n";
+    let bare = line("gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
+    let lines = bare.clone() + &line("gb|ZZZ91010.1|A", "gb|ZZZ91010.1|") + &bare;
+    assert_eq!(read(&[pair, later], None), (false, lines));
+}

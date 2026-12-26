@@ -4835,8 +4835,8 @@ fn other_query_rows<'r>(
     let mut other_rows = Vec::new();
     if let Some(program) = translated {
         let protein = query.found_protein();
-        // (An unresolved location has no Bioseq to ask; its report ends at its block.)
-        if query.found() && protein != (program == Translated::Tblastn) {
+        // (The scope found the query: the plan ends at a block of an unresolved location.)
+        if protein != (program == Translated::Tblastn) {
             other_rows.push((SeqKey::Query, protein));
         }
         return other_rows;

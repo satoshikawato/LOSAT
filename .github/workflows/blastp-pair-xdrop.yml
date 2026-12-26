@@ -17,74 +17,13 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compile:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: [trial]
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ matrix.binary == 'base' && '88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7' || github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-            docs/evidence/tlosan_stage_d
-            docs/evidence/tlosan_stage_b
-            docs/evidence/tlosan_stage_a
-            docs/evidence/losatx_stage_d
-            docs/evidence/spouge_x87_20261027
-            docs/agents
-            docs/manual/src
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        if: matrix.binary != 'ncbi'
-        with:
-          toolchain: 1.92.0
-          components: rustfmt
-      - name: Build
-        run: |
-          set -eu
-          git rev-parse HEAD
-          lscpu
-          case '${{ matrix.binary }}' in
-            ncbi)
-              f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-              curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
-              echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-              tar xzf "$f" --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-              ./blastp -version ;;
-            tests)
-              ls docs/evidence/spouge_x87_20261027
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib pair_lab -- --nocapture
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib bfilter -- --nocapture ;;
-            *)
-              rustc -Vv
-              rustfmt --edition 2021 --config skip_children=true LOSAT/src/algorithm/blastp/{pair_lab,pair_lab_tests,bfilter,bfilter_tests}.rs
-              for src in LOSAT/src/algorithm/blastp/{pair_lab,pair_lab_tests,bfilter,bfilter_tests}.rs; do
-                echo "FORMATTED $(basename "$src") $(gzip -nc "$src"|base64 -w0)"
-              done
-              grep -rnE 'is_x86_feature_detected!\("avx512|target_feature\(enable = "avx512' LOSAT/src | head -100 || :
-              cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-              f=${{ matrix.binary }}
-              cp LOSAT/target/release/losat $f
-              sha256sum $f
-              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:[[:space:]]+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
-          esac
-      - uses: actions/upload-artifact@v4
-        if: matrix.binary != 'tests'
-        with:
-          name: cli-${{ matrix.binary }}
-          path: trial
-          retention-days: 7
   run:
-    needs: compile
+    if: always() && !cancelled()
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        panel: [time50, time51, time52, time53, time54, certify, cost, full, small]
+        panel: [a, ab, a2, ab2]
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -101,11 +40,6 @@ jobs:
           pattern: cli-*
           merge-multiple: true
           path: bin
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: cli-*
-          merge-multiple: true
-          path: bin
       - name: Trials
         run: |
           set -eu
@@ -115,35 +49,33 @@ jobs:
           lscpu
           cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max || true
           test -x bin/base && test -x bin/trial || exit 1
-          bash scripts/pair_finish.sh ${{ matrix.panel }}
+          bash scripts/pair_balance.sh ${{ matrix.panel }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: results-${{ matrix.panel }}
           path: results/
           retention-days: 14
-  parity-unit:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { panel: diag, source: 51933308277 }
+          - { panel: initial, source: 51933308277 }
+          - { panel: wide, source: 51933308277 }
+          - { panel: matches, source: 51933772603 }
+          - { panel: dual, source: 51933772603 }
     runs-on: ubuntu-24.04
-    env:
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-            docs/evidence/tlosan_stage_d
-            docs/evidence/tlosan_stage_b
-            docs/evidence/tlosan_stage_a
-            docs/evidence/losatx_stage_d
-            docs/evidence/spouge_x87_20261027
-            docs/agents
-            docs/manual/src
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
         with:
-          toolchain: 1.92.0
-      - run: |
-          cargo test --manifest-path LOSAT/Cargo.toml --locked --lib pair_lab -- --nocapture
-          cargo test --manifest-path LOSAT/Cargo.toml --locked --lib bfilter -- --nocapture
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.source }}
+          name: results-${{ matrix.panel }}
+          path: results
+      - run: python3 scripts/pair_ordered.py results

@@ -1746,6 +1746,7 @@ pub(super) fn print_object(
             sources_before,
             row_ids,
             mask_mismatch: mask_check.mismatch,
+            hit_lists: OnceLock::new(),
         });
         // NCBI's display throws in this query's report: no later query's is made.
         if ended {

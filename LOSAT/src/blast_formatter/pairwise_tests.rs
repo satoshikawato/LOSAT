@@ -1906,6 +1906,9 @@ fn rows_unread_is_false_where_every_row_reads() {
 /// A Seq-align with the scores `scores` after its `e_value` and `bit_score` and, where `seqid` is
 /// not empty, a `use_this_seqid` list of that id.
 fn listed_align(scores: &str, seqid: &str) -> crate::report::serial::asn_types::Value {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
     let ext = match seqid {
         "" => String::new(),
         _ => format!(
@@ -1970,6 +1973,9 @@ fn listed_headings(
     view: PairwiseView,
     unread: &[usize],
 ) -> Result<Vec<(String, String)>> {
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
     let (source, shown) = two_line_source();
     let shown = [shown];
     let planned: Vec<PlannedQuery<'_>> = queries

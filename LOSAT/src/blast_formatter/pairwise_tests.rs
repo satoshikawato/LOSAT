@@ -2594,6 +2594,8 @@ fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
     // A later Seq-align heads only where the display of the first ends.
     let later = || vec![align(FIRST, 10, "A00001.1"), align(FIRST, 10, "")];
     assert!(!headed(later(), &[]) && headed(later(), &[0]));
+    // A query that skips each of its alignments heads no hit.
+    assert!(!headed(later(), &[0, 1]));
     assert!(!described(vec![align(FIRST, 10, "")], unsorted));
     assert!(described(vec![align(SECOND, 10, "")], unsorted));
     assert!(!described(vec![align(SECOND, 10, "A00001.1")], unsorted));

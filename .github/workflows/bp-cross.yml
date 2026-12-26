@@ -1,0 +1,134 @@
+name: BLASTP cross-cell SIMD trial
+on:
+  push:
+    branches: ['codex/blastp-cross-cell-f99197f5']
+permissions:
+  contents: read
+concurrency:
+  group: blastp-cross-cell-f99197f5
+  cancel-in-progress: true
+env:
+  RUST_MIN_STACK: '8388608'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            rev: 'f99197f51284984ddf2a02e3b1b6c914ca8bd052'
+          - label: prototype
+            rev: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.rev }}
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+      - name: Build the pinned CLI
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.92.0 --profile minimal
+          rustc +1.92.0 -Vv
+          cargo +1.92.0 build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.label }}
+          sha256sum ${{ matrix.label }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exe-${{ matrix.label }}
+          path: ${{ matrix.label }}
+          retention-days: 1
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT
+            docs
+      - name: Validate order and all diagonal entries
+        run: |
+          set -euo pipefail
+          grep -qm1 -w avx2 /proc/cpuinfo
+          grep -qm1 -w popcnt /proc/cpuinfo
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 test --manifest-path LOSAT/Cargo.toml --locked --lib -- x_seed_fused::tests --test-threads=1 2>&1 | tee unit.txt
+          grep -q 'bp_cross_matches_per_hit_and_normal_scans ... ok' unit.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: unit-results
+          path: unit.txt
+          retention-days: 7
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: work
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fasta
+            LOSAT/tests/db_search
+            LOSAT/tests/fixtures/wording
+            scripts/bp_cross
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: exe-*
+          merge-multiple: true
+      - name: Prepare comparison oracle and real protein inputs
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          lscpu | tee out/cpu.txt
+          grep -qm1 -w avx2 /proc/cpuinfo
+          grep -qm1 -w popcnt /proc/cpuinfo
+          chmod +x base prototype
+          grep -aq 'LOSAT_BP_CROSS' prototype
+          if grep -aq 'LOSAT_BP_CROSS' base; then exit 1; fi
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          echo "$PWD/ncbi-blast-2.17.0+/bin" >> "$GITHUB_PATH"
+          sha256sum base prototype ncbi-blast-2.17.0+/bin/* | tee out/binaries.txt
+          blastp -version
+          python3 work/scripts/bp_cross/prepare.py
+      - name: Compare original, off, direct, deferred and short-copy reports
+        run: |
+          set -euo pipefail
+          python3 work/scripts/bp_cross/cases.py ncbi base off direct defer small | tee out/diagnostic.txt
+          python3 work/scripts/bp_cross/validate.py
+      - name: Measure whole searches and separate single-thread phases
+        run: |
+          set -euo pipefail
+          python3 work/scripts/bp_cross/bench.py
+          python3 work/scripts/bp_cross/summarize.py | tee out/summary.txt
+          python3 work/scripts/bp_cross/phase.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: bp-cross-results
+          path: |
+            out/
+            outputs/
+          retention-days: 7

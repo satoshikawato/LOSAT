@@ -142,7 +142,7 @@
 //! it is the cell test of every table blastx's fused loop takes where the CPU has AVX2 and POPCNT
 //! (`blastx/x_seed_diag.rs`), and elsewhere LOSAT_X_BXCROSS128's (below) where that runs; off, or
 //! without either, blastx takes the direct loop, or with a value of LOSAT_X_BXDIAG or
-//! LOSAT_X_BXDIAGSHADOW the masked batch (the per-hit loop without AVX2). blastp's loops never take it: it is not a cell test of
+//! LOSAT_X_BXDIAGSHADOW the masked batch (the per-hit loop without AVX2). blastp uses it only via the opt-in bp_cross experiment. It is outside
 //! [`XDiagMode`], the choice that blastp's loops share ([`x_scan_two_hit_in_with`]), but blastx's
 //! `XCellTest::Cross`, which blastx's [`x_scan_two_hit_with`] runs, and every function of it is
 //! its own. The chunk is a constant of each instance; the program runs
@@ -320,6 +320,9 @@ use crate::algorithm::tblastx::lookup::{
 };
 use crate::algorithm::tblastx::x_aascan_bf::{x_block_candidates, X_BLOCK};
 use std::mem::MaybeUninit;
+
+mod bp_cross;
+pub(crate) use bp_cross::scan as x_bp_scan;
 
 // No NCBI counterpart: how many hits ahead the fused loop reads the diagonal entries (0 = no
 // prefetch).
@@ -1005,6 +1008,8 @@ struct XCrossCounts {
 /// EXPERIMENT (LOSAT_X_BPDIAG): with the switch on, the timing line of the cells tested in batches
 /// since the last one.
 pub(crate) fn x_bp_diag_print_timing() {
+    #[cfg(target_arch = "x86_64")]
+    bp_cross::timing();
     if x_bp_diag() {
         use std::sync::atomic::Ordering::Relaxed;
         crate::report::ostream::diag_line!(

@@ -14,6 +14,9 @@ use super::*;
 #[cfg(feature="deadmetrics")]
 #[path="x_deadline_stats.rs"]
 pub(crate) mod stats;
+#[cfg(all(feature="deadparts",not(feature="deadmetrics")))]
+#[path="x_deadline_parts.rs"]
+pub(crate) mod parts;
 
 // No NCBI counterpart: experimental dispatch only, never part of the strict set.
 fn selected() -> u8 {
@@ -34,11 +37,16 @@ fn eligible(offset:i32,n:usize,window:i32,word:i32)->bool {
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn scan<K:XCell,F>(
+    #[cfg(all(feature="deadparts",not(feature="deadmetrics")))] ctx:&XContextTable,
     reason:&'static str,sentinel:bool, lookup:&BlastAaLookupTable<K>,subject:&[u8],
     n:usize,entries:&mut [DiagStruct],mask:i32,offset:i32,window:i32,word:i32,
     mut candidate:F,
 ) where F: FnMut(i32,i32,i32,i32,&mut DiagStruct) {
     let m=selected();
+    #[cfg(all(feature="deadparts",not(feature="deadmetrics")))]
+    if m==0 && reason=="eligible" && eligible(offset,n,window,word) && parts::sample(){
+        return parts::measure(lookup,subject,n,entries,mask,offset,window,word,ctx,candidate);
+    }
     if m!=0 || cfg!(feature="deadmetrics") {
         let mode=x_bp_table_mode(x_diag_mode(),lookup);
         #[cfg(target_arch="x86_64")]
@@ -245,3 +253,7 @@ where
     packed as u32
 }
 
+
+#[cfg(all(test,target_arch="x86_64"))]
+#[path="x_deadline_tests.rs"]
+mod tests;

@@ -183,6 +183,7 @@ clap = "4.5"
 [features]
 # Dedicated diagnostic build only.
 deadmetrics = []
+deadparts = []
 default = ["parallel"]
 # EXPERIMENT: work counters (off by default so they cost nothing)
 xstats = []

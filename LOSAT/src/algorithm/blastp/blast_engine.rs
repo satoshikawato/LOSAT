@@ -13754,6 +13754,8 @@ fn search_call<'a>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
     #[cfg(feature="deadmetrics")]
     super::x_seed_fused::x_deadline::stats::flush();
+    #[cfg(all(feature="deadparts",not(feature="deadmetrics")))]
+    super::x_seed_fused::x_deadline::parts::flush();
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {

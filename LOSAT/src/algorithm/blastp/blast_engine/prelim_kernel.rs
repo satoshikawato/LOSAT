@@ -764,6 +764,7 @@ impl BlastpPrelimKernel<'_> {
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
                 blastp::x_seed_fused::x_deadline::scan(
+                        #[cfg(all(feature="deadparts",not(feature="deadmetrics")))] x_context_table,
                     dead_reason, true, aa_lookup,
                     subject_sequence,
                     subject.aa_len,
@@ -776,6 +777,7 @@ impl BlastpPrelimKernel<'_> {
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
                 blastp::x_seed_fused::x_deadline::scan(
+                        #[cfg(all(feature="deadparts",not(feature="deadmetrics")))] x_context_table,
                     dead_reason, true, aa_lookup,
                     subject_sequence,
                     subject.aa_len,
@@ -789,6 +791,7 @@ impl BlastpPrelimKernel<'_> {
             } else {
                 match &lookup {
                     BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
+                        #[cfg(all(feature="deadparts",not(feature="deadmetrics")))] x_context_table,
                         dead_reason, false, aa_lookup,
                         subject_sequence,
                         subject.aa_len,
@@ -801,6 +804,7 @@ impl BlastpPrelimKernel<'_> {
                     ),
                     // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
                     BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
+                        #[cfg(all(feature="deadparts",not(feature="deadmetrics")))] x_context_table,
                         dead_reason, false, aa_lookup,
                         subject_sequence,
                         subject.aa_len,

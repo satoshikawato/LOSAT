@@ -1937,7 +1937,8 @@ Rebuilding less:
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
-  at the end of this entry): on unless it is `0`) the index file of each volume
+  at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
+  is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume
   (`.pin` / `.nin`) stays open after the volume is opened, and the reader reads the ranges of its offset arrays that it
   needs by position (`seqdb/index.rs` `IndexFile::open`): a block's sequence (and ambiguity) offsets with one read when
   the block is read, a header's two offsets when a title is read, the offsets after a block's first sequence in windows
@@ -1975,7 +1976,9 @@ Rebuilding less:
   at 1 and 4 threads under the shadow (0 differing, the exit line `identical` in every run that ends without an error).
 - `LOSAT_X_BPLISTEDLEAN=1` (BLASTP `-db`, memory; in the strict set from the pull request that added it (perf/bp-db-tail,
   evidence at the end of this entry): on unless it is `0`; acts for every task
-  with `-db`, in the search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`) the reports of a `-db` search read the letters of
+  with `-db`, in the search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`, with no rule of its own, so it is not
+  recorded (`LOSAT_X_REACH`; class `always` since #2389); with `LOSAT_TIMING`, one line per search, `[TIMING]
+  x_bplistedlean: titles=lean` or, with `=0`, `titles=records`) the reports of a `-db` search read the letters of
   the listed subjects (every subject of the preliminary hit lists, `ListedSubjects`) from their stored residues and hold
   the titles of the reported subjects only (`blastp/blast_engine/database/x_listed_lean.rs`). Without it
   `ListedSubjects::read_titles` makes one record per listed subject, with its letters in ASCII and its title (empty for a
@@ -2483,7 +2486,9 @@ Rebuilding less:
   8.94 -> 8.22 s (0.89), output unchanged. The unit tests of `x_seed_fused.rs` compare the cell tests with the
   per-hit test, and the frozen NCBI fixtures hold the reports.
 - `LOSAT_X_BPCLUT=1` (BLASTP `-task blastp-fast`, speed and memory; in the strict set since 2026-10-17, on by
-  default together with `LOSAT_X_BPLKPFLAT`) the compressed lookup table (`CompressedAaLookupTable`) is
+  default together with `LOSAT_X_BPLKPFLAT`; conditional: with the switch on, the reference table is built only where the
+  flat table declines, past its builder's bound on the appends (`XFlatBuild::TooLarge`); exact blastp builds no compressed
+  table and records nothing since #2389) the compressed lookup table (`CompressedAaLookupTable`) is
   built flat in three passes (`tblastx/lookup/x_clut_direct.rs`, exactness argument in its header): a count pass
   makes the reference builder's appends in its order (the words of `add_word_hits`, the neighbors' last letter
   taken as a prefix of the sorted row) and records the cell of each append; a layout pass places each cell's hits

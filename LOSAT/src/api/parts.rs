@@ -201,12 +201,7 @@ impl Parts {
     /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
     /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
     /// hits that reported no query.
-    ///
-    /// It is a function of its own in the binary: the build that compiled it into
-    /// `finish_with_rows` ran 7 instructions more per record (callgrind, 10,791 and 24,341
-    /// records), in a search without rows too.
     #[allow(clippy::too_many_arguments)]
-    #[inline(never)]
     fn finish(
         self,
         program: Program,

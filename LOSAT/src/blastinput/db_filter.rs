@@ -281,6 +281,19 @@ impl DbFilterArgs {
         params
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
+    /// Whether the list that the run reads is a taxid list while a given argument excludes
+    /// `-no_taxid_expansion` (`blastn -window_masker_taxid`): NCBI reads the flag
+    /// (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads the list, so its
+    /// argument error ([`DbFilterArgs::resolve`]) comes before any error of the list and before
+    /// the run reads the list, its database or its query (the `-logfile` check's
+    /// `report::log_inputs::options_stop`).
+    pub(crate) fn excluded_flag_read(&self) -> bool {
+        self.no_taxid_expansion_excluded
+            && matches!(self.selected(), Some(SelectedList::Taxid { .. }))
+    }
+
     /// The list of the command line, read (and a taxid list expanded) as NCBI reads it, with
     /// the warnings NCBI writes while reading written to `warnings` as the application `program`
     /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
@@ -297,11 +310,7 @@ impl DbFilterArgs {
         let Some(selected) = self.selected() else {
             return Ok(None);
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
-        // NCBI reads the flag (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads
-        // the list, so its exception comes before any error of the list.
-        if self.no_taxid_expansion_excluded && matches!(selected, SelectedList::Taxid { .. }) {
+        if self.excluded_flag_read() {
             return Err(crate::cli::command_line_argument_error(
                 crate::ncbi_app::args::excluded_value("no_taxid_expansion").message(),
             ));

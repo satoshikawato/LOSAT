@@ -1,0 +1,1 @@
+- BLASTP: `blastp -task blastp-fast`, and `blastp` with a `-word_size` other than 3, run faster, with the same reports (`LOSAT_X_BPUNGAPSENT=0` runs the previous code).

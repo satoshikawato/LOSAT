@@ -1,0 +1,76 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.fna).
+           3 sequences; 1,380 total letters
+
+
+
+Query= q1 query
+
+Length=200
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+LOCUSY first                                                          422      712    100%   1e-157  100%      
+S2 middle                                                             340      355    90%    1e-125  89%       
+
+
+
+q1      1    GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEIS  60
+LOCUSY  1    ............................................................  180
+LOCUSY  598                 .RTRS.RGADGGLRVR.S.D.QRTYDPSFLL.IFS.TAERY.R.C  464
+LOCUSY  174                                       ..R..VTTLDHTDDHDN.T..VT  106
+LOCUSY  1    ........................................H...................  180
+LOCUSY  174                                       ..R..VTTLDHTDDHDN.T..VT  106
+S2      1    ................D..A..S..........D..P......I............D...  180
+S2      174                                       .VR..VTTLDHTDDNDN.T..    112
+
+q1      61   SWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMI  120
+LOCUSY  181  ............................................................  360
+LOCUSY  463  ..Y.                                                          452
+LOCUSY  105  VVRAF.VL                                                      82
+LOCUSY  104                                                  ..GHSLF..SL   72
+LOCUSY  181  ....................                                          240
+LOCUSY  105  VVRAF.VL                                                      82
+LOCUSY  104                                                  ..GHSLF..SL   72
+S2      181  .L.....D.....SE....C.L.K.....L.......I......................  360
+
+q1      121  LDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDR  180
+LOCUSY  361  ............................................................  540
+S2      361  .................G......S...............F...................  540
+
+q1      181  RDYSEHEDHRPHHDSFWCEG  200
+LOCUSY  541  ....................  600
+LOCUSY  147         ..TDD..NVTE.   112
+LOCUSY  147         ..TDD..NVTE.   112
+
+
+Lambda      K        H        a         alpha
+   0.330    0.143    0.525    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 66468
+
+
+  Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.fna).
+    Posted date:  Unknown
+  Number of letters in database: 1,380
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

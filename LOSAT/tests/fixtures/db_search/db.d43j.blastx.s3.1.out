@@ -1,0 +1,95 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.faa).
+           3 sequences; 460 total letters
+
+
+
+Query= q1 query
+
+Length=600
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+LOCUSY first                                                          422      718    100%   1e-157  100%      
+S2 middle                                                             342      377    91%    3e-126  90%       
+
+
+
+For reading frame +1 of query sequence:
+
+q1      1    GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEIS  180
+LOCUSY  1    ............................................................  60
+LOCUSY  1    ........................................D...................  60
+S2      1    ...............................Q......P..A......L..........T  60
+
+q1      181  SWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMI  360
+LOCUSY  61   ............................................................  120
+LOCUSY  61   ....................                                          80
+LOCUSY  3                                        ..S..                     7
+S2      61   T......A..................V...................HL....R.......  120
+
+q1      361  LDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDR  540
+LOCUSY  121  ............................................................  180
+S2      121  K...........L.E................HW........S.....Q............  180
+
+q1      541  RDYSEHEDHRPHHDSFWCEG  600
+LOCUSY  181  ....................  200
+
+For reading frame -1 of query sequence:
+
+q1      174  FFRNVVTTLDHTDDHDNVTEEVTVVRAFAVL  82
+LOCUSY  38   ..G..IMIIRMIQGGYD.P..ISSWTPL.MV  68
+LOCUSY  188           ..RPH..SFWC.            199
+
+For reading frame -2 of query sequence:
+
+q1      104  LCGHSLFWLSL  72
+LOCUSY  109  ..SNATY..GM  119
+S2      109  ..SNRTY..GM  119
+
+For reading frame -3 of query sequence:
+
+q1      598  LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVF  419
+LOCUSY  16   .EQYE.WCGKDNQNSE.P.N.HFFGNVIMII.MIQ.GYDVP.E.S..T.             64
+LOCUSY  16   .EQYE.WCGKDNQNSE.P.N.HFFG.VIMII.MIQ.GYDVP.E.S..T.             64
+S2      34                     .N.HFPGNAIMII.MLQ.GYDVP.E.TT.T.             64
+
+q1      418  PERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*P  239
+
+q1      238  TYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSI  59
+LOCUSY  146                                                .PCQ.Q.TMNK-CV  158
+
+q1      58   RTVP  47
+LOCUSY  159  ....  162
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 66468
+
+
+  Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.faa).
+    Posted date:  Unknown
+  Number of letters in database: 460
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

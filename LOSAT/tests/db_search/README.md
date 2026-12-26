@@ -4159,3 +4159,7 @@ PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c
 (`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
 
     for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done
+
+## `d43j/`: sorted searches whose neighbouring hits have one id (D43)
+
+Rows `db.d43j.<program>.s3.<fmt>` (`-subject j_sub -parse_deflines -sorthits 3`; fmt `0h` is outfmt 0 with `-html`): the subjects `emb||LOCUSY`, `lcl|S2` and `gb||LOCUSY`, which `-sorthits 3` (percent identity) orders so that NCBI 2.17.0 groups the hits of one id after the sort (`align_format_util.cpp:1743-1766`, `showdefline.cpp:1096-1131`). `j_q.*` is the query.

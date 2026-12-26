@@ -1,0 +1,181 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.fna).
+           3 sequences; 1,380 total letters
+
+
+
+Query= q1 query
+
+Length=600
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   NIdent
+
+LOCUSY first                                                          541      4524   100%   1e-158  1  33%       
+S2 middle                                                             428      2476   95%    1e-124  1  30%       
+
+
+
+For reading frame +1 of query sequence:
+
+q1      1    GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEIS  180
+LOCUSY  1    ............................................................  180
+LOCUSY  1    ........................................H...................  180
+S2      1    ................D..A..S..........D..P......I............D...  180
+S2      421               K..ISAP.Q.                                       450
+
+q1      181  SWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMI  360
+LOCUSY  181  ............................................................  360
+LOCUSY  181  ....................                                          240
+S2      181  .L.....D.....SE....C.L.K.....L.......I......................  360
+
+q1      361  LDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDR  540
+LOCUSY  361  ............................................................  540
+S2      361  .................G......S...............F...................  540
+
+q1      541  RDYSEHEDHRPHHDSFWCEG  600
+LOCUSY  541  ....................  600
+
+For reading frame +2 of query sequence:
+
+q1      2    VFTSASASGTTSFVTWNSTNAGAVKTTRTANARTTVTSSVTLS*SSV*SRVVTTFRKKSA  181
+LOCUSY  2    ...........................................*...*............  181
+LOCUSY  548                              ...TK...RTT                       580
+LOCUSY  2    ...........................................*...*............  181
+S2      2    ................T..H................P......L...*........T...  181
+
+q1      182  AGPRWLWFTVAWTPCTLVCGLST**NTPVCSSASRSTSTSAATALWVSCAATLPTGWV*S  361
+LOCUSY  182  .......................**.................................*.  361
+LOCUSY  182  ...................                                           238
+S2      182  .*.L.Q.I.....AS....VF..R*....F................E...........*.  361
+
+q1      362  WTAARTASNVTTSFSRSLRKNT*SLLRASARVP*TNAFVPFRRT*KNAKKK*WVVCSLTV  541
+LOCUSY  362  ......................*..........*..........*......*........  541
+S2      362  .................V....*..........*..........*......*.......   538
+
+q1      542  VTTANTKTTVRTTTASGAK  598
+LOCUSY  542  ...................  598
+LOCUSY  86     ...AR...TSS        118
+LOCUSY  86     ...AR...TSS        118
+S2      86     ...AR...           109
+
+For reading frame +3 of query sequence:
+
+q1      3    CLLQHLLLGPHRSSPGTVRMLVR*RQPEQRMPAQRSLLR*RYHDHPYDPGWLRRSGRNQQ  182
+LOCUSY  3    .......................*...............*....................  182
+LOCUSY  288   ......                                                       305
+LOCUSY  3    .......................*...............S....................  182
+S2      3    ................P....E.*........G......*...Y................  182
+
+q1      183  LDPAGYGLP*HGHPARWYVGYPHDEIHRYVLLLPVLLQHLLQLRYGYPVQQRYLLAGYDP  362
+LOCUSY  183  .........*..................................................  362
+LOCUSY  366                                 ......R                        386
+LOCUSY  6                                       ......                     23
+LOCUSY  183  .........*.........                                           239
+LOCUSY  6                                       ......                     23
+S2      183  ...S.N...*..QR.....CS.Q.....SF......H.........N.............  362
+S2      366                                 ......R                        386
+S2      6                                       ......                     23
+
+q1      363  GLLPVLLRT*QHRSAVRSGKTPDRCSVPVPGYHEQMRSYRSAVPEKMRRRNDGSYVR*PS  542
+LOCUSY  363  .........*...............................................*..  542
+LOCUSY  276   ......Q                                                      296
+S2      363  .........*.............L...............L.................*.   539
+
+q1      543  *LQRTRRPPSAPRQLLVRR  599
+LOCUSY  543  *..................  599
+
+For reading frame -1 of query sequence:
+
+q1      600  TFAPEAVVVRTVVFVFAVVTTVNEHTTHHFFFAFFQVRRNGTNAFVHGTLALARSSDQVF  421
+LOCUSY  600  ............................................................  421
+LOCUSY  108            ...RA...L                                           82
+LOCUSY  108            ...RA...L                                           82
+S2      540                      ...................K...............R....  421
+S2      108            ...RA...L                                           82
+
+q1      420  FLSERLNDVVTFEAVRAAVQDHTQPVGSVAAQDTHSAVAADVEVEREAEEHTGVFHHVDN  241
+LOCUSY  420  ............................................................  241
+S2      420  ..T..............................S........D.......K.....L.E.  241
+
+q1      240  PHTSVQGVHATVNHSQRGPAADFFRNVVTTLDHTDDHDNVTEEVTVVRAFAVLVVFTAPA  61
+LOCUSY  240  ............................................................  61
+LOCUSY  570                                              ...FV...V         544
+LOCUSY  240  ............................................................  61
+S2      240  T....LA.....I.C...Q....V............N......G................  61
+
+q1      60   FVLFQVTNDVVPEADAEVNT  1
+LOCUSY  60   ....................  1
+LOCUSY  60   ....................  1
+S2      60   C..V................  1
+
+For reading frame -2 of query sequence:
+
+q1      599  PSHQKLSWCGRWSSCSL*SRRSTNIRPIISSSHFFRYGGTVRTHLFMVPWHWHGAAIRCF  420
+LOCUSY  599  .................*..........................................  420
+S2      539                      ...................K...............E....  420
+
+q1      419  S*ANG*TMLSRSKQYGQQSRIIPSQ*VALLHRIPIAQLQQMLK*NGKQKNIPVYFIMWIT  240
+LOCUSY  419  .*...*...................*.................*................  240
+S2      419  .*P..*...................*................M*.....KR.....L.R.  240
+
+q1      239  HIPACRVSMLR*TIASGVQLLISSGTS*PPWIIRMIMITLPKK*PLCGHSLFWLSLPHQH  60
+LOCUSY  239  ...........*...............*...............*................  60
+LOCUSY  239  ...........*...............*...........*...*................  60
+S2      239  .....SL....*S..R..K........*...............G..S..........L..  60
+
+q1      59   SYCSR*RTMWSQKQMLK*T  3
+LOCUSY  59   .....*...........*.  3
+LOCUSY  59   .....*...........*.  3
+S2      59   A.W..*...........*.  3
+
+For reading frame -3 of query sequence:
+
+q1      598  LRTRSCRGADGGLRVRCSHDGQRTYDPSFLLRIFSGTAERYERICSWYPGTGTEQRSGVF  419
+LOCUSY  598  ............................................................  419
+S2      538                      ........................................  419
+
+q1      418  PERTAERCCHVRSSTGSSPGSYPASR*RCCTGYP*RSCSRC*SRTGSRRTYRCISSCG*P  239
+LOCUSY  418  ..........................*.......*......*................*.  239
+S2      418  .D........................*.....F.*......*C......KD.......EH  239
+S2      79           .LY...MRTG..                                          44
+
+q1      238  TYQRAGCPCYGKP*PAGSSC*FLPERRNHPGSYG*S**RYRRSDRCAGIRCSGCLYRTSI  59
+LOCUSY  238  .............*......*.............*.**......................  59
+LOCUSY  238  .............*......*.............*.**.D....................  59
+S2      238  .....R.....N.L.E....*.R...........****....R...P..........S.M  59
+S2      187                                                     .S.*F.PER  161
+S2      85                    .G.LYRSSM.TG..                               44
+
+q1      58   RTVPGDERCGPRSRC*SKH  2
+LOCUSY  58   ...............*...  2
+LOCUSY  58   ...............*...  2
+S2      58   ..G............*...  2
+S2      160  .NH..                146
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 72943
+
+
+  Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.fna).
+    Posted date:  Unknown
+  Number of letters in database: 1,380
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

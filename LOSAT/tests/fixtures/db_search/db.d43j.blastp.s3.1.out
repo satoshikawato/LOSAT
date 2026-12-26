@@ -1,0 +1,74 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.faa).
+           3 sequences; 460 total letters
+
+
+
+Query= q1 query
+
+Length=200
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+LOCUSY first                                                          422      606    100%   9e-158  100%      
+S2 middle                                                             342      342    90%    3e-126  90%       
+
+
+
+q1      1    GVYFSICFWDHIVRHLEQYECWCGKDNQNSECPHNGHFFGNVIMIIRMIQGGYDVPEEIS  60
+LOCUSY  1    ............................................................  60
+LOCUSY  1    ........................................D...................  60
+S2      1    ...............................Q......P..A......L..........T  60
+
+q1      61   SWTPLAMVYRSMDTLHAGMWVIHMMKYTGMFFCFPFYFNICCNCAMGILCSNATYWLGMI  120
+LOCUSY  61   ............................................................  120
+LOCUSY  61   ....................                                          80
+LOCUSY  3                                        ..S..                     7
+S2      61   T......A..................V...................HL....R.......  120
+
+q1      121  LDCCPYCFERDNIVQPFAQEKHLIAAPCQCQGTMNKCVRTVPPYLKKCEEEMMGRMFVDR  180
+LOCUSY  121  ............................................................  180
+S2      121  K...........L.E................HW........S.....Q............  180
+
+q1      181  RDYSEHEDHRPHHDSFWCEG  200
+LOCUSY  181  ....................  200
+
+
+Lambda      K        H        a         alpha
+   0.330    0.143    0.525    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 66468
+
+
+  Database: User specified sequence set (Input: tests/db_search/d43j/j_sub.faa).
+    Posted date:  Unknown
+  Number of letters in database: 460
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

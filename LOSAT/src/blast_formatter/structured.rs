@@ -1050,7 +1050,7 @@ impl Document {
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
         // each one's place among them.
-        let mut unscoped: Vec<(Vec<u8>, i32)> = Vec::new();
+        let mut unscoped: Vec<(Vec<u8>, SubjectPos)> = Vec::new();
         let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
             rustc_hash::FxHashMap::default();
         let formats = inputs.formats();

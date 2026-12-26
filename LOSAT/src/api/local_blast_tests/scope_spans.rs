@@ -840,6 +840,96 @@ fn a_blastn_call_of_batches_and_groups_opens_its_database_once() {
     );
 }
 
+// The same for TBLASTN (line LIB-SESSION `Held`, `tblastn::HeldTblastn`): until then each batch of
+// `run_batches`, each format group of `run_collect` and each search apart opened the database again.
+#[test]
+fn a_tblastn_call_of_batches_and_groups_opens_its_database_once() {
+    assert_batches_and_groups_open_the_database_once(
+        "a_tblastn_call_of_batches_and_groups_opens_its_database_once",
+        DUP2[3],
+        crate::api::Program::Tblastn,
+    );
+}
+
+// The call of TBLASTN's fixed batch size (no `BATCH_SIZE`), of one search and of two searches
+// apart, also with a `-db` of two names: one opening of the database, and of each name for its
+// record, per call, each format as its run alone. Until then the call of two searches opened both
+// twice.
+#[test]
+fn a_tblastn_call_opens_its_database_once() {
+    assert_call_opens_its_database_once_per_search(
+        "a_tblastn_call_opens_its_database_once",
+        DUP2[3],
+        &[],
+        true,
+    );
+}
+
+// PSI-TBLASTN (`-in_pssm`, `Inputs::pssm_database`) of formats of two hit lists (`-num_alignments
+// 5`: outfmt 6's search, then outfmt 0's) reads one opening of the database too, in the three ways
+// its PSSM's query joins NCBI's scope: it joins and the object manager's posts fail the diagnostic
+// stream (each report as its format alone); the object manager's exception ends each search after
+// the opening, as the query joins the scope (`PsiSearch::joins_scope`), and the same with the
+// stream failed (the error is a line feed). The search that failed gives the database back, and
+// the call goes on to outfmt 0's search, whose error comes first in the call. Until then each of
+// the two searches opened the database.
+#[test]
+fn a_tblastn_call_of_a_pssm_opens_its_database_once() {
+    let test = "a_tblastn_call_of_a_pssm_opens_its_database_once";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    use crate::api::{run_collect, validate, Inputs, Program};
+    // Removed with the PSSMs when the test ends, passed or failed.
+    let dir = crate::utils::test_dir::TempDir::unique("scope-spans-tbn-pssm");
+    let search = validate(Program::Tblastn, &["-num_alignments", "5"]).unwrap();
+    // (the PSSM, the error of its query's joining)
+    let cases: [(&str, Option<&str>); 3] = [
+        ("d3bm_s01_size3_hdr3_mute", None),
+        ("d3om_t04_dup_partial_id", Some("Duplicate partial column")),
+        ("d3om_k02_failed_then_choice_exc", Some("\n")),
+    ];
+    for (name, stop) in cases {
+        let packed = std::fs::read(format!("tests/fixtures/pssm/{name}.asn.gz")).unwrap();
+        let mut asn = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(packed.as_slice()),
+            &mut asn,
+        )
+        .unwrap();
+        let pssm = dir.join(format!("{name}.asn"));
+        std::fs::write(&pssm, asn).unwrap();
+        let run = |formats: &[&str]| {
+            run_collect(
+                &search,
+                Inputs::pssm_database(&pssm, "tests/db_search/tslice"),
+                formats,
+            )
+            .map(|outcome| {
+                let reports = outcome.reports.into_iter();
+                reports.map(|report| report.bytes).collect::<Vec<_>>()
+            })
+        };
+        let [pairwise, tabular] = ["0", "6"].map(|outfmt| run(&[outfmt]));
+        let mut called = None;
+        let mut opened = [0; 2];
+        let searched = searches(|| opened = openings(|| called = Some(run(&["0", "6"]))));
+        assert_eq!(opened[0], 1, "{name}: the call opens the database once");
+        assert_eq!(searched, 2, "{name}: the call is two searches");
+        let called = called.expect("the call ran");
+        let Some(stop) = stop else {
+            let alone = [pairwise.unwrap(), tabular.unwrap()].concat();
+            assert!(alone.iter().all(|report| !report.is_empty()), "{name}");
+            assert!(called.unwrap() == alone, "{name}: each report as alone");
+            continue;
+        };
+        let error = pairwise.unwrap_err();
+        assert!(error.to_string().contains(stop), "{name}: {error:?}");
+        assert_eq!(called, Err(error), "{name}: the error of outfmt 0 alone");
+        assert!(tabular.is_err(), "{name}: outfmt 6 alone");
+    }
+}
+
 /// In a child of the test binary `test` with `BATCH_SIZE=1`: `run_batches` of the query file
 /// `query`'s records against `db` (one batch per query, several batches), `run_collect` of formats
 /// 0 and 6 with `-num_alignments 5` (two searches) and each call of `CALLS` with the first record

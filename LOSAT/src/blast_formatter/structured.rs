@@ -1092,16 +1092,23 @@ impl Document {
                 };
                 if same {
                     if let Some(group) = groups.last_mut() {
-                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
-                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
-                        // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
-                        if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid)? {
-                                let source = subjects.index_of(&inputs, &scope, sid)?;
-                                if source != first {
-                                    group.own.push((group.aligns.len(), source));
-                                }
+                        // A Seq-align whose id finds another `-subject` Bioseq than the hit's
+                        // first one's, or none, or one where that finds none (their ids match):
+                        // the hit is the first one's, the HSP its own id's, as in the pairwise
+                        // report (`PlannedQuery::subject_of`; NCBI BLAST+ 2.17.0, line DBID s7wk
+                        // S1, rows `d75_sra1_5`, `d75_sra1r_5`). A database's stay the hit's.
+                        if inputs.database.is_none() {
+                            let first = match group.subject {
+                                HitSubject::Source(first) => Some(first),
+                                HitSubject::Unscoped(_) => None,
+                            };
+                            let own = if unheld(sid)? {
+                                None
+                            } else {
+                                Some(subjects.index_of(&inputs, &scope, sid)?)
+                            };
+                            if own != first {
+                                group.own.push((group.aligns.len(), own));
                             }
                         }
                         group.aligns.push(align);
@@ -1128,7 +1135,7 @@ impl Document {
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let next = unscoped.len();
                         let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
-                            // `GetLength`: no length, or the 0 of a server's answer that does not come.
+                            // No length, or the 0 of a server's answer that does not come.
                             let length = if asks_no_server(sid) { -1 } else { 0 };
                             unscoped.push((fasta_id.clone(), length));
                             next
@@ -1228,8 +1235,10 @@ impl Document {
         )?;
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:754-765
         // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
-        // id: `kInvalidSeqPos` as NCBI's `int` where NCBI asks no server, else its offline 0.
+        // id: `kInvalidSeqPos` as NCBI's `int` where NCBI asks no server, else its offline 0
+        // (the GenBank loader's `GetSequenceLength`).
         for (fasta_id, length) in unscoped {
             subject_names.push(SubjectNames::of_unloaded(fasta_id));
             subject_lengths.push(length);
@@ -1426,7 +1435,7 @@ impl Document {
                         aligns,
                     )?;
                     let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
-                    let own = own_sources(own, &subjects.sources, &subject_lengths);
+                    let own = object_subjects.own_of(own);
                     // The lines of the OID list's build at the object's first load of a subject
                     // (`first_load`), before the texts of that load.
                     if let Some(db) = first_load.take() {
@@ -1448,9 +1457,7 @@ impl Document {
                             hsp_sink,
                             aligns,
                             rows,
-                            subjects.sources.get(*src_idx),
-                            object_subjects.subject_na(*src_idx),
-                            slen,
+                            object_subjects.hsp_subject(*src_idx, slen),
                             &own,
                         )
                     })?;
@@ -1627,28 +1634,26 @@ fn ends_held(held: &[HeldIter<'_>], result_id: Option<&ParsedSeqId>) -> bool {
         })
 }
 
-/// The subjects `sources` of a hit's Seq-aligns of their own `-subject` Bioseq (`own`: index
-/// among the hit's Seq-aligns, subject index), each with the length its Bioseq declares
-/// (`lengths`).
-fn own_sources<'s>(
-    own: &[(usize, usize)],
-    sources: &'s [SubjectSource],
-    lengths: &SubjectLengths,
-) -> Vec<(usize, &'s SubjectSource, SubjectPos)> {
-    own.iter()
-        .map(|&(at, source)| (at, &sources[source], lengths.get(source)))
-        .collect()
+/// What the HSPs of a Seq-align read of its subject's Bioseq: where it comes from, whether it is a
+/// nucleotide sequence (`IsNa` of its handle) and its length (`HspMaker::group_hsp`).
+#[derive(Clone, Copy)]
+struct HspSubject<'s> {
+    source: &'s SubjectSource,
+    nucleotide: bool,
+    length: SubjectPos,
 }
 
-/// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
-/// not the hit's.
-fn own_source<'s>(
-    own: &[(usize, &'s SubjectSource, SubjectPos)],
+/// The subject of a hit's Seq-align `at`: its own where `own` holds one for it (`HitGroup::own`;
+/// `None` in it: no Bioseq holds its id), else the hit's (`hit`).
+fn hsp_subject_at<'s>(
+    own: &[(usize, Option<HspSubject<'s>>)],
     at: usize,
-) -> Option<(&'s SubjectSource, SubjectPos)> {
-    own.binary_search_by_key(&at, |&(align, _, _)| align)
-        .ok()
-        .map(|found| (own[found].1, own[found].2))
+    hit: Option<HspSubject<'s>>,
+) -> Option<HspSubject<'s>> {
+    match own.binary_search_by_key(&at, |&(align, _)| align) {
+        Ok(found) => own[found].1,
+        Err(_) => hit,
+    }
 }
 
 /// Seq-ids in the order added, each with a value, and their [`MatchIndex`], made when a lookup
@@ -1853,13 +1858,14 @@ impl HitSubject {
 
 /// The Seq-aligns of one `Hit` of a query (one subject, `subject`: a `HitSubject` while the
 /// object's Seq-aligns are grouped, then the index of its names), the query of each (`rows`:
-/// `ScopeBioseqs::row_query`'s index of `QueryLookups::entry`) and those of them of another
-/// `-subject` Bioseq than the first Seq-align's (`own`: index among `aligns`, subject index).
+/// `ScopeBioseqs::row_query`'s index of `QueryLookups::entry`) and those of them whose id does
+/// not find what the first Seq-align's finds (`own`: index among `aligns`, in order, with the
+/// subject index of the `-subject` Bioseq that it finds, `None` where no Bioseq holds it).
 struct HitGroup<'a, S> {
     subject: S,
     aligns: Vec<ReadAlign<'a>>,
     rows: Vec<usize>,
-    own: Vec<(usize, usize)>,
+    own: Vec<(usize, Option<usize>)>,
 }
 
 /// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
@@ -1993,11 +1999,7 @@ fn write_held(
             }
             sink.hit(&hit, |hsp_sink| {
                 for owned in &data.hsps[h.hsps.clone()] {
-                    if owned.caught {
-                        hsp_sink.caught_hsp(&owned.as_xml_hsp(&data))?;
-                    } else {
-                        hsp_sink.hsp(&owned.as_xml_hsp(&data))?;
-                    }
+                    owned.write(hsp_sink, &data)?;
                 }
                 match &h.thrown {
                     Some(exception) => Err(CaughtException(exception.clone()).into()),
@@ -2194,11 +2196,26 @@ struct ObjectSubjects<'s, 'db> {
     lengths: &'s SubjectLengths,
 }
 
-impl ObjectSubjects<'_, '_> {
-    /// `IsNa` of the subject's Bioseq handle of the HSPs of a `Hit` of subject `src_idx` (the
-    /// database's type), whatever the program; the query's is its row query's (`group_hsp`).
-    fn subject_na(&self, src_idx: usize) -> bool {
-        src_idx < self.subjects.sources.len() && self.subjects.nucleotide(src_idx)
+impl<'s> ObjectSubjects<'s, '_> {
+    /// The subject `src_idx` as its HSPs read it, of `length` letters; `None` where no Bioseq
+    /// holds its id (`HitSubject::Unscoped`). The query's reads are its row query's (`group_hsp`).
+    fn hsp_subject(&self, src_idx: usize, length: SubjectPos) -> Option<HspSubject<'s>> {
+        Some(HspSubject {
+            source: self.subjects.sources.get(src_idx)?,
+            nucleotide: self.subjects.nucleotide(src_idx),
+            length,
+        })
+    }
+
+    /// The own subjects of a hit's Seq-aligns (`own`, `HitGroup::own`), each of the length that
+    /// its Bioseq declares.
+    fn own_of(&self, own: &[(usize, Option<usize>)]) -> Vec<(usize, Option<HspSubject<'s>>)> {
+        own.iter()
+            .map(|&(at, source)| {
+                let own = source.and_then(|idx| self.hsp_subject(idx, self.lengths.get(idx)));
+                (at, own)
+            })
+            .collect()
     }
 }
 
@@ -2311,7 +2328,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         } in groups
         {
             let source = object.subjects.sources.get(*src_idx);
-            let own = own_sources(own, &object.subjects.sources, object.lengths);
+            // A `Hit` of a query whose ids conflict reads no alignment, of any subject.
+            let own = object.own_of(if conflicted { &[] } else { own });
             let (thrown_names, slen) =
                 self.hit_subject(object.lengths.get(*src_idx), source, aligns)?;
             let names = match thrown_names {
@@ -2342,8 +2360,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 self.collect_group_hsps(
                     aligns,
                     rows,
-                    source.filter(|_| reads),
-                    object.subject_na(*src_idx),
+                    object.hsp_subject(*src_idx, slen).filter(|_| reads),
                     &own,
                     &mut hit,
                     data,
@@ -2360,43 +2377,29 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
 
     /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of
     /// `hit`), up to the one whose letters raise NCBI's exception that the report catches
-    /// (`CaughtException`, kept as `HeldHit::thrown`); of the subject `source` (`subject_na`, and
-    /// `HeldHit::slen`: `group_hsp`; a Seq-align of `own` of its own subject and its declared
-    /// length) and the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s HSP where
-    /// NCBI's scope gets no Bioseq for either (`source` `None`: `SubjectNames::unloaded`, or a
-    /// `Hit` that reads no alignment; a query of a location that no place holds,
-    /// `QueryEntry::found`).
+    /// (`CaughtException`, kept as `HeldHit::thrown`); each of the subject `subject` or its own in
+    /// `own` (`hsp_subject_at`) and of the queries `rows` of the Seq-aligns `aligns`, or the
+    /// `catch`'s HSP where NCBI's scope gets no Bioseq for either (`subject` `None`:
+    /// `SubjectNames::unloaded`, or a `Hit` that reads no alignment; a query of a location that no
+    /// place holds, `QueryEntry::found`).
     fn collect_group_hsps(
         &mut self,
         aligns: &[ReadAlign<'r>],
         rows: &[usize],
-        source: Option<&SubjectSource>,
-        subject_na: bool,
-        own: &[(usize, &SubjectSource, SubjectPos)],
+        subject: Option<HspSubject<'_>>,
+        own: &[(usize, Option<HspSubject<'_>>)],
         hit: &mut HeldHit<'_>,
         data: &mut HitData,
     ) -> Result<()> {
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
             let found = self.query(row).found();
-            let Some(source) = source.filter(|_| found) else {
-                let scores = align.scores().map_err(read_stop)?;
-                let raw_score = scores.int_score().map_err(read_stop)?;
-                let scores = HspScores {
-                    score: raw_score,
-                    bit_score: scores.bit_score,
-                    evalue: scores.evalue,
-                    alignment_identities: scores.int_num_ident().map_err(read_stop)?,
-                };
-                data.hsps.push(OwnedHsp {
-                    caught: !found,
-                    ..OwnedHsp::unaligned(scores)
-                });
+            let Some(subject) = hsp_subject_at(own, at, subject).filter(|_| found) else {
+                data.hsps.push(OwnedHsp::caught(align)?);
                 hit.hsps.end = data.hsps.len();
                 continue;
             };
             let (kept_rows, kept_ops) = (data.rows.len(), data.ops.len());
-            let (source, slen) = own_source(own, at).unwrap_or((source, hit.slen));
-            match self.group_hsp(align, row, source, subject_na, slen, data) {
+            match self.group_hsp(align, row, subject, data) {
                 Ok(hsp) => {
                     data.hsps.push(hsp);
                     hit.hsps.end = data.hsps.len();
@@ -2418,11 +2421,10 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         Ok(())
     }
 
-    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source` (`subject_na`,
-    /// `slen`: `group_hsp`; a Seq-align of `own` of its own subject and its declared length) and
-    /// the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s where the sink reads no
-    /// alignment, the subject is a Seq-align id that no Bioseq holds (`None`) or the query a
-    /// location that no place holds (`QueryEntry::found`).
+    /// Writes all HSPs of one subject group to `hsp_sink`: each of the subject `subject` (where the
+    /// sink reads its alignments) or its own in `own` (`hsp_subject_at`) and of the queries `rows`
+    /// of the Seq-aligns `aligns`, or the `catch`'s where no Bioseq holds the Seq-align's subject id
+    /// (`None`) or no place the query's location (`QueryEntry::found`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
     fn write_group_hsps(
@@ -2430,36 +2432,20 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
         aligns: &[ReadAlign<'r>],
         rows: &[usize],
-        source: Option<&SubjectSource>,
-        subject_na: bool,
-        slen: SubjectPos,
-        own: &[(usize, &SubjectSource, SubjectPos)],
+        subject: Option<HspSubject<'_>>,
+        own: &[(usize, Option<HspSubject<'_>>)],
     ) -> Result<()> {
-        let source = source.filter(|_| hsp_sink.reads_alignment());
+        let subject = subject.filter(|_| hsp_sink.reads_alignment());
         // Each HSP's rows and edit operations in one store, emptied for the next.
         let mut data = std::mem::take(&mut self.scratch);
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
-            let found = self.query(row).found();
-            let Some(source) = source.filter(|_| found) else {
-                let scores = align.scores().map_err(read_stop)?;
-                let raw_score = scores.int_score().map_err(read_stop)?;
-                let hsp = XmlHsp::unaligned(
-                    raw_score,
-                    scores.bit_score,
-                    scores.evalue,
-                    scores.int_num_ident().map_err(read_stop)?,
-                );
-                if found {
-                    hsp_sink.hsp(&hsp)?;
-                } else {
-                    hsp_sink.caught_hsp(&hsp)?;
-                }
-                continue;
-            };
             data = data.cleared();
-            let (source, slen) = own_source(own, at).unwrap_or((source, slen));
-            let hsp = self.group_hsp(align, row, source, subject_na, slen, &mut data)?;
-            hsp_sink.hsp(&hsp.as_xml_hsp(&data))?;
+            let found = self.query(row).found();
+            let hsp = match hsp_subject_at(own, at, subject).filter(|_| found) {
+                Some(subject) => self.group_hsp(align, row, subject, &mut data)?,
+                None => OwnedHsp::caught(align)?,
+            };
+            hsp.write(hsp_sink, &data)?;
         }
         self.scratch = data;
         Ok(())
@@ -2472,20 +2458,21 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:213-241
     /// The HSP of the Seq-align `align` of the query `row` (`HitGroup::rows`) and the subject
-    /// `source`
-    /// (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
+    /// `source` (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
     /// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
-    /// report (`letter_failure`). `subject_na`: whether the subject is a nucleotide sequence
-    /// (`IsNa`); `slen`: the subject's length that its `Hit` read (`hit_subject`), the declared
-    /// one where no map was made then. Its rows' letters and edit operations go to `data`
+    /// report (`letter_failure`). `slen`: the subject's length that its `Hit` read (`hit_subject`),
+    /// the declared one where no map was made then or the subject is the Seq-align's own
+    /// (`HitGroup::own`). Its rows' letters and edit operations go to `data`
     /// (`HitData::rows`, `HitData::ops`).
     fn group_hsp(
         &mut self,
         align: &ReadAlign<'r>,
         row: usize,
-        source: &SubjectSource,
-        subject_na: bool,
-        slen: SubjectPos,
+        HspSubject {
+            source,
+            nucleotide: subject_na,
+            length: slen,
+        }: HspSubject<'_>,
         data: &mut HitData,
     ) -> Result<OwnedHsp> {
         let query = (row, self.query(row));
@@ -2516,15 +2503,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         for (length, (key, declared, what)) in lengths.iter_mut().zip(declared) {
             match self.bioseq_length(key, declared, what)? {
                 Ok(read) => *length = read,
-                Err(_) => {
-                    let identities = scores.int_num_ident().map_err(read_stop)?;
-                    return Ok(OwnedHsp::unaligned(HspScores {
-                        score: raw_score,
-                        bit_score: scores.bit_score,
-                        evalue: scores.evalue,
-                        alignment_identities: identities,
-                    }));
-                }
+                Err(_) => return OwnedHsp::caught(align),
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
@@ -2650,18 +2629,19 @@ struct OwnedHsp {
     query_step: i32,
     blastn: bool,
     alignment_identities: i32,
-    /// The Seq-align's query is a location that no place holds (`QueryEntry::found`): the
+    /// NCBI's scope gets no Bioseq, or no length, of one of its rows (`OwnedHsp::caught`): the
     /// report writes the HSP as NCBI's `catch` does (`HspSink::caught_hsp`).
     caught: bool,
 }
 
 impl OwnedHsp {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:152-165
-    /// An HSP added as is, of its scores only (`XmlHsp::unaligned`): where NCBI's report gets no
-    /// Bioseq or length of its rows (the `catch` of `GetBioseqLength`).
-    fn unaligned(scores: HspScores) -> Self {
-        OwnedHsp {
-            score: scores.score,
+    /// The HSP of `align` added as is, of its scores only (`XmlHsp::unaligned`): where NCBI's
+    /// report gets no Bioseq or length of its rows (the `catch` of `GetBioseqLength`).
+    fn caught(align: &ReadAlign<'_>) -> Result<Self> {
+        let scores = align.scores().map_err(read_stop)?;
+        Ok(OwnedHsp {
+            score: scores.int_score().map_err(read_stop)?,
             bit_score: scores.bit_score,
             evalue: scores.evalue,
             query_from: 0,
@@ -2677,8 +2657,22 @@ impl OwnedHsp {
             query_first: 0,
             query_step: 1,
             blastn: false,
-            alignment_identities: scores.alignment_identities,
-            caught: false,
+            alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+            caught: true,
+        })
+    }
+
+    /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`.
+    fn write(
+        &self,
+        hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
+        data: &HitData,
+    ) -> Result<()> {
+        let hsp = self.as_xml_hsp(data);
+        if self.caught {
+            hsp_sink.caught_hsp(&hsp)
+        } else {
+            hsp_sink.hsp(&hsp)
         }
     }
 

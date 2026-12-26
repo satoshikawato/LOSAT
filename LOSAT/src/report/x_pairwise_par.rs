@@ -66,7 +66,7 @@
 //! every row (the Web adapter; `algorithm::blastn::blast_engine::run`,
 //! `algorithm::tblastx::blast_engine::run_impl::rows_up_front`).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::io;
 use std::sync::{Arc, OnceLock};
 
@@ -124,12 +124,12 @@ pub(crate) enum HeadingStarts {
 /// hit of the subject before it (`QuerySections::joins`) are that subject's.
 pub(crate) struct QueryGroup<'h> {
     pub(crate) subject_order: Vec<u32>,
-    pub(crate) subject_hits: HashMap<u32, Vec<&'h PairwiseHit>>,
-    pub(crate) subject_hit_indices: HashMap<u32, Vec<HspIndex>>,
-    pub(crate) subject_titles: HashMap<u32, Vec<u8>>,
+    pub(crate) subject_hits: FxHashMap<u32, Vec<&'h PairwiseHit>>,
+    pub(crate) subject_hit_indices: FxHashMap<u32, Vec<HspIndex>>,
+    pub(crate) subject_titles: FxHashMap<u32, Vec<u8>>,
     /// The rank of each subject's alignment heading and whether it has none (`heading`), made at
     /// the first call of the query.
-    headings: std::sync::OnceLock<HashMap<u32, HeadingPlace>>,
+    headings: std::sync::OnceLock<FxHashMap<u32, HeadingPlace>>,
 }
 
 /// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
@@ -154,8 +154,8 @@ impl<'h> QueryGroup<'h> {
         if query_hits.is_empty() {
             return None;
         }
-        let mut subject_hits: HashMap<u32, Vec<&PairwiseHit>> = HashMap::new();
-        let mut subject_hit_indices: HashMap<u32, Vec<HspIndex>> = HashMap::new();
+        let mut subject_hits: FxHashMap<u32, Vec<&PairwiseHit>> = FxHashMap::default();
+        let mut subject_hit_indices: FxHashMap<u32, Vec<HspIndex>> = FxHashMap::default();
         let mut subject_order: Vec<u32> = Vec::new();
         let shown = shown_subjects(query_hits.iter().map(|(_, hit)| hit.hit.s_idx), joins);
         for (&(hsp_index, hit), shown) in query_hits.iter().zip(shown) {
@@ -168,7 +168,7 @@ impl<'h> QueryGroup<'h> {
                 .or_default()
                 .push(hsp_index);
         }
-        let subject_titles: HashMap<u32, Vec<u8>> = subject_order
+        let subject_titles: FxHashMap<u32, Vec<u8>> = subject_order
             .iter()
             .map(|&s_idx| {
                 let title = subject_titles
@@ -420,7 +420,7 @@ impl<'h> QueryGroup<'h> {
         Option<(usize, super::hit_sort::FailedRead)>,
     )> {
         let mut order: Vec<u32> = Vec::new();
-        let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
+        let mut grouped: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
         for (at, shown) in shown_subjects(s_idxs.iter().copied(), &joins)
             .into_iter()
             .enumerate()
@@ -482,7 +482,7 @@ impl<'h> QueryGroup<'h> {
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
         let (shown, mut order, mut grouped) = group_rows(&hits, &joins);
         // The group whose hit shows each group that the sort joins to the one before it.
-        let mut joined_to: HashMap<u32, u32> = HashMap::new();
+        let mut joined_to: FxHashMap<u32, u32> = FxHashMap::default();
         if let Some(sorted) = sort_group(
             &order,
             &grouped,
@@ -511,8 +511,8 @@ impl<'h> QueryGroup<'h> {
             order = sorted_order;
         }
         // Each hit's subjects, each once, in the order of their first rows.
-        let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
-        let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut members: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+        let mut seen: rustc_hash::FxHashSet<u32> = Default::default();
         for (&(s_idx, _), shown) in hits.iter().zip(&shown) {
             if seen.insert(s_idx) {
                 let shown = joined_to.get(shown).unwrap_or(shown);
@@ -525,7 +525,7 @@ impl<'h> QueryGroup<'h> {
             reading.shown.descriptions,
             found_before,
         );
-        let position: HashMap<u32, usize> = order
+        let position: FxHashMap<u32, usize> = order
             .iter()
             .enumerate()
             .map(|(hit, &shown)| (shown, hit))
@@ -625,11 +625,11 @@ pub(crate) fn writer_reads(
         return Default::default();
     };
     let position = |shown: &u32| group.subject_order.iter().position(|s| s == shown).unwrap();
-    let shown_in: HashMap<u32, u32> = group
+    let shown_in: FxHashMap<u32, u32> = group
         .hsps()
         .map(|(shown, hit)| (hit.hit.s_idx, shown))
         .collect();
-    let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut members: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for row in rows {
         let hit = members.entry(shown_in[&row.hit.s_idx]).or_default();
         if !hit.contains(&(row.hit.s_idx as usize)) {
@@ -733,7 +733,7 @@ pub(crate) fn shown_subjects(
     s_idxs: impl IntoIterator<Item = u32>,
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    let mut shown_in: HashMap<u32, u32> = HashMap::new();
+    let mut shown_in: FxHashMap<u32, u32> = FxHashMap::default();
     let mut previous: Option<(u32, u32)> = None;
     s_idxs
         .into_iter()
@@ -765,10 +765,10 @@ pub(crate) fn shown_subjects(
 fn group_rows<T>(
     hits: &[(u32, T)],
     joins: impl Fn(u32, u32) -> bool,
-) -> (Vec<u32>, Vec<u32>, HashMap<u32, Vec<(u32, &T)>>) {
+) -> (Vec<u32>, Vec<u32>, FxHashMap<u32, Vec<(u32, &T)>>) {
     let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), joins);
     let mut order: Vec<u32> = Vec::new();
-    let mut grouped: HashMap<u32, Vec<(u32, &T)>> = HashMap::new();
+    let mut grouped: FxHashMap<u32, Vec<(u32, &T)>> = FxHashMap::default();
     for ((s_idx, hit), &shown) in hits.iter().zip(&shown) {
         grouped
             .entry(shown)
@@ -836,7 +836,7 @@ impl SortedGroup {
 /// sort by it.
 fn sort_group<T>(
     order: &[u32],
-    hits: &HashMap<u32, Vec<T>>,
+    hits: &FxHashMap<u32, Vec<T>>,
     scores: impl Fn(u32, usize, &T) -> super::hit_sort::HspScores,
     own: impl Fn(&T) -> u32,
     mut joins: impl FnMut(u32, u32) -> bool,

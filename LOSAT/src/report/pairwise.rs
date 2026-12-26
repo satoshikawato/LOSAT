@@ -863,7 +863,7 @@ fn seen_row_range(
 fn read_row_range<'a>(
     remaps: bool,
     mut oids: impl Iterator<Item = &'a u32>,
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     row: AlignRow,
 ) -> Option<RowRangeError> {
     oids.find_map(|oid| {
@@ -983,7 +983,7 @@ fn sort_stop(
     sort: super::hit_sort::ReportSort,
     remaps: bool,
     order: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<EmptyRowsStop> {
     // Whether the subject holds an HSP with empty rows that the mapper rewrote: its Dense-seg
     // throws.
@@ -3399,7 +3399,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     writer: &mut W,
     subject_order: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
     subject_labels: &[DescriptionLabel],
@@ -4845,7 +4845,7 @@ fn described_row_range(
     remaps: bool,
     given: GivenRows<'_>,
     descriptions: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
     descriptions.iter().find_map(|oid| {
         if given.of_subject(*oid).is_some() {
@@ -4866,7 +4866,7 @@ fn described_row_range(
 pub(super) fn table_reads_throw(
     reads: super::subject_scores::RowReads,
     s_idx: u32,
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> bool {
     use super::subject_scores::RowReads;
     match reads {
@@ -5859,7 +5859,7 @@ fn write_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     given: GivenRows<'_>,
     show_sum_n: bool,
     columns: Option<SortColumns>,
@@ -6143,7 +6143,7 @@ pub(crate) fn is_sort_column_refusal(error: &anyhow::Error) -> bool {
 pub(crate) struct GivenRows<'a> {
     values: &'a [(u32, super::serial::seqalign_read::TableValues)],
     scores: super::hit_sort::GivenScores<'a>,
-    first: Option<&'a std::collections::HashMap<u32, Vec<HspIndex>>>,
+    first: Option<&'a rustc_hash::FxHashMap<u32, Vec<HspIndex>>>,
 }
 
 impl<'a> GivenRows<'a> {
@@ -6161,7 +6161,7 @@ impl<'a> GivenRows<'a> {
     /// archive gives), with each subject's HSP indices `first`.
     pub(crate) fn of(
         config: &'a PairwiseConfig,
-        first: &'a std::collections::HashMap<u32, Vec<HspIndex>>,
+        first: &'a rustc_hash::FxHashMap<u32, Vec<HspIndex>>,
     ) -> Self {
         Self {
             values: &config.table_values,
@@ -6847,10 +6847,10 @@ fn write_blastn_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
-    subject_titles: &std::collections::HashMap<u32, Vec<u8>>,
+    subject_titles: &rustc_hash::FxHashMap<u32, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
     show_sum_n: bool,

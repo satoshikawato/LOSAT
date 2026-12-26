@@ -1,0 +1,42 @@
+name: Shared two hit research
+on:
+  push:
+    branches: [codex/shared-two-hit-f99197f5]
+permissions:
+  contents: read
+env:
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.92.0 --profile minimal && rustup default 1.92.0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            LOSAT/target
+          key: shared2-f99197f5-rust192-base1
+      - run: |
+          cd LOSAT
+          rustc -Vv
+          cargo build --release --locked --bin losat
+          cp target/release/losat ../devbin
+          cd ..
+          sha256sum devbin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baseline
+          path: devbin
+          retention-days: 3

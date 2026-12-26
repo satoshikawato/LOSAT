@@ -8528,11 +8528,12 @@ fn the_mappers_archive_keeps_rule_1_for_each_kind() {
 // Line RG-XT item X7-6c (DESIGN_6c 2.2): `SubjectFinds::resolve` rule 2 where the program's archive
 // writes finds. A find of one numbered query by the Seq-align id that NCBI's exact rule takes (own,
 // a record without an id found by its generated id `lcl|Subject_1`, weak true) is found and kept
-// for the archive (`archived`: the subject index and the query's number); several queries
-// (`Found::Several`), a weak find by the weak keys alone, a query of a later batch, a display find
-// (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1) and the narrower find
-// rules (`WrittenFinds::Refused`, `GeneratedOnly`, `WithoutRows`) keep today's refusal. Every
-// program's archive writes its finds since step 4b.
+// for the archive (`archived`: the subject index and the query's number), and so is, of several
+// queries (`Found::Several`), the one that NCBI's scope takes by their ids (item X7-2g-R3); several
+// whose ids tell none, a weak find by the weak keys alone, a query of a later batch, BLASTX's and
+// TBLASTN's mapper (rule 1) and the narrower find rules (`WrittenFinds::Refused`, `GeneratedOnly`,
+// `WithoutRows`) are refused, and a display find is written with nothing archived. Every program's
+// archive writes its finds since step 4b.
 #[test]
 fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     use crate::blastinput::app::Program;
@@ -8543,6 +8544,8 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     let weak = ("gb|KCW91004|", "gb|KCW91004.1|");
     let superset = ("pir|AB12|", "lcl|qa pir||AB12");
     let several = ("gb|KCW91004|", "gb|KCW91004.1| gb|KCW91004.2|");
+    let reversed = ("gb|KCW91004|", "gb|KCW91004.2| gb|KCW91004.1|");
+    let alike = ("gb|KCW91004|", "gb|KCW91004.1|NAMEA gb|KCW91004.1|NAMEB");
     let later = ("lcl|kco1", "lcl|qa / lcl|kco1");
     // A record without an id (`~`), whose generated id `lcl|Subject_1` is the query's id.
     let generated = ("~lcl|Subject_1", "lcl|Subject_1");
@@ -8610,10 +8613,20 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
         resolve(display, archive(), blastp),
         Ok((vec![4], Vec::new()))
     );
-    // Several queries, the weak keys alone, a later batch's query: refused as before.
+    // Several queries: the later version is archived, in either order of the queries, as NCBI
+    // BLAST+ 2.17.0 writes it (row `db.x76.blastp.several.f11`; the weak match takes the better
+    // handle, scope_info.cpp:865-882, `CSeq_id_Textseq_Tree::IsBetterVersion`).
+    for (pair, query) in [(several, 1), (reversed, 0)] {
+        assert_eq!(
+            resolve(pair, archive(), blastp),
+            Ok((vec![4], vec![(4, query)])),
+            "{pair:?}"
+        );
+    }
+    // Several queries whose ids tell none, the weak keys alone, a later batch's query: refused.
     assert_eq!(
-        resolve(several, archive(), blastp),
-        Err((words("gb|KCW91004.1|", "BLASTP"), Vec::new()))
+        resolve(alike, archive(), blastp),
+        Err((words("gb|KCW91004.1|NAMEA", "BLASTP"), Vec::new()))
     );
     assert_eq!(
         resolve(superset, archive(), blastp),

@@ -332,6 +332,9 @@ pub struct OptionInputs {
     /// The remote options of an imported strategy's handle (`CBlastOptionsBuilder::GetSearchOptions`,
     /// `RemoteOptions::built`): they replace the handle and the command line's classes.
     pub imported: Option<Vec<Param>>,
+    /// The subject Bioseqs of an imported strategy, as read (`ArchiveRequest::subjects`).
+    pub(crate) imported_subjects:
+        Option<std::sync::Arc<Vec<crate::report::serial::asn_types::Value>>>,
     /// NCBI's name of the running application where it is not the kind's: the application of
     /// a command line that imports another program's strategy, whose posts all carry its prefix
     /// (`ArchiveRequest::application`); `None`: the kind's own (`RequestKind::application`).
@@ -395,6 +398,7 @@ impl OptionInputs {
             gap_trigger: 22.0,
             num_iterations: None,
             imported: None,
+            imported_subjects: None,
             application: None,
             ignore_msa_master: false,
             phi_pattern: None,

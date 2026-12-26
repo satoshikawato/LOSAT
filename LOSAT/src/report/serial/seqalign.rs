@@ -102,16 +102,30 @@ pub(crate) fn seqalign_evalue(evalue: f64) -> f64 {
 /// The E-value and the bit score that a Seq-align of an HSP whose search made `evalue` and
 /// `bit_score` carries: the E-value after `seqalign_evalue` (every value below 1e-180, a negative
 /// one too, is 0), which leaves a NaN, the E-value the Seq-align lacks (`seqalign_evalue_absent`),
-/// and the bit score where it is 0 or above, else the readers' default -1
-/// (`CAlignFormatUtil::GetAlnScores`).
+/// and the bit score where the Seq-align carries it (`seqalign_bit_score_present`), else the
+/// readers' default -1 (`CAlignFormatUtil::GetAlnScores`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
 pub(crate) fn seqalign_scores(evalue: f64, bit_score: f64) -> (f64, f64) {
     (
         seqalign_evalue(evalue),
-        if bit_score >= 0.0 { bit_score } else { -1.0 },
+        if seqalign_bit_score_present(bit_score) {
+            bit_score
+        } else {
+            -1.0
+        },
     )
+}
+
+/// Whether the Seq-align of an HSP carries its bit score `bit_score`: NCBI writes one of 0 or
+/// above only, so a negative one and a NaN are absent (the readers' -1 of `seqalign_scores`). The
+/// one test of `seqalign_scores`, of the writers that omit it (the ASN.1 scores) and of the merge
+/// of RPS volumes, whose `GetNamedScore` leaves its variable where the score is absent.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1192-1197
+pub(crate) fn seqalign_bit_score_present(bit_score: f64) -> bool {
+    bit_score >= 0.0
 }
 
 /// Whether the Seq-align of an HSP lacks its E-value `evalue`, a NaN (NCBI writes a value of 0 or
@@ -303,6 +317,53 @@ impl Segments {
         &self.strands
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
+    /// Puts back the segments of an archive's Dense-seg without letters in either row that its
+    /// edit script left out (`unlettered`: each with its HSP's index, its index among the
+    /// Dense-seg's segments but those of length 0, which have no column, and its length, in their
+    /// order; `PairwiseConfig::unlettered_of`), between these segments, which are the Dense-seg's
+    /// others: outfmt 0's `CAlnVec` is of the Seq-align's own segments. Each is a gap in both rows
+    /// with the strands of the segments (the rows' first, as `set_dense_seg`'s). No segment for
+    /// every search's HSP: nothing is moved.
+    #[inline]
+    pub(crate) fn insert_unlettered(&mut self, unlettered: &[(u32, u32, u32)]) {
+        if !unlettered.is_empty() {
+            self.insert_unlettered_segments(unlettered);
+        }
+    }
+
+    /// `insert_unlettered` of a non-empty `unlettered`.
+    #[cold]
+    #[inline(never)]
+    fn insert_unlettered_segments(&mut self, unlettered: &[(u32, u32, u32)]) {
+        let pairs: Vec<[SubjectPos; 2]> = self.stored_starts().pairs().collect();
+        let lens = std::mem::take(&mut self.lens);
+        let strands = std::mem::take(&mut self.strands);
+        let gap_strands = [
+            strands.first().copied().unwrap_or(Strand::Plus),
+            strands.get(1).copied().unwrap_or(Strand::Plus),
+        ];
+        self.clear();
+        let mut kept = pairs.into_iter().zip(lens).zip(strands.chunks_exact(2));
+        let mut gaps = unlettered.iter().peekable();
+        loop {
+            let segment = self.lens.len();
+            if let Some(&(_, _, len)) = gaps.next_if(|&&(_, at, _)| at as usize == segment) {
+                self.push_starts([GAP_VALUE, GAP_VALUE]);
+                self.lens.push(len as i32);
+                self.strands.extend(gap_strands);
+            } else if let Some(((pair, len), pair_strands)) = kept.next() {
+                self.push_starts(pair);
+                self.lens.push(len);
+                self.strands.extend_from_slice(pair_strands);
+            } else {
+                // (A segment of `unlettered` past the Dense-seg's segments is not put back: the
+                // rows' columns then differ from the segments', `write_hsp_rows`' internal error.)
+                break;
+            }
+        }
+    }
+
     /// The segments of a Dense-seg of two rows read from a BLAST archive (`ds`): its starts (2
     /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
     /// which every segment takes (the SAM formatter reads the first segment's).
@@ -351,8 +412,14 @@ pub(crate) fn gapped_segments(
 /// records): `collect_seq_align_data` of the HSP at those coordinates. NCBI makes the segments in
 /// the searched letters and `RemapToQueryLoc` and `s_RemapToSubjectLoc` add the starts of the
 /// ranges to the rows: the same starts, as a protein row has no strand to remap (the query-anchored
-/// reports, `report::query_anchored`).
-pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segments) {
+/// reports, `report::query_anchored`). `put_back`: the columns of the HSP's segments without
+/// letters in either row that its writer puts back (`Segments::insert_unlettered`; 0 for every
+/// search), which `hit.length` holds and the edit script does not.
+pub(crate) fn protein_row_segments(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let record = HspRecord {
         subject: 0,
         q_offset: hit.q_start as i32 - 1,
@@ -377,23 +444,28 @@ pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segm
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1138-1229,1378-1406
     // A `-subject` PHI-BLAST HSP whose trailing `Del` crossed the subject's end has its scores
     // invalidated (`raw_score < 0`) and a trailing all-gap segment (`starts = [-1, -1]`) of
-    // `hit.length - ops_len` columns after the edit script's segments.
+    // `hit.length - ops_len` columns after the edit script's segments, those put back left out.
     if hit.raw_score < 0 {
-        append_trailing_both_gap_segment(hit, segments);
+        append_trailing_both_gap_segment(hit, put_back, segments);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229,1378-1406
 /// Appends a trailing all-gap Dense-seg segment (`starts = [-1, -1]`) when a remapped `-subject`
-/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script.
+/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script and the
+/// `put_back` columns (`protein_row_segments`).
 #[cold]
 #[inline(never)]
-fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Segments) {
+fn append_trailing_both_gap_segment(
+    hit: &crate::common::Hit,
+    put_back: usize,
+    segments: &mut Segments,
+) {
     let Some(ops) = hit.gap_info.as_deref() else {
         return;
     };
     let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-    let extra = hit.length.saturating_sub(ops_len);
+    let extra = hit.length.saturating_sub(ops_len + put_back);
     if extra > 0 {
         segments.push_starts([GAP_VALUE, GAP_VALUE]);
         segments.lens.push(extra as i32);
@@ -497,10 +569,42 @@ pub(crate) fn nucleotide_row_segments(
 /// (curr_pos + num) + frame + 1`), where the HSP's offset in that frame's residues is exact (the
 /// frame is that of the row's first nucleotide). A row of a minus frame is on the minus strand
 /// (`s_Frame2Strand`); the query frame is the query's group (`query_anchored::Hsps`).
+///
+/// A row of a plus frame whose start lies above its end runs from its high end
+/// (`blast_formatter`'s row of a strand other than minus whose segments are in the order of a
+/// minus-strand HSP's, gapped or not, `descending_row`): its segments are a minus-strand row's
+/// over the same nucleotides, with the plus strand that NCBI gives such a row
+/// (`IsPositiveStrand`, `high_end_row_segments`). A search's rows run up (the hit's frames and
+/// ends tell it, `plus_row_descends`) and are made as they always were (`rows_segments`), but
+/// the empty row of a length-0 BLASTX `-window_size 0` HSP, whose values are the same there.
 pub(crate) fn translated_row_segments(
     hit: &crate::common::Hit,
     query: Option<(i8, usize)>,
     subject: Option<(i8, usize)>,
+    segments: &mut Segments,
+) -> crate::report::query_anchored::HspStrands {
+    let plus = |translated: Option<(i8, usize)>| translated.is_some_and(|(frame, _)| frame > 0);
+    if plus_row_descends((hit.q_start, hit.q_end), plus(query))
+        || plus_row_descends((hit.s_start, hit.s_end), plus(subject))
+    {
+        return high_end_row_segments(hit, query, subject, segments);
+    }
+    rows_segments(
+        hit,
+        ((hit.q_start, hit.q_end), query),
+        ((hit.s_start, hit.s_end), subject),
+        segments,
+    )
+}
+
+/// `translated_row_segments` of the hit `hit` whose query and subject rows are given by their
+/// shown start and end and their translation (`query`, `subject`): the hit's own, or those of a
+/// row that runs from its high end in the minus frame of that end (`high_end_row_segments`).
+#[inline(always)]
+fn rows_segments(
+    hit: &crate::common::Hit,
+    (query_ends, query): ((usize, usize), Option<(i8, usize)>),
+    (subject_ends, subject): ((usize, usize), Option<(i8, usize)>),
     segments: &mut Segments,
 ) -> crate::report::query_anchored::HspStrands {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:114-140
@@ -538,8 +642,8 @@ pub(crate) fn translated_row_segments(
             None => (low - 1, high, 0, 0),
         }
     };
-    let (q_offset, q_end, q_frame, query_length) = row(hit.q_start, hit.q_end, query);
-    let (s_offset, s_end, s_frame, subject_length) = row(hit.s_start, hit.s_end, subject);
+    let (q_offset, q_end, q_frame, query_length) = row(query_ends.0, query_ends.1, query);
+    let (s_offset, s_end, s_frame, subject_length) = row(subject_ends.0, subject_ends.1, subject);
     // A query's positions are below 2^31 (`HspRecord::q_offset`).
     let record = HspRecord {
         subject: 0,
@@ -583,6 +687,160 @@ pub(crate) fn translated_row_segments(
         ),
         no_widths: false,
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:599-603
+/// `translated_row_segments` of a hit with a translated row of a plus frame whose start lies above
+/// its end (`plus_row_descends`; `blast_formatter`'s, never a search's): a row that runs from its
+/// high end (`descending_row`) is made as a minus-strand row over the same nucleotides, in the
+/// minus frame of that end, with the plus strand in every segment that NCBI gives it; it is not a
+/// minus row of the query-anchored groups, and a query row is grouped under the minus frame of its
+/// high end, as `s_GetStdsegMasterFrame` reads every strand but plus
+/// (`HspStrands::strandless_query`). Every other row is the hit's own (`rows_segments`).
+#[cold]
+#[inline(never)]
+fn high_end_row_segments(
+    hit: &crate::common::Hit,
+    query: Option<(i8, usize)>,
+    subject: Option<(i8, usize)>,
+    segments: &mut Segments,
+) -> crate::report::query_anchored::HspStrands {
+    let ops = hit.gap_info.as_deref().unwrap_or(&[]);
+    let query_high = descending_row(ops, AlignRow::Query, (hit.q_start, hit.q_end), query);
+    let subject_high = descending_row(ops, AlignRow::Subject, (hit.s_start, hit.s_end), subject);
+    let given = |high: Option<(usize, usize, i8)>,
+                 ends: (usize, usize),
+                 translated: Option<(i8, usize)>| {
+        match high {
+            Some((high, low, frame)) => {
+                ((high, low), translated.map(|(_, length)| (frame, length)))
+            }
+            None => (ends, translated),
+        }
+    };
+    let mut strands = rows_segments(
+        hit,
+        given(query_high, (hit.q_start, hit.q_end), query),
+        given(subject_high, (hit.s_start, hit.s_end), subject),
+        segments,
+    );
+    for (row, high) in [query_high, subject_high].into_iter().enumerate() {
+        if high.is_some() {
+            for strand in segments.strands.iter_mut().skip(row).step_by(2) {
+                *strand = Strand::Plus;
+            }
+        }
+    }
+    strands.query_minus &= query_high.is_none();
+    strands.subject_minus &= subject_high.is_none();
+    strands
+}
+
+/// Whether a row whose shown start and end are `ends` can run from its high end
+/// (`high_end_row`): a row of a plus frame (`plus_frame`) whose start lies above its end. A
+/// search's row of a plus frame runs up but the empty row of a length-0 BLASTX `-window_size 0`
+/// HSP (`(from + 1, from)`; the same values on either path); `blast_formatter`'s archives can.
+#[inline(always)]
+pub(crate) fn plus_row_descends(ends: (usize, usize), plus_frame: bool) -> bool {
+    ends.0 > ends.1 && plus_frame
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-680
+/// The nucleotides of a translated row (`translated`: its frame and its record's length) of a plus
+/// frame whose shown start `ends.0` lies above its shown end `ends.1` (`high_end_row`): `(high,
+/// low, frame)` (1-based) with the minus frame of the high end in the record
+/// (`minus_frame_of_high_end`), in which the row's segments are a minus-strand row's. `None` for
+/// any other row.
+fn descending_row(
+    ops: &[GapEditOp],
+    row: AlignRow,
+    ends: (usize, usize),
+    translated: Option<(i8, usize)>,
+) -> Option<(usize, usize, i8)> {
+    let (frame, length) = translated?;
+    let (high, low) = high_end_row(ends, frame > 0, row_residues(ops, row))?;
+    Some((high, low, minus_frame_of_high_end(high, length, row)))
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-680
+/// The high and low ends `(high, low)` (1-based) of a translated row of a plus frame (`plus_frame`)
+/// whose shown start `ends.0` lies above its shown end `ends.1`: `blast_formatter`'s row of a
+/// strand other than minus (plus, unknown, both, both-rev, other or none, which an archive can
+/// hold) whose segments run from its high end (the order of a minus-strand HSP's), gapped or not,
+/// whose start and end are `CAlnMap::GetSeqStart` and `GetSeqStop` of a row on the plus strand,
+/// its first segment's start and its last segment's stop (no search makes such a row; a protein
+/// row never runs from its high end, as the rebuild of its segments in
+/// `blast_formatter::pairwise`'s `HspCore::check_edit_script` refuses it). Its high end is its
+/// first segment's stop, the start and that segment's codons past it, and its low end lies its
+/// codons below; `residues` are the row's residues in each segment (`row_residues`), 0 where it
+/// has a gap. `None` for any other row (and for a row without residues).
+fn high_end_row(
+    ends: (usize, usize),
+    plus_frame: bool,
+    residues: impl Iterator<Item = usize> + Clone,
+) -> Option<(usize, usize)> {
+    if !plus_row_descends(ends, plus_frame) {
+        return None;
+    }
+    let first = residues.clone().find(|&n| n > 0)?;
+    let total: usize = residues.sum();
+    let codon = CODON_LENGTH as usize;
+    let high = ends.0 - 1 + codon * first;
+    let low = (high + 1).checked_sub(codon * total)?;
+    Some((high, low))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
+/// The 1-based range `(from, to)` of a row of a report's `Hit` whose shown start and end are
+/// `ends`: what NCBI's sorts and coverage read of the row of the Seq-align
+/// (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`), for a row that a search wrote
+/// or whose archive's segments `blast_formatter::pairwise`'s `HspCore::check_edit_script` rebuilt
+/// and checked, whose Dense-seg covers the row's intervals (where it does not,
+/// `seqalign_read::PairDenseg::truncated`, the report reads the row as stored,
+/// `hit_sort::GivenScores`; `blast_formatter`'s other reads of a Seq-align read its rows as
+/// stored, `blast_formatter::pairwise::row_ranges`). A translated row
+/// of a plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its
+/// residues in each segment, `row_residues`) is the Std-seg's, whose range is the least and
+/// greatest nucleotide of its intervals: `(low, high)`, where its ends say only its first and
+/// last segments' starts. Every other row's range lies between its ends, from the lower to the
+/// higher (a minus-strand row's start is its high end).
+pub(crate) fn row_seq_range(
+    ends: (usize, usize),
+    plus_frame: bool,
+    residues: impl Iterator<Item = usize> + Clone,
+) -> (usize, usize) {
+    match high_end_row(ends, plus_frame, residues) {
+        Some((high, low)) => (low, high),
+        None => (ends.0.min(ends.1), ends.0.max(ends.1)),
+    }
+}
+
+/// The residues of row `row` in each operation of the edit script `ops`: both rows' in a `Sub`,
+/// the query's in an `Ins`, the subject's in a `Del`, 0 where the row has a gap.
+pub(crate) fn row_residues(
+    ops: &[GapEditOp],
+    row: AlignRow,
+) -> impl Iterator<Item = usize> + Clone + '_ {
+    ops.iter().map(move |op| match (op, row) {
+        (GapEditOp::Sub(n), _)
+        | (GapEditOp::Ins(n), AlignRow::Query)
+        | (GapEditOp::Del(n), AlignRow::Subject) => *n as usize,
+        _ => 0,
+    })
+}
+
+/// The minus frame of the high end `high` (1-based) of a translated row `row` in its record of
+/// `length` nucleotides (`tabular_seqalign::frame`, a record that holds the row): the frame of a
+/// row that runs from its high end (`descending_row`), whose segments are a minus-strand row's,
+/// and the query-anchored group of a strandless query row (`HspStrands::strandless_query`).
+pub(crate) fn minus_frame_of_high_end(high: usize, length: usize, row: AlignRow) -> i8 {
+    crate::report::tabular_seqalign::frame(
+        high as i64 - 1,
+        Strand::Minus,
+        length.max(high) as i64,
+        row,
+    ) as i8
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:820-842
@@ -1104,7 +1362,7 @@ fn write_score_list<E: Encoder>(enc: &mut E, hsp: &HspRecord<'_>, query_length: 
         let score_type = if hsp.num <= 1 { "e_value" } else { "sum_e" };
         write_score_real(enc, score_type, seqalign_evalue(hsp.evalue));
     }
-    if hsp.bit_score >= 0.0 {
+    if seqalign_bit_score_present(hsp.bit_score) {
         write_score_real(enc, "bit_score", hsp.bit_score);
     }
     if hsp.num_ident >= 0 {
@@ -1991,22 +2249,29 @@ impl AlignLengths {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
     /// [`Self::within_query_range`] also removing any trailing all-gap segment of a remapped
-    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops)`).
+    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops) + put_back`). `put_back`: the
+    /// columns of the segments without letters in either row that the HSP's writer puts back
+    /// (`protein_row_segments`; 0 for every search), which `length` and `gaps` hold.
     #[inline]
-    pub(crate) fn within_query_range_for_score(self, ops: &[GapEditOp], raw_score: i32) -> Self {
+    pub(crate) fn within_query_range_for_score(
+        self,
+        ops: &[GapEditOp],
+        raw_score: i32,
+        put_back: usize,
+    ) -> Self {
         if raw_score < 0 {
-            return self.within_query_range_remapped(ops);
+            return self.within_query_range_remapped(ops, put_back);
         }
         self.within_query_range(ops)
     }
 
     #[cold]
     #[inline(never)]
-    fn within_query_range_remapped(self, ops: &[GapEditOp]) -> Self {
+    fn within_query_range_remapped(self, ops: &[GapEditOp], put_back: usize) -> Self {
         let mut adjusted = self;
         if !ops.is_empty() {
             let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
-            let both_gaps = adjusted.length.saturating_sub(ops_len);
+            let both_gaps = adjusted.length.saturating_sub(ops_len + put_back);
             if both_gaps > 0 {
                 adjusted.length = adjusted.length.saturating_sub(both_gaps);
                 adjusted.gaps = adjusted.gaps.saturating_sub(both_gaps);
@@ -2038,6 +2303,40 @@ impl RowEndGaps {
     pub(crate) fn span(self, len: usize) -> (usize, usize) {
         let lo = self.leading.min(len);
         (lo, len.saturating_sub(self.trailing).max(lo))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+    /// These end gaps of `row` (`row_end_gaps` of `ops`) with the segments without letters in
+    /// either row put back between the edit script's (`unlettered`, in their order, each with its
+    /// index among all the segments: `Segments::insert_unlettered`) that lie before the row's
+    /// first letter or after its last: `GetWholeAlnSeqString` fills every segment outside the
+    /// row's first and last segments with letters with the end character. A row without letters
+    /// keeps none.
+    pub(crate) fn with_unlettered(
+        mut self,
+        ops: &[GapEditOp],
+        unlettered: &[(u32, u32, u32)],
+        row: AlignRow,
+    ) -> Self {
+        let has_letter = |op: &GapEditOp| op_has_row_letter(op, row);
+        let (Some(first), Some(last)) = (
+            ops.iter().position(has_letter),
+            ops.iter().rposition(has_letter),
+        ) else {
+            return self;
+        };
+        for (earlier, &(_, at, len)) in unlettered.iter().enumerate() {
+            // The segments of the edit script before it.
+            let ops_before = (at as usize).saturating_sub(earlier);
+            if ops_before <= first {
+                self.leading += len as usize;
+                self.opens += 1;
+            } else if ops_before > last {
+                self.trailing += len as usize;
+                self.opens += 1;
+            }
+        }
+        self
     }
 }
 

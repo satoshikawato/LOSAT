@@ -40,7 +40,7 @@ pub enum ArchiveShare {
     Checked,
     /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
     /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
-    /// them alone (`api::archive_rerun`).
+    /// them alone (`api::alone`).
     Alone,
 }
 
@@ -426,15 +426,15 @@ pub struct BlastpArgs {
     pub app: BlastpApp,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     /// The settings by which the options' resolution looks up the file of an ungapped search's
     /// `-matrix` that NCBI's tables do not have (`ResolvedBlastpArgs::matrix_file`): the command
-    /// line's own settings (`search_cli`, `search_database`) and, for a search of the library with
-    /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
-    /// has no file system. Not a public option.
+    /// line's own settings (`search_cli`, `search_database`) and, for a `-subject` search of the
+    /// library or of LOSAT Web, its run's (`api::start::give_subject_matrix_search`, from the
+    /// run's application start); `None` otherwise. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// The writes of the database handler's reading of the taxid or seqid list of `-db`
     /// (`DbFilterArgs::resolve`: the posts of a missing taxonomy file, the standard error line of
@@ -455,8 +455,8 @@ pub struct BlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1460-1471 (cited at
     // `ResolvedBlastpArgs::sum_stats`)
     /// psiblast's `-sum_stats true` (`CGenericSearchArgs`): every round links the HSPs of each
-    /// subject with sum statistics (`core::link_hsps`). blastp and rpsblast have no such argument
-    /// (NCBI's rpsblast's `-sum_stats true` is refused, `rps_hooks`).
+    /// subject with sum statistics (`core::link_hsps`). blastp has no such argument; rpsblast's
+    /// `-sum_stats` is `RpsSearch::sum_stats` (`ResolvedBlastpArgs::rps_search`).
     pub sum_stats: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
     // The position in the whole input of the first of these records, as a reader's counter
@@ -508,7 +508,7 @@ impl BlastpArgs {
     /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
     /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
     /// that writes them (`later_search`; the rerun of a joined archive,
-    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// `api::alone::rerun_command`): it neither writes them again nor moves on the numbers
     /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
     /// arguments share with its other searches.
     pub(crate) fn keep_no_pssm_files(&mut self) {
@@ -680,8 +680,9 @@ pub struct ResolvedBlastpArgs {
     /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `search`); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `make_formatter`); `None`
+    /// before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -760,7 +761,7 @@ pub struct ResolvedBlastpArgs {
     /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found with the settings' search of
     /// the call (`BlastpArgs::matrix_search`) where the options are resolved, so for every entry of
-    /// a search alike; `None` without such a file and in LOSAT Web. The first query batch is
+    /// a search alike (LOSAT Web's too); `None` without such a file. The first query batch is
     /// refused then (`blastx::query_setup::matrix_error_message`).
     pub matrix_file: Option<PathBuf>,
     pub scoring: ProteinScoringSpec,
@@ -803,8 +804,8 @@ pub struct ResolvedBlastpArgs {
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
-    /// `None` in an ordinary run.
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search_after_formatter` after the
+    /// queries are read; `None` in an ordinary run.
     pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
     /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
@@ -864,9 +865,9 @@ pub struct ResolvedBlastpArgs {
     traceback_hitlist: usize,
     /// Whether `taxdb.bti` is on NCBI's search path for a `-subject` search whose custom tabular
     /// report looks every taxid up (`x_CheckTaxDB`; `common::database::subject_taxonomy`, asked
-    /// where the command line asks, `blast_engine.rs` `open_search_database`); false otherwise,
-    /// and in LOSAT Web, which has no files. A `-db` search asks its database
-    /// (`BlastpDatabase::taxdb_found`).
+    /// where the command line asks, `blast_engine.rs` `open_search_database`, and by the searches
+    /// of the library and of LOSAT Web with their run's settings); false otherwise. A `-db` search
+    /// asks its database (`BlastpDatabase::taxdb_found`).
     pub subject_taxdb_found: bool,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `subject_taxdb_found` (`common::database::SubjectTaxdb`); `None` otherwise.
@@ -956,6 +957,21 @@ impl ResolvedBlastpArgs {
         self.formatter_app()
             .program_type()
             .filter(|_| self.phi_report.is_none())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:123-131
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496
+    /// The program type of the call's Seq-aligns whose `num_ident` BLAST XML's `catch` reads back
+    /// (`blast_xml::BlastpXml::program_type`, `serial::seqalign::read_num_ident`): the formatter's
+    /// (`formatter_app`, `BlastpApp::program_type`), but none for PHI-BLAST's call (`phi`, psiblast
+    /// `-phi_pattern`'s round 1), whose search's program is `eBlastTypePhiBlastp`, not psiblast's,
+    /// so its `num_ident` of 0 (`EngineCounts::of_call`) stays 0. The rounds after round 1 search
+    /// with PSI-BLAST's options (`phi_rounds`), whose 0 is psiblast's. Not `xml2_program_type`,
+    /// which is the formatter's in every round.
+    pub(crate) fn seqalign_program_type(&self) -> Option<crate::report::record::ProgramType> {
+        self.formatter_app()
+            .program_type()
+            .filter(|_| self.phi.is_none())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
@@ -1079,6 +1095,20 @@ impl ResolvedBlastpArgs {
         }
     }
 
+    /// Whether a run of this call's BLAST archive alone prefetches the batches too at the run's
+    /// `PRE_FETCH_SEQS_LIMIT` `limit` (`PrefetchFormat::reads_at` of the archive): psiblast's at
+    /// `INT_MAX`, and deltablast's there where `-num_iterations` is not 1. The posts of a batch's
+    /// prefetch are then the archive's too (`query_warnings::query_posts`), and a header read
+    /// after a prefetch that posted NCBI's warning of a UTF8String header posts nothing for the
+    /// archive alone (`common::database::Utf8Read::run_post`).
+    pub(crate) fn archive_prefetches(&self, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::PrefetchFormat::of(
+            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            self.archive_after_prefetch(),
+        )
+        .reads_at(limit)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
     /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
     /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round
@@ -1126,7 +1156,7 @@ impl BlastpArgs {
     /// texts of the PSSM's loads), which can differ from the archive's own run. The archive
     /// shares the search while each round's reads are those of its own run (a check at every
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
-    /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
+    /// may differ (`api::alone::ArchiveDiverged`): the caller then runs the archive
     /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
     /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
     /// archive after the organism report (outfmt 18), whose search keeps the lists as the
@@ -1157,7 +1187,7 @@ impl BlastpArgs {
     /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
     /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
     /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
-    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
     /// engine, whose round driver checks at each round boundary whether the archive's own run
     /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
     /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
@@ -1180,7 +1210,7 @@ impl BlastpArgs {
 
     /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
     /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
-    /// (`api::archive_rerun`), and keeps `FailsCall` for one round.
+    /// (`api::alone`), and keeps `FailsCall` for one round.
     pub fn archive_has_rounds(&self) -> bool {
         self.psiblast_pssm
             .as_ref()
@@ -1541,12 +1571,12 @@ impl BlastpArgs {
                     mode,
                     &options.matrix_name,
                 );
-                // The XML and JSON reports' query definition that NCBI makes from the query's
-                // annotations, refused where NCBI's report would read it: the query set-up's
-                // stop, after round 1's files (line WQA DECISIONS 153, row 22). The format is the
-                // command line's, or one of the library API's, which
-                // `blast_engine::resolve_for_formats` resolves apart.
-                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                // The XML and JSON reports' query definition, the title of the query's whole
+                // Bioseq, refused where LOSAT does not make it: the query set-up's stop, after
+                // round 1's files (line WQA DECISIONS 153, row 22). The format is the command
+                // line's, or one of the library API's, which `blast_engine::resolve_for_formats`
+                // resolves apart.
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_pssm_title(
                     &mut search,
                     &[choice.number],
                     "PSIBLAST",

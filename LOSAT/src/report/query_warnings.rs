@@ -1704,21 +1704,8 @@ impl<'a> QueryWarnings<'a> {
             let Some(posts) = placed else {
                 return Ok(());
             };
-            // Flush `report` once before the first non-empty diagnostic byte written to
-            // `sink` (matching NCBI's `cerr.tie(&cout)`): ordinary warnings, `803.7`
-            // replaced-byte posts, and strategy write-failure diagnostics flush `report` before
-            // writing, while a silent `Post::Request` leaves `report` unflushed (NCBI's
-            // `SaveSearchStrategy` does not flush `cout`).
-            let mut tied = TiedDiagnostics {
-                report,
-                sink,
-                flushed: false,
-            };
-            posts.write(&mut tied, archive)?;
-            if tied.flushed {
-                tied.sink.flush()?;
-            }
-            Ok(())
+            // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
+            write_tied(&posts, &mut || report.flush(), sink, archive)
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
         // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
@@ -1763,12 +1750,41 @@ impl Drop for PhiBatchWarnings<'_, '_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
-/// Diagnostics writer that flushes `report` once before the first non-empty write to `sink`,
-/// matching NCBI's `cerr.tie(&cout)` so bytes still held in a formatter's buffer reach the report
-/// stream before any diagnostic (`803.7`, strategy write failure, or query warning) is written,
-/// while leaving `report` unflushed when a request mark writes no diagnostics.
+/// Writes `posts` to `sink`, the run's diagnostics (`Posts::write`, with the BLAST archive
+/// `archive`), as NCBI's `cerr`, which is tied to `cout`: `tie` makes what LOSAT holds of the
+/// report reach the report's stream, once, before the first byte that reaches `sink`
+/// (`TiedDiagnostics`). Reader messages, `803.7` posts of replaced bytes (those of a search
+/// strategy request's mark too, which it posts as it releases the request) and strategy
+/// write-failure diagnostics run it before they are written, and a request of
+/// `-export_search_strategy -` runs it as it flushes `sink` before its first insertion into the
+/// report's stream (`ostream::insert_request`, `TiedDiagnostics::flush`); posts that neither
+/// write nor flush `sink` (a request mark whose request goes to a file and posts nothing: NCBI's
+/// `SaveSearchStrategy` does not flush `cout`) leave it unrun. `sink` is flushed after the posts
+/// where `tie` ran. The one owner of the tie for posts written before a report: a query's
+/// (`QueryWarnings::before_query`) and a later batch's of BLASTN's report stream
+/// (`x_rpt_stream::Stream::posts_before_wait`).
+pub(crate) fn write_tied(
+    posts: &Posts,
+    tie: &mut dyn FnMut() -> io::Result<()>,
+    sink: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
+) -> io::Result<()> {
+    let mut tied = TiedDiagnostics {
+        tie,
+        sink,
+        flushed: false,
+    };
+    posts.write(&mut tied, archive)?;
+    if tied.flushed {
+        tied.sink.flush()?;
+    }
+    Ok(())
+}
+
+/// The diagnostics of `write_tied`: `tie` runs once, before the first non-empty write to `sink`
+/// or its first flush.
 struct TiedDiagnostics<'a> {
-    report: &'a mut dyn Write,
+    tie: &'a mut dyn FnMut() -> io::Result<()>,
     sink: &'a mut dyn Write,
     flushed: bool,
 }
@@ -1776,7 +1792,7 @@ struct TiedDiagnostics<'a> {
 impl Write for TiedDiagnostics<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !buf.is_empty() && !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.write(buf)
@@ -1784,7 +1800,7 @@ impl Write for TiedDiagnostics<'_> {
 
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         if !buf.is_empty() && !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.write_all(buf)
@@ -1792,11 +1808,11 @@ impl Write for TiedDiagnostics<'_> {
 
     /// A flush of `cerr` flushes its tie first too: the search strategy of
     /// `-export_search_strategy -` (`ostream::CoutStrategy`), which NCBI inserts into the report's
-    /// `cout`, flushes here before its first insertion, so that what LOSAT's writer `report` holds
-    /// of the report before it reaches the report's stream first.
+    /// `cout`, flushes here before its first insertion, so that what LOSAT holds of the report
+    /// before it reaches the report's stream first.
     fn flush(&mut self) -> io::Result<()> {
         if !self.flushed {
-            self.report.flush()?;
+            (self.tie)()?;
             self.flushed = true;
         }
         self.sink.flush()
@@ -1858,9 +1874,9 @@ fn before_report(
 /// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
 /// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
 /// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
-/// of the archive alone prefetches too (`archive_prefetches`: psiblast's at `INT_MAX`,
-/// `PrefetchFormat::reads_at`), which makes them at the same place: then they are held for the
-/// archive like the reader's (`ArchiveHandle::at_query`).
+/// of the archive alone prefetches too (`archive_prefetches`: psiblast's and multi-round
+/// deltablast's at `INT_MAX`, `PrefetchFormat::reads_at`), which makes them at the same place:
+/// then they are held for the archive like the reader's (`ArchiveHandle::at_query`).
 #[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,

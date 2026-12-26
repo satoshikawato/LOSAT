@@ -49,14 +49,20 @@
 //! files that the native open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's
 //! trace does).
 //!
-//! Two reads of a search follow LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a
-//! search at `-outfmt` 13 or 14 without a file `-out` counts its databases' files as a search that
-//! runs does (LOSAT's engines open the subjects' headers before their XInclude check, where NCBI's
-//! ends at `UseXInclude` after the alias, index and `.Xin` files), and a `-db` search at `-outfmt`
-//! 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it there; NCBI's
-//! report looks no name up). A refusal narrower than the run's own opens would let the run read
-//! its own log, so each narrows in the change that makes the engines open what NCBI opens (line
-//! WQA D35, items E1 and E2).
+//! A search at `-outfmt` 13 or 14 without a file `-out` ends at NCBI's XInclude error
+//! (`UseXInclude`) and reads what its opening reads: the alias files, each volume's index file and
+//! LMDB file, and what its lists ask for (of a taxid list, the taxids of each OID for a negative
+//! one alone) and of its masks the algorithm tables; no header, sequence or length of its subjects,
+//! no lookup of the ids they hold and no RPS file ([`DbUse::resolved`]), no taxonomy name
+//! ([`DbUse::taxonomy_names`]), and no file of the databases that the search opens inside it,
+//! BLASTN's `-filtering_db` and `deltablast`'s `-rpsdb`, but the opening of the domain database
+//! that `-show_domain_hits` opens before ([`DbUse::opened_by`]). LOSAT's engines read those where
+//! NCBI makes its formatter or later, after the XInclude check (line WQA D35, item E1). One read of
+//! a search follows LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a `-db` search
+//! at `-outfmt` 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it
+//! there; NCBI's report looks no name up). A refusal narrower than the run's own opens would let
+//! the run read its own log, so it narrows in the change that makes the engines open what NCBI
+//! opens (line WQA D35, item E2).
 
 use std::ffi::OsStr;
 
@@ -78,7 +84,8 @@ pub(crate) enum MaskUse {
     /// (a database with GI masks has the ids of its alias files).
     AlgorithmIds,
     /// The filtering algorithms with their descriptions (`blastdbcmd -info`, the filtering
-    /// algorithm of a blast_formatter archive): the columns, or the GI-mask files.
+    /// algorithm of a blast_formatter archive, a search's mask option where the search ends at
+    /// the XInclude error, `DbUse::ending_at_xinclude`): the columns, or the GI-mask files.
     Algorithms,
     /// The masks of the sequences (a search's mask option, `blastdbcmd`'s `%m` and the letters
     /// that `-mask_sequence_with` masks): the columns, or the GI-mask files and the `.nog`.
@@ -450,11 +457,18 @@ pub(crate) struct DbUse {
     /// The LMDB files of the taxonomy ids of a version 5 volume: the taxids of the database
     /// (`.ntf`), the OIDs of each (`.nto`) and the taxids of each OID (`.not`). A search's
     /// `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` and an alias file's
-    /// `TAXIDLIST` open all three; `blastdbcmd -taxids`, `blastdb_aliastool -taxidlist` and a
-    /// blast_formatter archive's taxid list the first two, `blastdbcmd -tax_info` the first.
+    /// `TAXIDLIST` open all three (a search's positive list the first two where the search ends at
+    /// the XInclude error, `negative_taxid_list`); `blastdbcmd -taxids`,
+    /// `blastdb_aliastool -taxidlist` and a blast_formatter archive's taxid list the first two,
+    /// `blastdbcmd -tax_info` the first.
     taxids: bool,
     taxid_oids: bool,
     oid_taxids: bool,
+    /// The search's own `-negative_taxids` or `-negative_taxidlist`, or an imported strategy, which
+    /// may hold one: a negative taxid list, whose exclusion NCBI's database opening makes with the
+    /// taxids of each OID (`.not`), before the XInclude error ([`DbUse::ending_at_xinclude`]); a
+    /// positive one looks its taxids' OIDs up (`.ntf`, `.nto`) and reads no taxid of an OID there.
+    negative_taxid_list: bool,
     /// The masks that the run reads.
     masks: MaskUse,
     /// The run lists the files of the database (`blastdbcmd -metadata`): every file of each
@@ -506,6 +520,13 @@ pub(crate) struct DbUse {
     /// `-no_taxid_expansion`: a taxonomy filter keeps its own taxids, and the run does not look
     /// for `taxonomy4blast.sqlite3`.
     no_taxid_expansion: bool,
+    /// The database is one that the search opens inside it, after NCBI makes its formatter
+    /// ([`DbUse::opened_by`]): BLASTN's `-filtering_db` ([`DbUse::REPEATS`]) and `deltablast`'s
+    /// `-rpsdb` ([`DbUse::CDD_DELTA_SEARCH`]).
+    in_search: bool,
+    /// `deltablast`'s `-show_domain_hits`, under which its domain database is opened before NCBI
+    /// makes its formatter ([`DbUse::opened_by`]).
+    shows_domain_hits: bool,
 }
 
 impl DbUse {
@@ -531,6 +552,7 @@ impl DbUse {
         taxids: false,
         taxid_oids: false,
         oid_taxids: false,
+        negative_taxid_list: false,
         masks: MaskUse::None,
         listing: false,
         rps: false,
@@ -543,6 +565,8 @@ impl DbUse {
         taxonomy: TaxonomyRead::Names,
         report_taxonomy: TaxonomyRead::None,
         no_taxid_expansion: false,
+        in_search: false,
+        shows_domain_hits: false,
     };
 
     /// The use of a tool that none of [`DbUse::of_program`]'s programs is: every file of the
@@ -579,9 +603,11 @@ impl DbUse {
     /// The use of BLASTN's `-filtering_db` (and a strategy's repeat filter database): the repeat
     /// search reads the sequences alone ([`DbUse::SEQUENCES`]) and looks no name up; LOSAT's
     /// opening of the database looks for the taxonomy name database's index (`SeqDb::taxdb_found`;
-    /// NCBI's looks for none, line WQA D35 item E2).
+    /// NCBI's looks for none, line WQA D35 item E2). The repeat search masks the queries inside
+    /// the search ([`DbUse::opened_by`]).
     pub(crate) const REPEATS: Self = Self {
         taxonomy: TaxonomyRead::Index,
+        in_search: true,
         ..Self::SEQUENCES
     };
 
@@ -598,10 +624,12 @@ impl DbUse {
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
     /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
     /// filter or mask options; its domains' names are not looked up in the taxonomy name database.
+    /// The search's first round opens it ([`DbUse::opened_by`]).
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
         rps: true,
         cdd_delta: true,
         taxonomy: TaxonomyRead::None,
+        in_search: true,
         ..Self::SEARCH
     };
 
@@ -730,8 +758,10 @@ impl DbUse {
             "seqidlist" | "negative_seqidlist" => self.note_list(IdListKind::Si),
             "taxids" | "negative_taxids" | "taxidlist" | "negative_taxidlist" => {
                 self.taxid_filter = true;
+                self.negative_taxid_list |= name.starts_with("negative_");
                 self.note_list(IdListKind::TaxId);
             }
+            "show_domain_hits" => self.shows_domain_hits = true,
             "db" => self.db_given = true,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
             // rpsblast and rpstblastn open `.freq` for composition-based statistics only.
@@ -744,6 +774,7 @@ impl DbUse {
             // The strategy file may hold any of the options above.
             "import_search_strategy" => {
                 self.imports_strategy = true;
+                self.negative_taxid_list = true;
                 self.masks = self.masks.max(MaskUse::Ranges);
                 self.ipg_index = true;
                 for kind in IdListKind::ALL {
@@ -843,11 +874,14 @@ impl DbUse {
     /// names up, then the retrieval of what `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`,
     /// `-taxids` or `-taxidlist` asks, which reads what its `-outfmt` and `-mask_sequence_with`
     /// ask of each sequence, the taxonomy's names among them, and widens `-taxids` and
-    /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); this use
-    /// for any other program.
+    /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); a search
+    /// that ends at NCBI's XInclude error ([`DbUse::ending_at_xinclude`]); this use for any other
+    /// program.
     pub(super) fn resolved(self) -> Self {
-        let Reader::BlastDbCmd(request) = self.reader else {
-            return self;
+        let request = match self.reader {
+            Reader::BlastDbCmd(request) => request,
+            Reader::Search(_) if self.ends_at_xinclude() => return self.ending_at_xinclude(),
+            _ => return self,
         };
         if request.discovery {
             return Self {
@@ -921,6 +955,81 @@ impl DbUse {
                 TaxonomyRead::None
             },
             taxid_filter: request.taxids,
+            ..self
+        }
+    }
+
+    /// Whether the run is a search that ends at NCBI's XInclude error before it runs (`-outfmt` 13
+    /// or 14 without a file `-out`, `blastinput::app::ends_at_xinclude`): its report reaches no
+    /// subject.
+    fn ends_at_xinclude(self) -> bool {
+        matches!(self.reader, Reader::Search(report) if !report.reads())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:255-258
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:332-336
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:708-715
+    /// The use of a search that ends at NCBI's XInclude error before it runs (`-outfmt` 13 or 14
+    /// without a file `-out`, `UseXInclude`): the opening's files alone. It reads no header, no
+    /// sequence and no length of its subjects, and looks up no id that they hold
+    /// ([`IdLookups::Held`]); the lookups of its id lists ([`IdLookups::Asked`]) are made where
+    /// NCBI's database is opened, before the error, and are kept, and so is the read of each OID's
+    /// taxids (`.not`) of a negative taxid list (`negative_taxid_list`), which the opening makes to
+    /// exclude its OIDs; a positive taxid list reads none there. Of a mask option it reads the
+    /// algorithm tables that the formatter's resolution of the option reads
+    /// ([`MaskUse::Algorithms`], `algorithm::common::database::open_names_at_formatter`), not
+    /// the ranges (a database with GI masks: the `.nog`), which only its search reads. It opens no
+    /// RPS file: `rpsblast` opens them at its search and `rpstblastn` where it sets its search up,
+    /// after the XInclude check; `rpsblast`'s check of composition-based statistics before it
+    /// (`CheckForFreqRatioFile`) only looks whether the first volume's `.freq` is there, as
+    /// NCBI's does, and a file that is only looked at is not read: the log of a `-logfile` that
+    /// names it is made before the check, by NCBI and by LOSAT, and the run ends without opening
+    /// it. LOSAT's engines make the reads of the subjects' headers and of OID 0's length where
+    /// NCBI makes its formatter (`algorithm::common::database::FormatterReads`, after the
+    /// XInclude check; line D35-E1).
+    fn ending_at_xinclude(self) -> Self {
+        let asked = |lookups: IdLookups| {
+            if lookups == IdLookups::Asked {
+                IdLookups::Asked
+            } else {
+                IdLookups::None
+            }
+        };
+        Self {
+            headers: false,
+            letters: false,
+            lengths: false,
+            string_index: asked(self.string_index),
+            gi_index: asked(self.gi_index),
+            trace_index: asked(self.trace_index),
+            oid_taxids: self.oid_taxids && self.negative_taxid_list,
+            masks: self.masks.min(MaskUse::Algorithms),
+            rps: false,
+            cdd_delta: false,
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:54-58
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+    /// The use of a database that the search opens inside it (`in_search`: BLASTN's
+    /// `-filtering_db`, whose repeat search masks the queries, and `deltablast`'s `-rpsdb`, which
+    /// its first round opens), as the run of use `run` reads it: this use where the run's search
+    /// runs; where the run ends at NCBI's XInclude error before it runs
+    /// ([`DbUse::ending_at_xinclude`]), no file of it, but for the domain database of
+    /// `deltablast`'s `-show_domain_hits`, which NCBI and LOSAT open as a sequence database before
+    /// the formatter is made: its opening alone ([`DbUse::ending_at_xinclude`], without the RPS
+    /// files). Any other use is kept.
+    pub(crate) fn opened_by(self, run: Self) -> Self {
+        if !self.in_search || !run.ends_at_xinclude() {
+            return self;
+        }
+        if self.cdd_delta && run.shows_domain_hits {
+            return self.ending_at_xinclude();
+        }
+        Self {
+            opens: false,
             ..self
         }
     }
@@ -1135,11 +1244,7 @@ impl DbUse {
     /// that ends at the XInclude error (`-outfmt 13` and `14` without a file `-out`) does not
     /// reach.
     pub(crate) fn taxonomy_names(self, database: TaxonomyRead) -> TaxonomyRead {
-        let reaches_lookups = match self.reader {
-            Reader::Search(report) => report.reads(),
-            _ => true,
-        };
-        if reaches_lookups {
+        if !self.ends_at_xinclude() {
             database.max(self.report_taxonomy)
         } else {
             TaxonomyRead::None

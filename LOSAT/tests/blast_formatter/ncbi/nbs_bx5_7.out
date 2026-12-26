@@ -1,0 +1,28 @@
+# BLASTX 2.17.0+
+# Query: qx1 blastx query one
+# Database: ../db_search/paja
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, % query coverage per subject, % query coverage per hsp
+# 3 hits found
+qx1	BDT63572.1	62	196	82	128	46	46
+qx1	BDT63517.1	130	80	182	198	17	18
+qx1	BDT63556.1	117	185	730	752	24	24
+# BLASTX 2.17.0+
+# Query: qx2 no hits
+# Database: ../db_search/paja
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, % query coverage per subject, % query coverage per hsp
+# 14 hits found
+qx2	BDT63499.1	1	96	759	785	65	60
+qx2	BDT63522.1	47	142	1371	1401	64	64
+qx2	BDT63533.1	59	145	988	1019	58	58
+qx2	BDT63508.1	24	110	971	993	58	58
+qx2	BDT63529.1	108	58	474	490	34	34
+qx2	BDT63556.1	78	46	1822	1832	22	22
+qx2	BDT63551.1	8	73	123	142	44	44
+qx2	BDT63552.1	117	52	67	88	44	44
+qx2	BDT63516.1	73	141	1660	1682	58	46
+qx2	BDT63516.1	55	75	2130	2136	58	14
+qx2	BDT63528.1	87	137	687	703	34	34
+qx2	BDT63530.1	116	81	103	114	24	24
+qx2	BDT63523.1	13	48	381	392	24	24
+qx2	BDT63553.1	95	72	810	817	16	16
+# BLAST processed 2 queries

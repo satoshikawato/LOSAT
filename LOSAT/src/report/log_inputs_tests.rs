@@ -1641,9 +1641,16 @@ fn strategy_and_archive_databases_are_refused() {
             outfmt.into(),
         ]
     };
-    // LOSAT Web's blast_formatter run reads the same files.
+    // LOSAT Web's blast_formatter run reads the same files, which its check of a `-logfile` naming
+    // a file compares with that name (`blast_formatter::read_files`; the name of `web.log` is none
+    // of the database's files).
+    let with_web_log = |argv: &[OsString]| -> Vec<OsString> {
+        let mut words = argv.to_vec();
+        words.extend(["-logfile".into(), dir.join("web.log").into_os_string()]);
+        words
+    };
     let web_reads = |argv: &[OsString], name: &str| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         crate::utils::test_dir::lists_file(&for_log, &dir.join(name))
     };
     // The pairwise report shows the subjects and looks the ids of its alignments up in the id
@@ -1731,7 +1738,7 @@ fn strategy_and_archive_databases_are_refused() {
         ]
     };
     let web_index = |argv: &[OsString]| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         for_log.iter().any(|file| file.ends_with(b"taxdb.bti"))
     };
     for (outfmt, read, unread) in [
@@ -1772,6 +1779,63 @@ fn strategy_and_archive_databases_are_refused() {
         assert!(!web_reads(&refused_format, "bn.nin"), "Web {outfmt}");
         assert!(web_reads(&refused_format, "a.asn"), "Web {outfmt}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+// Line WQA ARCH3: LOSAT Web's check of blast_formatter's `-logfile` (`blast_formatter::read_files`,
+// called by the check of the words and by the run) reads the archive only where `-logfile` names
+// a file, the one case where its list is compared with a name (`run_files::received_log_target`),
+// and then once, so that a run without such a `-logfile` reads its archive once, in the run, as
+// NCBI 2.17.0's does (dev read it in each call, and once for each `-archive` word).
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_the_archive_for_a_log_file_alone() {
+    let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/archive_read/blastn_multi.asn");
+    let size = std::fs::metadata(&archive).unwrap().len();
+    let read_files = |words: &[OsString]| {
+        let before = thread_read_bytes();
+        let files = crate::blast_formatter::read_files(words);
+        (thread_read_bytes() - before, files)
+    };
+    let words = |extra: &[&OsStr]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-archive".into(), archive.clone().into_os_string()];
+        words.extend(extra.iter().map(|word| word.to_os_string()));
+        words
+    };
+    for log in [None, Some("-"), Some(""), Some("/dev/null")] {
+        let extra: Vec<&OsStr> = log.map_or_else(Vec::new, |name| {
+            vec![OsStr::new("-logfile"), OsStr::new(name)]
+        });
+        let (bytes, (for_log, for_out)) = read_files(&words(&extra));
+        assert!(bytes < size, "{log:?}: {bytes} bytes of {size}");
+        assert!(
+            for_log.is_empty() && for_out.is_empty(),
+            "{log:?}: {for_log:?}"
+        );
+    }
+    let dir = fresh_dir("arch3-one-read");
+    let log = dir.join("run.log");
+    let twice = words(&[
+        OsStr::new("-archive"),
+        archive.as_os_str(),
+        OsStr::new("-logfile"),
+        log.as_os_str(),
+    ]);
+    let (bytes, (for_log, _)) = read_files(&twice);
+    assert!((size..2 * size).contains(&bytes), "{bytes} bytes of {size}");
+    assert!(crate::utils::test_dir::lists_file(&for_log, &archive));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2774,6 +2838,166 @@ fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
             );
         }
     }
+}
+
+// Line WQA D35 item E1: a search at `-outfmt` 13 or 14 without a file `-out` ends
+// at NCBI's XInclude error before it reads its subjects (LOSAT's engines read their headers and
+// OID 0's length where NCBI makes its formatter), so `-logfile` may name their header, sequence
+// and id index files; the index file that its opening reads stays refused.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
+    let dir = fresh_dir("d35e1-xinclude-reads");
+    write_volume_files(
+        &dir,
+        "n",
+        &["nin", "nhr", "nsq", "nsi", "nsd", "nni", "nnd"],
+    );
+    let rps = ["rps", "loo", "aux", "freq"];
+    write_volume_files(
+        &dir,
+        "p",
+        &[
+            "pin", "phr", "psq", "psi", "psd", "pni", "pnd", rps[0], rps[1], rps[2], rps[3],
+        ],
+    );
+    for (program, db) in [
+        ("blastn", "n"),
+        ("tblastn", "n"),
+        ("tblastx", "n"),
+        ("blastp", "p"),
+        ("blastx", "p"),
+        ("psiblast", "p"),
+        ("rpsblast", "p"),
+        ("rpstblastn", "p"),
+        ("deltablast", "p"),
+    ] {
+        for (extra, ends) in [
+            (&["-outfmt", "13"][..], true),
+            (&["-outfmt", "14", "-out", "-"], true),
+            (&["-outfmt", "14", "-out", "x"], false),
+            (&["-outfmt", "6"], false),
+        ] {
+            let words = db_words(&dir.join(db), extra);
+            let what = format!("{program} {extra:?}");
+            assert!(
+                refused(program, &words, &dir.join(format!("{db}.{db}in"))),
+                "{what}"
+            );
+            for ext in ["hr", "sq"] {
+                let name = dir.join(format!("{db}.{db}{ext}"));
+                assert_eq!(refused(program, &words, &name), !ends, "{what} {ext}");
+            }
+            if ends {
+                for ext in ["si", "sd", "ni", "nd"] {
+                    let name = dir.join(format!("{db}.{db}{ext}"));
+                    assert!(!refused(program, &words, &name), "{what} {ext}");
+                }
+            }
+            // The RPS files: opened after the XInclude check, `.freq` only looked at before it.
+            let rps_search = matches!(program, "rpsblast" | "rpstblastn");
+            for ext in rps {
+                let name = dir.join(format!("{db}.{ext}"));
+                assert_eq!(
+                    refused(program, &words, &name),
+                    rps_search && !ends,
+                    "{what} {ext}"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35 item E1: a search that ends at the XInclude error opens no database
+// that its search opens inside it (BLASTN's `-filtering_db`, deltablast's `-rpsdb`), so `-logfile`
+// may name their files; the domain database that `-show_domain_hits` opens before the formatter
+// keeps its opening refused, without its RPS files and the reads of its subjects. Its opening
+// looks up the OIDs of a positive taxid list (`.ptf`, `.pto`) and the taxids of each OID (`.pot`)
+// for a negative list alone.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_refuses_no_database_of_its_search() {
+    let dir = fresh_dir("d35e1-xinclude-search-dbs");
+    for base in ["v", "f"] {
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
+    }
+    write_volume_files(&dir, "p", &["pin", "phr", "psq"]);
+    let rps = [
+        "pin", "phr", "psq", "rps", "loo", "aux", "freq", "wcounts", "obsr",
+    ];
+    write_volume_files(&dir, "r", &rps);
+    let path = |name: &str| dir.join(name);
+    let filtering = path("f");
+    let filtering = filtering.to_str().unwrap();
+    let rpsdb = path("r");
+    let rpsdb = rpsdb.to_str().unwrap();
+    for (extra, ends) in [
+        (&["-outfmt", "13"][..], true),
+        (&["-outfmt", "14", "-out", "-"], true),
+        (&["-outfmt", "13", "-out", "x"], false),
+        (&["-outfmt", "6"], false),
+    ] {
+        let what = format!("{extra:?}");
+        let mut words = db_words(&path("v"), &["-query", "q.fa", "-filtering_db", filtering]);
+        words.extend(extra.iter().map(OsString::from));
+        let mut subject: Vec<OsString> = ["-query", "q.fa", "-subject", "s.fa", "-filtering_db"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        subject.push(filtering.into());
+        subject.extend(extra.iter().map(OsString::from));
+        assert!(refused("blastn", &words, &path("v.nin")), "{what}");
+        for name in ["f.nin", "f.nhr", "f.nsq"] {
+            assert_eq!(
+                refused("blastn", &words, &path(name)),
+                !ends,
+                "{what} {name}"
+            );
+            assert_eq!(
+                refused("blastn", &subject, &path(name)),
+                !ends,
+                "{what} -subject {name}"
+            );
+        }
+
+        let mut words = db_words(&path("p"), &["-query", "q.fa", "-rpsdb", rpsdb]);
+        words.extend(extra.iter().map(OsString::from));
+        assert!(refused("deltablast", &words, &path("p.pin")), "{what}");
+        for ext in rps {
+            let name = path(&format!("r.{ext}"));
+            assert_eq!(refused("deltablast", &words, &name), !ends, "{what} {ext}");
+        }
+        words.push("-show_domain_hits".into());
+        assert!(
+            refused("deltablast", &words, &path("r.pin")),
+            "{what} shown"
+        );
+        for ext in &rps[1..] {
+            let name = path(&format!("r.{ext}"));
+            assert_eq!(
+                refused("deltablast", &words, &name),
+                !ends,
+                "{what} shown {ext}"
+            );
+        }
+
+        let g = idlist_fixtures().join("g");
+        for (list, negative) in [("-taxids", false), ("-negative_taxids", true)] {
+            let mut words = db_words(&g, &["-query", "q.fa", list, "9606"]);
+            words.extend(extra.iter().map(OsString::from));
+            let what = format!("{what} {list}");
+            for ext in ["ptf", "pto"] {
+                let name = idlist_fixtures().join(format!("g.{ext}"));
+                assert!(refused("blastp", &words, &name), "{what} {ext}");
+            }
+            let name = idlist_fixtures().join("g.pot");
+            assert_eq!(
+                refused("blastp", &words, &name),
+                !ends || negative,
+                "{what}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Line WQA D35 (WQA DECISIONS 187, R-D35r1a L1): a search widens its own taxonomy filter with

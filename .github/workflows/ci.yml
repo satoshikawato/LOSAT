@@ -25,11 +25,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What a pull request needs of the jobs below, from the files it changes (LOSAT/tests/ci_scope.py):
+  # a pull request of documents or of LOSAT Web alone ran every Rust test, about 90 job-minutes
+  # (#2237, #2219), though cargo reads none of its files. A push and a run by hand take every job.
+  # `rust` needs this job, so a failure here fails the required check and skips nothing unseen.
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cargo: ${{ steps.scope.outputs.cargo }}
+      parts: ${{ steps.scope.outputs.parts }}
+      shards: ${{ steps.scope.outputs.shards }}
+      workflows: ${{ steps.scope.outputs.workflows }}
+    steps:
+      # Depth 2: a pull request's merge commit and its parents. No file contents but the script's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: LOSAT/tests/ci_scope.py
+          sparse-checkout-cone-mode: false
+      - name: Jobs for the changed files
+        id: scope
+        env:
+          FILES: ${{ github.event_name == 'pull_request' && '--merge-commit' || '--all' }}
+        run: |
+          set -euo pipefail
+          python3 -I LOSAT/tests/ci_scope.py "$FILES" | tee -a "$GITHUB_OUTPUT"
+
   # The checks of `rust` other than cargo test; the tests are built in `rust-tests` and run in
   # `rust-tests-run`, the public API check in `public-api`, and `rust` (the check the rulesets
   # require) passes when all four jobs do.
   rust-lint:
     name: rust lint
+    needs: [scope]
     runs-on: ubuntu-latest
     # About twice the longest of 59 passing runs (21.8 min with a cold cache, 2026-11-11).
     timeout-minutes: 45
@@ -162,13 +192,20 @@ jobs:
         run: |
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_crate_test_files.py'
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_inline_test_modules.py'
-      # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB, and publish-crate.yml uploads
-      # the release's crate there. `cargo package --no-verify` packs what `cargo publish` would,
-      # without the build.
+      # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB. What it is sent is the crate
+      # of a release's source, which has no development comments (scripts/release_source.py), so that
+      # is what is measured. `cargo package --no-verify` packs what `cargo publish` would, without the
+      # build; outside a Git repository it leaves out the dot files (about 2 KB). (LOSAT/tests is no
+      # part of the crate.)
+      - name: Release source tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_release_source.py'
       - name: Crate size (crates.io takes 10 MiB)
-        working-directory: LOSAT
         run: |
           set -euo pipefail
+          source=$(python3 scripts/release_source.py commit)
+          mkdir "$RUNNER_TEMP/release-source"
+          git archive "$source" LOSAT ':(exclude)LOSAT/tests' | tar -x -C "$RUNNER_TEMP/release-source"
+          cd "$RUNNER_TEMP/release-source/LOSAT"
           cargo package --locked --no-verify
           crate=$(ls target/package/losat-*.crate)
           bytes=$(stat -c %s "$crate")
@@ -212,8 +249,8 @@ jobs:
         run: python3 scripts/third_party_licenses.py --check
       - name: Third-party licenses script tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_third_party_licenses.py'
-      - name: Wheel smoke license check tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_wheel_smoke_licenses.py'
+      - name: Wheel smoke script tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_wheel_smoke.py'
       - name: Public API checker tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_public_api.py'
       - name: Release-candidate tooling tests
@@ -222,6 +259,10 @@ jobs:
         run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
       - name: Regression tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
+      # No NCBI counterpart: the jobs a pull request needs (job `scope`), and its lists of paths against
+      # the paths that the crate's Rust files name.
+      - name: CI scope tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_scope.py'
       # No NCBI counterpart: the runs of db_search_fixtures.py end at their abort without a core dump
       # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
       - name: Fixture harness limit tests
@@ -337,13 +378,18 @@ jobs:
         run: python3 scripts/line_ids.py check
       - name: Line ID reader tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_line_ids.py'
+      # The steps from here on are not for a pull request whose files they do not read (`scope`). The
+      # steps above always run; two of them need the toolchain (crate size, third-party licenses).
       - run: cd LOSAT && cargo fmt --check
+        if: needs.scope.outputs.cargo == 'true'
       - run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
+        if: needs.scope.outputs.cargo == 'true'
       # No NCBI counterpart: the crate's rustdoc builds without a warning (SWEBOK 2026-11-04 audit,
       # KA2/KA11; of the 47 warnings of 2026-11-08, 43 were fixed then and the last 4, on two option
       # texts, by line RG item K4i-3c on 2026-11-24: none is allowed). Every feature, as built on
       # x86_64 Linux: wasm32-only and test-only items are not documented here.
       - name: rustdoc (no warnings)
+        if: needs.scope.outputs.cargo == 'true'
         run: cd LOSAT && cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
@@ -353,6 +399,7 @@ jobs:
       # public docs' links to private items (`rustdoc::private_intra_doc_links`), which the step
       # above does.
       - name: rustdoc of private items (no warnings)
+        if: needs.scope.outputs.cargo == 'true'
         run: cd LOSAT && cargo doc --locked --no-deps --all-features --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
@@ -363,9 +410,11 @@ jobs:
       # step cannot rewrite a stale LOSAT/Cargo.lock before clippy --locked reads it. The
       # advisories run in nightly.yml (job `audit`).
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: needs.scope.outputs.cargo == 'true'
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny (bans, licenses, sources)
+        if: needs.scope.outputs.cargo == 'true'
         run: |
           status=0
           for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml; do
@@ -401,13 +450,15 @@ jobs:
   # same dependencies) and the `rest` part saves it.
   rust-tests:
     name: cargo test (build ${{ matrix.part }})
+    needs: [scope]
+    if: needs.scope.outputs.parts != '[]'
     runs-on: ubuntu-latest
     # About twice the longest build of 60 passing runs (9.4 min, 2026-11-11) with a cold cache.
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [lib, rest]
+        part: ${{ fromJSON(needs.scope.outputs.parts) }}
     env:
       # Optimized test code; the test profile keeps the dev profile's debug assertions and
       # overflow checks. Set for the job, so that rust-cache's key (it hashes the CARGO_*
@@ -463,7 +514,7 @@ jobs:
 
   rust-tests-run:
     name: cargo test (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.shards }})
-    needs: [rust-tests]
+    needs: [scope, rust-tests]
     runs-on: ubuntu-latest
     # About three times the longest shard of 65 passing runs of the three-shard form (8.7 min,
     # 2026-11-12/13); a shard here runs about a quarter of those tests.
@@ -471,13 +522,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { part: lib, shard: 1, shards: 2 }
-          - { part: lib, shard: 2, shards: 2 }
-          - { part: rest, shard: 1, shards: 4 }
-          - { part: rest, shard: 2, shards: 4 }
-          - { part: rest, shard: 3, shards: 4 }
-          - { part: rest, shard: 4, shards: 4 }
+        # The shards of each part: SHARDS of LOSAT/tests/ci_scope.py.
+        include: ${{ fromJSON(needs.scope.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # cargo runs cargo-nextest; the tests build nothing when the archive holds the examples.
@@ -508,6 +554,8 @@ jobs:
   # toolchain are pinned here and in the script (test_check_public_api.py checks that they agree).
   public-api:
     name: public api
+    needs: [scope]
+    if: needs.scope.outputs.cargo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Over rust-toolchain.toml (1.92.0) for every cargo and rustc call of the job, rust-cache's too.
@@ -544,7 +592,8 @@ jobs:
   # publication the baseline becomes the published version (docs/losat_library_surface_plan.md §14).
   semver-checks:
     name: semver checks (report)
-    if: github.event_name == 'pull_request'
+    needs: [scope]
+    if: github.event_name == 'pull_request' && needs.scope.outputs.cargo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -590,33 +639,9 @@ jobs:
   # actions/missing-workflow-permissions), raised a week after they merged. codeql.yml scans the
   # pull request's merge commit for language actions only (about a minute) and fails on an open
   # alert; `rust` requires it, so such a pull request does not merge. Other pull requests skip it.
-  workflow-changes:
-    name: workflow changes
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-    outputs:
-      changed: ${{ steps.files.outputs.changed }}
-    steps:
-      - name: Does the pull request change .github/?
-        id: files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --paginate --jq '.[].filename')
-          if grep -q '^\.github/' <<< "$files"; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
   workflow-codeql:
-    needs: workflow-changes
-    if: needs.workflow-changes.outputs.changed == 'true'
+    needs: scope
+    if: needs.scope.outputs.workflows == 'true'
     uses: ./.github/workflows/codeql.yml
     with:
       own_commit: true
@@ -627,12 +652,13 @@ jobs:
       security-events: write
 
   # The check to require in the rulesets: it always runs and fails if a job it needs failed or was
-  # cancelled (`semver checks (report)` is not one of them; the two workflow jobs are skipped on a
-  # pull request that does not change .github/ and on pushes).
+  # cancelled (`semver checks (report)` is not one of them). A skipped job passes: `workflow-codeql`
+  # on a pull request that does not change .github/ and on pushes, and the jobs that `scope` leaves
+  # out; when `scope` itself fails, they are skipped too and `rust` fails on it.
   rust:
     name: rust
     if: always()
-    needs: [rust-lint, rust-tests, rust-tests-run, public-api, workflow-changes, workflow-codeql]
+    needs: [scope, rust-lint, rust-tests, rust-tests-run, public-api, workflow-codeql]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -663,6 +689,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ -n "$BASE_SHA" ]]; then
+            # The base branch that GitHub merged this pull request with, as in `Owner-site ratchet`: the
+            # event's base sha can be older, and the diff then holds what others merged since (#2227
+            # changed 2 files, was seen to change 12 and ran every program for 36 minutes).
+            if git rev-parse --quiet --verify 'HEAD^2' > /dev/null; then
+              BASE_SHA=$(git rev-parse 'HEAD^1')
+            fi
             python3 LOSAT/tests/ci_fast_regressions.py --select-only --changed-from "$BASE_SHA" | tee select.txt
           else
             python3 LOSAT/tests/ci_fast_regressions.py --select-only --programs all | tee select.txt

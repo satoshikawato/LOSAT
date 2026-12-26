@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
 import { lineSettled, workEnded } from './support/download-line';
 import { reload } from './support/navigate';
@@ -139,7 +139,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
 }) => {
   const away = await stubHosts(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   console.log(`examples on the ${backend} store`);
   const note = page.getByTestId('example-refseq-16s-bacteria-note');
   await lineSettled(note);
@@ -175,7 +175,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   // A found copy waits for the session's check of the storage, which the storage status follows (saved-store.ts).
   await recordNotes(page, 'example-refseq-16s-bacteria-note');
   await reload(page);
-  await page.getByTestId('storage-status').getAttribute('data-backend');
+  await storageStarted(page);
   await lineSettled(note);
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
@@ -211,7 +211,7 @@ for (const where of ['412 px', WIDEST]) {
     const away = await stubHosts(page);
     await page.setViewportSize({ width: 412, height: 844 });
     await openSearch(page);
-    test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+    test.skip((await storageStarted(page)) !== 'opfs', 'nothing is saved without OPFS');
     const id = SIXTEEN_S.id;
     const note = page.getByTestId(`example-${id}-note`);
     const row = page.getByTestId(`example-${id}-row`);
@@ -277,7 +277,7 @@ for (const width of [412, 600]) {
     await stubHosts(page);
     await page.setViewportSize({ width, height: 844 });
     await openSearch(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     const id = SIXTEEN_S.id;
     const note = page.getByTestId(`example-${id}-note`);
     const remove = page.getByTestId(`example-${id}-delete`);
@@ -364,7 +364,7 @@ test('Delete in one tab removes the subject source made from the copy in another
   await stubHosts(a);
   await stubHosts(b);
   await openSearch(a);
-  test.skip((await a.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+  test.skip((await storageStarted(a)) !== 'opfs', 'nothing is saved without OPFS');
   await a.getByTestId('example-refseq-16s-bacteria').click();
   await lineSettled(a.getByTestId('example-refseq-16s-bacteria-note'));
   await settled(a, 'subject');
@@ -390,7 +390,7 @@ for (const end of ['its removal ends', 'its tab closes'] as const) {
     await stubHosts(a);
     const away = await stubHosts(b);
     await openSearch(a);
-    test.skip((await a.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+    test.skip((await storageStarted(a)) !== 'opfs', 'nothing is saved without OPFS');
     const id = SIXTEEN_S.id;
     await a.getByTestId(`example-${id}`).click();
     await settled(a, 'subject');
@@ -451,7 +451,7 @@ test("the saved copy goes to a folder that the user picks, or to the browser's d
     }
   });
   await openSearch(page);
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+  test.skip((await storageStarted(page)) !== 'opfs', 'nothing is saved without OPFS');
   const folders = await page.evaluate(() => typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function');
   console.log(`the copy goes to ${folders ? 'a folder' : 'the download'}`);
   await page.getByTestId('example-refseq-16s-bacteria').click();

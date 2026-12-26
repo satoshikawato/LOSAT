@@ -13,6 +13,7 @@ use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
 use crate::report::pairwise::{PairwiseHit, SumN};
+use crate::report::row_letters::row_text;
 use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
@@ -746,7 +747,7 @@ pub(crate) fn set_found_rows<S: TbxScore>(
         set_counts(&mut row.hit, identities, positives);
         row.positives = Some(positives);
         row.subject_length = Some(found.length());
-        row.subject_seq = Some(row_string(std::mem::take(&mut subject_row)));
+        row.subject_seq = Some(row_text(std::mem::take(&mut subject_row)));
     }
 }
 
@@ -1382,8 +1383,8 @@ impl<'a> PairwiseRows<'a> {
         hit.num_positives = positives;
         PairwiseHit {
             hit,
-            query_seq: Some(row_string(query_row)),
-            subject_seq: Some(row_string(subject_row)),
+            query_seq: Some(row_text(query_row)),
+            subject_seq: Some(row_text(subject_row)),
             query_frame: Some(query_frame),
             subject_frame: Some(subject_frame),
             positives: Some(positives),
@@ -1392,22 +1393,13 @@ impl<'a> PairwiseRows<'a> {
             subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
             sum_n: Some(SumN::Linked(hsp.num)),
-            subject_stored_gaps: Vec::new(),
-            query_stored_gaps: Vec::new(),
+            subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+            query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident.map_or(hsp.hit.num_ident as i64, i64::from),
             edge: crate::report::pairwise::PairwiseEdge::Normal,
         }
     }
-}
-
-// No NCBI counterpart: a row becomes its `String` in its own buffer, with no copy and no
-// second allocation (see `displayed_counts` for why that counts on LOSAT Web).
-/// A displayed row as a `String`: valid UTF-8 (the rows are ASCII letters) keeps the row's
-/// buffer; a row with an invalid byte is the text of `String::from_utf8_lossy`.
-fn row_string(row: Vec<u8>) -> String {
-    String::from_utf8(row)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 /// Moves a hit's reported coordinates from the searched letters into the records: by the

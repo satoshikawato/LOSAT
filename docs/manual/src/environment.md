@@ -7,7 +7,8 @@ LOSAT reads environment variables and NCBI configuration files (`.ncbirc`, `<pro
 Refused settings exit with status 1, naming the variable or file and entry:
 
 - **Program start (before output):** toolkit variables, `NCBI_CONFIG_*`, configuration files (`-version` answers first; `-h`/`-help` answer unless configuration load hits a refused file like UTF-16).
-- **Opening `-db` (before empty-query exit):** `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI`, unreadable `[BLAST] BLASTDB` (also stops `-subject` reports looking up `taxdb.bti`: `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`, `-outfmt 18`; the singular names (`ssciname`, ...) look nothing up for `-subject` records, which have no taxid, and do not read it).
+- **Opening `-db` (before empty-query exit):** unreadable `[BLAST] BLASTDB` (also stops `-subject` reports looking up `taxdb.bti`: `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`, `-outfmt 18`; the singular names (`ssciname`, ...) look nothing up for `-subject` records, which have no taxid, and do not read it).
+- **Before output (after the empty-query exit and NCBI's error for `-outfmt 13` or `14` without a file `-out`):** `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI` on a database with parsed ids.
 - **Before searching (after options/inputs):** other search variables; an empty query file ends the run first (`Query is Empty!`, exit status 0).
 - **At a query batch:** query-splitting variables in `blastx` (each batch) and `tblastx`, and refused splitting values elsewhere (earlier batches or opening lines may already be written).
 

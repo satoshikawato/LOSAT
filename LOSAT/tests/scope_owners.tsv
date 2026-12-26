@@ -54,6 +54,11 @@ not-a-site	algorithm/tblastn/database.rs:CallReads	tblastn's own CallReads (the 
 not-a-site	QueryBioseqs::is_empty	a getter; std's name (about 2000 calls of other types)	-
 not-a-site	FoundShown::is_empty	a getter; std's name (FoundShown is QueryBioseqs renamed)	#1851
 not-a-site	FoundShown::walk_again	a reset of the read position of FoundShown's scopes before a walk that reads the call's batches again (BLASTP's per_format walks; review RV2H-1 A-F4 of line RG item X7-2h): it asks no scope and decides no holder (the next walk's lookups count where they are made)	#2098
+not-a-site	FoundFrom::in_scope	a builder of the view (FoundFrom) of one report's scope: outfmt 5 reads the run's notes where a call keeps the two scopes apart (decision KB-65-PERFMT); asks nothing (the lookups made through the view count where they are made)	#2011
+not-a-site	FoundShown::keeps_scopes_apart	a getter: whether the call keeps the run's scope's notes apart from one batch's (decision KB-65-PERFMT, review rv2011b H1); asks no scope and decides no holder	#2011
+not-a-site	FoundShown::views_read	a builder of the views (FoundFrom) of the notes that the reports of a walk read, one per scope that they keep (review rv2011b M1); asks nothing (the lookups made through the views count where they are made)	#2011
+not-a-site	FoundShown::first_reports	a getter of the run's first reports noted so far (FirstReports, decision KB-84-2011-B1), which a caller whose calls each hold a FoundShown of their own carries to the next call; asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
+not-a-site	FoundShown::with_first_reports	a setter that gives a call's FoundShown the run's first reports noted by the calls before (FirstReports, decision KB-84-2011-B1); asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	GeneratedQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	BatchQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
@@ -67,6 +72,7 @@ not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
+not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

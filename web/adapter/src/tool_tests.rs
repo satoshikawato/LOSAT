@@ -3009,6 +3009,57 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+/// Line WQA ARCH3: without a `-logfile` that names a file, LOSAT Web's check of blast_formatter's
+/// words reads no byte of its archive and its run reads the archive once, as NCBI 2.17.0's run
+/// does (dev read it in the check, and twice in the run: `blast_formatter::read_files` before the
+/// run's own read). The bytes counted are those beyond what the check and the run of the same
+/// words read with a missing `-archive`, so the registry files that each application start reads
+/// from the host (`.ncbirc`, `blast_formatter.ini`) count on neither side.
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_its_archive_once() {
+    let bn = fixture("blast_formatter/in/bn.asn");
+    let size = std::fs::metadata(&bn).unwrap().len() as i64;
+    let missing = format!("{bn}.missing");
+    assert!(!std::path::Path::new(&missing).exists(), "{missing}");
+    // The bytes that the check and the run of the words with `-archive archive` read, and the
+    // run's last call.
+    let reads = |archive: &str| {
+        let words = ["blast_formatter", "-archive", archive, "-outfmt", "6"];
+        let before = thread_read_bytes();
+        validate(&words).unwrap();
+        let checked = thread_read_bytes();
+        run(&words).unwrap();
+        let ran = thread_read_bytes();
+        let last = emitted().pop();
+        (checked - before, ran - checked, last)
+    };
+    // A first check and run, not counted: what the process reads once (on any thread) is read by
+    // then.
+    reads(&bn);
+    let (base_checked, base_ran, _) = reads(&missing);
+    let (checked, ran, last) = reads(&bn);
+    assert_eq!(last, Some((STREAM_RESPONSE, b"{\"status\":0}".to_vec())));
+    let checked = checked as i64 - base_checked as i64;
+    let ran = ran as i64 - base_ran as i64;
+    assert!(checked < size, "check: {checked} bytes of {size}");
+    assert!(
+        (size..2 * size).contains(&ran),
+        "run: {ran} bytes of {size}"
+    );
+}
+
 #[test]
 fn blast_formatter_validate_and_self_ref_refusals() {
     assert_eq!(

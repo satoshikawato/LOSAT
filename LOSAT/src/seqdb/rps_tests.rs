@@ -200,14 +200,15 @@ fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
 }
 
 /// Bytes after the pairs (a byte that is not UTF-8 there too) no longer make LOSAT refuse the
-/// volume: they are read as NCBI's loop reads them, up to the first read that fails. The K values
-/// of the profiles must be positive; one that is 0 (a K that does not read, as of a length `2x`)
-/// is refused here, where NCBI writes E-values of 0 (a later item). A K whose search's K (1.2
-/// times it) is infinite opens, as NCBI searches it (rows `db.rps.auxpre.kbig.6`,
-/// `db.rps.auxpre.kover.0`: the E-values of that profile's hits are infinite, and they are
-/// dropped).
+/// volume: they are read as NCBI's loop reads them, up to the first read that fails. Every K that
+/// the reader gives opens, as NCBI searches with it: 0 (a K that does not read, as of a length
+/// `2x`, or a K of 0) and one below 0 (rows `db.rps.auxk0.*`, `db.rps.auxkneg.*`: the E-values of
+/// that profile's hits are 0 and its bit scores inf, or -1 in the reports), and one whose search's
+/// K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: the
+/// E-values of that profile's hits are infinite, and they are dropped). Only too few K values for
+/// the profiles are refused.
 #[test]
-fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_any_k() {
     let dir = scratch("aux-k");
     let open = |pairs: &[u8]| {
         let mut aux = aux_of_pairs("");
@@ -226,18 +227,23 @@ fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
     assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
     assert_eq!(open(b"3\n4.1e-02\n2\n1.6e308\n"), Ok(vec![0.041, 1.6e308]));
     assert_eq!(open(b"3\n4.1e-02\n2\n1e400\n"), Ok(vec![0.041, f64::MAX]));
-    let refused = |pairs: &[u8], what: &str| match open(pairs) {
-        Err(RpsOpenError::Refused(text)) => assert!(text.contains(what), "{text}"),
-        other => panic!("{:?}: {other:?}", String::from_utf8_lossy(pairs)),
-    };
-    let not_positive = "has a K value that is not positive";
-    refused(b"3\n4.1e-02\n2x\n3.9e-02\n", not_positive);
-    refused(
-        b"3\nK\n2\n3.9e-02\n",
-        "has 1 Karlin-Altschul K values for 2 profiles",
+    assert_eq!(open(b"3\n4.1e-02\n2x\n3.9e-02\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\nK\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n0\n"), Ok(vec![0.041, 0.0]));
+    let negative_zero = open(b"3\n4.1e-02\n2\n-0\n").unwrap();
+    assert!(negative_zero[1] == 0.0 && negative_zero[1].is_sign_negative());
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n-4.163980e-02\n"),
+        Ok(vec![0.041, -4.163980e-02])
     );
-    refused(b"3\n4.1e-02\n2\nK\n", not_positive);
-    refused(b"3\n4.1e-02\n2\n-1e400\n", not_positive);
+    assert_eq!(open(b"3\n4.1e-02\n2\n-1e400\n"), Ok(vec![0.041, -f64::MAX]));
+    match open(b"3\nK\n2\n3.9e-02\n") {
+        Err(RpsOpenError::Refused(text)) => assert!(
+            text.contains("has 1 Karlin-Altschul K values for 2 profiles"),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
@@ -491,6 +497,193 @@ fn ncbis_errors_come_in_ncbis_file_order() {
             format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux").into_bytes()
         ))
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// Line RL4 item rps-files-not-regular (review 1 of docs-refusals-unreadable-rps-files, F2): a
+/// `.loo`, `.rps` or `.freq` that is not a regular file is NCBI's error of a file its map refuses
+/// (`CFile::GetLength`): a directory of 0 bytes (an empty one on btrfs), which was refused as a
+/// file shorter than its header, and a FIFO, whose `open` waited for a writer. Probe of the review
+/// (NCBI BLAST+ 2.17.0, rpsblast): rc 3, "Cannot memory map RPS-BLAST database file: ...loo" for
+/// both kinds of `.loo`, the same for a `.rps` of 0 bytes.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
+    let dir = scratch("not-regular");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let mmap_error = |extension: &str| {
+        Some(RpsOpenError::Ncbi(
+            format!("Cannot memory map RPS-BLAST database file: {shown}{extension}").into_bytes(),
+        ))
+    };
+    let fifo = |path: &Path| {
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+            assert_eq!(open(), mmap_error(extension), "{extension} of 0 bytes");
+            std::fs::remove_file(&path).unwrap();
+        }
+        fifo(&path);
+        assert_eq!(open(), mmap_error(extension), "FIFO {extension}");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+        assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+        std::fs::remove_file(&path).unwrap();
+    }
+    fifo(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): a `.loo`, `.rps` or `.freq` of
+/// 0 bytes is not opened, as NCBI's `CMemoryFile` does not open it, so one that cannot be opened
+/// gives what a readable one gives (a `.loo` the refusal of a file shorter than its header), not
+/// the error of a file that does not map.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_of_0_bytes_that_cannot_be_opened_is_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("empty-unreadable");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        std::fs::write(&path, []).unwrap();
+        let readable = open();
+        assert!(
+            matches!(readable, Some(RpsOpenError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        unreadable(&path);
+        assert_eq!(open(), readable, "{extension} of 0 bytes, mode 000");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    std::fs::write(&path, []).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    unreadable(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:253-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 2 of PR #2340, L2): `blastdbcheck -cdd_delta`
+/// reads the header of a `.loo` or `.wcounts` of 0 bytes as the searches read their files
+/// (`utils::mapped_file::open_regular_file`): it is not opened, so one that cannot be opened gives
+/// what a readable one gives (LOSAT's refusal of a file of zero length; NCBI BLAST+ 2.17.0 crashes,
+/// exit status 139, on both), not NCBI's error of a file that does not map, which a file of more
+/// bytes that cannot be opened still gives.
+#[cfg(unix)]
+#[test]
+fn blastdbcheck_reads_a_profile_file_of_0_bytes_that_cannot_be_opened_as_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("cdd-empty-unreadable");
+    let sp = crate::seqdb::alias::SearchPath::new(&dir, None, None);
+    let base = dir.join("c");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/cdd/db.pin"),
+        base.with_extension("pin"),
+    )
+    .unwrap();
+    std::fs::write(base.with_extension("aux"), b"").unwrap();
+    let read = |extension: &str| match extension {
+        ".loo" => read_cdd_rps_header(b"c", &sp, "BLASTDBCHECK"),
+        _ => read_cdd_freqs_header(b"c", &sp, CddFreqsKind::Wcounts, 2, "BLASTDBCHECK"),
+    };
+    let text = |result: RpsHeaderResult| match result {
+        Ok(header) => format!("{header:?}"),
+        Err(RpsHeaderError::Refused(text)) => text,
+        Err(RpsHeaderError::Ncbi(exception)) => String::from_utf8(exception.ncbi_what()).unwrap(),
+    };
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    for extension in [".loo", ".wcounts"] {
+        let path = base.with_extension(&extension[1..]);
+        std::fs::write(&path, []).unwrap();
+        let readable = read(extension);
+        assert!(
+            matches!(readable, Err(RpsHeaderError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        let readable = text(readable);
+        unreadable(&path);
+        assert_eq!(
+            text(read(extension)),
+            readable,
+            "{extension} of 0 bytes, mode 000"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, RPS_MAGIC_NUM.to_le_bytes()).unwrap();
+        unreadable(&path);
+        if std::fs::File::open(&path).is_err() {
+            let error = read(extension);
+            assert!(
+                matches!(error, Err(RpsHeaderError::Ncbi(_))),
+                "{extension} of 4 bytes, mode 000: {error:?}"
+            );
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188

@@ -203,17 +203,16 @@ fn only_a_search_pool_of_two_threads_acts() {
 /// With the switch on, the frames are masked by the threads of the search pool, and by more
 /// than one of them: the probe that the parallel loop calls once per frame sees a rayon worker
 /// of a pool of three threads, and the frames are spread over at least two workers. (Each probe
-/// call waits until a second worker has called it (the first call that waits 10 s in vain ends
-/// all waiting), so that the spread does not depend on the scheduler; a serial loop has no
-/// second worker, and fails after those 10 s.) With the switch off, or on a pool of one
+/// call waits until a second worker has called it (`Signal`; the first call that waits a minute
+/// in vain ends all waiting), so that the spread does not depend on the scheduler; a serial loop
+/// has no second worker, and fails after that minute.) With the switch off, or on a pool of one
 /// thread, the probe is never called.
 #[cfg(feature = "parallel")]
 #[test]
 fn frames_are_masked_on_the_pool_threads() {
+    use crate::utils::thread_wait_tests::Signal;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let seqs: Vec<Vec<u8>> = (0..5).map(|i| b"CAGCAGTTGACCA".repeat(20 + i)).collect();
     let seg = SegMasker::new(12, 2.2, 2.5);
@@ -222,43 +221,34 @@ fn frames_are_masked_on_the_pool_threads() {
     let frame_count = masked_frame_count(&want);
     with_search_pool(3, "tblastx", |pool| {
         let calls = AtomicUsize::new(0);
-        let workers = Mutex::new(BTreeSet::new());
+        let workers = Signal::<BTreeSet<usize>>::default();
         let in_pool_of_three = AtomicUsize::new(0);
-        let gave_up = AtomicBool::new(false);
         let probe = || {
             calls.fetch_add(1, Ordering::SeqCst);
             if let Some(index) = rayon::current_thread_index() {
-                workers.lock().unwrap().insert(index);
+                workers.update(|workers| {
+                    workers.insert(index);
+                });
                 if rayon::current_num_threads() == 3 {
                     in_pool_of_three.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            let start = Instant::now();
-            while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
-                if start.elapsed() > Duration::from_secs(10) {
-                    gave_up.store(true, Ordering::SeqCst);
-                }
-                std::thread::yield_now();
-            }
+            workers.wait_until(|workers| workers.len() >= 2);
         };
-        // The block drops the `workers` guard (it holds the lock the probe takes) before the
-        // next run.
-        {
-            let mut got = frames_of(&seqs);
-            mask_with_probe::<false, _>(&mut got, &seg, pool, true, &probe);
-            assert_eq!(masked(&got), masked(&want));
-            assert_eq!(calls.load(Ordering::SeqCst), frame_count);
-            assert_eq!(
-                in_pool_of_three.load(Ordering::SeqCst),
-                frame_count,
-                "every frame is masked by a worker of the 3-thread pool"
-            );
-            let workers = workers.lock().unwrap();
-            assert!(
-                workers.len() >= 2 && workers.iter().all(|&index| index < 3),
-                "workers {workers:?}"
-            );
-        }
+        let mut got = frames_of(&seqs);
+        mask_with_probe::<false, _>(&mut got, &seg, pool, true, &probe);
+        assert_eq!(masked(&got), masked(&want));
+        assert_eq!(calls.load(Ordering::SeqCst), frame_count);
+        assert_eq!(
+            in_pool_of_three.load(Ordering::SeqCst),
+            frame_count,
+            "every frame is masked by a worker of the 3-thread pool"
+        );
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
+        );
         // Not acted on: switch off.
         calls.store(0, Ordering::SeqCst);
         let mut got = frames_of(&seqs);

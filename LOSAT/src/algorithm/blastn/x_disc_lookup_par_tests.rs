@@ -516,19 +516,18 @@ fn dispatch_needs_a_search_pool_of_two_threads() {
 /// The fill on a pool of three threads runs its parts on the workers of that pool, and on
 /// more than one of them: the probe that each phase-B job (owner) calls first sees a rayon
 /// worker of a pool of three threads, and the owners are spread over at least two workers. (Each probe call
-/// waits until a second worker has called it (the first call that waits 10 s in vain ends
-/// all waiting), so that the spread does not depend on the scheduler; a fill that ran its
-/// parts one after another on one thread has no second worker and fails after those 10 s.)
+/// waits until a second worker has called it (`Signal`; the first call that waits a minute in
+/// vain ends all waiting), so that the spread does not depend on the scheduler; a fill that ran
+/// its parts one after another on one thread has no second worker and fails after that minute.)
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn the_fill_runs_on_several_workers_of_the_pool() {
+    use crate::utils::thread_wait_tests::Signal;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::AtomicUsize;
 
     let mut rng = Lcg(0x0B5E_12FE);
     let case = Case {
@@ -543,23 +542,18 @@ fn the_fill_runs_on_several_workers_of_the_pool() {
         assert_eq!(parts, 3);
         let calls = AtomicUsize::new(0);
         let in_pool_of_three = AtomicUsize::new(0);
-        let workers = Mutex::new(BTreeSet::new());
-        let gave_up = AtomicBool::new(false);
+        let workers = Signal::<BTreeSet<usize>>::default();
         let probe = |_part: u8| {
             calls.fetch_add(1, Ordering::SeqCst);
             if let Some(index) = rayon::current_thread_index() {
-                workers.lock().unwrap().insert(index);
+                workers.update(|workers| {
+                    workers.insert(index);
+                });
                 if rayon::current_num_threads() == 3 {
                     in_pool_of_three.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            let start = Instant::now();
-            while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
-                if start.elapsed() > Duration::from_secs(10) {
-                    gave_up.store(true, Ordering::SeqCst);
-                }
-                std::thread::yield_now();
-            }
+            workers.wait_until(|workers| workers.len() >= 2);
         };
         let query_refs: Vec<&[u8]> = case.queries.iter().map(Vec::as_slice).collect();
         let mut got = build(&case, combo, How::Serial);
@@ -602,10 +596,10 @@ fn the_fill_runs_on_several_workers_of_the_pool() {
         assert!(got == reference, "the tables differ");
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert_eq!(in_pool_of_three.load(Ordering::SeqCst), 3);
-        let workers = workers.lock().unwrap();
+        let spread = workers.read(BTreeSet::clone);
         assert!(
-            workers.len() >= 2 && workers.iter().all(|&index| index < 3),
-            "workers {workers:?}"
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
         );
         Ok(())
     })

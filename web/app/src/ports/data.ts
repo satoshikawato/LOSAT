@@ -15,9 +15,14 @@ import { withUnit } from '../domain/units';
 
 export interface SourceRef {
   readonly sourceId: string;
-  /** File name; pasted text arrives as a File named `query.fa` or `subject.fa` (plan §5.3). */
+  /**
+   * File name; pasted text arrives as a File named `query.fa` or `subject.fa` (plan §5.3). Of a compressed file, the name that
+   * it has decompressed (`q.fa` of `q.fa.gz`).
+   */
   readonly name: string;
   readonly size: number;
+  /** The name of the compressed file that the source was decompressed from (`q.fa.gz`); absent for every other file. */
+  readonly inflatedFrom?: string;
 }
 
 /** The engine input of one role of a run. */

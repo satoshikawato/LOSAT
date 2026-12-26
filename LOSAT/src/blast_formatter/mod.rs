@@ -155,22 +155,32 @@ pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
 // archive names is refused instead of creating the file before the run reads it. `-out` is
 // opened only after `-archive` is read, so `for_out` is empty (existing files in the run
-// directory are still refused by `OpenFiles`).
-/// The input file names that a `blast_formatter` run with `words` opens for reading:
+// directory are still refused by `OpenFiles`). The names are compared with a `-logfile` that
+// names a file alone (`run_files::received_log_target`), so without one the archive is not read
+// here: the run reads it once, as NCBI's does (line WQA ARCH3), and with one it is read here once
+// (of the last `-archive` word, whose databases the list had before when each word was read).
+/// The input file names that a `blast_formatter` run with `words` opens for reading, where its
+/// `-logfile` names a file (`log_inputs::disk_log_name`; none otherwise, as
+/// `log_inputs::outputs_read_back` gives none without such a `-logfile` or `-out`):
 /// `(for_logfile, for_out)`: `-archive` and the files of the databases of its objects
 /// ([`archive_databases`], `log_inputs::tool_database_files`), as the command line's check
 /// (`log_inputs::check_disk_logfile_with`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let log = crate::blastinput::ncbi_environment::log_file(words);
+    if crate::report::log_inputs::disk_log_name(log).is_none() {
+        return (Vec::new(), Vec::new());
+    }
     let mut for_logfile = Vec::new();
-    let mut archive = ArchiveDatabases::default();
+    let mut last = None;
     crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| {
         if name == "archive" {
             if let Some(path) = value.filter(|v| !v.is_empty() && *v != OsStr::new("-")) {
                 for_logfile.push(path.as_encoded_bytes().to_vec());
-                archive = archive_databases(path);
+                last = Some(path.to_os_string());
             }
         }
     });
+    let archive = last.map_or_else(ArchiveDatabases::default, |path| archive_databases(&path));
     let (run_use, lookups) = crate::report::log_inputs::db_use(TOOL.program, words);
     for_logfile.extend(crate::report::log_inputs::tool_database_files(
         TOOL.program,

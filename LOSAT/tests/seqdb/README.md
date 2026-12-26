@@ -37,8 +37,11 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
     variable, a `blastp.ini` and a `.ncbirc` (read off the search path that the "No alias or index
     file found" message prints).
   - `open_cases.tsv`: files without read permission, a directory that cannot be searched, alias
-    files that name each other through the search path, and a database of six volumes under
-    `ulimit -n` (blastp and blastdbcmd).
+    files that name each other through the search path (only through it, `k08`, where NCBI
+    recurses without end; with one beside the alias file that names it, `k10`, where NCBI ends
+    with its error of mutually recursive alias files; row `k10` added from a run of NCBI BLAST+
+    2.17.0 on 2026-12-25, line WQA-LOG), and a database of six volumes under `ulimit -n` (blastp
+    and blastdbcmd).
   Fields use backslash escapes (`\\`, `\t`, `\n`), `\s` for a space at either end and `\e` for an
   empty field. The tables
   were written by `db3_path_cases.py` and `db3_path_open_cases.py` of the database search
@@ -135,7 +138,18 @@ tests, `view` being the taxfilter file with a view whose definition overflows, o
 three (an index key's parent and rowid) or five (a payload size), or take the root page's byte out of a `sqlite_master`
 record (moving the 68 bytes after it);
 `index_text.blastdbcmd.err` is NCBI's standard error of `blastdbcmd -db tfe_n -taxids 7742 -outfmt %a` on `index_text`,
-which `tests/blastdbcmd_taxonomy_damaged.rs` compares);
+which `tests/blastdbcmd_taxonomy_damaged.rs` compares; `root_real`, `root_nan` and `root_text_space` are the taxfilter
+file with the index's root page in `sqlite_master` stored as the real 3.999999999999995e127, as a real that is not a
+number, and as the text " 3" with the table's as the text "9", which NCBI BLAST+ 2.17.0 was run on, and
+`root_real.blastdbcmd.out` and `root_nan.blastdbcmd.err` are NCBI's standard output and error of
+`blastdbcmd -db tfe_n -taxids 7742 -outfmt '%a %T'` on the first two, which that test compares;
+`root_one_table`, `root_one_extra_table` and `root_one_extra_if_not_exists` are the taxfilter file with the root page
+of the table `TaxidInfo` in `sqlite_master` stored as the integer 1, and with an extra `sqlite_master` row on root page
+1 whose statement is `CREATE TABLE junk(x)` and `CREATE TABLE IF NOT EXISTS junk(x)`, on which the same command of
+NCBI BLAST+ 2.17.0 gave that standard error (the first two, exit status 1) and that standard output (the third);
+`root_one_null_sql` is the taxfilter file with the row of the table renamed `tmaker` (its statement still makes
+`TaxidInfo` on page 2) and an extra row of type `table` named `TaxidInfo` on root page 1 with a NULL `sql`, on which
+that command gave that standard output (line RL4 review probe rvnull1));
 their `.ref` files list, for every node,
 the count and FNV-1a digest of the descendants that NCBI's recursive query gave when run by SQLite (`notdb.bin` and
 `empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that

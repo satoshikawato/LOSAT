@@ -313,12 +313,12 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
+use crate::algorithm::tblastx::blast_aascan::XScanCells;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, XHit, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use crate::algorithm::tblastx::x_aascan_bf::{x_block_candidates, X_BLOCK};
-use crate::utils::matrix::BLASTAA_SIZE;
 use std::mem::MaybeUninit;
 
 // No NCBI counterpart: how many hits ahead the fused loop reads the diagonal entries (0 = no
@@ -2075,7 +2075,8 @@ fn x_scan_cells<K: XCell, C>(
 /// branch on the presence bit: for each block of [`X_BLOCK`] positions [`x_block_candidates`] lists
 /// `position << 32 | index`, the list's length advanced by the bit, and the listed cells then go to
 /// `on_cell` in position order. The positions, indices and presence bits are those of
-/// [`x_scan_cells`]'s loop (the same rolling index over the same bytes), so the calls are the same.
+/// [`x_scan_cells`]'s loop (the same rolling index over the same bytes), so the calls are the same,
+/// for any letter codes.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99 (cited at `x_scan_cells`)
 #[inline(always)]
 fn x_scan_cells_bf<K: XCell, C>(
@@ -2086,9 +2087,13 @@ fn x_scan_cells_bf<K: XCell, C>(
 ) where
     C: FnMut(i32, &[K::Hit]),
 {
-    let word_length = lookup.word_length as usize;
-    let charsize = lookup.charsize as usize;
-    let mask = lookup.mask as usize;
+    // The presence vector has the entry of every masked index (checked once here), so the
+    // unchecked presence reads of `x_block_candidates` stay inside it whatever the bytes; a byte
+    // past the alphabet makes an index whose bit is 0 or that of another word, as in
+    // x_scan_cells.
+    let cells = XScanCells::new(lookup);
+    let word_length = cells.word_length();
+    let charsize = cells.charsize();
     i32::try_from(subject_length).expect("subject length must fit Int4");
     // The bytes x_scan_cells reads: positions 0..=s_last, s_last = max(subject_length -
     // word_length, 0), each with its word. A subject shorter than a word has one position whose
@@ -2103,17 +2108,6 @@ fn x_scan_cells_bf<K: XCell, C>(
         padded[..n].copy_from_slice(&subject[..n]);
         (&padded[..word_length], 0)
     };
-    // The backbone has NCBI's `backbone_size` cells (the index of a word of letters below
-    // BLASTAA_SIZE, plus one; a table of 16-bit hits also has `XCell::PAD_CELLS` zero cells after
-    // them) and the presence vector a bit for each, so the unchecked presence
-    // reads of `x_block_candidates` stay inside it when every byte read is below BLASTAA_SIZE
-    // (x_scan_cells would panic on an index past the vector instead).
-    let largest = bytes.iter().copied().max().unwrap_or(0);
-    assert!(
-        usize::from(largest) < BLASTAA_SIZE
-            && lookup.pv.len() << PV_ARRAY_BTS >= lookup.backbone.len() - K::PAD_CELLS,
-        "letter {largest} outside the lookup table's alphabet"
-    );
     let backbone = &lookup.backbone;
     let overflow = &lookup.overflow;
 
@@ -2125,15 +2119,18 @@ fn x_scan_cells_bf<K: XCell, C>(
     let mut block_first = 0usize;
     while block_first <= s_last {
         let block_last = s_last.min(block_first + X_BLOCK - 1);
-        // Reads bytes[block_last + word_length - 1] at most, the last byte of `bytes`.
-        let n = x_block_candidates(
-            bytes,
-            lookup.pv.as_ptr(),
-            (word_length, charsize, mask),
-            (block_first, block_last),
-            &mut index,
-            &mut cand,
-        );
+        // SAFETY: `block_first <= block_last < block_first + X_BLOCK`, and `block_last +
+        // word_length <= s_last + word_length = bytes.len()`: the block's words end at the last
+        // byte of `bytes` at most.
+        let n = unsafe {
+            x_block_candidates(
+                bytes,
+                cells,
+                (block_first, block_last),
+                &mut index,
+                &mut cand,
+            )
+        };
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written by `x_block_candidates`.
             let c = unsafe { c.assume_init() };

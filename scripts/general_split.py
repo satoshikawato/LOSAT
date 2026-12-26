@@ -53,6 +53,19 @@ def settings(case,program):
     return opts
 
 
+def describe(case,info,result):
+    desc=g.describe(result)
+    if case=='main':
+        desc['control_ok']=None
+    if case=='real':
+        # tile_inputs.subjects emits all original records before the tie.
+        tie=('s'+str(info['origins']['original']+1)).encode()
+        rows=[l.split(b'\t') for l in (result[0] or b'').splitlines() if l.startswith(b'q1\t')]
+        top={r[1]:r[-1] for r in reversed(rows) if len(r)==12 and r[1] in (b's1',tie)}
+        desc['control_ok']=len(top)==2 and top[b's1']==top[tie]
+    return desc
+
+
 def workload(case,args,folder,log,out):
     prog,flags,info=prepare(folder,case,args.seed,args.small)
     log('input',**info)
@@ -80,7 +93,7 @@ def workload(case,args,folder,log,out):
             oracle=g.output(r,report)
             (args.out/(case+'.ncbi.stderr')).write_bytes(r.stderr)
             log('oracle',version=version.stdout.decode(errors='replace')[:200],exe=ncbi,
-                message=r.stderr.decode(errors='replace')[:500],**g.describe(oracle))
+                message=r.stderr.decode(errors='replace')[:500],**describe(case,info,oracle))
         except sp.TimeoutExpired:
             log('oracle',error='timeout 300 s')
     else:
@@ -118,9 +131,7 @@ def workload(case,args,folder,log,out):
                 errors.append(f'{mode}/{rep}')
             meter=min(stats['anon'],stats['rss'],stats['n'])>0
             row=dict(case=case,mode=mode,rep=rep,order=idx,warm=rep==0,threads=args.threads,
-                     ok=ok,valid=valid,meter=meter,ncbi_ok=ncbi_ok,**stats,**g.describe(result))
-            if case=='main':
-                row['control_ok']=None  # no implanted control in this exact input
+                     ok=ok,valid=valid,meter=meter,ncbi_ok=ncbi_ok,**stats,**describe(case,info,result))
             row['pair_ok']=pair_ok
             if writer is None:
                 writer=csv.DictWriter(out,fieldnames=list(row))
@@ -150,7 +161,7 @@ def workload(case,args,folder,log,out):
             key=case if mode=='gd' else case+'.'+mode
             (args.out/(key+'.diag.stderr')).write_bytes(r.stderr)
             log('diag' if mode=='gd' else 'diag12' if mode=='gd12' else 'diag_'+mode,mode=mode,options=diag_env,
-                file_matches=diag[0]==ref[0] and ref[0] is not None,**g.describe(diag))
+                file_matches=diag[0]==ref[0] and ref[0] is not None,**describe(case,info,diag))
             for line in r.stderr.decode(errors='replace').splitlines()[:80]:
                 print('GENDIAG',key,line,flush=True)
         except (OSError,sp.TimeoutExpired) as e:

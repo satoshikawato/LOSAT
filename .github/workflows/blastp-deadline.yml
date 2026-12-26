@@ -1,4 +1,4 @@
-name: Protein deadline sizing experiment
+name: Check protein fixture tie and selective output
 on:
   push:
     branches: ['codex/blastp-deadline-88b8b330']
@@ -14,13 +14,9 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compare:
+  check-tie:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [p, fast]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,7 +50,7 @@ jobs:
           run-id: 51935485448
           github-token: ${{ github.token }}
           name: ncbi-linux
-      - name: Run ${{ matrix.case }}
+      - name: Check fixture order and complete file hashes
         run: |
           set -euo pipefail
           mkdir -p results
@@ -74,27 +70,33 @@ jobs:
             lscpu
             cat /sys/fs/cgroup/cpu.max || true
           } 2>&1 | tee results/environment.log
-          python3 -u scripts/general_size.py '${{ matrix.case }}' --out results/grid 2>&1 | tee results/grid.log
-          choice=$(python3 - '${{ matrix.case }}' <<'PY'
-          import csv, statistics as st, sys
-          case = sys.argv[1]
-          with open('results/grid/' + case + '.csv') as src:
-              rows = [r for r in csv.DictReader(src) if int(r['rep']) > 0]
-          assert rows and all(r['ok']=='True' and r['valid']=='True' and r['meter']=='True' for r in rows)
-          labels={r['mode'] for r in rows if r['mode'].startswith('ga') and r['mode']!='ga'}
-          def med(m,k):
-              return st.median(float(r[k]) for r in rows if r['mode']==m)
-          def rank(m):
-              t,r,a=(med(m,k)/med('dev',k) for k in ['wall','rss','anon'])
-              return (max(0,t/.90-1,r/.70-1,a/.70-1),t,r,a,m)
-          print(min(labels,key=rank)[2:])
+          PYTHONPATH=scripts python3 - <<'PY' | tee results/tie.log
+          import os,subprocess as sp,tempfile,hashlib
+          from pathlib import Path
+          from general_split import prepare,describe,g
+          with tempfile.TemporaryDirectory() as d:
+              folder=Path(d)
+              _,_,info=prepare(folder,'real',26122941,False)
+              tie=info['origins']['original']+1
+              seq=(folder/'db.fa').read_bytes().splitlines()
+              assert seq[1]==seq[2*tie-1]
+              print('s1 duplicate',tie,'db',info['db_sha256'],'queries',info['query_sha256'])
+              sp.run(['makeblastdb','-in','db.fa','-dbtype','prot','-blastdb_version','4','-title','general','-out','db'],cwd=d,check=True)
+              reports=[]
+              for label,cmd,opt in [('NCBI',['blastp'],{}),('dev',[str(Path('bin/base').resolve()),'blastp'],{}),('ga',[str(Path('bin/trial').resolve()),'blastp'],{'LOSAT_X_DEADLINE':'ga'})]:
+                  report=folder/'report'
+                  report.unlink(missing_ok=True)
+                  r=sp.run([*cmd,'-query','q.fa','-db','db','-num_threads','4','-outfmt','6','-out','report'],cwd=d,env={**g.ENV,**opt},capture_output=True,check=True)
+                  res=g.output(r,report)
+                  check=describe('real',info,res)
+                  print(label,check)
+                  assert check['control_ok'] and check['sha']=='8d32b215b2336cafa477e61025f05c548f43ec4b50316ada50c850fd9dbfbb98'
+                  reports.append(res)
+              assert reports[0]==reports[1]==reports[2]
           PY
-          )
-          echo "$choice" | tee results/chosen.txt
-          python3 -u scripts/general_size.py '${{ matrix.case }}' --chosen "$choice" --seed 26123041 --out results/hold 2>&1 | tee results/hold.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.case }}
+          name: results-tie
           path: results/
           retention-days: 14

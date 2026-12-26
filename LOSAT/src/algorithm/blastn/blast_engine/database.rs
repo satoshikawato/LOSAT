@@ -2233,9 +2233,15 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             && !shared::prefetch_always_off_at(prefetch, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Blastn,
-            output_formats
-                .iter()
-                .map(|format| format.report_format() as i32),
+            output_formats.iter().map(|format| {
+                (
+                    format.report_format() as i32,
+                    shared::rows_load_subject(
+                        format.tabular_spec(),
+                        crate::blastinput::app::Program::Blastn,
+                    ),
+                )
+            }),
             limit,
         ),
     }

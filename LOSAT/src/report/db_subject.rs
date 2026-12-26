@@ -10041,7 +10041,7 @@ impl<V: Clone + PartialEq> RecordSets<V> {
 /// The report and field list of the `-outfmt` value `outfmt` as NCBI reads it
 /// (`app::parse_formatting_string`) and `app`'s formatter writes it (`TabularSpec::of_app`);
 /// `None` for a value that NCBI refuses.
-fn parsed_outfmt(
+pub(crate) fn parsed_outfmt(
     outfmt: impl AsRef<[u8]>,
     app: crate::report::archive::options::RequestKind,
 ) -> Option<(

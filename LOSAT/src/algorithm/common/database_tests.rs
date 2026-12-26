@@ -1076,7 +1076,9 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     .into_iter()
     .flat_map(|app| limits.map(|limit| (app, limit)))
     {
-        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
+        let of = |outfmts: &[i32]| {
+            TitleReads::of_outfmts(app, outfmts.iter().map(|&number| (number, true)), limit)
+        };
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
         for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
@@ -1093,6 +1095,18 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         };
         for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
             assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
+        }
+        // A table whose rows load no subject: no batch reads a title again at the limit 0.
+        for outfmt in [6, 7, 10, 20] {
+            let of = |outfmts: &[(i32, bool)]| {
+                TitleReads::of_outfmts(app, outfmts.iter().copied(), limit)
+            };
+            let alone = match limit {
+                Some(0) => TitleReads::SeqAligns,
+                _ => every_batch,
+            };
+            assert_eq!(of(&[(outfmt, false)]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(of(&[(outfmt, false); 2]), TitleReads::Reports, "{app:?}");
         }
         // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
         // read the titles there, with the archive 11 (written without the prefetch) again; at any
@@ -1119,7 +1133,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     ] {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
-                TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
+                TitleReads::of_outfmts(app, outfmts.iter().map(|&number| (number, false)), Some(0)),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );

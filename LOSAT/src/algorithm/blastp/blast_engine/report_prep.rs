@@ -3694,10 +3694,17 @@ fn call_title_reads<'f>(
     crate::algorithm::common::database::TitleReads::of_outfmts(
         args.app.request_kind(),
         read_outfmts.into_iter().map(|outfmt| {
-            crate::blastinput::app::parse_formatting_string(outfmt)
-                .ok()
-                .and_then(|choice| crate::blastinput::app::ReportFormat::from_number(choice.number))
-                .map_or(-1, |format| format as i32)
+            crate::report::db_subject::parsed_outfmt(outfmt, args.app.request_kind()).map_or(
+                (-1, true),
+                |(format, spec)| {
+                    let program = crate::blastinput::app::Program::Blastp;
+                    let loads = crate::algorithm::common::database::rows_load_subject(
+                        spec.as_ref(),
+                        program,
+                    );
+                    (format as i32, loads)
+                },
+            )
         }),
         limit,
     )

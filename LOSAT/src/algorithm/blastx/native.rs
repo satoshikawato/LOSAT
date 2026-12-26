@@ -1270,7 +1270,7 @@ impl ReportedAsks {
             }),
             titles: crate::algorithm::common::database::TitleReads::of_outfmts(
                 options.request_kind(),
-                [i32::from(options.outfmt)],
+                [options.title_format()],
                 limit,
             ),
         }
@@ -1285,7 +1285,7 @@ impl ReportedAsks {
             // limit (`PrefetchFormat::reads_at`): no read of `PRE_FETCH_SEQS_LIMIT` here.
             titles: crate::algorithm::common::database::TitleReads::of_outfmts(
                 options.request_kind(),
-                [11],
+                [(11, false)],
                 None,
             ),
             ..Self::default()
@@ -1322,7 +1322,9 @@ impl ReportedAsks {
         asks.one_by_one = first.is_some_and(|first| first.one_by_one);
         asks.titles = crate::algorithm::common::database::TitleReads::of_outfmts(
             app,
-            options.iter().map(|options| i32::from(options.outfmt)),
+            options
+                .iter()
+                .map(super::args::ResolvedOptions::title_format),
             limit,
         );
         asks

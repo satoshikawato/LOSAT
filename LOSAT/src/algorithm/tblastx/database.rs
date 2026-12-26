@@ -1335,9 +1335,15 @@ pub(crate) fn parsed_shown(
             && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastx,
-            formats
-                .iter()
-                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            formats.iter().map(|format| {
+                (
+                    format.report_format().map_or(-1, |format| format as i32),
+                    shared::rows_load_subject(
+                        format.tabular_spec(),
+                        crate::blastinput::app::Program::Tblastx,
+                    ),
+                )
+            }),
             limit,
         ),
     }

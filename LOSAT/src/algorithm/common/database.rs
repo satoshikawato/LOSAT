@@ -7088,6 +7088,8 @@ pub(crate) enum TitleReads {
     /// Nothing: every format writes the Seq-aligns as they are (outfmt 8, 9, 11 and 12,
     /// `ReportFormat::writes_seqaligns`), the first one does not prefetch the subjects
     /// ([`prefetches_subjects`]: a `PRE_FETCH_SEQS_LIMIT` of `INT_MAX` makes 8, 9 and 12 prefetch),
+    /// or the one format is a table whose rows load no subject ([`rows_load_subject`]) with a
+    /// `PRE_FETCH_SEQS_LIMIT` of 0, which turns every batch's prefetch off;
     /// and the application is one of the five search programs (`blastn`, `blastp`, `blastx`,
     /// `tblastn`, `tblastx`; not `psiblast`, `rpsblast` or `rpstblastn`).
     SeqAligns,
@@ -7110,8 +7112,9 @@ impl TitleReads {
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:191-209
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-400
-    /// What the reports of the formats `outfmts` (NCBI's numbers, the first format first) of a
-    /// run of the application `app` read.
+    /// What the reports of the formats `outfmts` (NCBI's numbers, the first format first, each
+    /// with whether its rows may load a subject, [`rows_load_subject`]) of a run of the
+    /// application `app` read.
     ///
     /// `RequestKind::Psiblast`, `RequestKind::Deltablast`, `RequestKind::Rpsblast`, and
     /// `RequestKind::Rpstblastn` always return [`TitleReads::Reports`]:
@@ -7131,7 +7134,7 @@ impl TitleReads {
     /// reads once for the run (review 3 of line RG-KB item 9b-2, R3-L2).
     pub(crate) fn of_outfmts(
         app: crate::report::archive::options::RequestKind,
-        outfmts: impl IntoIterator<Item = i32>,
+        outfmts: impl IntoIterator<Item = (i32, bool)>,
         limit: Option<i32>,
     ) -> Self {
         use crate::blastinput::app::ReportFormat;
@@ -7145,10 +7148,14 @@ impl TitleReads {
             return TitleReads::Reports;
         }
         let mut outfmts = outfmts.into_iter();
-        let Some(first) = outfmts.next() else {
+        let Some((first, rows_load)) = outfmts.next() else {
             return TitleReads::Reports;
         };
+        let mut outfmts = outfmts.map(|(number, _)| number);
         let second = outfmts.next();
+        if second.is_none() && !rows_load && limit == Some(0) {
+            return TitleReads::SeqAligns;
+        }
         // `s_IsPrefetchFormat` takes the tables 10 and 20 and the organism report 18 as 6 (cited at
         // `PrefetchFormat`), as each program's prefetch does.
         let prefetch = PrefetchFormat::of(
@@ -7182,6 +7189,18 @@ impl TitleReads {
             TitleReads::Reports
         }
     }
+}
+
+/// Whether a row of `program`'s report with the field list `spec` may load the subject's Bioseq,
+/// and so read its header, where the batch's prefetch is off (`TabularSpec::subject_fetch`;
+/// `slen` does not). `None`, a report without a field list or the default one, is taken to.
+pub(crate) fn rows_load_subject(
+    spec: Option<&crate::report::tabular::TabularSpec>,
+    program: crate::blastinput::app::Program,
+) -> bool {
+    spec.is_none_or(|spec| {
+        spec.subject_fetch(program) != crate::report::tabular::SubjectFetch::Never
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842

@@ -1568,9 +1568,16 @@ fn parsed_shown(
             && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format.outfmt)),
+            formats.iter().map(|format| {
+                let spec = super::tabular::tabular_spec(format.outfmt);
+                (
+                    super::stage_e_report::format_number(format.outfmt),
+                    shared::rows_load_subject(
+                        spec.as_ref(),
+                        crate::blastinput::app::Program::Tblastn,
+                    ),
+                )
+            }),
             limit,
         ),
     }

@@ -918,68 +918,80 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
 /// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
 /// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for the two
-/// queries `pir||KCPIR7` and `gb|KCPIR7.1|`, read with `-parse_deflines`, which the scope both
-/// finds weakly for the database sequence `pir|KCPIR7|` of `kb12c/kcp` (`kcn` where the subjects
-/// are nucleotide): two handles of two trees, whose order in NCBI's scope follows the addresses of
-/// their records (`QueryIndex::first_added`), so the check refuses the find
-/// (`common::database::refuse_id_of_a_query`). The run alone's refusal must be that check's (its
-/// words name the query read with `-parse_deflines`), so a change that lets the trigger through
-/// fails here instead of passing on a later refusal or failure. Until line RG-XT item qloc-ownid
-/// one query under `-query_loc` was refused so; NCBI BLAST+'s scope holds a located query's whole
-/// record, which LOSAT now shows for the find as it does. Each query's letters are those of that
-/// sequence and then those of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is
-/// nucleotide), which also find what the run past the refusal ends at: in the protein database
-/// `pdbdualx` the dual record, whose load in the batch's prefetch fails (`oid headers do not
-/// contain target gi/seq_id`, rows `db.pdbchain.pf9.*`); in the nucleotide databases `pdbn
-/// pdbndualx` the dual record, which a later check refuses (for its Seq-align id, also that of
-/// `pdbn`'s first record, NCBI BLAST+ writes `pdbn`'s record). Under `-export_search_strategy`,
-/// whose file holds what the run alone
-/// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
-/// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
-/// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
+/// queries `gb|X.2|` and `tpg|X.3|`, which NCBI's scope both finds weakly for the database
+/// sequence `gb|X|` (`ids/pweak_v4`, `ids/nweak_v4`). Their handles lie in two trees and neither
+/// is better, so NCBI BLAST+ takes the one whose record's address sorts last (it writes either
+/// query, by the program), and LOSAT refuses the sequence (`relation::weak_match_choice`,
+/// `common::database::refuse_id_of_a_query`). Each query's letters are those of that sequence
+/// and of `pdbchain/q_pdb1ab1`, which also find the dual record of `pdbdualx` (`pdbndualx`),
+/// whose load in the batch's prefetch fails: the run past the refusal ends at that failure, as
+/// the run of the same letters under other ids does (checked here, so that the trigger keeps
+/// telling the two ends apart). `-export_search_strategy`'s file holds what the run alone left
+/// in it. Before, BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to such a failure,
+/// which no run alone reaches, and BLASTP (`resolve_seen_queries`) released the call's search
 /// strategy requests, which the run alone, ended by the refusal, does not write.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
-    let letters = match nucleotide_query {
-        true => [
-            "tests/db_search/x76/qnn_weak_pir_1.fna",
-            "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        ],
-        false => [
-            "tests/db_search/kb12c/qpp_weak_pir_1.faa",
-            "tests/db_search/pdbchain/q_pdb1ab1.faa",
-        ],
-    }
-    .map(fixture_letters)
-    .concat();
-    let db = match program {
-        "blastp" | "blastx" => "tests/db_search/kb12c/kcp tests/db_search/pdbchain/pdbdualx",
-        _ => {
-            "tests/db_search/kb12c/kcn tests/db_search/pdbchain/pdbn \
-             tests/db_search/pdbchain/pdbndualx"
-        }
+    let (accession, letters, db) = match program {
+        "blastp" | "blastx" => (
+            "FFF00040",
+            "tests/db_search/ids/pweak_qa1",
+            "tests/db_search/ids/pweak_v4 tests/db_search/pdbchain/pdbdualx",
+        ),
+        _ => (
+            "AF000081",
+            "tests/db_search/ids/nweak_q1",
+            "tests/db_search/ids/nweak_v4 tests/db_search/pdbchain/pdbndualx",
+        ),
     };
-    let fasta = TempFasta::new(
-        &format!("found_all_failed_{program}.fa"),
-        &[("pir||KCPIR7 q1", &letters), ("gb|KCPIR7.1| q2", &letters)],
-    );
-    let query = fasta.0.display().to_string();
+    let extension = match program {
+        "blastp" | "tblastn" => "faa",
+        _ => "fna",
+    };
+    let letters = [letters, "tests/db_search/pdbchain/q_pdb1ab1"]
+        .map(|stem| fixture_letters(&format!("{stem}.{extension}")))
+        .concat();
+    let queries = |name: &str, ids: [&str; 2]| {
+        TempFasta::new(
+            &format!("{name}_{program}.fa"),
+            &[(ids[0], &letters), (ids[1], &letters)],
+        )
+    };
     let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
     let strategy_path = strategy.display().to_string();
-    let argv = [
-        "losat",
-        program,
-        "-db",
-        db,
-        "-query",
-        &query,
-        "-parse_deflines",
-        "-export_search_strategy",
-        &strategy_path,
+    let argv = |query: &TempFasta| {
+        [
+            "losat",
+            program,
+            "-db",
+            db,
+            "-query",
+            &query.0.display().to_string(),
+            "-parse_deflines",
+            "-export_search_strategy",
+            &strategy_path,
+        ]
+        .map(str::to_owned)
+    };
+    let other = queries("found_other_ids", ["lcl|z1 q1", "lcl|z2 q2"]);
+    let other = argv(&other);
+    let past = search_refusing(&other.each_ref().map(String::as_str), &[("0", false)])
+        .0
+        .expect_err("the run past the check fails");
+    let _ = std::fs::remove_file(&strategy);
+    assert!(
+        past.contains("oid headers do not contain target gi/seq_id"),
+        "{program}: the run past the found check: {past}"
+    );
+    let ids = [
+        format!("gb|{accession}.2| q1"),
+        format!("tpg|{accession}.3| q2"),
     ];
+    let found = queries("found_all_failed", [&ids[0], &ids[1]]);
+    let argv = argv(&found);
+    let argv = argv.each_ref().map(String::as_str);
     let refusal = assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
     assert!(
-        refusal.contains("has the Seq-id of a query read with -parse_deflines"),
+        refusal.contains("can match weakly to the id of a query read with -parse_deflines"),
         "{program}: the run alone ends at the found check: {refusal}"
     );
 }

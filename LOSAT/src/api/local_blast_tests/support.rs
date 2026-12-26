@@ -929,7 +929,11 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// telling the two ends apart). `-export_search_strategy`'s file holds what the run alone left
 /// in it. Before, BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to such a failure,
 /// which no run alone reaches, and BLASTP (`resolve_seen_queries`) released the call's search
-/// strategy requests, which the run alone, ended by the refusal, does not write.
+/// strategy requests, which the run alone, ended by the refusal, does not write. In BLASTN and
+/// TBLASTN the way to that failure's messages ends such a call too
+/// (`ReportOutputs::end_if_all_failed_before`), with the refusal but without the batch's reader
+/// messages, which the run alone writes: an invalid residue in the queries, which the reader posts,
+/// tells that end from the check's own.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let (accession, letters, db) = match program {
         "blastp" | "blastx" => (
@@ -947,9 +951,10 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
         "blastp" | "tblastn" => "faa",
         _ => "fna",
     };
-    let letters = [letters, "tests/db_search/pdbchain/q_pdb1ab1"]
+    let mut letters = [letters, "tests/db_search/pdbchain/q_pdb1ab1"]
         .map(|stem| fixture_letters(&format!("{stem}.{extension}")))
         .concat();
+    letters.insert(10, b'7');
     let queries = |name: &str, ids: [&str; 2]| {
         TempFasta::new(
             &format!("{name}_{program}.fa"),

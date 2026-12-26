@@ -2880,7 +2880,7 @@ impl FoundKey {
 /// local tag of a number and its string for one, as its readers' lookups do (line RG-F3 item
 /// WKF-L3, review 8 M-1, cell `PC_15`, NCBI BLAST+ 2.17.0 rc 0, twice: the prefetch's binding of
 /// `lcl|"5"` leaves `lcl|5` unbound, and its lookup conflicts).
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ScopeHandle(Vec<u8>);
 
 impl Borrow<[u8]> for ScopeHandle {

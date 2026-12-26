@@ -14,45 +14,48 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compare:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 210
+  unit:
     strategy:
       fail-fast: false
       matrix:
-        case: [mixed, previous]
+        revision: [v2, head]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ matrix.revision == 'v2' && '358335bacb87a5835ea040206c6bd5d55596bc35' || github.sha }}
           persist-credentials: false
           sparse-checkout: |
-            LOSAT/tests/fasta
-            LOSAT/tests/fixtures/wording
-            LOSAT/src
-            scripts
-      - uses: actions/download-artifact@v4
+            LOSAT
+            docs/evidence/tlosan_stage_d
+            docs/evidence/losatx_stage_d
+            docs/evidence/tlosan_stage_b
+            docs/evidence/tlosan_stage_a
+            docs/agents
+            docs/evidence/spouge_x87_20261027
+            docs/manual/src
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          run-id: 51927272188
-          github-token: ${{ github.token }}
-          name: cli-trial
-          path: bin
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 51926391904
-          github-token: ${{ github.token }}
-          name: cli-base
-          path: bin
+          toolchain: 1.92.0
+          components: rustfmt
       - run: |
-          chmod +x bin/base bin/trial
-          python3 --version
+          set -o pipefail
           git rev-parse HEAD
-          sha256sum bin/*
+          mkdir results
           lscpu
-          cat /sys/fs/cgroup/cpu.max || true
-          python3 -u scripts/dead_bench.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results" '${{ matrix.case }}' --best d --modes dev d ctl10 d10
+          grep -qw avx2 /proc/cpuinfo
+          CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_deadline -- --nocapture 2>&1 | tee results/unit.log
+          grep -E 'test result: ok. [1-9][0-9]* passed' results/unit.log
+      - if: always()
+        run: |
+          set -e
+          cd LOSAT/src/algorithm/blastp
+          rustfmt --edition 2021 --config skip_children=true x_deadline*.rs
+          cp x_deadline*.rs "$GITHUB_WORKSPACE/results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.case }}
+          name: results-unit-${{ matrix.revision }}
           path: results/
           retention-days: 14

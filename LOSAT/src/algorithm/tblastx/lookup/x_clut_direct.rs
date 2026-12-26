@@ -5772,7 +5772,8 @@ struct XBxReturns {
 // No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
 /// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
 /// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
-/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
+/// when it is dropped, after the fill (one that this bound would free then is not given: its pages
+/// go back during the fill, `x_bx_pay`), so that a build maps, touches and unmaps no arena an earlier
 /// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
 /// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
 /// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
@@ -5807,8 +5808,7 @@ struct XBxGroup {
 // No NCBI counterpart: memory only (`XBxChunkStore::slots`).
 /// A slot of the block table: its place in the arena (slab `place / X_BX_SLAB_SLOTS`, that slab's
 /// slot `place % X_BX_SLAB_SLOTS`), and per chunk the next chunk of its bucket (`u32::MAX` after its
-/// last). One table, so that no second one that grows
-/// keeps it from growing in place.
+/// last). One table, so that no second one that grows keeps it from growing in place.
 #[derive(Clone, Copy)]
 struct XBxSlot {
     place: u32,

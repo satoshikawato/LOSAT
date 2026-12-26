@@ -3554,7 +3554,7 @@ fn a_refused_growth_of_blastxs_chunks_ends_the_build_out_of_memory() {
     let (query, segments) = x_growth_query();
     // BLASTX's bucket fill in one part (word size 5): its arena doubles from one unit, a slab of as
     // many units as it has, to the room of every bucket's chunks; the limit is the last slab (the
-    // links, 4 bytes a chunk, are smaller still).
+    // block table, 68 bytes a slot of 4 KiB, is smaller still).
     let want = flat_table(x_try_build_flat_in_chunks(
         5,
         1100,
@@ -3924,8 +3924,8 @@ fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
 // Line RG-X item M8-FIX-W6HSAP: BLASTX's bucket fill that returns the arenas the pool would not keep
 // while it places their buckets (`XBxChunkStore::release_group`) makes the table of the fill
 // that returns none (`X_TEST_UNMAPPED`: one group) in one part, in 1 to 16 parts on a pool of 4
-// threads, twice each (the second build takes the arenas the first gave back, their returned pages
-// included): a page returned before its entries are placed reads zeros and changes the table. No
+// threads, twice each (the second build takes the arenas the pool kept of the first, if any; the
+// chunks of every build here pass the pool's bound, so some arenas pay): a page returned before its entries are placed reads zeros and changes the table. No
 // page is returned twice, none where no page can be returned.
 // Mutations caught: the release at a range's end whatever the group's count (a group split over
 // ranges loses entries), a count of the buckets of the whole range (a group released early).
@@ -4447,6 +4447,15 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
     let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
     assert_eq!(chunks.store.arena.room, 1, "a unit on the heap");
+    let addresses = |chunks: &XBucketChunks| -> Vec<usize> {
+        chunks
+            .store
+            .arena
+            .slabs
+            .iter()
+            .map(|slab| slab.at)
+            .collect()
+    };
     let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
     let mut seed = 0x9E37_79B9u32;
     let mut rand = move || {
@@ -4461,7 +4470,7 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
     for offset in 0..8000u32 {
         let high = offset << 16;
         chunks.high = high;
-        let units = chunks.store.arena.at.clone();
+        let slabs = addresses(&chunks);
         let partial = rand() % ((buckets as u32 - 1) << X_BUCKET_SHIFT);
         match rand() % 3 {
             0 => {
@@ -4485,7 +4494,7 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
                 }
             }
         }
-        assert!(chunks.store.arena.at.starts_with(&units), "no unit moves");
+        assert!(addresses(&chunks).starts_with(&slabs), "no unit moves");
     }
     assert!(!chunks.store.refused);
     assert!(chunks.store.arena.slabs.len() > 2, "the arena grew");

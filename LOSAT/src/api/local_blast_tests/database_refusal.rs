@@ -887,19 +887,22 @@ fn an_earlier_batchs_query_of_the_same_accession_and_another_name_beside_outfmt_
     });
 }
 
-/// A `-db` search of `program`, each query a batch (the tests run it in a child with `BATCH_SIZE=1`):
-/// gives `judge` the command line with `options` of the queries `queries` (id and title, letters)
+/// The records of a FASTA file: each its id and title, and its letters.
+type Records<'a> = [(&'a str, Vec<u8>)];
+
+/// A `-db` search of `program`, each query a batch (the tests run it in a child with
+/// `BATCH_SIZE=1`): gives `judge` the command line with `options` of the queries `queries` (id and title, letters)
 /// under `-parse_deflines` against the databases `databases`, each made of its sequences (as
 /// `queries`; a definition line's further lines after `\x01`) with `-parse_seqids` and the options
 /// of the second element.
 fn one_query_batches(
     program: &str,
-    queries: &[(&str, Vec<u8>)],
-    databases: &[(&[(&str, Vec<u8>)], &[&str])],
+    queries: &Records<'_>,
+    databases: &[(&Records<'_>, &[&str])],
     options: &[&str],
     judge: impl FnOnce(&[&str]),
 ) {
-    let fasta = |name: &str, records: &[(&str, Vec<u8>)]| {
+    let fasta = |name: &str, records: &Records<'_>| {
         let records: Vec<(&str, &[u8])> = (records.iter())
             .map(|(id, sequence)| (*id, &sequence[..]))
             .collect();
@@ -1246,7 +1249,7 @@ fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5
             for (at, other, start) in [
                 (0, "6", "AB12\tAB12\t100.000\t"),
                 (1, "6", "AB12\tAB12\t100.000\t"),
-                (1, "6 qseqid sallacc", "AB12\tAB12"),
+                (1, "6 qaccver sallacc", "AB12\tAB12"),
             ] {
                 let mut formats = [("5", false); 2];
                 formats[at] = (other, false);

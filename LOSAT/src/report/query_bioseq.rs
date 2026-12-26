@@ -3722,8 +3722,8 @@ pub(crate) fn span_skipped<'r, R>(
 /// - Either way, beside outfmt 5, whose scope NCBI keeps for the run, a find of an earlier batch's
 ///   query (of a generated id, where a report of one batch's scope shows it apart from the sequence
 ///   itself, `earlier_batch`): [`earlier_batch_refusal`], one text whether the Seq-align id is own,
-///   weak or generated; a find of several queries by the Seq-align id, whose batches the scope does not tell, gets its text of
-///   both outcomes of such a report ([`EarlierFind::Several`]). The display id is no such find:
+///   weak or generated; a find of several queries by the Seq-align id, whose batches the scope does
+///   not tell, gets its text of both outcomes of such a report ([`EarlierFind::Several`]). The display id is no such find:
 ///   outfmt 5 does not look it up, and the description lines' scope is one batch's.
 /// - Under `-parse_deflines` every refusal of a walk of formats of both scopes is the run scope's
 ///   (`common::database::as_run_scope_refusal`): the call's later walks note each scope's finds

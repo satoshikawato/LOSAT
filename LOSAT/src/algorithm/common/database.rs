@@ -6619,8 +6619,8 @@ impl<'d> ShownHolders<'d> {
     /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), a holder of an id for which the run's scope of outfmt 5 alone finds
     /// a query (`FoundFrom::run_scope_alone_finds`), where that scope finds none for the subject in
-    /// some report (`finds.run_unfound`), the lines of `holder_lines`, the light `slen` that a report of a
-    /// batch without the prefetch reads where the sequences that may hold the Seq-align id
+    /// some report (`finds.run_unfound`), the lines of `holder_lines`, the light `slen` that a report
+    /// of a batch without the prefetch reads where the sequences that may hold the Seq-align id
     /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
     /// letter case (`differs_in_case_only`),

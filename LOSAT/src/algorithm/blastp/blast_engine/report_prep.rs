@@ -3937,7 +3937,7 @@ fn check_answer_reports(
     // The hits that the reports join, in the search's order and in the pairwise report's (the
     // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
     // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
-    // reports write one, and only the hits that NCBI's run writes (`HitLoads::joining_hits`).
+    // reports write one, and which hits by what NCBI's run writes (`HitLoads::joining_hits`).
     // psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
     if format_plans.iter().any(|outfmt| match outfmt {
         BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,

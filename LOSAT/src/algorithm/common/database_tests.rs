@@ -1135,6 +1135,26 @@ fn a_pair_of_the_query_that_ends_the_run_is_refused_on_its_description_lines_alo
     result.unwrap_err();
 }
 
+// The report wrote one line, .2's. `-sorthsps 1` begins the next hit, a joined one of .1 and the
+// ID without a version, with the latter, which NCBI takes into that line.
+#[test]
+fn a_hit_after_the_written_lines_that_begins_with_its_other_subject_is_checked() {
+    use crate::report::db_subject::ParsedSubject;
+    let subject = |version| genbank_subject("AAA11111", version);
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let hits = [(2u32, &second), (1, &first), (0, &found)];
+    let refused = |sort, lines| loads_refusal(&hits, &[0], sort, lines, &run_ended_in(1, lines)).0;
+    let error = refused((None, Some(1)), 1).unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 2 and 0 follow each other in the hits of query 2"),
+        "{error}"
+    );
+    refused((None, Some(1)), 0).unwrap();
+    // In the search's order the hit begins with .1.
+    refused((None, None), 1).unwrap();
+}
+
 // One subject of each pair: no order joins two of them.
 #[test]
 fn the_check_of_the_sort_reads_no_hsp_where_no_two_ids_match() {

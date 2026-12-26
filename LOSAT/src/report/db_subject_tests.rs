@@ -4000,10 +4000,9 @@ fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
         let what = format!("{after:?} {hits:?} {described:?}");
         assert_eq!(joining(&ended), [every, lines, 0], "{what}");
         assert_eq!(joining(&ended.renamed(Some)), [every, lines, 0], "{what}");
-        // Several results of the query: the lines do not tell the hits, but none is none.
+        // Several results of the query: the lines do not tell the hits.
         let several = loads(after, report(hits, described), true);
-        let lines = if lines == 0 { 0 } else { every };
-        assert_eq!(joining(&several), [every, lines, 0], "{what}");
+        assert_eq!(joining(&several), [every, every, 0], "{what}");
     }
     // A run that goes on, and the end in another writer's report.
     let goes_on = loads(pairwise(false), report(&[0, 2], &[0, 1]), false);

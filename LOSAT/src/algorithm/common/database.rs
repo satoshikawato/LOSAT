@@ -5947,10 +5947,12 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// `loads` (`HitLoads::joining_hits`):
 /// - a query whose report the run does not reach, since a load ended it before, is not checked;
 /// - of the pairwise report whose load ended the run, only the pairs whose first hit is on a
-///   description line that the report had written, since it wrote no alignment. A sort that puts
-///   the hits in another order takes NCBI's joined hits of the search's order (their total score,
-///   coverage and identity), so there those are checked in full: LOSAT, which does not join them,
-///   does not know which line such a hit is on, nor which alignment is the first;
+///   description line that the report had written, since it wrote no alignment (every pair in
+///   PHI-BLAST's, which may have written those of an occurrence before). A sort that puts the
+///   hits in another order takes NCBI's joined hits of the search's order (their total score,
+///   coverage and identity), so there those are checked in full, whatever the lines: LOSAT, which
+///   does not join them, does not know which line such a hit is on, nor which alignment is the
+///   first;
 /// - every hit of any other report.
 ///
 /// And which of the two checks a query needs:
@@ -6030,9 +6032,11 @@ where
 /// it (`QuerySections::joins`: the record of its holder where the reports write one,
 /// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids),
 /// as `refuse_sorted_joined_hits` asks it; `oids` the OIDs, by which the refusal names them. Only
-/// the pairs whose first subject is in one of the first `hits` hits are read, those with matching
-/// ids counted as one hit.
-/// Returns whether any two of them have matching ids (then copies of one record).
+/// the pairs whose first subject is in one of the first `hits` hits are refused, those with
+/// matching ids counted as one hit.
+/// Returns whether any two neighbours of the whole list have matching ids: a hit behind the first
+/// `hits` may begin with its other subject in `-sorthsps`'s order, which can match the last of
+/// them.
 fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
@@ -6045,15 +6049,12 @@ fn refuse_joined_hits<'a>(
     // The number of the hit of `previous`, from 1 (0 before the first).
     let mut hit = 0;
     for subject in subjects {
-        if hit > hits {
-            break;
-        }
         let matches = previous.zip(subject).is_some_and(|((_, a), (_, b))| {
             crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
         });
         matched |= matches;
         hit += usize::from(!matches);
-        let apart = if matches {
+        let apart = if matches && hit <= hits {
             joined_apart(previous, subject)
         } else {
             None

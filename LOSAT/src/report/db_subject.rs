@@ -10591,7 +10591,8 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// Where a load of a pairwise report ended the run, how many of the query's first hits hold
-    /// those of the description lines that the report had written ([`HitLoads::joining_hits`]).
+    /// those of the description lines that the report had written ([`HitLoads::joining_hits`]);
+    /// `None` for a report of several results ([`CallReads::several_results`]).
     ended_lines: Option<usize>,
     /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
     /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]); not where it
@@ -10832,8 +10833,9 @@ pub struct CallReads {
     pub pass_made: bool,
     /// Whether a report shows several results of its query, one after another (PHI-BLAST's, one per
     /// pattern occurrence): the places of the hits in its reads are not those in the query's hit
-    /// list, so the lines of a report that ended the run do not tell which hits of that list they
-    /// show ([`HitLoads::joining_hits`]).
+    /// list, and the results before the one whose load ended the run have their alignments, so the
+    /// lines of such a report do not tell which hits of that list it shows
+    /// ([`HitLoads::joining_hits`]).
     pub several_results: bool,
 }
 
@@ -11666,7 +11668,7 @@ impl HitLoads {
                         (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
                     if call.several_results {
-                        loads.ended_lines = loads.ended_lines.filter(|&lines| lines == 0);
+                        loads.ended_lines = None;
                     }
                     continue;
                 }
@@ -13088,8 +13090,8 @@ impl HitLoads {
     /// ([`HitLoads::reaches`]). A pairwise report whose load ended the run wrote its description
     /// lines up to there and no alignment ([`AfterThrow::alignment_end`]; with `-html` the lines
     /// before the one that threw, [`AfterThrow::description_end`]), so the hits of those lines;
-    /// every one where the lines do not tell the hits ([`CallReads::several_results`]) and for the
-    /// other writers' reports.
+    /// every one for a report of several results, which may have written the lines and alignments
+    /// of those before ([`CallReads::several_results`]), and for the other writers' reports.
     pub(crate) fn joining_hits(&self, report: usize) -> usize {
         match self.reached {
             Some(reached) if report >= reached => 0,

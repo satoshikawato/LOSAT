@@ -156,7 +156,8 @@ fn own_table(words: &[&str], run: impl Fn(&[&str]) -> BTreeMap<u32, Vec<u8>>) ->
 /// The values of every subject are those of NCBI BLAST+ 2.17.0's `-sorthits` table of the same
 /// argv: the frozen outputs of the five programs (LOSAT/tests/outfmt0_manifest.tsv, the rows
 /// `t1.*` of outfmt 0 with `-sorthits` 0 to 4 and `-sorthsps`), whose subjects have several HSPs,
-/// both strands and exact copies. BLAST+ writes the identity as a whole number.
+/// both strands and exact copies, and `d63.bp.join.adjn.s3`, whose two subjects of one name
+/// `-sorthits 3` puts next to each other: one row. BLAST+ writes the identity as a whole number.
 #[test]
 fn the_values_are_those_of_ncbis_table() {
     // `psiblast` takes -sorthits and writes its table without the columns.
@@ -171,18 +172,27 @@ fn the_values_are_those_of_ncbis_table() {
     assert_eq!(programs.len(), 5, "{programs:?}");
     let mut compared = 0;
     for (id, argv) in &rows {
-        // The rows' -num_alignments leaves their table as it is, and gives formats 6 and 7, whose
+        // A row's -num_alignments leaves its table as it is, and gives formats 6 and 7, whose
         // hit list the values follow, a shorter one than outfmt 0's.
         let mut words: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let alignments = words.iter().position(|w| *w == "-num_alignments").unwrap();
-        words.drain(alignments..alignments + 2);
+        if let Some(alignments) = words.iter().position(|w| *w == "-num_alignments") {
+            words.drain(alignments..alignments + 2);
+        }
         let at = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
         let subject = read(at("-subject"));
+        // With -parse_deflines the table names a subject by the last part of its Seq-id
+        // (`emb||LOCUSY` as LOCUSY), and two subjects whose ids NCBI takes for one share a row,
+        // whose values stream 15 gives for each of them.
+        let parsed = words.contains(&"-parse_deflines");
         let titles: Vec<String> = String::from_utf8(subject.clone())
             .unwrap()
             .lines()
             .filter_map(|line| line.strip_prefix('>'))
-            .map(|title| title.split_whitespace().next().unwrap().to_string())
+            .map(|title| title.split_whitespace().next().unwrap())
+            .map(|id| match id.rsplit_once('|') {
+                Some((_, name)) if parsed => name.to_string(),
+                _ => id.to_string(),
+            })
             .collect();
         let streams = registered_streams(&words, &read(at("-query")), &subject);
         let report = String::from_utf8(read(&format!("tests/fixtures/outfmt0/{id}.out"))).unwrap();
@@ -211,6 +221,9 @@ fn the_values_are_those_of_ncbis_table() {
             .collect();
         ncbi.sort();
         ours.sort();
+        if parsed {
+            ours.dedup();
+        }
         assert_eq!(ours, ncbi, "{id}");
         compared += ours.len();
     }

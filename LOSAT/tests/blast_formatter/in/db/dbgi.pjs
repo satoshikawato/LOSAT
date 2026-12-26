@@ -1,0 +1,23 @@
+{
+  "version": "1.2",
+  "dbname": "dbgi",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "gi.faa",
+  "number-of-letters": 120,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-26T07:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 570,
+  "bytes-to-cache": 211,
+  "files": [
+    "dbgi.phr",
+    "dbgi.pin",
+    "dbgi.pnd",
+    "dbgi.pni",
+    "dbgi.pog",
+    "dbgi.psd",
+    "dbgi.psi",
+    "dbgi.psq"
+  ]
+}

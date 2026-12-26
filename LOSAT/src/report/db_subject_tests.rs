@@ -3490,6 +3490,60 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2368-2463
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` of a `-subject` Bioseq
+// `lcl|Subject_1` titled `s1 subject one` that holds binary definition lines (a user object
+// ASN1_BlastDefLine; row `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): `x_PrintDefLine` takes
+// its branch of the Blast-def-lines, whose test `!(A) || B` writes the label of a
+// `lcl|Subject_` id, writes the space only after a written id and takes the line's own title
+// (generated only where it is empty), where a Bioseq without them hides the id, always writes
+// the space and always generates the title.
+#[test]
+fn a_record_that_holds_binary_definition_lines_has_their_heading() {
+    use crate::report::defline::{BioseqTitles, UnknownEncoding};
+    let record = |ids: &str, show_gis: bool, binary: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let mut subject = ParsedSubject::of_record(&believed, b"s1 subject one")
+            .showing_gis(show_gis)
+            .with_bioseq_titles(BioseqTitles::new(
+                Err(UnknownEncoding),
+                Err(UnknownEncoding),
+            ));
+        subject.set_binary_lines(binary);
+        subject
+    };
+    let heading = |subject: &ParsedSubject| subject.heading(false, false, None).unwrap();
+    for (ids, show_gis, expected) in [
+        ("lcl|Subject_1", false, ">Subject_1 s1 subject one\n"),
+        (
+            "gi|123456|lcl|Subject_1",
+            true,
+            ">gi|123456|Subject_1 s1 subject one\n",
+        ),
+        ("gnl|BL_ORD_ID|7", false, ">s1 subject one\n"),
+        ("gb|AB000001.1|", false, ">AB000001.1 s1 subject one\n"),
+    ] {
+        let held = record(ids, show_gis, true);
+        assert!(!held.heading_of_bioseq(), "{ids}");
+        assert_eq!(text(&heading(&held).unwrap()), expected, "{ids}");
+        assert_eq!(held.heading_skipped_id(false, false), None, "{ids}");
+        // Without binary definition lines the heading generates the title, which here cannot be
+        // made: the Seq-id text in place of each alignment.
+        let own = record(ids, show_gis, false);
+        assert!(own.heading_of_bioseq(), "{ids}");
+        assert!(heading(&own).is_err(), "{ids}");
+        assert!(own.heading_skipped_id(false, false).is_some(), "{ids}");
+    }
+}
+
 // NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
 // `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
 // (a `-subject` record, or a query found in a subject's place) whose display id is
@@ -3781,7 +3835,8 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            |_, _| false,
+            (|_, _| false, |_, _| false),
+            &[],
             reading,
             false,
             None,
@@ -3793,7 +3848,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
+        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();
@@ -12061,9 +12116,10 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
 // Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
 // sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
 // `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
-// (`rank_joins_in_hit`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
+// (`rank_search_joins`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
 // `HspListToHitList`): the hit reads its records in turn wherever the sort puts it. Joined as
-// copies only (`rank_joins_as_copy`), the two would be two hits that `-sorthits 3` puts apart.
+// copies only (`rank_joins_as_copy`, before the sort and in the reread), the two would be two
+// hits that `-sorthits 3` puts apart.
 #[test]
 fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
     use crate::report::hit_sort::{HspScores, ReportSort};
@@ -12119,8 +12175,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         })
     })
     .collect();
-    let in_hit =
-        |previous: u32, s_idx: u32| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize);
+    let in_hit = rank_search_joins(&parsed);
     let as_copy =
         |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
     for hits in 1..=4 {
@@ -12134,12 +12189,13 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool| {
+        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    joins,
+                    (joins, rejoins),
+                    &[],
                     reading,
                     false,
                     None,
@@ -12149,7 +12205,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             .iter()
             .collect::<Vec<_>>()
         };
-        let reads = model(&in_hit);
+        let reads = model(&in_hit.0, &in_hit.1);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
@@ -12159,7 +12215,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         let at = reads.iter().position(|&s| s == 0).unwrap();
         assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
         if hits == 3 {
-            assert_eq!(model(&as_copy), [1, 2, 0]);
+            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
         }
     }
 }

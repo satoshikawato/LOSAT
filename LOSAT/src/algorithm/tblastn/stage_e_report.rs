@@ -741,31 +741,19 @@ pub(super) fn render(
         };
         // The subjects whose description lines the reports of query `q_idx` show (`view`'s
         // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
-        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
-        // (`rank_joins_in_hit`).
+        // one sequence or the `-subject` records of one hit, and after a sort the subjects whose
+        // Seq-align ids match (`rank_search_joins`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(formatting.report_sort()),
+                (view.report_sort(formatting.report_sort()), false),
                 None,
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                |previous, s_idx| match shown {
-                    ShownSubjects::Database { reported, .. } => {
-                        crate::report::db_subject::rank_joins_as_copy(
-                            &reported.parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                    ShownSubjects::Fasta { parsed, .. } => {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                },
+                crate::report::db_subject::rank_search_joins(match shown {
+                    ShownSubjects::Database { reported, .. } => &reported.parsed[..],
+                    ShownSubjects::Fasta { parsed, .. } => &parsed[..],
+                }),
             )
         };
         let oid_of = |rank: u32| {

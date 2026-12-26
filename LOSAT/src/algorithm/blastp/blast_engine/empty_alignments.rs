@@ -221,7 +221,7 @@ pub(super) fn refuse_merge_frees(
             sort,
             num_alignments,
             q_idx,
-            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
             subject_titles,
             (parsed, crate::report::pairwise::FoundRecords::new(&found)),
         )? {

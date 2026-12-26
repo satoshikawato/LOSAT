@@ -434,7 +434,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     pairwise_read_order(&hit_lists, |_| 0, false, reading, |_| None),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         false,
                         None
@@ -623,7 +623,7 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
                     ),
                     crate::report::x_pairwise_par::writer_reads(
                         &writer_rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         false,
                         None,

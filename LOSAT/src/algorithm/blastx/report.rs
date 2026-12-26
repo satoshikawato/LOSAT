@@ -1138,18 +1138,12 @@ fn write_pairwise(
             },
             |q_idx| {
                 Ok(crate::report::pairwise::blastp_described_subjects(
-                    view.report_sort(options.report_sort()),
+                    (view.report_sort(options.report_sort()), false),
                     None,
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            records_parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
+                    crate::report::db_subject::rank_search_joins(records_parsed),
                 ))
             },
             records_parsed,
@@ -1161,18 +1155,12 @@ fn write_pairwise(
         let parsed = reported.parsed();
         let described = |q_idx: usize| {
             Ok(crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(options.report_sort()),
+                (view.report_sort(options.report_sort()), false),
                 None,
                 options.num_descriptions as usize,
                 q_idx,
                 hits,
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
+                crate::report::db_subject::rank_search_joins(parsed),
             ))
         };
         // Asked only where a sequence has a description line that LOSAT refuses.

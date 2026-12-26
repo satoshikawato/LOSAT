@@ -3466,6 +3466,534 @@ fn psiblast_in_pssm_runs_without_its_refused_archive() {
     );
 }
 
+/// The PHI-BLAST pattern file of the run tests (`LOSAT/tests/fixtures/phi`, the rows `db.phi.*`).
+const PHI_PATTERN: &str = "tests/fixtures/phi/ploop.pat";
+
+/// The library's run (`losat::api::run`) of psiblast's `options` with the PHI-BLAST pattern of
+/// the file bytes `pattern` (`Inputs::phi_pattern`), the FASTA query `query` and the subjects
+/// `target`, in the format `outfmt` alone: the report or the error, and the standard error. The
+/// library reads the bytes as the command line reads the file of `-phi_pattern`, so this is the
+/// CLI's run of the argv with that `-outfmt` (a `-subject` named `s`).
+fn library_phi_search(
+    options: &[&str],
+    pattern: &[u8],
+    query: &[u8],
+    target: Target,
+    outfmt: &str,
+) -> (Result<Vec<u8>, String>, Vec<u8>) {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(Program::Psiblast, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
+    };
+    let inputs = match target {
+        Target::Subject(_) => Inputs::new(&queries, &subjects).named("q", "s"),
+        Target::Database(name) => Inputs::database(&queries, name),
+    }
+    .phi_pattern(pattern);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let result = losat::api::run(
+        &search,
+        inputs,
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    );
+    let result = match result {
+        Ok(_) => Ok(report),
+        Err(error) => Err(error.to_string_lossy().into_owned()),
+    };
+    (result, diagnostics)
+}
+
+/// Asserts that the default run's `streams` of the `-phi_pattern` search `words` are the CLI's
+/// runs of the argv (`library`: the report or error and the standard error of a format number):
+/// outfmt 0, 6 and 7, and the archive (stream 13) the CLI's `-outfmt 11` of the argv, with the
+/// standard error of its outfmt 0 on stream 3 and nothing discarded.
+fn phi_run_is_the_cli_s(
+    words: &[&str],
+    streams: &BTreeMap<u32, Vec<u8>>,
+    library: impl Fn(&str) -> (Result<Vec<u8>, String>, Vec<u8>),
+) {
+    for format in ["0", "6", "7"] {
+        let (report, _) = library(format);
+        let report = report.unwrap_or_else(|error| panic!("{words:?}: outfmt {format}: {error}"));
+        assert!(!report.is_empty(), "{words:?}: outfmt {format}");
+        let stream: u32 = format.parse().unwrap();
+        assert!(
+            streams.get(&stream) == Some(&report),
+            "{words:?}: stream {format}\n{}",
+            text(streams.get(&stream).map_or(&[][..], Vec::as_slice))
+        );
+    }
+    let (archive, _) = library("11");
+    let archive = archive.unwrap_or_else(|error| panic!("{words:?}: outfmt 11: {error}"));
+    assert!(!archive.is_empty(), "{words:?}: outfmt 11");
+    assert!(
+        streams.get(&STREAM_ARCHIVE) == Some(&archive),
+        "{words:?}: stream 13\n{}",
+        text(streams.get(&STREAM_ARCHIVE).map_or(&[][..], Vec::as_slice))
+    );
+    assert_eq!(signals(streams), [], "{words:?}");
+    let (_, stderr) = library("0");
+    assert_eq!(
+        text(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .map_or(&[][..], Vec::as_slice)
+        ),
+        text(&stderr),
+        "{words:?}: stream 3"
+    );
+}
+
+/// Asserts that the HSP records of the `-phi_pattern` search `words` (stream 1) name the pattern
+/// occurrence of each HSP of its PHI-BLAST round as the library's records do
+/// (`HspRecord::occurrence`, by `index`), and none in its other rounds: the Web's page shows a
+/// description table per occurrence, as NCBI's outfmt 0 does (abi_v2.md §8).
+fn phi_records_name_the_occurrences(
+    words: &[&str],
+    streams: &BTreeMap<u32, Vec<u8>>,
+    options: &[&str],
+    pattern: &[u8],
+    query: &[u8],
+    database: &str,
+) {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let inputs = Inputs::database(&queries, database).phi_pattern(pattern);
+    let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let expected: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| match hsp.occurrence {
+            Some(occurrence) => format!("{} {occurrence}", hsp.index),
+            None => format!("{} -", hsp.index),
+        })
+        .collect();
+    let records =
+        String::from_utf8(streams.get(&STREAM_HITS).cloned().unwrap_or_default()).unwrap();
+    let field = |record: &str, name: &str| {
+        let key = format!("\"{name}\":");
+        record.find(&key).map(|at| {
+            let rest = &record[at + key.len()..];
+            rest[..rest.find([',', '}']).unwrap()].to_owned()
+        })
+    };
+    let given: Vec<String> = records
+        .lines()
+        .map(|record| {
+            let index = field(record, "index").unwrap();
+            format!(
+                "{index} {}",
+                field(record, "occurrence").unwrap_or_else(|| "-".into())
+            )
+        })
+        .collect();
+    assert_eq!(given, expected, "{words:?}: the records' occurrences");
+    assert!(
+        expected.iter().any(|line| line.ends_with(" 2")),
+        "{words:?}: the query has two occurrences with HSPs"
+    );
+    // Each record of an occurrence gives the positions of all the query's occurrences, those that
+    // outfmt 0 writes (`Significant alignments for pattern occurrence N at position P`).
+    let text = String::from_utf8(streams.get(&0).cloned().unwrap_or_default()).unwrap();
+    let written: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Significant alignments for pattern occurrence "))
+        .map(|rest| rest.split_once(" at position ").unwrap().1)
+        .collect();
+    assert_eq!(
+        written,
+        ["20", "209"],
+        "{words:?}: the occurrences of outfmt 0"
+    );
+    let positions = format!("\"occurrences\":[{}]", written.join(","));
+    for record in records.lines() {
+        assert_eq!(
+            record.contains(&positions),
+            field(record, "occurrence").is_some(),
+            "{words:?}: {record}"
+        );
+    }
+}
+
+// Line WUX's WUX-WEB-PHI: psiblast's PHI-BLAST search (`-phi_pattern`, line PS's PS8a) on LOSAT
+// Web. The run reads the pattern file from its working directory as it reads `-in_pssm` and
+// `-in_msa` (the engine's reader of the command line, `BlastpArgs::check_options`), so the default
+// run of a `-db` search (rows `db.phi.*`: `paja`, `tk.faa`, `ploop.pat`; one round and three) and
+// of a `-subject` search (row `db.phi.subj.0`) is the CLI's run of the argv: outfmt 0, 6 and 7 and
+// the archive (the CLI's `-outfmt 11`: PHI-BLAST's round as its pairwise report, then the archives
+// of the later rounds). The argv's own `-outfmt 13` is the CLI's master file and side files of
+// `-out results`, in the ZIP archive of stream 4.
+#[test]
+fn psiblast_phi_pattern_runs_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let pattern = read(PHI_PATTERN);
+    for rounds in ["1", "3"] {
+        let options = ["-num_iterations", rounds];
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+        ]
+        .concat();
+        validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        phi_run_is_the_cli_s(&words, &streams, |outfmt| {
+            library_phi_search(
+                &options,
+                &pattern,
+                &read(query),
+                Target::Database(&absolute),
+                outfmt,
+            )
+        });
+        phi_records_name_the_occurrences(
+            &words,
+            &streams,
+            &options,
+            &pattern,
+            &read(query),
+            &absolute,
+        );
+    }
+
+    let (query_bytes, subject) = (read(query), read("tests/fasta/psiblast/ps5_subj_two.faa"));
+    let pattern_path = losat_dir().join(PHI_PATTERN).to_string_lossy().into_owned();
+    let options = ["-num_iterations", "1"];
+    let words = [
+        &["psiblast", "-query", "q", "-subject", "s"][..],
+        &["-phi_pattern", &pattern_path],
+        &options,
+    ]
+    .concat();
+    validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    let (result, streams) = run_on(&words, &query_bytes, &subject);
+    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    phi_run_is_the_cli_s(&words, &streams, |outfmt| {
+        library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Subject(&subject),
+            outfmt,
+        )
+    });
+
+    // The argv's own `-outfmt 13` and `14`: the CLI's run of the argv with `-out results` (the
+    // library's `run_to_file`), whose master file names its side files `results_<n>.json` (13) or
+    // `results_<n>.xml` (14).
+    for (format, extension) in [("13", "json"), ("14", "xml")] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let folder =
+            std::env::temp_dir().join(format!("wux-web-phi-{format}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let out = folder.join("results");
+        {
+            use losat::api::{read_fasta, validate, Inputs, Program, Role};
+            let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
+            let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
+            let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
+            losat::api::run_to_file(&search, inputs, format, &out, &mut std::io::sink()).unwrap();
+        }
+        let prefix = format!("{}/", folder.to_string_lossy());
+        let mut expected = Vec::new();
+        for n in 1.. {
+            let side = folder.join(format!("results_{n}.{extension}"));
+            let Ok(bytes) = std::fs::read(&side) else {
+                break;
+            };
+            expected.push((format!("results_{n}.{extension}"), text(&bytes)));
+        }
+        assert!(!expected.is_empty(), "{words:?}: side files");
+        let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
+        expected.push((master_name(SIDE_FILE_BASE, format.parse().unwrap()), master));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
+            .into_iter()
+            .map(|(name, bytes)| (text(&name), text(&bytes)))
+            .collect();
+        assert_eq!(files, expected, "{words:?}: stream 4");
+    }
+}
+
+// `-num_alignments` alone makes outfmt 0 a second search, which cuts the alignments of each pattern
+// occurrence on its own: a record has its section where outfmt 0 shows the subject under the record's
+// occurrence, whatever it shows of the subject under another (`link_format0`; review 8 of #2242, M2:
+// BDT63550.1, the best hit, had none). The rows are those of NCBI BLAST+ 2.17.0's outfmt 0 and 6.
+#[test]
+#[allow(clippy::type_complexity)]
+fn psiblast_phi_pattern_links_outfmt_0_per_occurrence() {
+    let expected: [(&str, &[(&str, &str, bool)]); 2] = [
+        (
+            "1",
+            &[("BDT63550.1", "116", true), ("BDT63550.1", "3.9", false)],
+        ),
+        (
+            "2",
+            &[
+                ("BDT63550.1", "116", true),
+                ("BDT63556.1", "3.6", true),
+                ("BDT63556.1", "1.3", true),
+                ("BDT63556.1", "5.8", true),
+                ("BDT63556.1", "4.5", true),
+                ("BDT63550.1", "3.9", false),
+            ],
+        ),
+    ];
+    for (alignments, rows) in expected {
+        let words = [
+            &["psiblast", "-db", "tests/db_search/paja", "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-num_alignments", alignments],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, "tests/fasta/psiblast/tk.faa");
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (records, out0) = (text(&streams[&STREAM_HITS]), text(&streams[&0]));
+        let part = |record: &str, name: &str, output: &str| {
+            let (_, rest) = record
+                .split_once(&format!("\"{name}\":["))
+                .unwrap_or(("", ""));
+            let (start, end) = rest.split_once(']')?.0.split_once(',')?;
+            let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+            Some(output[start..end].to_owned())
+        };
+        let out6 = text(&streams[&6]);
+        let second = out0
+            .find("Significant alignments for pattern occurrence 2 at")
+            .unwrap();
+        let mut given = Vec::new();
+        for record in records.lines() {
+            let row = part(record, "out6", &out6).unwrap();
+            let columns: Vec<&str> = row.trim_end().split('\t').collect();
+            let (subject, bits) = (columns[1].to_owned(), columns[11].trim().to_owned());
+            let section = part(record, "out0", &out0);
+            let heading = part(record, "out0_subject", &out0);
+            assert_eq!(section.is_some(), heading.is_some(), "{words:?}: {record}");
+            if let (Some(section), Some(heading)) = (&section, &heading) {
+                assert!(heading.contains(&subject), "{words:?}: {heading}");
+                let score = section.split_once("Score =").unwrap().1.trim_start();
+                assert!(
+                    score.starts_with(&format!("{bits} bits")),
+                    "{words:?}: {section}"
+                );
+                assert_eq!(
+                    out0.find(section.as_str()).unwrap() > second,
+                    record.contains("\"occurrence\":2"),
+                    "{words:?}: {record}"
+                );
+            }
+            given.push((subject, bits, section.is_some()));
+        }
+        let given: Vec<(&str, &str, bool)> = given
+            .iter()
+            .map(|(subject, bits, shown)| (subject.as_str(), bits.as_str(), *shown))
+            .collect();
+        assert_eq!(given, rows, "{words:?}");
+    }
+}
+
+// Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
+// then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
+// (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run
+// of the argv (the library's run of that format alone). The CLI refuses four of these formats, and
+// the run fails with the CLI's error, as the library's run does, with nothing on stream 4 or 3 (the
+// CLI writes nothing to its standard output, and its standard error is the error alone; LOSAT
+// 0.2.0's CLI, 2026-12-22, exit status in brackets): the Seq-align formats 8, 9 and 12 of a PHI-BLAST
+// round with an alignment (NCBI's engine error `Program type 'phiblastp' not supported`, frozen in row
+// `db.phi.8`, [3]), and SAM (17), which only blastn writes (NCBI's error of every other program, [1]).
+#[test]
+fn psiblast_phi_pattern_writes_each_format_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let (pattern, query_bytes) = (read(PHI_PATTERN), read(query));
+    let options = ["-num_iterations", "2"];
+    let seqalign = text(&losat::web_adapter::losat_output_bytes(&read(
+        "tests/fixtures/db_search/db.phi.8.err",
+    )));
+    let sam = "LOSAT query/options error: SAM format is only applicable to blastn\n\
+               Please refer to the LOSAT user manual.\n";
+    for format in [
+        "1", "2", "3", "4", "5", "8", "9", "10", "11", "12", "15", "16", "17", "18",
+    ] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (library, stderr) = library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Database(&absolute),
+            format,
+        );
+        let (result, streams) = database_run(&words, query);
+        let refusal = match format {
+            "8" | "9" | "12" => Some(seqalign.as_str()),
+            "17" => Some(sam),
+            _ => None,
+        };
+        let Some(cli) = refusal else {
+            let report = library.unwrap_or_else(|error| panic!("{words:?}: the library: {error}"));
+            result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            assert!(!report.is_empty(), "{words:?}");
+            assert!(
+                streams.get(&STREAM_CUSTOM) == Some(&report),
+                "{words:?}: stream 4\n{}",
+                text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice))
+            );
+            continue;
+        };
+        assert_eq!(result.expect_err(format), cli, "{words:?}");
+        assert!(
+            streams.get(&STREAM_CUSTOM).is_none_or(Vec::is_empty),
+            "{words:?}: stream 4"
+        );
+        assert_eq!(
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+            None,
+            "{words:?}: stream 3"
+        );
+        assert_eq!(
+            library.expect_err(format),
+            cli,
+            "{words:?}: the library's error"
+        );
+        assert_eq!(text(&stderr), "", "{words:?}: the library's standard error");
+    }
+}
+
+// The errors of `-phi_pattern` on LOSAT Web are the CLI's: the error of the run is all that the CLI
+// writes to its standard error for the same argv, and stream 3 holds nothing (an error that ends the
+// run is the error of `run`, abi_v2.md §5; LOSAT 0.2.0's CLI, 2026-12-22, exit status in brackets;
+// the ABI gives a failed run's message, not its status): a file that the run's directory
+// does not hold (NCBI's `File is not accessible`, [1]); a file without a pattern (`PHI pattern not
+// read`, [1]); an `ID` or `PA` line of two or three bytes (the standard exception of
+// `basic_string::substr`, [255]); a pattern that the query does not hold (row `db.phi.notq.6`,
+// NCBI's frozen standard error, [3]). `-phi_pattern` with `-in_msa` or `-in_pssm` is the parser's
+// error ([1]).
+// The library's run of the same pattern bytes (`library_phi_search`) fails with the same error and
+// writes nothing to its diagnostics.
+#[test]
+fn psiblast_phi_pattern_errors_are_the_cli_s() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let folder = std::env::temp_dir().join(format!("wux-web-phi-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let run = |pattern: &str| {
+        let words = [
+            "psiblast",
+            "-db",
+            database,
+            "-query",
+            "q",
+            "-num_iterations",
+            "1",
+            "-outfmt",
+            "6",
+            "-phi_pattern",
+            pattern,
+        ];
+        let (result, streams) = database_run(&words, query);
+        let error = result.expect_err(pattern);
+        assert!(
+            streams.get(&6).is_none_or(Vec::is_empty),
+            "{pattern}: stream 6"
+        );
+        (
+            error,
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        )
+    };
+    let missing = folder.join("missing.pat").to_string_lossy().into_owned();
+    let cli = format!(
+        "Command line argument error: Argument \"phi_pattern\". File is not accessible:  `{missing}'\n"
+    );
+    let (error, on_3) = run(&missing);
+    assert_eq!(error, cli, "missing file");
+    assert_eq!(on_3, None, "missing file: stream 3");
+
+    for (name, bytes, cli) in [
+        (
+            "not_read.pat",
+            &b"ID  X\n"[..],
+            "LOSAT query/options error: PHI pattern not read\nPlease refer to the LOSAT user manual.\n"
+                .to_string(),
+        ),
+        (
+            "substr.pat",
+            &b"PA\n"[..],
+            "Error: Substring: position (which is 4) > the string's length (which is 2)\n"
+                .to_string(),
+        ),
+        (
+            "notq.pat",
+            &read("tests/fixtures/phi/notq.pat")[..],
+            text(&losat::web_adapter::losat_output_bytes(&read(
+                "tests/fixtures/db_search/db.phi.notq.6.err",
+            ))),
+        ),
+    ] {
+        let file = folder.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let (error, on_3) = run(file.to_str().unwrap());
+        let (library, stderr) = library_phi_search(
+            &["-num_iterations", "1"],
+            bytes,
+            &read(query),
+            Target::Database(&absolute),
+            "6",
+        );
+        assert_eq!(error, cli, "{name}");
+        assert_eq!(on_3, None, "{name}: stream 3");
+        assert_eq!(library.expect_err(name), error, "{name}: the library's error");
+        assert_eq!(text(&stderr), "", "{name}: the library's standard error");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    for (option, file) in [("-in_msa", "m.aln"), ("-in_pssm", "q.pssm")] {
+        let words = [
+            "psiblast",
+            option,
+            file,
+            "-db",
+            database,
+            "-phi_pattern",
+            PHI_PATTERN,
+        ];
+        let cli = losat::web_adapter::try_parse_cli(std::iter::once("losat").chain(words), None)
+            .unwrap_err();
+        let error = validate(&words).err().unwrap();
+        assert_eq!(error, losat::web_adapter::argv_message(&cli), "{option}");
+        let incompatible = format!(
+            "Argument \"phi_pattern\". Incompatible with argument:  `{}'",
+            &option[1..]
+        );
+        assert!(error.contains(&incompatible), "{error}");
+    }
+}
+
 // A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
 // query or both (line RG-XT unit U11): the CLI's `-outfmt 11` writes it with its generated id and the
 // Seq-hist alignment to the defline's id, as NCBI BLAST+ 2.17.0 does, so the default run is the CLI's

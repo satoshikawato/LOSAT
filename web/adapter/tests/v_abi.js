@@ -118,16 +118,53 @@ function sha256(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
-// The SHA-256 of LOSAT's output read back in NCBI's words, to compare with a frozen hash of NCBI's
-// bytes: LOSAT states its own version and error prefixes (AGENTS.md rule 8), which
-// LOSAT/tests/losat_wording.py `hash-form` (`ncbi_hash_form`) reads back exactly. An output that
-// still writes NCBI's words has no such form and matches no frozen hash.
-function ncbiHash(bytes) {
-  const read = require("node:child_process").spawnSync("python3", ["-I", path.join(ROOT, "LOSAT/tests/losat_wording.py"), "hash-form", "-"],
-                                                        { input: bytes, maxBuffer: 1 << 30 });
-  if (read.error) throw read.error;
-  return read.status === 0 ? sha256(read.stdout) : `ncbi-words:${read.stderr}`;
-}
+// The checks of LOSAT's outputs, read back in NCBI's words, against the frozen hashes of NCBI's bytes:
+// LOSAT states its own version and error prefixes (AGENTS.md rule 8), which LOSAT/tests/losat_wording.py
+// `hash-forms` (`ncbi_words_sha256`) reads back exactly. An output that still writes NCBI's words has no
+// such form and matches no frozen hash. One process reads many outputs, each different one once (a run at
+// another thread count mostly writes the same bytes), so a check's result is there after `settle` only.
+const frozenChecks = {
+  checks: [],
+  hashes: new Map(), // the SHA-256 of an output -> that of its form in NCBI's words, null until it is read
+  waiting: [],
+  waitingBytes: 0,
+
+  // `frozen[key]`: whether the hashes of `outputs`, joined by commas, are `want`.
+  add(frozen, key, outputs, want) {
+    frozen[key] = null;
+    const names = outputs.map((bytes) => {
+      const name = sha256(bytes);
+      if (!this.hashes.has(name)) {
+        this.hashes.set(name, null);
+        this.waiting.push([name, bytes]);
+        this.waitingBytes += bytes.length;
+      }
+      return name;
+    });
+    this.checks.push({ frozen, key, names, want });
+    if (this.waitingBytes > 1 << 26) this.read();
+  },
+
+  read() {
+    if (this.waiting.length === 0) return;
+    const input = Buffer.concat(this.waiting.flatMap(([, bytes]) => [Buffer.from(`${bytes.length}\n`), bytes]));
+    const run = require("node:child_process").spawnSync("python3", ["-I", path.join(ROOT, "LOSAT/tests/losat_wording.py"), "hash-forms", "-"],
+                                                         { input, maxBuffer: 1 << 30 });
+    if (run.error) throw run.error;
+    assert.equal(run.status, 0, `losat_wording.py hash-forms: ${run.stderr}`);
+    const lines = run.stdout.toString().split("\n").slice(0, -1);
+    assert.equal(lines.length, this.waiting.length, "losat_wording.py hash-forms: one line per output");
+    this.waiting.forEach(([name], i) => this.hashes.set(name, lines[i]));
+    this.waiting = [];
+    this.waitingBytes = 0;
+  },
+
+  settle() {
+    this.read();
+    for (const { frozen, key, names, want } of this.checks) frozen[key] = names.map((name) => this.hashes.get(name)).join(",") === want;
+    this.checks = [];
+  },
+};
 
 // A SAM document without the CL tag of its @PG line (LOSAT/tests/db_search_fixtures.py
 // `strip_sam_cl`: from the `\tCL:` after the version of `\n@PG\tID:0\tVN:<version>` up to the
@@ -2898,7 +2935,7 @@ async function main() {
           const want = expected.outputs.get(format);
           assert.equal(sha256(actual), sha256(want), `${label}: outfmt ${format}`);
           row.formats[format] = sha256(actual);
-          if (search.frozen[format]) row.frozen[format] = ncbiHash(toFrozen(actual, search.frozen_prefix)) === search.frozen[format];
+          if (search.frozen[format]) frozenChecks.add(row.frozen, format, [toFrozen(actual, search.frozen_prefix)], search.frozen[format]);
         }
         if (search.files) {
           const sent = run.streams.get(CUSTOM_STREAM) || Buffer.alloc(0);
@@ -2916,17 +2953,16 @@ async function main() {
             assert.equal(sha256(bytes), sha256(cli[index][1]), `${label}: -outfmt ${search.outfmt} ${name}`);
           }
           row.formats.custom = sha256(sent);
-          const master = ncbiHash(toFrozen(entries[entries.length - 1][1], search.frozen_prefix));
-          const sides = entries.slice(0, -1).map(([, bytes]) => ncbiHash(toFrozen(bytes, search.frozen_prefix))).join(",");
-          if (search.frozen.custom) row.frozen.custom = master === search.frozen.custom;
-          if (search.frozen.sides !== undefined) row.frozen.sides = sides === search.frozen.sides;
+          const [master, ...sides] = [entries[entries.length - 1], ...entries.slice(0, -1)].map(([, bytes]) => toFrozen(bytes, search.frozen_prefix));
+          if (search.frozen.custom) frozenChecks.add(row.frozen, "custom", [master], search.frozen.custom);
+          if (search.frozen.sides !== undefined) frozenChecks.add(row.frozen, "sides", sides, search.frozen.sides);
         } else if (customStream(search)) {
           const sent = run.streams.get(CUSTOM_STREAM) || Buffer.alloc(0);
           const actual = search.sam ? withoutCl(sent) : sent;
           const cli = expected.outputs.get(CUSTOM_STREAM);
           assert.equal(sha256(actual), sha256(search.sam ? withoutCl(cli) : cli), `${label}: -outfmt ${search.outfmt}`);
           row.formats.custom = sha256(actual);
-          if (search.frozen.custom) row.frozen.custom = ncbiHash(toFrozen(actual, search.frozen_prefix)) === search.frozen.custom;
+          if (search.frozen.custom) frozenChecks.add(row.frozen, "custom", [toFrozen(actual, search.frozen_prefix)], search.frozen.custom);
         } else {
           assert.ok(!run.streams.has(CUSTOM_STREAM), `${label}: no stream ${CUSTOM_STREAM} without an -outfmt of its own`);
         }
@@ -2975,6 +3011,7 @@ async function main() {
     if (countsRegistered + countsKept) console.log(`ok ${engine.name} -window_masker_db and -window_masker_taxid: ${countsRegistered} searches that registered counts, ${countsKept} searches with counts kept or unregistered`);
     await close();
   }
+  frozenChecks.settle();
   if (options.out) fs.writeFileSync(path.join(options.out, "v-abi-results.json"), JSON.stringify(results, null, 2) + "\n");
   const frozen = results.flatMap((row) => Object.entries(row.frozen).map(([format, same]) => ({ ...row, format, same })));
   const differing = [...new Set(frozen.filter((row) => !row.same).map((row) => `${row.cases.join(",")} outfmt ${row.format}`))];

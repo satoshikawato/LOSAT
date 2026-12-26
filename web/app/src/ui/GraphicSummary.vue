@@ -20,6 +20,7 @@ import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
 import { querySpan } from '../domain/result-index';
 import { runInputRecords } from '../domain/run';
 import { formatCount } from './format';
+import { usePreferredPlace } from './keep-in-place';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
@@ -557,6 +558,9 @@ function placePopover(): void {
 
 // --- life cycle ----------------------------------------------------------------------------------
 
+// The canvas keeps its place while the reader is at the figure: the notice above it says how the making of the text of its
+// subjects ended in words of another length, and a click then chose another row than the one that the pointer rested on.
+usePreferredPlace({ region: () => figure.value, anchor: () => canvas.value });
 let observer: ResizeObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
 onMounted(() => {

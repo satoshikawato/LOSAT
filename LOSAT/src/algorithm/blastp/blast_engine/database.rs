@@ -528,7 +528,6 @@ impl BlastpDatabase {
                 seqdb: &self.db,
                 lookup: None,
                 indexed: None,
-                other_database: None,
             },
             || {
                 let oids = self.oid_map();
@@ -674,6 +673,20 @@ impl BlastpDatabase {
     /// (`ListedTitles::prefetch_messages`).
     pub(super) fn taxdb_found(&self) -> bool {
         self.taxdb.found(&self.db)
+    }
+
+    /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
+    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
+    /// (`shared::TaxdbRun::as_answer_run`).
+    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+        self.taxdb.as_answer_run(&self.db, answer, model)
+    }
+
+    /// Takes `main`'s state of NCBI's warning of a UTF8String header for this database's reads
+    /// (`SeqDb::share_utf8_post_of`): deltablast's domain database, where it opens, shares
+    /// `-db`'s, as NCBI posts the warning once per process.
+    pub(super) fn share_utf8_post_of(&mut self, main: &BlastpDatabase) {
+        self.db.share_utf8_post_of(&main.db);
     }
 
     /// Takes `main`'s taxonomy database handle for this database's lookups
@@ -3660,11 +3673,11 @@ impl ListedTitles<'_> {
         ranks.extend(&read_after);
         let db = domain.seqdb();
         // NCBI's warning of a UTF8String header is posted once per process
-        // (`SeqDb::take_utf8_post`, shared by the two databases as the domain search's reads
-        // share it, `DeltaRun`'s `CddDomains`): once the run has posted it, the domain loader's
-        // load of such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit
-        // whose header the domain search read first).
-        let utf8_posted = db.utf8_posted() || main.seqdb().utf8_posted();
+        // (`SeqDb::take_utf8_post`, whose state the domain database shares with `-db`,
+        // `SeqDb::share_utf8_post_of`): once the run has posted it, the domain loader's load of
+        // such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit whose
+        // header the domain search read first).
+        let utf8_posted = db.utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -3797,7 +3810,8 @@ impl ListedTitles<'_> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
         let batch_load = prefetch_runs(batch_prefetch, hit_lists.len());
         let mut shown = Vec::new();
-        let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
+        // Of both databases (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = domain.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -4812,6 +4826,35 @@ impl ListedTitles<'_> {
     /// The subject of rank `rank` as a batch's prefetch reads it (a protein has no strand).
     fn prefetch_subject(&self, rank: usize) -> shared::PrefetchSubject<'_> {
         shared::PrefetchSubject::unflipped(self.listed.ordinals[rank], self.parsed_subject(rank))
+    }
+
+    /// The posts of the prefetch of the batch of `lists` (its hit lists) and `queries`
+    /// ([`ListedTitles::batch_prefetch`]), its failure named as the run's
+    /// ([`ListedTitles::prefetch_failure`]): of the reported ranks of `lists`, or psiblast's of
+    /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts),
+    /// all of which the prefetch reads, after LOSAT's refusals of them by `walk`
+    /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found). The one form of the call's prefetch
+    /// (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of another
+    /// answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2,
+    /// piece (d)).
+    pub(super) fn batch_prefetch_posts(
+        &self,
+        database: &BlastpDatabase,
+        before: impl IntoIterator<Item = (usize, usize)>,
+        (lists, traceback): (&[Option<BlastpHitList>], Option<&[usize]>),
+        (taxids, walk): (bool, &HitLoads),
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<crate::report::diag_log::Posts> {
+        match traceback {
+            Some(traceback) => {
+                self.check_prefetched_traceback(database, traceback, (taxids, walk), queries)?;
+                self.batch_prefetch(database, before, traceback.iter().copied(), queries)
+                    .map_err(|error| self.prefetch_failure(database, error, lists, Some(traceback)))
+            }
+            None => self
+                .batch_prefetch(database, before, Self::reported_ranks(lists), queries)
+                .map_err(|error| self.prefetch_failure(database, error, lists, None)),
+        }
     }
 
     /// NCBI's prefetch of a query batch's subjects of ranks `ranks` on standard error

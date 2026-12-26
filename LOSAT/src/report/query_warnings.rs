@@ -31,11 +31,25 @@ pub struct QueryWarnings<'a> {
     /// (`with_held_arrivals`), for the first format's writer, as `reads`.
     held: &'a [crate::report::blast_xml2::HeldArrival],
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
-    /// and the format's receiver of them (`with_later`).
-    later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
+    /// and the format's receiver of them (`with_later`), `None`: `sink` (`with_own_lines`).
+    later: Option<(&'a [Posts], Option<&'a mut Vec<u8>>)>,
+    /// Whether the later lines of `later`'s posts are written (`with_own_lines`: the format
+    /// writes the queries' result warnings).
+    later_results: bool,
+    /// A later format's own ledger of the texts left out (`LoadTexts`), where it writes to `sink`
+    /// the texts of the first format's reads among `later`'s posts and the reads of the subjects
+    /// one by one (`with_own_lines`, `with_subject_reads`), as its own run makes them.
+    own_reads: Option<std::sync::Arc<LoadTexts>>,
+    /// The throw answer of that later format where its batches prefetch by the other answer of
+    /// NCBI's `s_PreFetchSeqs` than the call's first format's (`with_own_lines`): its own reads'
+    /// texts are that answer's (`Posts::other_answer`), not the first format's.
+    own_by_other: Option<usize>,
     /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
     /// the archive (`with_archive_posts`), `None`: `sink`.
     archive_posts: Option<&'a mut Vec<u8>>,
+    /// On while the posts before each query's report other than the first format's own are
+    /// written (`with_shared_posts`).
+    shared_posts: Option<&'a std::cell::Cell<bool>>,
     /// Where a `-html` report's own posts go apart from `sink` (`with_html_posts`), `None`: to
     /// `sink`.
     html_posts: Option<&'a mut dyn Write>,
@@ -382,6 +396,18 @@ impl LoadTexts {
     /// No text left out (`TaxdbRun::restart`: the batches are searched again).
     pub fn clear(&self) {
         *self.pending.lock().expect("the texts of the loads") = PendingTexts::default();
+    }
+
+    /// Swaps the texts left out with `other`'s (`TaxdbRun::as_answer_run`: the run alone of the
+    /// formats of another answer of `s_PreFetchSeqs` leaves out its own loads' texts, which the
+    /// call's ledger never holds).
+    pub fn swap(&self, other: &LoadTexts) {
+        if std::ptr::eq(self, other) {
+            return;
+        }
+        let mut own = self.pending.lock().expect("the texts of the loads");
+        let mut others = other.pending.lock().expect("the texts of the loads");
+        std::mem::swap(&mut *own, &mut *others);
     }
 
     /// Whether no text is left out.
@@ -1389,9 +1415,21 @@ impl<'a> QueryWarnings<'a> {
     /// (`SubjectReads`), which the report's writer places where it reads each subject
     /// (`subject_read`). A text that the writer does not place is written after the query's
     /// report, before the next query's warnings (`before_query`, `after_last_query`).
+    /// A later format's own reads (`with_own_lines`) take and leave the texts left out in its own
+    /// ledger, not the run's: a BLAST XML first format's cut reports leave theirs to the run's.
     pub fn with_subject_reads(mut self, reads: &'a [QueryReads]) -> Self {
-        self.reads = ReadCursor::new(reads);
+        self.reads = ReadCursor::new(reads).map(|cursor| match &self.own_reads {
+            Some(ledger) => ReadCursor::in_ledger(reads, ledger),
+            None => cursor,
+        });
         self
+    }
+
+    /// Whether this format writes the texts of its own reads of the subjects
+    /// (`with_own_lines`): its writer takes the reads one by one (`with_subject_reads`) as the
+    /// first format's does.
+    pub(crate) fn writes_own_reads(&self) -> bool {
+        self.own_reads.is_some()
     }
 
     /// These warnings with the model's texts of the loads of the held database reports' `Hit`s
@@ -1482,7 +1520,11 @@ impl<'a> QueryWarnings<'a> {
             reads: None,
             held: &[],
             later: None,
+            later_results: true,
+            own_reads: None,
+            own_by_other: None,
             archive_posts: None,
+            shared_posts: None,
             html_posts: None,
             report: 0,
             phi_batch: false,
@@ -1587,8 +1629,63 @@ impl<'a> QueryWarnings<'a> {
     /// them when the query's report starts. A report that stops has written those of the queries
     /// it reached. Nothing changes without a receiver.
     pub fn with_later(mut self, posts: &'a [Posts], receiver: Option<&'a mut Vec<u8>>) -> Self {
-        self.later = receiver.map(|receiver| (posts, receiver));
+        self.later = receiver.map(|receiver| (posts, Some(receiver)));
         self
+    }
+
+    /// `with_later` where the format's standard error goes to its receiver
+    /// (`api::local_blast::ReportStderr::Own`): before each query's report, to `sink`, with the
+    /// format's other lines, the later lines of `posts[query]` where the format writes the
+    /// queries' result warnings (`results`), and where `reads`, the texts of the first format's
+    /// reads among them (`Posts::write_own`, in a ledger of this format's own, which its reads
+    /// one by one take too, `with_subject_reads`; line WQA's walk F2, plan C' and open point (ii),
+    /// 2026-12-24). Where the format's batches prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` (`by_other`: the format's throw answer,
+    /// `common::database::FormatBatches::by_other`), the texts of that answer's reads instead
+    /// (`Posts::other_answer`; piece (d)).
+    pub(crate) fn with_own_lines(
+        mut self,
+        posts: &'a [Posts],
+        results: bool,
+        (reads, by_other): (bool, Option<usize>),
+    ) -> Self {
+        // Also where the format writes neither: the BLAST archive's posts that a run of it alone
+        // makes (`Posts::archive_alone`) are its own lines.
+        self.later = Some((posts, None));
+        self.later_results = results;
+        self.own_reads = reads.then(std::sync::Arc::default);
+        self.own_by_other = by_other;
+        self
+    }
+
+    /// These warnings with `shared_posts` on while the posts before each query's report other
+    /// than the first format's own (`Posts::first_format`) are written to `sink`: the search's
+    /// posts that the run of every format writes, which the copy of the first format's standard
+    /// error to its receiver leaves out (`api::local_blast::ReportStderr::Copied`; line WQA's
+    /// walk F2, plan C', 2026-12-24).
+    pub(crate) fn with_shared_posts(mut self, shared_posts: &'a std::cell::Cell<bool>) -> Self {
+        self.shared_posts = Some(shared_posts);
+        self
+    }
+
+    /// `with_later`, `with_own_lines` or `with_archive_posts` as `lines` says
+    /// (`api::local_blast::LaterReceivers::stderr`).
+    pub(crate) fn with_later_lines(
+        self,
+        posts: &'a [Posts],
+        lines: crate::api::local_blast::LaterLines<'a>,
+    ) -> Self {
+        use crate::api::local_blast::LaterLines;
+        match lines {
+            LaterLines::None => self,
+            LaterLines::Own {
+                query_warnings,
+                reads,
+                by_other,
+            } => self.with_own_lines(posts, query_warnings, (reads, by_other)),
+            LaterLines::Receiver(receiver) => self.with_later(posts, Some(receiver)),
+            LaterLines::ArchivePosts(receiver) => self.with_archive_posts(Some(receiver)),
+        }
     }
 
     /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
@@ -1699,13 +1796,14 @@ impl<'a> QueryWarnings<'a> {
             &mut *self.sink,
         )?;
         let archive = self.archive;
+        let shared_posts = self.shared_posts;
         let sink = &mut *self.sink;
         let write = || -> io::Result<()> {
             let Some(posts) = placed else {
                 return Ok(());
             };
             // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
-            write_tied(&posts, &mut || report.flush(), sink, archive)
+            write_tied(&posts, &mut || report.flush(), sink, archive, shared_posts)
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
         // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
@@ -1713,10 +1811,19 @@ impl<'a> QueryWarnings<'a> {
             Some(archive) => archive.at_query(index, write)?,
             None => write()?,
         }
-        // The query's result warnings of a format after a structured first one (`with_later`).
+        // The query's result warnings of a later format (`with_later`), with the texts of its own
+        // reads among the query's posts where it writes them (`with_own_lines`).
         if let Some((posts, receiver)) = self.later.as_mut() {
             if let Some(posts) = posts.get(index) {
-                posts.write_later(receiver);
+                match receiver {
+                    Some(receiver) => posts.write_later(&mut **receiver)?,
+                    None => posts.write_own(
+                        self.own_reads.as_ref(),
+                        self.later_results,
+                        self.own_by_other,
+                        &mut *self.sink,
+                    )?,
+                }
             }
         }
         Ok(())
@@ -1762,19 +1869,20 @@ impl Drop for PhiBatchWarnings<'_, '_> {
 /// `SaveSearchStrategy` does not flush `cout`) leave it unrun. `sink` is flushed after the posts
 /// where `tie` ran. The one owner of the tie for posts written before a report: a query's
 /// (`QueryWarnings::before_query`) and a later batch's of BLASTN's report stream
-/// (`x_rpt_stream::Stream::posts_before_wait`).
+/// (`x_rpt_stream::Stream::posts_before_wait`). `shared_posts`: `Posts::write_with`.
 pub(crate) fn write_tied(
     posts: &Posts,
     tie: &mut dyn FnMut() -> io::Result<()>,
     sink: &mut dyn Write,
     archive: Option<&ArchiveHandle>,
+    shared_posts: Option<&std::cell::Cell<bool>>,
 ) -> io::Result<()> {
     let mut tied = TiedDiagnostics {
         tie,
         sink,
         flushed: false,
     };
-    posts.write(&mut tied, archive)?;
+    posts.write_with(&mut tied, archive, shared_posts)?;
     if tied.flushed {
         tied.sink.flush()?;
     }
@@ -1877,6 +1985,12 @@ fn before_report(
 /// of the archive alone prefetches too (`archive_prefetches`: psiblast's and multi-round
 /// deltablast's at `INT_MAX`, `PrefetchFormat::reads_at`), which makes them at the same place:
 /// then they are held for the archive like the reader's (`ArchiveHandle::at_query`).
+/// Of a query's own bytes, the first `results(query)` are its result warnings (`Post::Result`,
+/// which a later format's own lines leave out, `Posts::write_own`), the rest the texts of the
+/// first format's fetches. The query's result warnings kept for the formats after the first
+/// (`later`, by query, none for a query beyond it; `Posts::later`) come after its result warnings
+/// and before those texts, where a later format's own run writes them (line WQA's walk F2, open
+/// point (ii), 2026-12-24).
 #[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
@@ -1885,6 +1999,8 @@ pub fn query_posts(
     prefetches: Vec<(usize, Posts)>,
     archive_prefetches: bool,
     reader: impl Fn(usize) -> usize,
+    results: impl Fn(usize) -> usize,
+    later: &[Vec<u8>],
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
@@ -1917,7 +2033,14 @@ pub fn query_posts(
             while let Some((_, request)) = requests.next_if(|&(first, _)| first <= query) {
                 posts.append(&request);
             }
-            posts.first_format_lines(&rest);
+            let (result, fetches) = rest.split_at(results(query).min(rest.len()));
+            let mut own = Posts::new();
+            own.result_lines(result);
+            posts.first_format(&own);
+            if let Some(later) = later.get(query) {
+                posts.later(later);
+            }
+            posts.first_format_lines(fetches);
             posts
         })
         .collect();
@@ -1930,6 +2053,37 @@ pub fn query_posts(
         }
     }
     posts
+}
+
+/// Adds to the posts of each query (`query_posts`) the posts of the batch prefetches of the other
+/// answer of NCBI's `s_PreFetchSeqs` (`other`, by the batch's first query: the prefetch of the
+/// batches of a later format that prefetches where the call's first format does not,
+/// `common::database::FormatBatches::by_other`), each at the front of its query's posts, before
+/// the query's result warnings, where that format's own run makes them (`Posts::other_answer`,
+/// which only such a format's own lines write, `Posts::write_own`), of the throw answer `answer`
+/// whose formats' run alone makes them. A prefetch whose batch starts after the last query's
+/// posts goes with that query (line WQA's walk F2, open point (ii), piece (d), 2026-12-24).
+pub fn with_other_answer(posts: &mut Vec<Posts>, answer: usize, mut other: Vec<(usize, Posts)>) {
+    other.retain(|(_, prefetch)| !prefetch.is_empty());
+    if other.is_empty() {
+        return;
+    }
+    other.sort_by_key(|&(first, _)| first);
+    let last = posts.len().saturating_sub(1);
+    let mut fronts: Vec<Posts> = vec![Posts::new(); posts.len().max(1)];
+    for (first, prefetch) in other {
+        fronts[first.min(last)].other_answer(answer, &prefetch);
+    }
+    if posts.is_empty() {
+        posts.push(Posts::new());
+    }
+    for (query, front) in posts.iter_mut().zip(fronts) {
+        if !front.is_empty() {
+            let mut placed = front;
+            placed.append(query);
+            *query = placed;
+        }
+    }
 }
 
 /// The warning for a query whose ungapped Karlin-Altschul parameters cannot be computed.

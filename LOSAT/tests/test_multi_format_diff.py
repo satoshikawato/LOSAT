@@ -278,7 +278,9 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(diff.post_lines(b"x\r\x0cy\n"), [b"x\r\x0cy\n"])
         # A line is added where its copies so far outnumber those held; a later text counts against the most held.
         self.assertEqual(diff.added([b"s\nq\nq\n"], b"s\nq\n"), b"q\n")
-        self.assertEqual(diff.added([b"h\n", b"h\nq\n"], b""), b"h\nq\n")
+        self.assertEqual(diff.added([b"h\n", b"h\nq\n"], b""), b"h\nh\nq\n")
+        # A line of a format's own that equals one of every format's run is one more copy of it.
+        self.assertEqual(diff.added([b"", b"s\n"], b"s\n", diff.collections.Counter([b"s\n"])), b"s\n")
         self.assertEqual(diff.added([b"x\r\n"], b"x\n"), b"x\r\n")
 
     def test_the_first_format_posts_the_calls_diagnostics(self):
@@ -306,10 +308,18 @@ class PostsTests(unittest.TestCase):
         # A post in another format's receiver, one that the format's run alone does not make.
         self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", self.POST, self.POST, b""], streams)),
                          ["EQUAL", "POSTS-DIFFER", "EQUAL", "EQUAL"])
-        # Lines of the diagnostics repeated in a receiver add nothing (BLASTX gives a later format's whole standard
-        # error of its reports).
-        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"s\n", b"s\n" + self.POST, b""], streams)),
+        # A line that the first format's reports wrote to the diagnostics, of which its receiver holds a copy, adds
+        # nothing in a later format's receiver (BLASTX gives a later format's whole standard error of its reports);
+        # one that the run of every format writes is a copy more there.
+        for copied, later in ((b"s\n", "EQUAL"), (b"", "POSTS-DIFFER")):
+            multi = self.web(b"s\n", [copied, b"s\n", b"s\n" + self.POST, b"s\n"], streams)
+            self.assertEqual(self.classes(call, alone, multi), ["EQUAL"] + [later] * 3)
+        # The archive's post that ends with a line of every format's run (the title's, which ends the post of
+        # -export_search_strategy's file too; line WQA's walk F2, 2026-12-24).
+        alone["11"] = result(0, b"c", stderr=b"s\n" + self.POST + b"s\n")
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"", self.POST + b"s\n", b""], streams)),
                          ["EQUAL"] * 4)
+        alone["11"] = result(0, b"c", stderr=b"s\n" + self.POST)
         # A line that the run alone writes twice is posted twice.
         alone["7"] = result(0, b"b", stderr=b"s\nq\nq\n")
         self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"q\n", self.POST, b""], streams))[1],
@@ -327,7 +337,7 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(self.classes(bare, alone, self.web(b"s\n", [b""] * 3, streams)),
                          ["EQUAL", "POSTS-DIFFER", "POSTS-DIFFER"])
         # A handler's warning that the diagnostics hold (the first format's own) is not added again.
-        first = (W("6", True), W("7", False, self.HANDLER))
+        first = (W("6", True, self.HANDLER), W("7", False, self.HANDLER))
         self.assertEqual(self.classes(first, alone, self.web(self.HANDLER + b"s\n", [b""] * 2, [b"b", b"c"])),
                          ["EQUAL"] * 2)
 
@@ -461,7 +471,8 @@ class PostsTests(unittest.TestCase):
         # the diagnostics that is that format's is its one other line (diagnostics_split).
         alone = {"6": result(1, b"", stderr=b"s\nr0\nerror of 6\n"), "7": result(0, b"b", stderr=b"s\nr0\nq2\n")}
         self.assertEqual(self.classes(call, alone, multi(b"s\nq2\n", (b"r0\n", b"r0\n"))), ["BOTH-REFUSE", "EQUAL"])
-        self.assertEqual(diff.diagnostics_split(b"s\nr0\n", multi(b"s\nq2\n", (b"r0\n", b"r0\n"))), (b"s\n", b"q2\n"))
+        self.assertEqual(diff.diagnostics_split(call, b"s\nr0\n", multi(b"s\nq2\n", (b"r0\n", b"r0\n"))),
+                         (b"s\n", b"q2\n"))
         # Where only the refused format's receiver holds r0, the written format's receiver lacks a line that its run
         # alone posts: a library row of the per-format reading (stream 3 shows r0 once, for the first format).
         self.assertEqual(self.classes(call, alone, multi(b"s\nq2\n", (b"r0\n", b""))), ["BOTH-REFUSE", "POSTS-DIFFER"])
@@ -765,33 +776,51 @@ class AdapterRuleTests(unittest.TestCase):
     fails here until the copy follows it (the gate's rows would else be false or hide real ones without an error)."""
 
     ADAPTER = Path(__file__).resolve().parents[2] / "web" / "adapter" / "src" / "run.rs"
-    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold` and `warnings`.
+    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold`, `warnings`, `shared` and `added`,
+    # and of `Searched::copied`.
     AFTER = ["fn after(first: &'t [u8]) -> Self {", "let mut texts = Diagnostics {",
-             "lines: std::collections::HashMap::new(),", "errors: Vec::new(),", "};", "texts.hold(first);", "texts",
+             "lines: LineCounts::new(),", "errors: Vec::new(),", "};", "texts.hold(first);", "texts",
              "}"]
     HOLD = ["fn hold(&mut self, text: &'t [u8]) {", "for line in text.split_inclusive(|&byte| byte == b'\\n') {",
             "*self.lines.entry(line).or_default() += 1;", "}", "}"]
     WARNINGS = ["fn warnings(&mut self, text: &'t [u8], sink: &mut CallerSink<'_>) {",
-                "let mut copies: std::collections::HashMap<&'t [u8], usize> =", "std::collections::HashMap::new();",
-                "for line in text.split_inclusive(|&byte| byte == b'\\n') {",
-                "let copy = copies.entry(line).or_default();", "*copy += 1;",
-                "if *copy > self.lines.get(line).copied().unwrap_or(0) {", "sink.add(line);", "}", "}",
-                "for (line, copies) in copies {", "let held = self.lines.entry(line).or_default();",
-                "*held = (*held).max(copies);", "}", "}"]
+                "for line in self.added(&LineCounts::new(), [text, &[]]) {", "sink.add(line);", "}", "}"]
+    SHARED = ["fn shared<'c>(", "warnings: &'t [u8],", "handler: &'c [u8],",
+              "copied: impl IntoIterator<Item = &'c [u8]>,", ") -> LineCounts<'t> {",
+              "let mut shared = LineCounts::new();",
+              "for line in warnings.split_inclusive(|&byte| byte == b'\\n') {",
+              "*shared.entry(line).or_default() += 1;", "}",
+              "let written = std::iter::once(handler).chain(copied);",
+              "for line in written.flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n')) {",
+              "if let Some(count) = shared.get_mut(line) {", "*count = count.saturating_sub(1);", "}", "}", "shared",
+              "}"]
+    ADDED = ["fn added(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2]) -> Vec<&'t [u8]> {",
+             "let mut copies = LineCounts::new();", "let mut added = Vec::new();", "let lines = texts", ".into_iter()",
+             ".flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n'));", "for line in lines {",
+             "let copy = copies", ".entry(line)", ".or_insert_with(|| shared.get(line).copied().unwrap_or(0));",
+             "*copy += 1;", "if *copy > self.lines.get(line).copied().unwrap_or(0) {", "added.push(line);", "}", "}",
+             "for (line, copies) in copies {", "let held = self.lines.entry(line).or_default();",
+             "*held = (*held).max(copies);", "}", "added", "}"]
+    COPIED = ["fn copied<'s>(&'s self, group: &[Output]) -> impl Iterator<Item = &'s [u8]> {", "let first = group",
+              ".iter()", ".position(|output| !self.refused(output.stream))", ".unwrap_or(group.len());",
+              "self.later.iter().take(first + 1).map(Vec::as_slice)", "}"]
     # The lines of `search_all` that `format_posts`, `compared_posts` and `failed_posts` follow, in their order: the
     # handler's warnings of each format; only the own search's error (or a fault) ends the run; a failed run's stream 3
     # (the own search's warnings); the held text; the other search's warnings; a failed search's handler warnings after
-    # its first format and its error; then format by format the handler's warnings after the first, the receiver and
-    # the refusal.
+    # its first format and its error; then the lines of every format's run, and format by format the handler's warnings
+    # after the first with the receiver, and the refusal.
     SEARCH_ALL = [".map(|format| handler_warnings(program, &command, format.number))",
                   "let ends = matches!(&result, Err(failed) if position == own || failed.fault);",
                   "if position == own && !streamed {", "let _ = diagnostics.write_all(&warnings);",
                   "let mut texts = Diagnostics::after(&outcomes[own].1);", "if position != own {",
                   "texts.warnings(warnings, diagnostics);", "Err(failed) => {",
                   "for handler in &handlers[position][1..] {", "texts.warnings(handler, diagnostics);",
-                  "let place = texts.error(failed, diagnostics);", "if index > 0 {",
-                  "texts.warnings(&handlers[position][index], diagnostics);",
-                  "texts.warnings(&done.later[index], diagnostics);", "let place = texts.error(refused, diagnostics);"]
+                  "let place = texts.error(failed, diagnostics);",
+                  "let shared = Diagnostics::shared(", "warnings,", "&handlers[position][0],",
+                  "done.copied(&groups[position]),", "let handler = match index {", "0 => &[][..],",
+                  "_ => &handlers[position][index],",
+                  "texts.format(&shared, [handler, &done.later[index]], diagnostics);",
+                  "let place = texts.error(refused, diagnostics);"]
 
     @staticmethod
     def code_of(text: str, head: str) -> list[str]:
@@ -813,9 +842,10 @@ class AdapterRuleTests(unittest.TestCase):
     def test_the_rule_is_the_adapters(self):
         text = self.ADAPTER.read_text()
         for head, pinned in (("    fn after(", self.AFTER), ("    fn hold(", self.HOLD),
-                             ("    fn warnings(", self.WARNINGS)):
+                             ("    fn warnings(", self.WARNINGS), ("    fn shared<", self.SHARED),
+                             ("    fn added(", self.ADDED), ("    fn copied<", self.COPIED)):
             self.assertEqual(self.code_of(text, head), pinned,
-                             f"Diagnostics{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "
+                             f"{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "
                              "follow it, then this pin")
         body = iter(self.code_of(text, "fn search_all("))
         for line in self.SEARCH_ALL:

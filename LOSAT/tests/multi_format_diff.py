@@ -78,8 +78,9 @@ A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the forma
   diagnostics (the example's standard error) and what its receiver adds to them; for a later format, the lines that
   its run alone's standard error adds to the call's diagnostics against what LOSAT Web adds for it after them
   (`search_all`): the formatting handler's warnings that web_calls gives for it (`WebFormat.handler`) and its receiver
-  (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), each line kept once as LOSAT Web keeps it (`added`, with the
-  diagnostics alone held: stricter than stream 3, which holds the earlier formats' lines too);
+  (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), counted as LOSAT Web counts them on top of the lines that the
+  run of every format of the call writes (`added`, `shared_lines`; with the diagnostics alone held: stricter than
+  stream 3, which holds the earlier formats' lines too);
 - a format refused in a call that completes: the same, of its run alone's posts before its error (LOSAT Web writes
   the refusal after them). A first format refused so (`[6,7]/own=5`) is compared by owner, not by place (`lead_posts`):
   its posts that the diagnostics hold, against the start of the diagnostics that is its own (`diagnostics_split`: as
@@ -473,9 +474,9 @@ def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], co
 
 
 class WebFormat(NamedTuple):
-    """A format of a call of LOSAT Web: its outfmt, whether it fails the call (`FailsCall`), and the formatting
-    handler's warnings that LOSAT Web adds to stream 3 for it after the call's diagnostics where it is not the call's
-    first format (`run::handler_warnings`, web_calls' `handler`): the search does not write them."""
+    """A format of a call of LOSAT Web: its outfmt, whether it fails the call (`FailsCall`), and its formatting
+    handler's warnings (`run::handler_warnings`, web_calls' `handler`): the search writes those of the call's first
+    format, and LOSAT Web adds a later format's to stream 3 after the call's diagnostics."""
 
     outfmt: str
     fails: bool
@@ -642,20 +643,18 @@ def post_lines(text: bytes) -> list[bytes]:
     return [line for line in lines if line]
 
 
-def added(texts: list[bytes], held: bytes) -> bytes:
-    """What LOSAT Web adds to stream 3 for `texts`, one after another, after the text `held` (`Diagnostics::after`,
-    `hold` and `warnings` of web/adapter/src/run.rs, which test_multi_format_diff.AdapterRuleTests pins): a line of a
-    text where its copies so far in that text outnumber the copies held, which become the most of either."""
+def added(texts: list[bytes], held: bytes, shared: collections.Counter | None = None) -> bytes:
+    """What LOSAT Web adds for a format to a stream 3 that holds the text `held` (`Diagnostics::added` of
+    web/adapter/src/run.rs, which test_multi_format_diff.AdapterRuleTests pins): the lines of `texts`, the parts of
+    one run's standard error beside the lines `shared` of it (`shared_lines`; None: `texts` is all of it), whose
+    copies so far, counted on top of `shared`, outnumber the copies held."""
     held_copies = collections.Counter(post_lines(held))
+    copies = collections.Counter(shared or ())
     kept: list[bytes] = []
-    for text in texts:
-        copies: collections.Counter = collections.Counter()
-        for line in post_lines(text):
-            copies[line] += 1
-            if copies[line] > held_copies[line]:
-                kept.append(line)
-        for line, count in copies.items():
-            held_copies[line] = max(held_copies[line], count)
+    for line in (line for text in texts for line in post_lines(text)):
+        copies[line] += 1
+        if copies[line] > held_copies[line]:
+            kept.append(line)
     return b"".join(kept)
 
 
@@ -679,10 +678,28 @@ def receiver_of(position: int, multi: WebResult) -> bytes:
     return multi.posts[position] if position < len(multi.posts) else b""
 
 
-def first_posts(multi: WebResult) -> bytes:
+def shared_lines(call: Call, multi: WebResult) -> collections.Counter:
+    """The lines that the run of every format of a call that completes writes, with their copies
+    (`Diagnostics::shared`): the call's diagnostics without its first format's formatting handler's warnings and
+    without what its reports wrote there, which the receivers of its formats up to the first written one hold a copy
+    of (`Searched::copied`)."""
+    shared = collections.Counter(post_lines(multi.diagnostics))
+    written = first_written(multi)
+    copied = range(len(call) if written is None else written + 1)
+    for text in (call[0].handler, *(receiver_of(position, multi) for position in copied)):
+        shared -= collections.Counter(post_lines(text))
+    return shared
+
+
+def first_added(call: Call, multi: WebResult) -> bytes:
+    """The lines that the receiver of the call's first format adds to the call's diagnostics."""
+    return added([receiver_of(0, multi)], multi.diagnostics, shared_lines(call, multi))
+
+
+def first_posts(call: Call, multi: WebResult) -> bytes:
     """What a call that completes posts for its first format: its diagnostics (its standard error) and the lines that
-    the first format's receiver adds to them."""
-    return multi.diagnostics + added([receiver_of(0, multi)], multi.diagnostics)
+    the first format's receiver adds to them (`first_added`)."""
+    return multi.diagnostics + first_added(call, multi)
 
 
 def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
@@ -691,19 +708,20 @@ def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> 
     error) and the lines that its receiver adds to them (`first_posts`; a first format refused in the call:
     `lead_posts`). A later format: the lines that `posted` adds to the call's diagnostics, against what LOSAT Web
     adds for it after them (`search_all`): its formatting handler's warnings (`WebFormat.handler`) and its receiver
-    (`<out>.<n>.posts`), each as LOSAT Web keeps a line once (`added`), with the diagnostics alone held (`later_added`).
+    (`<out>.<n>.posts`), as LOSAT Web counts them (`added`), with the diagnostics alone held (`later_added`).
     `search_all` holds by then also what the call's earlier formats added and their refusals, so it adds less for a
     format whose line an earlier format added: a row of a receiver that lacks such a line is the library's, not one
     of stream 3."""
     if position == 0:
-        return posted, first_posts(multi)
+        return posted, first_posts(call, multi)
     return added([posted], multi.diagnostics), later_added(position, call, multi)
 
 
 def later_added(position: int, call: Call, multi: WebResult) -> bytes:
     """What LOSAT Web adds to the call's diagnostics for its format at `position` after the first (`search_all`): the
-    formatting handler's warnings (`WebFormat.handler`), then its receiver, each line kept once (`added`)."""
-    return added([call[position].handler, receiver_of(position, multi)], multi.diagnostics)
+    formatting handler's warnings (`WebFormat.handler`), then its receiver, counted on top of the lines that the run
+    of every format writes (`added`, `shared_lines`)."""
+    return added([call[position].handler, receiver_of(position, multi)], multi.diagnostics, shared_lines(call, multi))
 
 
 def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tuple[bytes, bytes]:
@@ -776,12 +794,12 @@ def in_order(text: bytes, rest: bytes) -> bytes:
     return b"".join(kept)
 
 
-def diagnostics_split(lead: bytes, multi: WebResult) -> tuple[bytes, bytes]:
+def diagnostics_split(call: Call, lead: bytes, multi: WebResult) -> tuple[bytes, bytes]:
     """The call's diagnostics, where its first format was refused with its alone error after posting `lead`
     (`refused_posts`), as the start that is that format's and the rest, which the search wrote on for the formats
     after it: the start has as many lines as `lead`, but those of `lead` that the format's receiver adds (LOSAT Web
     adds them after the diagnostics, `search_all`)."""
-    receiver = added([receiver_of(0, multi)], multi.diagnostics)
+    receiver = first_added(call, multi)
     return split_lines(multi.diagnostics, len(post_lines(unposted(lead, [receiver]))))
 
 
@@ -794,9 +812,9 @@ def lead_posts(call: Call, alone: dict[str, Result], lead: bytes, multi: WebResu
     one that a later format's run alone posts after the start (`later_held`), and one that none posts is added to the
     call's side (`unposted`); the order of each later format's lines in the rest is checked on its row
     (`refused_rest_posts`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     posts = (owned_posts(lead, b"", multi.diagnostics),
-             head + added([receiver_of(0, multi)], multi.diagnostics))
+             head + first_added(call, multi))
     if first_written(multi) is not None:
         return posts
     laters = [later_held(position, call, alone, head, multi) for position in range(1, len(call))]
@@ -819,7 +837,7 @@ def rest_posts(position: int, call: Call, lead: bytes, posted: bytes, multi: Web
     rest of the diagnostics, which the search wrote on for the formats after the refused one and stream 3 shows (its
     run alone runs to the end, so it posts each line of it); then its lines beyond the diagnostics against what LOSAT
     Web adds for it after them, as for a later format (`later_added`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     return owned_posts(posted, head, multi.diagnostics), rest + later_added(position, call, multi)
 
 
@@ -831,7 +849,7 @@ def refused_rest_posts(position: int, call: Call, lead: bytes, posted: bytes, mu
     come in that rest in their order (`in_order`; the rest also holds the other later formats' lines, and each of its
     lines is accounted for on the first format's row, `lead_posts`), then its lines beyond the diagnostics against what
     LOSAT Web adds for it after them (`later_added`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     held = held_lines(posted, head, multi.diagnostics)
     return owned_posts(posted, head, multi.diagnostics), in_order(held, rest) + later_added(position, call, multi)
 

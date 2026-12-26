@@ -837,12 +837,12 @@ impl FormatOutput<'_> {
     /// This format's receivers among the caller's (`later_receivers` of its report).
     pub(crate) fn later_receivers<'s>(
         &self,
-        keeps: bool,
         later: &'s mut Option<&mut [Vec<u8>]>,
         index: usize,
         later_search: bool,
+        first: bool,
     ) -> LaterReceivers<'s> {
-        later_receivers(|| self.report_format(), keeps, later, index, later_search)
+        later_receivers(|| self.report_format(), later, index, later_search, first)
     }
 
     /// Whether this output is the BLAST archive (outfmt 11).
@@ -851,57 +851,225 @@ impl FormatOutput<'_> {
     }
 }
 
-/// A format's receivers among the caller's (`ReportOutputs::later_warnings`), `later_receivers`:
-/// at most one of them is the format's place.
+/// A format's receiver among the caller's (`ReportOutputs::later_warnings`), `later_receivers`,
+/// and what goes there: what the command line's run of the format alone writes to its standard
+/// error with its reports.
 #[derive(Default)]
 pub(crate) struct LaterReceivers<'s> {
-    /// Of the queries' result warnings that the format's reports write
-    /// (`QueryWarnings::with_later`).
-    pub(crate) warnings: Option<&'s mut Vec<u8>>,
-    /// Of the posts that the BLAST archive's writer makes while it writes the archive
-    /// (`report::archive::write_archive`'s diagnostics, `QueryWarnings::with_archive_posts`).
-    pub(crate) archive_posts: Option<&'s mut Vec<u8>>,
+    /// The receiver of the format that writes the search's warnings to the diagnostics (the
+    /// call's first format, or the first written one where those before it failed alone): what
+    /// its reports write to the diagnostics is copied here (`ReportStderr::Copied`).
+    pub(crate) copy: Option<&'s mut Vec<u8>>,
+    /// The receiver of a later format: its reports write their standard error here, not to the
+    /// diagnostics (`ReportStderr::Own`): its writer's lines (the BLAST archive's posts of the
+    /// bytes that its stream replaces, a Seq-annot's, the taxonomy lookups of a field list, the
+    /// reads of the subjects' titles) and, where it writes them
+    /// (`ReportFormat::writes_query_warnings`), the queries' result warnings (`Posts::later`,
+    /// `QueryWarnings::with_later`).
+    pub(crate) own: Option<&'s mut Vec<u8>>,
+    /// The later format writes the queries' result warnings (`own`).
+    pub(crate) query_warnings: bool,
+    /// In the later search of a call (`ReportOutputs::later_search`), the receiver of the format
+    /// that writes the search's posts to the diagnostics, which repeat the earlier search's: the
+    /// queries' result warnings that it writes go here (`QueryWarnings::with_later`), and the BLAST
+    /// archive's posts where it is the archive (`QueryWarnings::with_archive_posts`).
+    pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
+}
+
+impl<'s> LaterReceivers<'s> {
+    /// Whether the format has a receiver.
+    pub(crate) fn received(&self) -> bool {
+        self.copy.is_some() || self.own.is_some() || self.later_search_first.is_some()
+    }
+
+    /// Where the format's reports write their standard error (`ReportStderr`), the diagnostics
+    /// `diagnostics` of the call, and the receiver of the queries' result warnings that the
+    /// format writes apart from that stream (`QueryWarnings::with_later`): `None` where they go to
+    /// that stream (a later format with a receiver) or nowhere.
+    ///
+    /// `shared_posts` is on while the format writes the search's posts before a query's report
+    /// (`QueryWarnings::with_shared_posts`): the lines that the run of every format writes, which
+    /// a copy to the format's receiver leaves out (`ReportStderr::Copied`).
+    ///
+    /// `by_other`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
+    /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
+    /// format's (`common::database::FormatBatches::by_other`), whose reads' texts a later format's
+    /// own lines write (`LaterLines::Own`); `None` where they prefetch as the first's.
+    pub(crate) fn stderr<'d>(
+        self,
+        diagnostics: &'d mut dyn Write,
+        (archive, by_other): (bool, Option<usize>),
+        shared_posts: &'d std::cell::Cell<bool>,
+    ) -> (ReportStderr<'d>, LaterLines<'d>)
+    where
+        's: 'd,
+    {
+        match self {
+            LaterReceivers {
+                copy: Some(receiver),
+                ..
+            } => (
+                ReportStderr::Copied {
+                    diagnostics,
+                    receiver,
+                    shared_posts: Some(shared_posts),
+                },
+                LaterLines::None,
+            ),
+            LaterReceivers {
+                own: Some(receiver),
+                query_warnings,
+                ..
+            } => (
+                ReportStderr::Own(receiver),
+                // A run of the BLAST archive alone reads no subject (`Posts::first_format`).
+                LaterLines::Own {
+                    query_warnings,
+                    reads: !archive,
+                    by_other,
+                },
+            ),
+            LaterReceivers {
+                later_search_first: Some(receiver),
+                ..
+            } => match archive {
+                true => (
+                    ReportStderr::Diagnostics(diagnostics),
+                    LaterLines::ArchivePosts(receiver),
+                ),
+                false => (
+                    ReportStderr::Diagnostics(diagnostics),
+                    LaterLines::Receiver(receiver),
+                ),
+            },
+            _ => (ReportStderr::Diagnostics(diagnostics), LaterLines::None),
+        }
+    }
+}
+
+/// Where a format's queries' result warnings kept for the formats after the call's first
+/// (`Posts::later`) and the BLAST archive's posts go apart from the format's standard error
+/// (`LaterReceivers::stderr`).
+pub(crate) enum LaterLines<'s> {
+    /// The format writes none of them apart.
+    None,
+    /// To the format's standard error (`ReportStderr::Own`): the queries' result warnings where
+    /// the format writes them (`query_warnings`), and where it is not the BLAST archive
+    /// (`reads`), the texts of the first format's reads of the subjects that its own run makes
+    /// too: its fetches one by one and its batch prefetch (`Posts::write_own`,
+    /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24); where
+    /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw
+    /// answer), the texts of that answer's reads in their place (`Posts::other_answer`; piece (d)).
+    Own {
+        query_warnings: bool,
+        reads: bool,
+        by_other: Option<usize>,
+    },
+    /// The queries' result warnings to this receiver, not to the diagnostics.
+    Receiver(&'s mut Vec<u8>),
+    /// The BLAST archive's posts to this receiver, not to the diagnostics.
+    ArchivePosts(&'s mut Vec<u8>),
+}
+
+/// Where a format's reports write their standard error (`LaterReceivers::stderr`).
+pub(crate) enum ReportStderr<'s> {
+    /// The diagnostics (no receiver: the command line, a caller without receivers).
+    Diagnostics(&'s mut dyn Write),
+    /// The diagnostics, each byte written there also copied to the format's receiver, except
+    /// while `shared_posts` is on (the search's posts that the run of every format writes,
+    /// `QueryWarnings::with_shared_posts`).
+    Copied {
+        diagnostics: &'s mut dyn Write,
+        receiver: &'s mut Vec<u8>,
+        shared_posts: Option<&'s std::cell::Cell<bool>>,
+    },
+    /// The format's receiver alone.
+    Own(&'s mut Vec<u8>),
+}
+
+impl Write for ReportStderr<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            ReportStderr::Diagnostics(diagnostics) => diagnostics.write(buf),
+            ReportStderr::Copied {
+                diagnostics,
+                receiver,
+                shared_posts,
+            } => {
+                let written = diagnostics.write(buf)?;
+                if !shared_posts.is_some_and(std::cell::Cell::get) {
+                    receiver.extend_from_slice(&buf[..written]);
+                }
+                Ok(written)
+            }
+            ReportStderr::Own(receiver) => receiver.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            ReportStderr::Diagnostics(diagnostics) | ReportStderr::Copied { diagnostics, .. } => {
+                diagnostics.flush()
+            }
+            ReportStderr::Own(_) => Ok(()),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-/// The receivers, among the caller's (`later`, `ReportOutputs::later_warnings`; the format is the
+/// The receiver, among the caller's (`later`, `ReportOutputs::later_warnings`; the format is the
 /// call's `index`th), of a format whose report is `report_format` (`None`: a value that NCBI's
-/// reading refuses): what the format's writer writes there is what the command line's run of the
-/// format alone writes to standard error and the call's shared diagnostics do not have, which
-/// the caller adds after them (LOSAT Web: after the argv's own text, stream 3). A run calls this
+/// reading refuses), and what goes there: what the command line's run of the format alone writes
+/// to its standard error with its reports, which the caller counts on top of the lines that the
+/// run of every format writes (LOSAT Web: stream 3, after the argv's own text). A run calls this
 /// at every batch's report, so the format's value is read only where the caller has a receiver
 /// (the command line has none).
-/// - `warnings`: the queries' result warnings that its reports write, before each query's report:
-///   `None` where they are not kept for the later formats (`keeps`,
-///   `ReportOutputs::keeps_later_query_warnings`) or the format's report writes none.
-/// - `archive_posts`: where the format is the BLAST archive (outfmt 11) and not the call's first
-///   format, the posts that its writer makes while it writes the archive (NCBI's posts of the
-///   bytes that the archive's stream replaces), as a later format's own lines; the archive's
-///   handle saves them as it saves them on the command line (`ArchiveHandle::write_post`). The
-///   first format's go to the diagnostics, as the command line's (coordinator decision D-42-2 of
-///   line WUX, 2026-12-15, Owner-delegated). In the later search of a call
-///   (`ReportOutputs::later_search`), every format is a later format of the call, the archive at
-///   the later search's first place too (`index` counts from 0 there).
+/// - `copy`: the format that writes the search's warnings to the diagnostics (`first`), not in the
+///   later search of a call: what its reports write there.
+/// - `own`: any other format: its reports' standard error, which goes there and not to the
+///   diagnostics; with the queries' result warnings where its report writes them.
+/// - `later_search_first`: in the later search of a call (`ReportOutputs::later_search`), whose
+///   formats are all later formats of the call, the format that writes the search's posts to the
+///   diagnostics (`first`): the queries' result warnings that its report writes, or the BLAST
+///   archive's posts where it is the archive (coordinator decision D-42-2 of line WUX,
+///   2026-12-15, Owner-delegated).
+///
+/// One meaning for every program and format, the first one included (line WQA's walk F2, plan C',
+/// coordinator decision of 2026-12-24, Owner-delegated): before, a later format's receiver held the
+/// queries' result warnings only where the call's first format is a structured one, BLASTX's
+/// whole standard error of its reports, and the first format's receiver nothing, so the caller
+/// could not tell which lines of the diagnostics every format's run writes.
 pub(crate) fn later_receivers<'s>(
     report_format: impl FnOnce() -> Option<crate::blastinput::app::ReportFormat>,
-    keeps: bool,
     later: &'s mut Option<&mut [Vec<u8>]>,
     index: usize,
     later_search: bool,
+    first: bool,
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
         return LaterReceivers::default();
     };
-    match report_format() {
-        Some(ReportFormat::ArchiveFormat) => LaterReceivers {
-            warnings: None,
-            archive_posts: (index > 0 || later_search).then_some(place),
+    match (first, later_search) {
+        (true, false) => LaterReceivers {
+            copy: Some(place),
+            ..LaterReceivers::default()
         },
-        report_format => LaterReceivers {
-            warnings: (keeps && report_format.is_none_or(ReportFormat::writes_query_warnings))
-                .then_some(place),
-            archive_posts: None,
+        (true, true) => {
+            let report_format = report_format();
+            let receives = match report_format {
+                Some(ReportFormat::ArchiveFormat) => true,
+                report_format => report_format.is_none_or(ReportFormat::writes_query_warnings),
+            };
+            LaterReceivers {
+                later_search_first: receives.then_some(place),
+                ..LaterReceivers::default()
+            }
+        }
+        (false, _) => LaterReceivers {
+            query_warnings: report_format().is_none_or(ReportFormat::writes_query_warnings),
+            own: Some(place),
+            ..LaterReceivers::default()
         },
     }
 }
@@ -1215,31 +1383,35 @@ pub struct ReportOutputs<'a> {
     pub formats: Vec<FormatOutput<'a>>,
     /// Receives the warnings that the CLI writes to standard error, each once.
     pub diagnostics: &'a mut (dyn Write + Send),
-    /// By format, as `formats`: receives what the command line's run of a format after the first
-    /// writes to its standard error with its queries' reports and the first format's run does
-    /// not. A structured first format (outfmt 5, 8, 9, 11 to 17) writes none of the queries'
-    /// result warnings (`ReportFormat::writes_query_warnings`), and the run of a later format
-    /// that writes them posts each when the query's report starts: such a format's writer writes
-    /// them to `later_warnings[i]` there, `i` being its place in `formats`, so a format whose
-    /// report stops (it failed alone, `FormatRefusal`) has given those of the queries that it
-    /// reached, and one refused before its report none. BLASTX gives each such format's whole
-    /// standard error of the reports, which may repeat lines of the diagnostics. The texts of
-    /// several formats repeat each other: the caller keeps each line once (LOSAT Web writes
-    /// outfmt 0, 6 and 7 besides the argv's `-outfmt`, and adds what their standard error adds;
-    /// line WQA's sweep, D3 review r3, 2026-11-19). Nothing is written where the first format
-    /// writes the warnings itself, nor to a place beyond the slice. `None` drops them, as the
-    /// command line, whose one format is the first. In BLASTN, BLASTP, TBLASTN and TBLASTX, a
-    /// later format that gets a receiver also writes its writer's own lines (the taxonomy
-    /// lookups of a tabular field list, outfmt 20's prolog warning), and they go to the
-    /// diagnostics, not to its receiver, so receivers can add lines to the diagnostics there;
-    /// BLASTX gives them to the receiver. LOSAT Web's later formats are the plain outfmt 0, 6
-    /// and 7, which write none (reviews r2 L1 and r3 L2 of 2026-11-20). The BLAST archive (outfmt
-    /// 11) after the first format writes its writer's posts (the bytes that its stream replaces)
-    /// to its receiver, also where the first format writes the queries' warnings
-    /// (`later_receivers`; line WUX D-42-2, 2026-12-15).
+    /// By format, as `formats`: receives what the command line's run of the format alone writes
+    /// to its standard error with its reports, `later_warnings[i]` for the format at place `i`
+    /// (the first format too): the queries' result warnings where its report writes them
+    /// (`ReportFormat::writes_query_warnings`: a structured format, outfmt 5, 8, 9, 11 to 17,
+    /// writes none), each when the query's report starts, and its writer's lines (the BLAST
+    /// archive's and a Seq-annot's posts of the bytes that their streams replace, the taxonomy
+    /// lookups of a tabular field list, outfmt 20's prolog warning, BLASTX's `Error pre-fetching
+    /// sequence data` of each batch), and, for a format other than the BLAST archive, the texts of
+    /// its reads of the subjects (its fetches one by one, its batch prefetch: those of the first
+    /// format's reads, placed as its own run places them, `Posts::write_own`: the model where its
+    /// run reads the subjects as the first format's does). A format whose report stops (it failed
+    /// alone, `FormatRefusal`) has given what it wrote until then, one refused before its report
+    /// nothing. The first format (the first written one where those before it failed alone)
+    /// writes these lines to the diagnostics and a copy of them to its receiver; a later format
+    /// writes them to its receiver alone. So the diagnostics without the first format's receiver
+    /// are the lines that the run of every format writes (the readers' warnings, the strategy's
+    /// posts, the search's posts), and the command line's text of a later format is those lines
+    /// and its receiver: the caller counts each line of a later format's receiver on top of them
+    /// (LOSAT Web, stream 3: docs/web/abi_v2.md §5; line WQA's walk F2, plan C', coordinator
+    /// decision of 2026-12-24, Owner-delegated: before, the receivers held only the later
+    /// formats' query warnings behind a structured first format, and the caller counted a later
+    /// format's lines from none, so the BLAST archive's post of a title that the strategy's posts
+    /// also end with was dropped). `None` drops them, as the command line, whose one format is
+    /// the first.
     /// In the later search of a call whose formats of the two scope spans are searched apart
-    /// (`search_spans_apart`), every format is a later format of the call, its first too
-    /// (`later_search`), the archive among them.
+    /// (`search_spans_apart`), every format is a later format of the call: the formats after its
+    /// first as above, and its first writes the search's posts to the diagnostics, which repeat
+    /// the earlier search's, and to its receiver the queries' result warnings that its report
+    /// writes, or the BLAST archive's posts where it is the archive (`later_receivers`).
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
@@ -1334,12 +1506,13 @@ impl<'a> ReportOutputs<'a> {
 
     /// Whether the queries' result warnings are kept for the formats after the first
     /// (`Posts::later`), each of which writes them to its own receiver
-    /// (`FormatOutput::later_receivers`): the first format writes none and the caller takes the
-    /// later formats' (`later_warnings`).
+    /// (`FormatOutput::later_receivers`): where the caller takes them (`later_warnings`), also
+    /// where the first format writes them to the diagnostics (line WQA's walk F2, plan C',
+    /// 2026-12-24).
     ///
     /// NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     pub(crate) fn keeps_later_query_warnings(&self) -> bool {
-        self.later_warnings.is_some() && !self.first_writes_query_warnings()
+        self.later_warnings.is_some()
     }
 
     /// Makes the `-out` file of `run_to_file` (`OutputSink::Out`) where the command line opens its

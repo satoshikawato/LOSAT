@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
-    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
-    temp_path, with_padded_first_record, Run, TempFasta,
+    assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
+    assert_refusals_as_alone, assert_refused_beside_outfmt_5, assert_tabular_ranges,
+    db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records,
+    run_formats, run_formats_with, search_refusing, search_refusing_posts, temp_path,
+    with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1605,16 +1606,6 @@ fn multidb_volumes(names: &[&str]) -> String {
     db_search_volumes(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-/// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
-fn db_search_volumes(names: &[&str]) -> String {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
-    let volumes: Vec<String> = names
-        .iter()
-        .map(|name| directory.join(name).display().to_string())
-        .collect();
-    volumes.join(" ")
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
 // Each format of a library call loads its subjects as its own command line's batches do: outfmt 8
@@ -2045,6 +2036,197 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
             assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// Each format's receiver holds what its command line's run alone writes beside the lines that the
+// run of every format writes, the texts of its reads of the subjects too: the diagnostics without
+// the first format's receiver, with a later format's receiver, are the lines of that format's run
+// alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
+// blastp, q0 (`t5/hd_q0.faa`) hits pds's `gb|DUP00001.1|`, whose lookup reads pdo_same's copy, of a
+// UTF8String title (the warning, at the batch's prefetch, which outfmt 6, 7, 0 and 5 make alike
+// and the archive does not; rows `db.t5d.blastp.dup.same.6`, `.0`, `.11` and `.15`, NCBI BLAST+
+// 2.17.0; tests/db_search/README.md, item T5d fixes 3 and 4).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// The same where the first format makes no prefetch and the later one does (outfmt 8 never
+// prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
+// prefetch of its own answer, the other answer of `s_PreFetchSeqs`, which the call models apart
+// from the first format's (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, open
+// point (ii), piece (d)).
+#[test]
+fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838
+// The same where no batch prefetches (`PRE_FETCH_SEQS_LIMIT=0`, `s_PreFetchSeqs`): the later
+// format's reports load the subjects one by one, and its load of pds's `gb|DUP00001.1|` posts the
+// warning at the row or the description line that reads it (rows `db.t5d.blastp.dup.same.pf0.6`
+// and `.0`, NCBI BLAST+ 2.17.0), which the run alone of the formats of the other answer of
+// `s_PreFetchSeqs` makes apart from the call's first format, which reads nothing of the subjects
+// (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, point 4 (a), 2026-12-26).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
+    let test = "a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one";
+    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "0")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"], ["8", "7"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// The BLAST archive after a table that shows nothing of the subjects and prefetches them, at one
+// query a batch: the table's prefetch of q0's batch reads pdo_none's `gb|DUP00001.1|`, of a
+// UTF8String title, and posts the warning, which NCBI posts once per process; the archive's run
+// alone makes no prefetch and posts it at the search's read of that sequence for q1, so the
+// archive's receiver holds that line and no other (`Posts::archive_alone`, `Posts::write_own`;
+// rows `db.walkf2.blastp.none.q.b1.6e` and `.11`, NCBI BLAST+ 2.17.0: one (803.10) each; line
+// WQA's walk F2, probe3 A, 2026-12-26).
+#[test]
+fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
+    let test = "a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let query = "tests/db_search/t5/hd_q.faa";
+    let argv = [
+        "losat", "blastp", "-query", query, "-db", &database, "-evalue", "1e-5",
+    ];
+    let later = assert_later_receivers_as_alone(&argv, &["6 qseqid evalue bitscore", "11"]);
+    let archive = String::from_utf8_lossy(&later[1]);
+    assert!(
+        archive.lines().count() == 1 && archive.starts_with("Warning: (803.10) [blastp] "),
+        "the archive's receiver: {archive:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// The same where the search's own read of a later batch posts the warning too: NCBI posts it once
+// per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
+// prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`
+// with a UTF8String title, the same member), outfmt 8's at that read (NCBI BLAST+ 2.17.0, list
+// "pdo_same pds pdo_none", BATCH_SIZE=1, -evalue 1e-5 -max_target_seqs 1: q0 then q1 one (803.10)
+// in outfmt 6, 8, 0 and 11 each, both orders; q0 alone one in outfmt 6 and 0, none in 8 and 11;
+// line WQA's walk F2, probe3, 2026-12-25). Those loads write a record of another database
+// sequence (the holder of `gb|DUP00001.1|`, OID 0) whose header or the hit's holds a UTF8String,
+// which LOSAT refuses (`ShownHolders::shown`): the call refuses each format as its run alone
+// does, and the load that posts before the search's read of a later batch is never written (run8
+// of 2026-12-25).
+#[test]
+fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone() {
+    let test =
+        "a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds", "t5/pdo_none"]);
+    let (q0, q1) = (
+        fixture_letters("tests/db_search/t5/hd_q0.faa"),
+        fixture_letters("tests/db_search/t5/hd_q1.faa"),
+    );
+    for (name, records) in [
+        ("blastp_later_utf8_q01.faa", [("q0", &q0), ("q1", &q1)]),
+        ("blastp_later_utf8_q10.faa", [("q1", &q1), ("q0", &q0)]),
+    ] {
+        let records = records.map(|(id, letters)| (id, letters.as_slice()));
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        let refused = assert_refusals_as_alone(&argv, &["8", "6"]);
+        assert!(
+            refused[0].is_none()
+                && (refused[1].as_deref())
+                    .is_some_and(|why| why.contains("where a header holds a UTF8String")),
+            "{name}: {refused:?}"
+        );
+        assert_refusals_as_alone(&argv, &["8", "0"]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The run alone of the formats of the other answer of `s_PreFetchSeqs` resets its scope after each
+// batch as its own formatter does (never in outfmt 5), whatever the call's first format does: at
+// one query a batch, with an offset past the end of `taxdb.btd`, the later format's receiver holds
+// the offset errors of its run alone (NCBI BLAST+ 2.17.0, one run per format: tm_gi21, outfmt 8
+// none, 5 eleven, row `db.tm.bp.gi21.q2b1.5`; pslotscope_t5, outfmt 8 none, 0 two with the
+// warning of its failed prefetch, row `db.o4b2_10.bp.pslotscope.b1.0`), and where LOSAT refuses
+// the later format alone (rows `db.tm.bp.gi21.q2b1.6.reject`, `db.o4b2_10.bp.pslotscope.b1.5.reject`)
+// the call refuses that format and writes outfmt 8 (line WQA's walk F2, 2026-12-26).
+#[test]
+fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
+    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = taxdb.join("tests/seqdb/taxdb/offset_last_past_end");
+    let taxdb = taxdb.display().to_string();
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    for (name, query, evalue, (written, offsets), refused) in [
+        ("tm_gi21", "tm_hd_q2.faa", "10", ("5", 11), "6"),
+        (
+            "ids/pslotscope_t5",
+            "ids/pordslotscope_q.faa",
+            "1e-10",
+            ("0", 2),
+            "5",
+        ),
+    ] {
+        let database = db_search_volumes(&[name]);
+        let query = format!("tests/db_search/{query}");
+        let argv = [
+            "losat", "blastp", "-query", &query, "-db", &database, "-evalue", evalue,
+        ];
+        let later = assert_later_receivers_as_alone(&argv, &["8", written]);
+        let own = String::from_utf8_lossy(&later[1]);
+        assert_eq!(
+            own.matches("Offset error at end of taxdb file").count(),
+            offsets,
+            "{name}: outfmt {written}'s receiver: {own:?}"
+        );
+        let refusals = assert_refusals_as_alone(&argv, &["8", refused]);
+        assert!(
+            refusals[0].is_none() && refusals[1].is_some(),
+            "{name}: {refusals:?}"
+        );
+    }
+}
+
+/// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
+/// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
+fn later_reads_argv(database: &str) -> [&str; 10] {
+    [
+        "losat",
+        "blastp",
+        "-query",
+        "tests/db_search/t5/hd_q0.faa",
+        "-db",
+        database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753

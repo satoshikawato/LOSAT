@@ -2965,14 +2965,12 @@ fn write_tblastx_outputs(
     let query_titles: Vec<&[u8]> = query_lines.iter().map(|line| line.as_ref()).collect();
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
-    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // diagnostics at every format.
+    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
+    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
+    // at every format.
     let mut warning_lines = Some(run.warnings);
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -3020,17 +3018,23 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (output_format == report::TblastxOutputFormat::Archive, None),
+            &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !run.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -3047,10 +3051,10 @@ fn write_tblastx_outputs(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 run.args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(run.warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(run.warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -3060,10 +3064,11 @@ fn write_tblastx_outputs(
             )
             .with_title_decodes(Some(run.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`TblastxReportRun::query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(run.query_reads),
-                None => warnings,
+            // read one by one (`TblastxReportRun::query_reads`), and so does a later format's
+            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`).
+            match first.is_some() || warnings.writes_own_reads() {
+                true => warnings.with_subject_reads(run.query_reads),
+                false => warnings,
             }
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
@@ -5802,10 +5807,7 @@ fn run_batch_loop(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => warnings[index].first_format_lines(&text),
-                    false => warnings[index].later(&text),
-                }
+                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
             }
         }
         // The texts of the first format's fetches one by one are its own, as its result

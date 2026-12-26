@@ -1064,14 +1064,18 @@ pub(super) fn archive_end_group(
 /// archives (`ReportOutputs::alone`) of the call's `command` as the rerun takes it
 /// (`rerun_command`), which `run` searches, each archive written to its writer after those bytes
 /// (`SkippingWriter`), as the archives' own search of `LOSAT_X_PSIARCH=0` writes them; its posts
-/// go to `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The result
-/// is that run's. The one run alone of a joined archive of the library's calls (`api::run`, whose
+/// go to `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). Where
+/// `receivers` are given, one for each archive, what the run's reports write of an archive goes to
+/// its receiver too (`ReportOutputs::later_warnings`): `diagnostics` alone does not tell it from
+/// the posts that the run of every format makes. The library's caller gives none. The result is
+/// that run's. The one run alone of a joined archive of the library's calls (`api::run`, whose
 /// `run` gives each archive its place in the call, `SpanCalls::refusal`, by which the call orders
 /// the errors of its searches) and of LOSAT Web's (`web/adapter` `search`).
 pub fn rerun_archives<W: Write + Send>(
     command: Commands,
     archives: Vec<(&[u8], W, u64)>,
     diagnostics: &mut (dyn Write + Send),
+    receivers: Option<&mut [Vec<u8>]>,
     html_posts: Option<&mut (dyn Write + Send)>,
     run: impl FnOnce(Commands, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -1087,6 +1091,7 @@ pub fn rerun_archives<W: Write + Send>(
         diagnostics,
         html_posts.map(|posts| posts as &mut (dyn Write + Send)),
     );
+    outputs.later_warnings = receivers;
     run(rerun_command(command), &mut outputs)
 }
 

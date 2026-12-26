@@ -2518,16 +2518,20 @@ fn own_query_warnings(
                 query,
                 &messages,
             );
-            match result_warnings {
-                true => lines.extend(text),
-                false => later_lines.push(text),
+            // Both where the first format writes them and the caller takes each format's (line
+            // WQA's walk F2, plan C', 2026-12-24).
+            if later {
+                later_lines.push(text.clone());
+            }
+            if result_warnings {
+                lines.extend(text);
             }
             lines
         })
         .collect();
     // A query whose ids repeat an earlier record's has the messages of its read
     // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
-    // line of `later_lines`.
+    // line of `later_lines` where they are kept (`later`).
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
         crate::blastinput::query_batch::fix_run_repeats(
@@ -2551,12 +2555,12 @@ fn own_query_warnings(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => {
-                        query_warning_lines[index].truncate(batches.warnings[index].len());
-                        query_warning_lines[index].extend(text);
-                    }
-                    false => later_lines[index] = text,
+                if later {
+                    later_lines[index] = text.clone();
+                }
+                if result_warnings {
+                    query_warning_lines[index].truncate(batches.warnings[index].len());
+                    query_warning_lines[index].extend(text);
                 }
             },
         );
@@ -2935,30 +2939,7 @@ fn search(
         // (`report::query_bioseq`), noted at each batch's refusal of a sequence with the id of a
         // query of its scope (below).
         let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST
-        // XML report data of the first result NCBI formats: the matrix of its formatting table,
-        // found by the name as typed)
-        // NCBI fails when it formats a batch in BLAST XML with a matrix name its XML data does not
-        // know (`stage_e_report::xml_matrix_failure`, the decision of `stage_e_report::render`):
-        // the batch of the run's first searched query, or where the report is held (`-subject`,
-        // `-in_pssm`; `XmlMatrixFailure::SecondQueryOrEnd`) of NCBI's next query of another
-        // Seq-id (`QueryScopes::xml_failing_query` of the batches' scopes);
-        // the search strategy's file holds the requests up to that
-        // batch's, whatever the number of batches after it (probe 7 of RG-F1, probe K4f of line
-        // RG). A held report that fails at the run's end, or a run that stops before, writes every
-        // request it makes.
-        if let Some(strategy) = args.strategy.as_ref() {
-            if let Some(end) = super::stage_e_report::xml_matrix_failure(
-                &outputs.formats,
-                &resolved.matrix_name,
-                database.is_some(),
-                pssm.is_some(),
-            )
-            .and_then(|failure| batches.xml_matrix_request_end(failure))
-            {
-                strategy.stop_after(end);
-            }
-        }
+        end_requests_at_xml_failure(outputs, args, &resolved, database, &batches);
         // Each searched query's whole record and where its letters start in it (`-query_loc`).
         let whole_records: Vec<(&[u8], usize)> = (0..queries.len())
             .map(|index| {
@@ -3921,11 +3902,18 @@ fn search(
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),
+            // The query's result warnings where the first format writes them: the kept line's
+            // text (`own_query_warnings`).
+            |query| match result_warnings {
+                true => later_lines.get(query).map_or(0, Vec::len),
+                false => 0,
+            },
+            // The query's result warnings kept for the formats after the first.
+            // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`)
+            &later_lines,
             reads.header_read(queries.len(), archive_prefetches),
             first_search_start(database, &query_batch_skipped),
         );
-        // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);
         // Diagnostic (LOSAT_TIMING): the report for the common line (utils/xtiming.rs); it is
         // written after all batches are searched. No NCBI counterpart.
         let t_output = crate::utils::xtiming::clock();
@@ -4053,6 +4041,39 @@ fn failed_batch_end(
         return Err(error);
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST XML
+// report data of the first result NCBI formats: the matrix of its formatting table, found by the
+// name as typed)
+/// Ends the search strategy's requests (`-export_search_strategy`) where the run's BLAST XML fails:
+/// NCBI fails when it formats a batch in BLAST XML with a matrix name its XML data does not know
+/// (`stage_e_report::xml_matrix_failure`, the decision of `stage_e_report::render`): the batch of
+/// the run's first searched query, or where the report is held (`-subject`, `-in_pssm`;
+/// `XmlMatrixFailure::SecondQueryOrEnd`) of NCBI's next query of another Seq-id
+/// (`QueryScopes::xml_failing_query` of the batches' scopes). The strategy's file holds the
+/// requests up to that batch's, whatever the number of batches after it (probe 7 of RG-F1, probe
+/// K4f of line RG). A held report that fails at the run's end, or a run that stops before, writes
+/// every request it makes.
+fn end_requests_at_xml_failure(
+    outputs: &ReportOutputs<'_>,
+    args: &TblastnArgs,
+    resolved: &ResolvedTblastnArgs,
+    database: Option<&TblastnDatabase>,
+    batches: &QueryBatches,
+) {
+    let Some(strategy) = args.strategy.as_ref() else {
+        return;
+    };
+    let failure = super::stage_e_report::xml_matrix_failure(
+        &outputs.formats,
+        &resolved.matrix_name,
+        database.is_some(),
+        resolved.pssm.is_some(),
+    );
+    if let Some(end) = failure.and_then(|failure| batches.xml_matrix_request_end(failure)) {
+        strategy.stop_after(end);
+    }
 }
 
 /// The search strategy request of a batch whose set-up fails (`QueryBatches::stop_batch`: every

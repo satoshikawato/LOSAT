@@ -612,11 +612,6 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     } = run;
     // Whether every format is the archive, which NCBI writes without the prefetch (`render`).
     let only_archive = outputs.only_archive();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-    // Whether the queries' warnings that a structured first format does not write go to the
-    // caller's receivers of the later formats that write them, each format's to its own
-    // (`ReportOutputs::later_warnings`).
-    let keeps_later = outputs.keeps_later_query_warnings();
     let ReportOutputs {
         other_outfmts,
         formats,
@@ -697,7 +692,6 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         only_archive,
         diagnostics,
         html_posts,
-        keeps_later,
         &mut later,
         observer,
         other_outfmts,
@@ -779,10 +773,8 @@ struct RunHits {
 /// nothing after it, and the first format that is still written writes the warnings that the
 /// formats share. `only_archive`: every format is the archive (`ReportOutputs::only_archive`).
 /// `later`: by format, the caller's receivers (`ReportOutputs::later_warnings`,
-/// `local_blast::later_receivers`): of the queries' warnings that the first format does not write
-/// (a structured format; `keeps_later`), each later format that writes them writes its own there,
-/// as the command line's run of it writes them to standard error, and the BLAST archive after the
-/// first format its writer's posts.
+/// `local_blast::later_receivers`): each format's standard error of its reports, as the command
+/// line's run of it writes them, the first written format's copied from the diagnostics.
 /// `html_posts`: where the `-html` reports' posts go apart from `diagnostics`
 /// (`ReportOutputs::html_posts`). Returns the run's hit list (`wants_hits`) and what goes with it.
 #[allow(clippy::too_many_arguments)]
@@ -796,7 +788,6 @@ fn write_run(
     only_archive: bool,
     diagnostics: &mut &mut (dyn Write + Send),
     html_posts: &mut Option<&mut (dyn Write + Send)>,
-    keeps_later: bool,
     later: &mut Option<&mut [Vec<u8>]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     other_outfmts: &[&str],
@@ -1174,21 +1165,20 @@ fn write_run(
                 .and_then(crate::report::serial::SerialFormat::of)
                 .is_some();
             let warns = !warned;
-            // A later format that writes the queries' warnings where the first, a structured
-            // one, does not, writes its standard error of the batch's reports to its own
-            // receiver (`later`): one whose report stops has given what it wrote until then, and
-            // the caller keeps each line of the formats' texts once (line WQA's sweep, D3 review
-            // r3, 2026-11-19). The BLAST archive after the first format posts there too
-            // (`local_blast::later_receivers`).
-            let crate::api::local_blast::LaterReceivers {
-                warnings: own_later,
-                archive_posts,
-            } = crate::api::local_blast::later_receivers(
+            // Each format's standard error of the batch's reports also goes to the caller's
+            // receiver of the format (`local_blast::later_receivers`): the first written format's
+            // is copied there from the diagnostics, a later format's goes there alone, with its
+            // writer's posts (a Seq-annot's, the BLAST archive's) and the queries' warnings that
+            // its report writes; one whose report stops has given what it wrote until then, and
+            // the caller counts each line on top of the lines that every format's run writes
+            // (line WQA's sweep, D3 review r3, 2026-11-19; line WQA's walk F2, plan C',
+            // 2026-12-24).
+            let receivers = crate::api::local_blast::later_receivers(
                 || report_format,
-                keeps_later,
                 later,
                 index,
                 later_search,
+                warns,
             );
             let mut shared = SharedWarnings {
                 diagnostics: &mut *diagnostics,
@@ -1196,21 +1186,40 @@ fn write_run(
             };
             // A `-html` report's posts of its reads of NCBI's formatter registries are what a run
             // of its format alone posts, at any place among the formats, as in the other four
-            // programs (`query_warnings::report_posts`): the diagnostics also where a later
-            // format's standard error goes to its receiver or nowhere (line RG T4a2 fix round 2,
-            // review c C3 = review d D5), or the call's receiver of them
-            // (`ReportOutputs::html_posts`).
+            // programs (`query_warnings::report_posts`): with the format's standard error where it
+            // goes to the diagnostics or to the format's receiver, else to the diagnostics also
+            // where the format's standard error goes nowhere (line RG T4a2 fix round 2, review c
+            // C3 = review d D5), or the call's receiver of them (`ReportOutputs::html_posts`).
             let mut caller_posts = html_posts
                 .as_deref_mut()
                 .map(|posts| posts as &mut dyn Write);
-            let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) =
-                match (warns || seq_annot, own_later) {
-                    (true, _) => (&mut shared, caller_posts.take()),
-                    (false, Some(later)) => {
-                        (later, Some(caller_posts.take().unwrap_or(&mut shared)))
-                    }
-                    _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
-                };
+            let mut copied;
+            // The BLAST archive's posts go with the format's standard error where it has a
+            // receiver, else to the diagnostics (the archive after the first format of a call
+            // without receivers too).
+            let received = receivers.copy.is_some() || receivers.own.is_some();
+            let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) = match receivers
+            {
+                crate::api::local_blast::LaterReceivers {
+                    copy: Some(receiver),
+                    ..
+                } => {
+                    // BLASTX's reports write none of the search's posts: every format
+                    // writes the queries' warnings and its reads' texts.
+                    copied = crate::api::local_blast::ReportStderr::Copied {
+                        diagnostics: &mut shared,
+                        receiver,
+                        shared_posts: None,
+                    };
+                    (&mut copied, caller_posts.take())
+                }
+                crate::api::local_blast::LaterReceivers {
+                    own: Some(receiver),
+                    ..
+                } => (receiver, caller_posts.take()),
+                _ if warns || seq_annot => (&mut shared, caller_posts.take()),
+                _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
+            };
             // The values of a custom tabular field list are each format's (`reported_batch`
             // read the first format's).
             if let (Some(run), Some(reported), Some(spec), true) =
@@ -1258,9 +1267,9 @@ fn write_run(
                         names,
                     },
                     writer,
-                    match archive_posts {
-                        Some(receiver) => receiver,
-                        None => &mut shared,
+                    match received {
+                        true => warnings,
+                        false => &mut shared,
                     },
                 )
                 .map_err(archive_error)

@@ -54,6 +54,20 @@ enum Post {
     /// on the diagnostics as any post; the archive's handle does not hold them for an archive
     /// written after the first format (`ArchiveHandle::unheld`).
     FirstFormat(Posts),
+    /// The query's result warnings among the first format's own posts (`Posts::result_lines`):
+    /// lines, each a warning, as `Lines`. A later format's own lines (`Posts::write_own`) leave
+    /// them out: it writes the result warnings of its own (`Posts::later`) in their place (line
+    /// WQA's walk F2, open point (ii), 2026-12-24).
+    Result(Vec<u8>),
+    /// The texts of the reads of the subjects that a later format makes in its own run where its
+    /// batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
+    /// format's (`Posts::other_answer`, `common::database::FormatBatches::by_other`): that
+    /// answer's batch prefetch posts, of the throw answer (by its index among the call's answers,
+    /// `report::db_subject::FormatAnswers`) whose formats make them in their run alone. Only such
+    /// a format's own lines write them (`Posts::write_own` with `by_other`); they show nothing on
+    /// the diagnostics, which are the first format's answer's (line WQA's walk F2, open point
+    /// (ii), piece (d), 2026-12-24; open point 3: one run alone per such answer).
+    OtherAnswer(usize, Posts),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
     /// Lines that a run of the BLAST archive alone posts here and the call's first format does
@@ -232,23 +246,38 @@ impl Posts {
         self.first_format(&Self::of_lines(lines.to_vec()));
     }
 
-    /// `posts`, the posts before each query's report, with the later lines of each query
-    /// (`later`, with NCBI's lines above it; `lines` by query, none for a query beyond it).
-    pub fn with_later(mut posts: Vec<Posts>, lines: &[Vec<u8>]) -> Vec<Posts> {
-        for (posts, lines) in posts.iter_mut().zip(lines) {
-            posts.later(lines);
+    /// Adds `lines`, a query's result warnings (`Post::Result`), each line a warning.
+    pub fn result_lines(&mut self, lines: &[u8]) {
+        if !lines.is_empty() {
+            self.0.push(Post::Result(lines.to_vec()));
         }
-        posts
+    }
+
+    /// Adds `lines`, a query's result warnings: the first format's (`first_format`, as
+    /// `result_lines`) where it writes them (`first`), and kept for the formats after it
+    /// (`later`) where the caller takes them (`keeps`, `ReportOutputs::keeps_later_query_warnings`),
+    /// both where both hold (line WQA's walk F2, plan C', 2026-12-24).
+    pub fn query_result_lines(&mut self, lines: &[u8], first: bool, keeps: bool) {
+        if first {
+            let mut result = Self::new();
+            result.result_lines(lines);
+            self.first_format(&result);
+        }
+        if keeps {
+            self.later(lines);
+        }
     }
 
     /// Writes the lines of `later` (with NCBI's lines above it) to `receiver`, a later format's
-    /// (`ReportOutputs::later_warnings`).
-    pub fn write_later(&self, receiver: &mut Vec<u8>) {
+    /// (`ReportOutputs::later_warnings`), or its standard error that goes there
+    /// (`api::local_blast::ReportStderr::Own`).
+    pub fn write_later(&self, receiver: &mut dyn std::io::Write) -> std::io::Result<()> {
         for post in &self.0 {
             if let Post::Later(lines) = post {
-                receiver.extend_from_slice(lines);
+                receiver.write_all(lines)?;
             }
         }
+        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
@@ -307,6 +336,8 @@ impl Posts {
                 | Post::Request(_)
                 | Post::Loads(_)
                 | Post::Later(_)
+                | Post::Result(_)
+                | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_)
                 | Post::ArchiveAlone(_) => self.0.push(post.clone()),
@@ -343,12 +374,135 @@ impl Posts {
                 | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Later(_)
+                | Post::Result(_)
+                // Placed where the later format writes them (`write_own`), in its own ledger.
+                | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_)
                 | Post::ArchiveAlone(_) => posts.0.push(post.clone()),
             }
         }
         posts
+    }
+
+    /// Writes to `sink` (a later format's standard error, `api::local_blast::ReportStderr::Own`)
+    /// what the format's own run writes of these posts before a query's report, in their order:
+    /// the later lines (`later`) where it writes the queries' result warnings (`results`), and
+    /// where `reads` gives its ledger (`query_warnings::LoadTexts`, its own: the texts that a
+    /// BLAST XML first format's cut reports leave are not its), the texts of the first format's
+    /// reads of the subjects (`Post::FirstFormat`: its fetches one by one, its batch prefetch
+    /// where the BLAST archive alone does not prefetch), whose loads are placed in that ledger;
+    /// its result warnings then come where the first format's are (`Post::Result`), which the
+    /// later lines repeat. None of the search's posts that the run of every format writes. The
+    /// model of a later format whose run reads the subjects as the first format's does (line
+    /// WQA's walk F2, open point (ii), 2026-12-24). A format whose batches prefetch by the other
+    /// answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw answer) reads none of the first
+    /// format's reads: it writes, in that ledger, the texts of its answer's reads instead
+    /// (`Post::OtherAnswer` of that answer), and the first format's own posts only place the
+    /// later lines (piece (d)). A format whose run makes none of the first format's reads (the
+    /// BLAST archive, without `reads`, or a format `by_other`) also writes the lines that a run of
+    /// the archive alone posts (`Post::ArchiveAlone`: NCBI's warning of a UTF8String header at the
+    /// search's read of it, which a load of the first format's posted before): a format whose
+    /// batches do not prefetch where the first format's do is a Seq-align format, whose run reads
+    /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`).
+    pub(crate) fn write_own(
+        &self,
+        reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
+        results: bool,
+        by_other: Option<usize>,
+        sink: &mut dyn std::io::Write,
+    ) -> std::io::Result<()> {
+        let later: Vec<u8> = match results {
+            true => self.later_text(),
+            false => Vec::new(),
+        };
+        let mut own = OwnLines {
+            later: &later,
+            written: later.is_empty(),
+            sink,
+        };
+        // The ledger of the first format's reads' texts where this format reads as it does.
+        let first_reads = reads.filter(|_| by_other.is_none());
+        for post in &self.0 {
+            match post {
+                Post::Later(_) => own.later()?,
+                Post::FirstFormat(posts) => posts.write_reads(first_reads, &mut own)?,
+                Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
+                    posts.write_reads(reads, &mut own)?
+                }
+                Post::ArchiveAlone(lines) if reads.is_none() || by_other.is_some() => {
+                    own.sink.write_all(lines)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds `posts`, the texts of the reads that the other answer of NCBI's `s_PreFetchSeqs` makes
+    /// (`Post::OtherAnswer`): a batch's prefetch posts of the later formats of the throw answer
+    /// `answer` whose batches prefetch by that answer, where the call's first format does not
+    /// prefetch.
+    pub fn other_answer(&mut self, answer: usize, posts: &Posts) {
+        if posts.is_empty() {
+            return;
+        }
+        match self.0.last_mut() {
+            Some(Post::OtherAnswer(of, last)) if *of == answer => last.append(posts),
+            _ => self.0.push(Post::OtherAnswer(answer, posts.clone())),
+        }
+    }
+
+    /// The lines of the later posts (`later`), in order.
+    fn later_text(&self) -> Vec<u8> {
+        let mut text = Vec::new();
+        for post in &self.0 {
+            if let Post::Later(lines) = post {
+                text.extend_from_slice(lines);
+            }
+        }
+        text
+    }
+
+    /// `write_own`'s texts of the first format's own posts (or of the other answer's reads,
+    /// `Post::OtherAnswer`): where `ledger` is given, its reads' texts, its loads placed in that
+    /// ledger; the later lines in place of its result warnings.
+    fn write_reads(
+        &self,
+        ledger: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
+        own: &mut OwnLines<'_, '_>,
+    ) -> std::io::Result<()> {
+        for post in &self.0 {
+            match (post, ledger) {
+                (Post::Result(_), _) => own.later()?,
+                (Post::FirstFormat(posts), _) => posts.write_reads(ledger, own)?,
+                (Post::Lines(text) | Post::Whole { text, .. } | Post::Cerr(text), Some(_)) => {
+                    own.sink.write_all(text)?
+                }
+                (Post::Loads(reads), Some(ledger)) => {
+                    for read in reads {
+                        own.sink.write_all(&read.placed_in(Some(ledger)))?;
+                    }
+                }
+                (Post::Replaced(posts), Some(_)) => posts.write_to(&mut *own.sink)?,
+                // The search's: written once, by the first format; the other answer's, by
+                // `write_own` alone; no read's text without a ledger.
+                (
+                    Post::Request(_)
+                    | Post::Save(_)
+                    | Post::Later(_)
+                    | Post::OtherAnswer(..)
+                    | Post::ArchiveAlone(_)
+                    | Post::Lines(_)
+                    | Post::Whole { .. }
+                    | Post::Cerr(_)
+                    | Post::Loads(_)
+                    | Post::Replaced(_),
+                    _,
+                ) => {}
+            }
+        }
+        Ok(())
     }
 
     /// Whether there is no post (and no request mark, `request`).
@@ -373,12 +527,20 @@ impl Posts {
     /// decides).
     pub fn has_text(&self) -> bool {
         self.0.iter().any(|post| match post {
-            Post::Request(_) | Post::Later(_) | Post::Save(_) | Post::ArchiveAlone(_) => false,
+            Post::Request(_)
+            | Post::Later(_)
+            | Post::OtherAnswer(..)
+            | Post::Save(_)
+            | Post::ArchiveAlone(_) => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
             Post::FirstFormat(posts) => posts.has_text(),
-            Post::Lines(_) | Post::Whole { .. } | Post::Replaced(_) | Post::Cerr(_) => true,
+            Post::Lines(_)
+            | Post::Result(_)
+            | Post::Whole { .. }
+            | Post::Replaced(_)
+            | Post::Cerr(_) => true,
         })
     }
 
@@ -387,13 +549,18 @@ impl Posts {
         let mut text = Vec::new();
         for post in &self.0 {
             match post {
-                Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
-                    text.extend_from_slice(bytes)
-                }
+                Post::Lines(bytes)
+                | Post::Result(bytes)
+                | Post::Whole { text: bytes, .. }
+                | Post::Cerr(bytes) => text.extend_from_slice(bytes),
                 Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
-                Post::Request(_) | Post::Later(_) | Post::Save(_) | Post::ArchiveAlone(_) => {}
+                Post::Request(_)
+                | Post::Later(_)
+                | Post::OtherAnswer(..)
+                | Post::Save(_)
+                | Post::ArchiveAlone(_) => {}
             }
         }
         text
@@ -412,13 +579,45 @@ impl Posts {
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> std::io::Result<()> {
+        self.write_with(diagnostics, archive, None)
+    }
+
+    /// `write`, with `shared_posts` on while the posts other than the first format's own
+    /// (`first_format`) are written: those are the lines that the run of every format writes,
+    /// which the copy of the first format's standard error to its receiver leaves out
+    /// (`api::local_blast::ReportStderr::Copied`; line WQA's walk F2, plan C', 2026-12-24).
+    pub(crate) fn write_with(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        shared_posts: Option<&std::cell::Cell<bool>>,
+    ) -> std::io::Result<()> {
+        let shared = |on: bool| {
+            if let Some(shared_posts) = shared_posts {
+                shared_posts.set(on);
+            }
+        };
+        shared(true);
+        let written = self.write_posts(diagnostics, archive, &shared);
+        shared(false);
+        written
+    }
+
+    /// `write_with`'s posts, `shared` turned off around the first format's own.
+    fn write_posts(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        shared: &dyn Fn(bool),
+    ) -> std::io::Result<()> {
         for post in &self.0 {
             match (post, archive) {
                 (Post::Request(mark), _) => {
                     mark.export
                         .release_through(mark.first, diagnostics, archive)?
                 }
-                (Post::Later(_), _) | (Post::ArchiveAlone(_), None) => {}
+                // None is the diagnostics' (`later`, `other_answer`, `archive_alone`).
+                (Post::Later(_) | Post::OtherAnswer(..), _) | (Post::ArchiveAlone(_), None) => {}
                 (Post::ArchiveAlone(lines), Some(handle)) => handle.feed(lines),
                 (Post::Save(SaveMark(save)), _) => {
                     let save = save
@@ -450,11 +649,39 @@ impl Posts {
                         .cerr(text)?
                 }
                 (Post::FirstFormat(posts), Some(handle)) => {
-                    handle.unheld(|| posts.write(&mut *diagnostics, archive))?
+                    shared(false);
+                    let written = handle.unheld(|| posts.write(&mut *diagnostics, archive));
+                    shared(true);
+                    written?
                 }
-                (Post::FirstFormat(posts), None) => posts.write(&mut *diagnostics, None)?,
-                (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
+                (Post::FirstFormat(posts), None) => {
+                    shared(false);
+                    let written = posts.write(&mut *diagnostics, None);
+                    shared(true);
+                    written?
+                }
+                (Post::Lines(text) | Post::Result(text) | Post::Whole { text, .. }, _) => {
+                    diagnostics.write_all(text)?
+                }
             }
+        }
+        Ok(())
+    }
+}
+
+/// The later lines of `Posts::write_own`, written once, where the first of their places comes.
+struct OwnLines<'l, 's> {
+    later: &'l [u8],
+    written: bool,
+    sink: &'s mut dyn std::io::Write,
+}
+
+impl OwnLines<'_, '_> {
+    /// The later lines, unless written already.
+    fn later(&mut self) -> std::io::Result<()> {
+        if !self.written {
+            self.written = true;
+            self.sink.write_all(self.later)?;
         }
         Ok(())
     }

@@ -45,7 +45,6 @@ use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
-use crate::report::diag_log::Posts;
 use crate::report::row_letters::RowSide;
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
@@ -7437,7 +7436,6 @@ fn check_held_xml2_reports(
             seqdb: domain.seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: Some(database.seqdb()),
         });
     }
     databases.push(ScopeDatabase {
@@ -7445,7 +7443,6 @@ fn check_held_xml2_reports(
         seqdb: database.seqdb(),
         lookup: main.0.as_ref(),
         indexed: main.1.as_ref(),
-        other_database: domain.map(|domain| domain.seqdb()),
     });
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
     // The searched batches, whose number decides what the scope gives a dropped query
@@ -7636,9 +7633,9 @@ fn refuse_dropped_loads(
 /// alone (`blast_xml::SubjectNameCache::held`). A sequence whose Seq-align id a query of the
 /// batch whose result makes the report has is that query's record where the held report is made
 /// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`). `first`: the
-/// run's searched query of the call's first query (`BlastpRanges::searched_base`); `database`: the
-/// call's `-db`, whose posts of NCBI's warning of a UTF8String header the domain database's asks
-/// take into account (`ScopeDatabase::other_database`). The report asks the scope for the query
+/// run's searched query of the call's first query (`BlastpRanges::searched_base`). The domain
+/// database's asks take `-db`'s posts of NCBI's warning of a UTF8String header into account, as
+/// it shares their state (`SeqDb::share_utf8_post_of`). The report asks the scope for the query
 /// itself first, which `-db`'s loader answers with a sequence that the query's batch loaded where
 /// it holds the query's Seq-id: the run checks that once per batch, at its end
 /// (`refuse_dropped_loads`, before this).
@@ -7646,7 +7643,6 @@ fn refuse_dropped_loads(
 #[inline(never)]
 fn refuse_dropped_hits(
     titles: &database::ListedTitles<'_>,
-    database: Option<&database::BlastpDatabase>,
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
@@ -7667,7 +7663,6 @@ fn refuse_dropped_hits(
             seqdb: side.database().seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: database.map(database::BlastpDatabase::seqdb),
         });
     titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records
@@ -14761,7 +14756,6 @@ fn prefetch_call<'a>(
         .and_then(|()| match &listed_titles {
             Some(titles) if dropped => refuse_dropped_hits(
                 titles,
-                database,
                 &hit_lists,
                 &args,
                 query_records,
@@ -15588,6 +15582,8 @@ fn report_call(
             &own_listing
         }
     };
+    // Whether the first format writes the queries' result warnings (`query_warning_lines`).
+    let results_written = outputs.first_writes_query_warnings() && args.phi.is_none();
     let observer = &mut outputs.observer;
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
@@ -15667,6 +15663,14 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
+        // The query's result warnings where the first format writes them: the kept text
+        // (`report_prep::query_warning_lines`).
+        |query| match (results_written, kept.as_deref()) {
+            (true, Some(kept)) => kept.get(query).map_or(0, Vec::len),
+            _ => 0,
+        },
+        // The query's result warnings kept for the formats after the first.
+        kept.as_deref().unwrap_or_default(),
         reads.header_read(
             args.formatter_app().ncbi_name(),
             prefetched.archive_prefetches,
@@ -15690,8 +15694,11 @@ fn report_call(
             *after = posts;
         }
     }
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let query_posts = Posts::with_later(query_posts, kept.as_deref().unwrap_or_default());
+    // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
+    // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`).
+    for (answer, posts) in prefetched.other_posts {
+        crate::report::query_warnings::with_other_answer(&mut query_posts, answer, posts);
+    }
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
@@ -15872,23 +15879,39 @@ fn report_call(
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
         // The taxonomy database's messages of XML2 and JSON, and of the organism report's
-        // lookups, go to the diagnostics at every format, and the archive saves the warnings of
-        // its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's stream
-        // replaces (`seqalign::write_query_to`).
+        // lookups, go to the format's standard error at every format (`stderr`: the diagnostics,
+        // or a later format's receiver where the caller gives one), and the archive saves the
+        // warnings of its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's
+        // stream replaces (`seqalign::write_query_to`). What each format's reports write to
+        // standard error also goes to the caller's receiver of the format
+        // (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
         // The first format's writer also writes the texts of the subjects that the reports
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
-        let crate::api::local_blast::LaterReceivers {
-            warnings: own,
-            archive_posts,
-        } = format.later_receivers(
-            kept.is_some(),
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            first_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        // A later format whose batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
+        // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
+        // first's.
+        let answer = prefetched.answers.answer_of(format_index);
+        let by_other = prefetched.answers.answers()[answer]
+            .by_other
+            .then_some(answer);
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (outfmt == BlastpReport::Archive, by_other),
+            &shared_posts,
         );
         let mut warnings = (first_lines.is_some()
-            || own.is_some()
+            || received
             || !prefetched.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -15903,10 +15926,10 @@ fn report_call(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first_lines.unwrap_or(&[]),
                 args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(&query_posts, own)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(&query_posts, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -15915,11 +15938,18 @@ fn report_call(
                     .map(|posts| posts as &mut dyn std::io::Write),
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
-            match first_lines {
-                Some(_) => warnings
+            // A later format's writer that writes its own reads' texts reads the subjects one by
+            // one too (`QueryWarnings::writes_own_reads`).
+            match (first_lines, warnings.writes_own_reads()) {
+                (Some(_), _) => warnings
                     .with_subject_reads(prefetched.subject_reads.queries())
                     .with_held_arrivals(&prefetched.held_arrivals),
-                None => warnings,
+                // The first format's reads one by one are not those of a format whose batches
+                // prefetch by the other answer.
+                (None, true) if by_other.is_none() => {
+                    warnings.with_subject_reads(prefetched.subject_reads.queries())
+                }
+                (None, _) => warnings,
             }
         });
         let format_result = write_format_report(

@@ -180,9 +180,11 @@ pub(super) fn search_rounds(
                             },
                         )?;
                     }
-                    None => {
-                        delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?
-                    }
+                    None => delta.open_domain_side(
+                        &mut *outputs.diagnostics,
+                        args.archive.as_ref(),
+                        subject_source.database(),
+                    )?,
                 }
                 return Err(batches.stop.expect("stop").1);
             }
@@ -1222,21 +1224,35 @@ fn write_delta_batch_archive(
     let first_placement = query_input.placements.get(batch_queries.start);
     let batch_slice = &searched_queries[batch_queries];
     let later_search = outputs.later_search();
+    // The format that writes the search's warnings to the diagnostics: the first one that has not
+    // failed alone (`local_blast::later_receivers`).
+    let first_written = outputs
+        .formats
+        .iter()
+        .position(|format| !format.refusal.refused());
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() || !super::blastp_is_archive(format.outfmt) {
             continue;
         }
         handle.set_format(format_index, true);
-        // The archive's posts after the call's first format go to the caller's receiver of the
-        // format (`local_blast::later_receivers`).
-        let posts = format
+        // The archive's posts go with its standard error, which also goes to the caller's
+        // receiver of the format (`local_blast::later_receivers`): the first written format's is
+        // copied there from the diagnostics, a later format's goes there alone, and in the later
+        // search of a call its first format's posts go there apart from the diagnostics.
+        // The archive writes none of the search's posts here (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let (mut stderr, later_lines) = format
             .later_receivers(
-                false,
                 &mut outputs.later_warnings,
                 format_index,
                 later_search,
+                first_written == Some(format_index),
             )
-            .archive_posts;
+            .stderr(&mut *outputs.diagnostics, (true, None), &shared_posts);
+        let posts: &mut dyn std::io::Write = match later_lines {
+            crate::api::local_blast::LaterLines::ArchivePosts(receiver) => receiver,
+            _ => &mut stderr,
+        };
         let written = requests.with_batch(batch_slice, first_placement, |request| {
             let batch = crate::report::archive::BatchArchive {
                 request: *request,
@@ -1261,10 +1277,7 @@ fn write_delta_batch_archive(
                 &batch,
                 &mut aligns,
                 &mut writer,
-                match posts {
-                    Some(receiver) => receiver,
-                    None => &mut *outputs.diagnostics,
-                },
+                &mut *posts,
             )?;
             writer.flush()?;
             Ok(())
@@ -1748,6 +1761,7 @@ fn search_delta_batch(
                     batch_queries.start,
                 ),
                 &mut *outputs.diagnostics,
+                subject_source.database(),
             )?;
             Some(stop.at)
         }
@@ -3944,11 +3958,32 @@ fn write_round_epilogs(
         handle.set_muted(true);
         handle.formats()
     });
+    // What a format's epilog posts goes to its standard error, which also goes to the caller's
+    // receiver of the format (`local_blast::later_receivers`), as in the formats' loop of a round:
+    // the first written format's is copied there from the diagnostics.
+    let later_search = outputs.later_search();
+    let first_written = outputs
+        .formats
+        .iter()
+        .position(|format| !format.refusal.refused());
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more (`FormatRefusal`).
         if format.refusal.refused() {
             continue;
         }
+        let shared_posts = std::cell::Cell::new(false);
+        let (mut stderr, _) = format
+            .later_receivers(
+                &mut outputs.later_warnings,
+                format_index,
+                later_search,
+                first_written == Some(format_index),
+            )
+            .stderr(
+                &mut *outputs.diagnostics,
+                (super::blastp_is_archive(format.outfmt), None),
+                &shared_posts,
+            );
         // The format's counts: the run's, with its rounds apart.
         let apart = ends.apart.get(format_index).copied().unwrap_or(0);
         let rounds = ends.rounds.saturating_add_signed(apart);
@@ -3959,7 +3994,7 @@ fn write_round_epilogs(
                 taxdb_found,
                 args.app.ncbi_name(),
                 &mut writer,
-                &mut *outputs.diagnostics,
+                &mut stderr,
                 rounds,
             )?;
             writer.flush()?;
@@ -4012,7 +4047,7 @@ fn write_round_epilogs(
                             held_arrival.as_ref().filter(|_| format_index == 0),
                         ),
                         format,
-                        &mut *outputs.diagnostics,
+                        &mut stderr,
                     )
                 };
                 format.refusal.check(ended)?;

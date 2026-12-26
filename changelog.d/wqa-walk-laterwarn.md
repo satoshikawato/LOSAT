@@ -1,0 +1,3 @@
+- LOSAT Web: with `-export_search_strategy` and a sequence title that holds non-ASCII characters, Run details now lists the warnings about the archive (outfmt 11) in full. Before, the line with the title was missing, because the warnings about the strategy file end with the same line.
+- `losat deltablast`: the warning (803.10) about a UTF8String title is written once per run, as NCBI BLAST+ writes it, also when a title of `-db` and one of `-rpsdb` are read in different query batches. Before, it could be written twice.
+- LOSAT Web: with `-outfmt 8`, 9, 11 or 12 and a BLAST database, Run details now also lists the warnings that outfmt 0, 6 and 7 write when they read the database's sequences (BLASTN, BLASTP and PSI-BLAST).

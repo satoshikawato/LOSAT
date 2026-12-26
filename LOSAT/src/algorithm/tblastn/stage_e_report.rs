@@ -853,13 +853,11 @@ pub(super) fn render(
     };
     // The warnings of each query are written before its report, once, with the first
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // diagnostics at every format.
+    // format's standard error (the diagnostics, or a later format's receiver where the caller
+    // gives one) at every format.
     let mut warning_lines = Some(query_posts);
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -925,17 +923,23 @@ pub(super) fn render(
         // name (`x_CheckTaxDB`, `tabular`), and the Seq-annots' posts of the bytes that NCBI's
         // stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            (format_number(format.outfmt) == ARCHIVE_FORMAT, None),
+            &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !tabular.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -949,10 +953,10 @@ pub(super) fn render(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 archive.map(|render| render.handle),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(query_posts, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(query_posts, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -962,10 +966,11 @@ pub(super) fn render(
             )
             .with_title_decodes(Some(&tabular.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
-            // read one by one (`query_reads`).
-            match first {
-                Some(_) => warnings.with_subject_reads(query_reads),
-                None => warnings,
+            // read one by one (`query_reads`), and so does a later format's that writes its own
+            // reads' texts (`QueryWarnings::writes_own_reads`).
+            match first.is_some() || warnings.writes_own_reads() {
+                true => warnings.with_subject_reads(query_reads),
+                false => warnings,
             }
         });
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
@@ -1181,10 +1186,31 @@ fn write_mapped_empty_prologs(
         epilog: false,
         query_scopes: ranges.query_scopes,
     };
+    // What a format's prolog posts goes to its standard error, which also goes to the caller's
+    // receiver of the format (`local_blast::later_receivers`), as in the formats' loop of the
+    // reports: the first written format's is copied there from the diagnostics.
+    let later_search = outputs.later_search();
+    let first_written = outputs
+        .formats
+        .iter()
+        .position(|format| !format.refusal.refused());
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
+        let shared_posts = std::cell::Cell::new(false);
+        let (mut stderr, _) = format
+            .later_receivers(
+                &mut outputs.later_warnings,
+                format_index,
+                later_search,
+                first_written == Some(format_index),
+            )
+            .stderr(
+                &mut *outputs.diagnostics,
+                (format_number(format.outfmt) == ARCHIVE_FORMAT, None),
+                &shared_posts,
+            );
         let number = format_number(format.outfmt);
         let report_format = format.report_format();
         let outfmt = format.outfmt;
@@ -1199,7 +1225,7 @@ fn write_mapped_empty_prologs(
                     crate::report::query_warnings::QueryWarnings::of_posts(
                         &[],
                         archive.map(|render| render.handle),
-                        &mut *outputs.diagnostics,
+                        &mut stderr,
                     )
                     .for_report(format_index)
                     .with_html_posts(

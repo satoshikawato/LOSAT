@@ -74,6 +74,8 @@ mod deltablast_archive_roundtrip;
 mod deltablast_query_loc;
 #[path = "../deltablast_refusals.rs"]
 mod deltablast_refusals;
+#[path = "../deltablast_utf8_once.rs"]
+mod deltablast_utf8_once;
 #[path = "../psiblast_archive_join.rs"]
 mod psiblast_archive_join;
 #[path = "../psiblast_phi_long.rs"]

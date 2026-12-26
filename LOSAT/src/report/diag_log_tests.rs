@@ -53,7 +53,7 @@ fn later_lines_go_to_a_later_format_s_receiver_alone() {
     assert!(second.is_empty());
     second.later(b"Warning: [blastn] Query_2 r: Sequence contains no data \n");
     assert!(!second.has_text() && second.text().is_empty());
-    let posts = Posts::with_later(vec![first, second, Posts::new()], &[Vec::new()]);
+    let posts = vec![first, second, Posts::new()];
     let copies: Vec<Posts> = posts.iter().map(Posts::placed).collect();
     assert_eq!(copies, posts);
     // The first format: the diagnostics get the reader's line, no receiver anything.
@@ -89,4 +89,41 @@ fn later_lines_go_to_a_later_format_s_receiver_alone() {
         b"Warning: [blastn] Query_1 q: Sequence contains no data \n\
               Warning: [blastn] Query_2 r: Sequence contains no data \n"
     );
+}
+
+// NCBI's warning that a run of the BLAST archive alone posts at the search's read, where a load of
+// the first format's posted it before (`Posts::archive_alone`): the own lines of a format whose
+// run makes none of the first format's reads (the archive; one whose batches prefetch by the other
+// answer) hold it, those of a format that reads as the first does not.
+#[test]
+fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads() {
+    use crate::api::local_blast::LaterLines;
+    use crate::report::query_warnings::QueryWarnings;
+    let line = b"Warning: [blastp] (803.10) read\n";
+    let mut prefetched = Posts::new();
+    prefetched.first_format_lines(line);
+    let posts = vec![prefetched, Posts::archive_alone(line.to_vec())];
+    let own = |reads: bool, by_other: Option<usize>| -> Vec<u8> {
+        let (mut report, mut receiver) = (Vec::new(), Vec::new());
+        let mut warnings = QueryWarnings::of_posts(&[], None, &mut receiver).with_later_lines(
+            &posts,
+            LaterLines::Own {
+                query_warnings: false,
+                reads,
+                by_other,
+            },
+        );
+        for query in 0..2 {
+            warnings.before_query(query, &mut report).unwrap();
+        }
+        drop(warnings);
+        receiver
+    };
+    // The archive, by the first format's answer and by the other; then outfmt 8 by the other.
+    assert_eq!(own(false, None), line);
+    assert_eq!(own(false, Some(1)), line);
+    assert_eq!(own(true, Some(1)), line);
+    // A format that reads as the first: the text of the prefetch, once.
+    assert_eq!(own(true, None), line);
+    assert!(Posts::archive_alone(line.to_vec()).text().is_empty());
 }

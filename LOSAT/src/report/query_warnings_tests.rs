@@ -618,6 +618,8 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, prefetch)],
         false,
         |query| [0, 3][query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -686,6 +688,8 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         vec![(1, prefetch.clone())],
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -750,6 +754,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |query| reader[query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -776,6 +782,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -791,6 +799,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -805,6 +815,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -822,6 +834,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         true,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -839,6 +853,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
     );
@@ -854,6 +870,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );

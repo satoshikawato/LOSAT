@@ -1,0 +1,73 @@
+name: BLASTP cross-cell CLI binaries (alternate runner)
+on:
+  push:
+    branches: ['codex/blastp-cross-cell-f99197f5']
+    paths: ['.github/workflows/bp-cross-slim.yml']
+permissions:
+  contents: read
+concurrency:
+  group: blastp-cross-cell-slim-f99197f5
+  cancel-in-progress: true
+env:
+  RUST_MIN_STACK: '8388608'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_BUILD_JOBS: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  build:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            rev: 'f99197f51284984ddf2a02e3b1b6c914ca8bd052'
+          - label: prototype
+            rev: '8e9d6ffa9d215c6ee05aeae86681e80f3ed9824b'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.rev }}
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+      - name: Build the pinned CLI
+        run: |
+          set -euo pipefail
+          if ! command -v cc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gcc libc6-dev
+          fi
+          for c in rustc rust-std cargo; do
+            f="$c-1.92.0-x86_64-unknown-linux-gnu.tar.xz"
+            curl --retry 3 -fsSL "https://static.rust-lang.org/dist/$f" -o "$f"
+          done
+          sha256sum -c <<'CHECK'
+          78b2dd9c6b1fcd2621fa81c611cf5e2d6950690775038b585c64f364422886e0  rustc-1.92.0-x86_64-unknown-linux-gnu.tar.xz
+          5f106805ed86ebf8df287039e53a45cf974391ef4d088c2760776b05b8e48b5d  rust-std-1.92.0-x86_64-unknown-linux-gnu.tar.xz
+          e5e12be2c7126a7036c8adf573078a28b92611f5767cc9bd0a6f7c83081df103  cargo-1.92.0-x86_64-unknown-linux-gnu.tar.xz
+          CHECK
+          for f in *.tar.xz; do
+            tar xf "$f"
+            "${f%.tar.xz}/install.sh" --disable-ldconfig --prefix="$PWD/rust"
+          done
+          export PATH="$PWD/rust/bin:$PATH"
+          rustc -Vv
+          # Build only the Rust CLI and its rlib in the constrained job.
+          sed -i 's/^crate-type = \["rlib", "cdylib"\]/crate-type = ["rlib"]/' LOSAT/Cargo.toml
+          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.label }}
+          sha256sum ${{ matrix.label }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exe-${{ matrix.label }}
+          path: ${{ matrix.label }}
+          retention-days: 1

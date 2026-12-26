@@ -2,6 +2,7 @@ name: BLASTP cross-cell SIMD trial
 on:
   push:
     branches: ['codex/blastp-cross-cell-f99197f5']
+    paths-ignore: ['.github/workflows/bp-cross*.yml']
 permissions:
   contents: read
 concurrency:

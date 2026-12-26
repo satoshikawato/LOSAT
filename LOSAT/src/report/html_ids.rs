@@ -133,7 +133,7 @@ impl HtmlReport {
             // An empty Bioseq handle leaves the row without links.
             Some(subject) if subject.scope_finds_none() => return Ok((Vec::new(), Vec::new())),
             Some(subject) if caught => {
-                let id = subject.alignment_id();
+                let id = subject.described_id();
                 (subject.bioseq_ids(), id, id.gi().unwrap_or(0), 0)
             }
             Some(subject) => match subject.description_ids() {

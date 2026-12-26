@@ -67,6 +67,11 @@ pub struct ParsedSubject {
     described_other: Option<std::sync::Arc<ParsedSubject>>,
     /// Whether the Bioseq of `described_other` is a protein.
     described_protein: bool,
+    /// The Seq-align id of the hit that the description line describes where it is another id than
+    /// the subject's own (`alignment_id`): one Bioseq that NCBI's scope holds for several ids is
+    /// one subject in blast_formatter, whose hits each have the line of their own id
+    /// ([`ParsedSubject::describing`]). Only the description line reads it (`described_id`).
+    described_id: Option<Box<ParsedSeqId>>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -1311,6 +1316,33 @@ pub enum ShownBy {
     Calls,
     /// The description table's second lookup, by the display id ([`ScopeWalk::display`]).
     Display,
+}
+
+/// What the second lookup of a description line gives in a scope that keeps the order of its loads
+/// ([`ScopeWalk::report_display`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayFound {
+    /// The Bioseq of `sequence` by its definition line `line`; `loaded`: the lookup loaded it.
+    Bioseq {
+        sequence: DbSequence,
+        line: usize,
+        loaded: bool,
+    },
+    /// LOSAT does not know which (an unknown order or line).
+    Unknown,
+    /// None of the scope's Bioseqs nor of the loader's registered ids: NCBI asks the loader anew.
+    Nowhere,
+}
+
+/// Whose title the description line of a hit writes ([`ParsedSubject::describing`]).
+#[derive(Clone, Debug)]
+pub enum DescribedTitle {
+    /// The hit's own Bioseq's: the line by which it was loaded.
+    Own,
+    /// A Bioseq of the same sequence loaded by this definition line.
+    Line(usize),
+    /// Another Bioseq's (its record, and whether it is a protein).
+    Of(std::sync::Arc<ParsedSubject>, bool),
 }
 
 /// The line of a [`ShownInstead`] (and of a `Resolved::Blob`) where LOSAT does not know by which
@@ -3853,15 +3885,55 @@ impl ScopeWalk {
         one.filter(|_| one == other)
     }
 
+    /// The second lookup by the display id's keys `keys`: the cache, then the scope's index, then
+    /// the loader's `m_Ids`, kept in the cache; and whether a Bioseq of the scope answered (not
+    /// `m_Ids`, by whose answer NCBI loads a blob).
+    fn display_place(&mut self, keys: &IdKeys) -> Option<(Resolved, bool)> {
+        let handle = keys.handle?;
+        let held = self
+            .cached(handle)
+            .or_else(|| self.scope_match(keys).map(|(resolved, _)| resolved));
+        let found = match held {
+            Some(resolved) => (resolved, true),
+            None => (self.registered_place(handle)?, false),
+        };
+        self.scope.cache.insert(handle, CachedAnswer::new(found.0));
+        Some(found)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+    /// The description table's second lookup, by the display id of the keys `keys`, in a walk of
+    /// one scope lifetime (blast_formatter's), whichever sequence it gives. A lookup that the
+    /// loader answers loads a blob of the display id's handle, whose Bioseq the later lookups of
+    /// the scope find.
+    pub fn report_display(&mut self, keys: &IdKeys) -> DisplayFound {
+        debug_assert!(self.other.is_none());
+        let Some((resolved, held)) = self.display_place(keys) else {
+            return DisplayFound::Nowhere;
+        };
+        let Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line) = resolved else {
+            return DisplayFound::Unknown;
+        };
+        if line == NO_LINE {
+            return DisplayFound::Unknown;
+        }
+        if !held {
+            let Some(blob) = self.blob_of(sequence) else {
+                return DisplayFound::Unknown;
+            };
+            self.load_blob(&blob, line as usize, keys.handle);
+        }
+        DisplayFound::Bioseq {
+            sequence,
+            line: line as usize,
+            loaded: !held,
+        }
+    }
+
     /// [`ScopeWalk::display_held`] of this walk alone, by the display id's keys `keys`.
     fn display_held_one(&mut self, keys: &IdKeys, holder: DbSequence) -> Option<u32> {
-        let handle = keys.handle?;
-        let resolved = self
-            .cached(handle)
-            .or_else(|| self.scope_match(keys).map(|(resolved, _)| resolved))
-            .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
-        match resolved {
+        match self.display_place(keys)?.0 {
             Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line)
                 if sequence == holder && line != NO_LINE =>
             {
@@ -3873,13 +3945,7 @@ impl ScopeWalk {
 
     /// [`ScopeWalk::display`] of this walk alone.
     fn display_one(&mut self, subject: &ParsedSubject) -> Option<ShownInstead> {
-        let keys = subject.display_keys()?;
-        let handle = keys.handle?;
-        let resolved = self
-            .cached(handle)
-            .or_else(|| self.scope_match(&keys).map(|(resolved, _)| resolved))
-            .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
+        let (resolved, _) = self.display_place(&subject.display_keys()?)?;
         match Self::answer(subject, Some(resolved)) {
             HitLoad::Shown(shown) => Some(shown.given_by(ShownBy::Display)),
             _ => None,
@@ -5056,6 +5122,7 @@ impl ParsedSubject {
             described: target as u32,
             described_other: None,
             described_protein: false,
+            described_id: None,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -5105,6 +5172,7 @@ impl ParsedSubject {
             described: line as u32,
             described_other: None,
             described_protein: false,
+            described_id: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5150,6 +5218,35 @@ impl ParsedSubject {
     pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>, protein: bool) {
         self.described_other = Some(record);
         self.described_protein = protein;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// This record as the description line (outfmt 0 to 4) of a hit whose Seq-align id is `id`
+    /// shows it, where NCBI's scope gives this Bioseq for `id`: the id and the GI are those of the
+    /// definition line that `GetDisplayIds` takes for `id` (`display_defline`), the title is
+    /// `title`'s, that of the Bioseq which the second lookup, by the display id, gives. Every other
+    /// reader keeps the subject's own Seq-align id. `Err` for a line that the record does not have
+    /// (LOSAT's internal error).
+    pub fn describing(&self, id: &ParsedSeqId, title: DescribedTitle) -> Result<Self, String> {
+        let mut record = self.clone();
+        record.described_id = (!self.is_alignment_id(id)).then(|| Box::new(id.clone()));
+        let line = match title {
+            DescribedTitle::Own => self.bioseq_line(),
+            DescribedTitle::Line(line) => line,
+            DescribedTitle::Of(titled, protein) => {
+                record.set_described_as(titled, protein);
+                return Ok(record);
+            }
+        };
+        record.described_other = None;
+        record.described_protein = false;
+        record.described_by(line)
+    }
+
+    /// The Seq-align id of the hit that the description line describes: the subject's own but in
+    /// a record of [`ParsedSubject::describing`].
+    pub fn described_id(&self) -> &ParsedSeqId {
+        self.described_id.as_deref().unwrap_or(&self.alignment_id)
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -5234,6 +5331,7 @@ impl ParsedSubject {
             described: 0,
             described_other: None,
             described_protein: false,
+            described_id: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5288,6 +5386,7 @@ impl ParsedSubject {
             described: 0,
             described_other: None,
             described_protein: false,
+            described_id: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
@@ -5612,7 +5711,12 @@ impl ParsedSubject {
     /// as [`ParsedSubject::display_keys`] has it, without the keys (`None` where the second lookup
     /// is the Seq-align id's own).
     pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
-        display_other_id_of(&self.set, &self.alignment_id)
+        self.display_other_id_for(&self.alignment_id)
+    }
+
+    /// [`ParsedSubject::display_other_id`] of a hit of this Bioseq whose Seq-align id is `id`.
+    pub fn display_other_id_for(&self, id: &ParsedSeqId) -> Option<&ParsedSeqId> {
+        display_other_id_of(&self.set, id)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
@@ -6999,7 +7103,7 @@ impl ParsedSubject {
         if !self.has_lineless_line() {
             return false;
         }
-        let Some(shown) = self.set.display_defline(&self.alignment_id) else {
+        let Some(shown) = self.set.display_defline(self.described_id()) else {
             return false;
         };
         if self.set.deflines[..shown.index]
@@ -7052,8 +7156,9 @@ impl ParsedSubject {
     /// accession table whose absence throws (review 2 of pfoff-3, L3).
     pub fn thrown_description(&self) -> (Vec<u8>, Defline) {
         let mut start = Vec::new();
-        let gi = self.alignment_id.gi().unwrap_or(0);
-        let wrote_gi = description_id(&self.alignment_id, gi, self.show_gis, &mut start);
+        let id = self.described_id();
+        let gi = id.gi().unwrap_or(0);
+        let wrote_gi = description_id(id, gi, self.show_gis, &mut start);
         let mut title = b"Unknown".to_vec();
         if wrote_gi {
             title.splice(0..0, *b"  ");
@@ -7090,11 +7195,13 @@ impl ParsedSubject {
     }
 
     /// The display id of the description line and its GI (`GetDisplayIds`' `wid` and `gi`: the
-    /// GI of `display_defline` where it holds the Seq-align id, else 0).
+    /// GI of `display_defline` where it holds the Seq-align id, else 0), of the hit's Seq-align id
+    /// (`described_id`).
     pub fn description_ids(&self) -> Option<(&ParsedSeqId, i64)> {
-        let (defline, found) = self.display_defline()?;
+        let shown = self.set.display_defline(self.described_id())?;
+        let defline = &self.set.deflines[shown.index];
         let id = defline.display_id()?;
-        Some((id, if found { defline.gi() } else { 0 }))
+        Some((id, if shown.found { defline.gi() } else { 0 }))
     }
 
     /// The ids of the subject Bioseq (`handle.GetBioseqCore()->GetId()` of the Seq-align id: its
@@ -7114,11 +7221,11 @@ impl ParsedSubject {
             .unwrap_or(0)
     }
 
-    /// The definition line whose id the description line shows (`DeflineSet::display_defline`
-    /// of the Seq-align id) and whether it holds the Seq-align id.
-    fn display_defline(&self) -> Option<(&BlastDefline, bool)> {
+    /// The definition line whose id the description line of the subject's own Seq-align id shows
+    /// (`DeflineSet::display_defline`).
+    fn display_defline(&self) -> Option<&BlastDefline> {
         let shown = self.set.display_defline(&self.alignment_id)?;
-        Some((&self.set.deflines[shown.index], shown.found))
+        Some(&self.set.deflines[shown.index])
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
@@ -7160,7 +7267,7 @@ impl ParsedSubject {
     /// title up again in NCBI's scope, which finds a query of the batch with that id before the
     /// database sequence (`common::database::refuse_display_id_of_a_query`).
     pub fn display_id(&self) -> Option<&ParsedSeqId> {
-        self.display_defline()?.0.display_id()
+        self.display_defline()?.display_id()
     }
 
     /// Whether the display id (`display_id`) is a local id, as a generated query id `Query_N` is:

@@ -1830,6 +1830,7 @@ fn hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list() {
             scanned_word: word as usize,
             lead: 0,
             ungapped: false,
+            window: 0,
         };
         let shape = HardMaskShape::of_scan(&stored, None, &|| Some(length as usize), scan, None);
         // The same shape from the bounds of the length that the index gives (the packed bytes
@@ -3000,6 +3001,41 @@ fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
                 found,
                 "clamped {length} {masks:?}"
             );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1354
+// A subject shorter than a word is taken with a database mask, and its chunk scanned where a range
+// that ends past it holds a word: the scan of 27 letters with the range [0, 28) gives the word of
+// 28; the ranges inside the chunk stay out.
+#[test]
+fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
+    use super::prelim_subject::{scans_past, shortest_subject};
+    assert_eq!(shortest_subject(28, false), 28);
+    assert_eq!(shortest_subject(28, true), 1);
+    assert!(scans_past(&[(0, 28)], 27));
+    assert!(scans_past(&[(0, 4), (9, 28)], 27));
+    assert!(!scans_past(&[(0, 27)], 27));
+    assert!(!scans_past(&[(0, 4), (2000, 27)], 27));
+    let packed = [0b00_01_10_11u8; 7];
+    for (range, words) in [((0, 28), 1), ((0, 27), 0)] {
+        for lut_word_length in [11usize, 12] {
+            let mut starts = Vec::new();
+            scan_subject_kmers_with_ranges(
+                &packed,
+                27,
+                28,
+                lut_word_length,
+                28 - lut_word_length + 1,
+                &[range],
+                true,
+                select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                |start, end, _| starts.push((start, end)),
+            );
+            assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
+            assert!(starts.iter().all(|&(_, end)| end == 28));
         }
     }
 }

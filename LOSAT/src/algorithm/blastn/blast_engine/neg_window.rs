@@ -30,7 +30,7 @@
 //! This module is a child of `run` for the items it keeps private.
 
 use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend};
-use super::prelim_subject::{chunk_hsp_list, PrelimSubject, ScanBatch};
+use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
@@ -571,7 +571,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
-    if s_len < batch.effective_word_size {
+    if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
         table.exit(s_len);
         return Vec::new();
     }

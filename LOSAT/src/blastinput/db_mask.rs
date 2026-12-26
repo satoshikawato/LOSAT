@@ -472,7 +472,9 @@ impl ResolvedMask {
     /// `WordPastEnd`, in the text of [`ResolvedMask::mask_refusal`]. NCBI reads outside the
     /// sequence's own data there: in BLASTN and the protein programs another sequence's letters or
     /// unmapped memory, in the translated programs another reading frame's letters or memory outside
-    /// the translation. Just past the right limit TBLASTX's NCBI output can be deterministic; it is
+    /// the translation. A range that ends past its chunk (`PastScan::chunk_end`) reads the
+    /// sequence's own letters, but NCBI's gapped stage then starts past the chunk's end, where it
+    /// gives rows or crashes. Just past the right limit TBLASTX's NCBI output can be deterministic; it is
     /// refused as `WordPastEnd` is.
     fn past_scan_refusal(
         &self,
@@ -485,8 +487,11 @@ impl ResolvedMask {
             .frame
             .map(|frame| format!(" of frame {frame:+}"))
             .unwrap_or_default();
+        let end = past.chunk_end.map_or("its letters".to_string(), |end| {
+            format!("the end of its chunk at {end}")
+        });
         let what = format!(
-            "has masks that leave [{}, {}) to the scan{frame}, which reads past its letters",
+            "has masks that leave [{}, {}) to the scan{frame}, which reads past {end}",
             past.left, past.right,
         );
         self.mask_refusal(oid, volume, what, program)
@@ -803,6 +808,9 @@ pub enum HardScan {
         lead: usize,
         /// `-ungapped`: the hits in a hard range are evaluated again on the unpacked letters.
         ungapped: bool,
+        /// The two-hit window (0 or less: the one-hit search): how far past the sequence a soft
+        /// range may end (`core::subject_split::ScanData::Packed`).
+        window: i32,
     },
     /// blastp and blastx (protein subjects, series NP, M4b): chunks from their hard range's left
     /// (`residual` 0), in a search whose words have `word` letters and whose two-hit window is
@@ -875,8 +883,9 @@ pub enum HardScan {
 /// [`first_past_scan`] of a searched sequence with the stored masks `masks`, whose length lies in
 /// `bounds` (from the index, `None` where it does not say) or is `length()`: none where every mask
 /// starts within the sequence and ends below `2^31` (every range that is scanned then lies in
-/// `[0, L]`, in each frame in `[0, n + 1]`: its left is 0 or an end, its right a start or `L`),
-/// without reading the length past the index. `mapped` reads `Volume::protein_mapped_bytes`, only
+/// `[0, L]`, in each frame in `[0, n + 1]`: its left is 0 or an end, its right a start or `L`)
+/// and, in a sequence that is cut into chunks, ends no lower than it starts (only then can a range
+/// that is not its chunk's last end past the chunk), without reading the length past the index. `mapped` reads `Volume::protein_mapped_bytes`, only
 /// for a protein whose masks do not decide so.
 fn searched_past_scan(
     masks: &[(u32, u32)],
@@ -887,16 +896,18 @@ fn searched_past_scan(
     soft: bool,
     before: &mut dyn FnMut(PastScan),
 ) -> Option<PastScan> {
-    let inside = |letters: usize| {
-        masks
-            .iter()
-            .all(|&(start, end)| start as usize <= letters && i32::try_from(end).is_ok())
+    let inside = |low: usize, high: usize| {
+        masks.iter().all(|&(start, end)| {
+            start as usize <= low
+                && i32::try_from(end).is_ok()
+                && (start <= end || high <= crate::core::subject_split::MAX_DBSEQ_LEN)
+        })
     };
-    if bounds.is_some_and(|(low, _)| inside(low)) {
+    if bounds.is_some_and(|(low, high)| inside(low, high)) {
         return None;
     }
     let letters = length()?;
-    if inside(letters) {
+    if inside(letters, letters) {
         return None;
     }
     let readable = match scan {
@@ -930,7 +941,9 @@ const ALL_READABLE: (i64, i64) = (i64::MIN, i64::MAX);
 /// `readable`: the bytes NCBI maps around a protein (`Volume::protein_mapped_bytes`). `before`
 /// gets each range that is [`ScanReach::Before`]. A chunk of the one-hit scan whose first range is
 /// scanned but holds no word once clipped, with a later range that does, is refused too: LOSAT's
-/// scan, which tests the clipped range, would leave the later one out.
+/// scan, which tests the clipped range, would leave the later one out. So is a scanned range that
+/// ends past its chunk's end inside the sequence (`PastScan::chunk_end`): NCBI cuts only the last
+/// range of a chunk, and an inverted mask puts another one's end past it.
 pub(crate) fn first_past_scan(
     masks: &[(u32, u32)],
     length: usize,
@@ -962,7 +975,9 @@ pub(crate) fn first_past_scan(
                     whole,
                 )]
             };
-            for (_, ranges) in scanned {
+            for (chunk, ranges) in scanned {
+                let chunk_end = chunk.offset + chunk.length;
+                let last = ranges.len().saturating_sub(1);
                 if one_hit {
                     let shorter = |letters: i64| letters < word as i64;
                     let clipped =
@@ -976,15 +991,35 @@ pub(crate) fn first_past_scan(
                     }
                     if shorter(clipped(first)) && later.iter().any(|range| !shorter(clipped(range)))
                     {
-                        return Some(PastScan { frame, left, right });
+                        return Some(PastScan {
+                            frame,
+                            left,
+                            right,
+                            chunk_end: None,
+                        });
                     }
                 }
-                for (left, right) in ranges {
-                    let range = PastScan { frame, left, right };
+                for (index, (left, right)) in ranges.into_iter().enumerate() {
+                    let range = PastScan {
+                        frame,
+                        left,
+                        right,
+                        chunk_end: None,
+                    };
                     match scan_reach(left, right, word, data) {
                         ScanReach::Past => return Some(range),
                         ScanReach::Before => before(range),
                         ScanReach::Own | ScanReach::Clipped => {}
+                    }
+                    if index < last
+                        && chunk_end < letters
+                        && right > chunk_end as i64
+                        && right - left >= word as i64
+                    {
+                        return Some(PastScan {
+                            chunk_end: Some(chunk_end as i64),
+                            ..range
+                        });
                     }
                 }
             }
@@ -995,6 +1030,7 @@ pub(crate) fn first_past_scan(
             scanned_word,
             lead,
             ungapped,
+            window,
         } => first_in(
             None,
             &ranges,
@@ -1003,7 +1039,13 @@ pub(crate) fn first_past_scan(
             ScanData::Packed {
                 letters: length,
                 lead: if soft { lead as i64 } else { 0 },
-                unpacked: ungapped && !soft,
+                past: if soft {
+                    usize::try_from(window).unwrap_or(0)
+                } else if ungapped {
+                    1
+                } else {
+                    4
+                },
             },
         ),
         HardScan::Protein {

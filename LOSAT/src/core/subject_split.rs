@@ -59,9 +59,13 @@ pub enum ScanData {
         /// The letters before 0 that a scanned range may start at with the narrowest lookup word
         /// of the search ([`ScanReach::Before`]).
         lead: i64,
-        /// The hits are evaluated again on the unpacked letters (`-ungapped` with
-        /// `-db_hard_mask`), which hold one sentinel past the last: a range ends there at most.
-        unpacked: bool,
+        /// The letters past the last one that a range may end at, inside the last byte at most:
+        /// 1 where the hits are evaluated again on the unpacked letters (`-ungapped` with
+        /// `-db_hard_mask`), which hold one sentinel past the last; the two-hit window with
+        /// `-db_soft_mask` (0 in the one-hit search), because the diagonal table moves on by
+        /// `letters` plus the window after the sequence, and a word that ends further would hide
+        /// hits of the next sequence that the thread searches; else 4.
+        past: usize,
     },
     /// A protein sequence or a translated frame of `length` residues, with the sentinel (`NULLB`)
     /// at `-1` and at `length`; `zero_words`: the query's lookup table can hold a word with the
@@ -105,7 +109,7 @@ pub enum ScanReach {
 /// Where the scan of the range `[left, right)` (`i64`: NCBI's `Int4` values of a stored mask,
 /// widened) of words of `word` letters reads in `data`: a range shorter than a word is not
 /// scanned. BLASTN: [`ScanReach::Past`] iff `left < -lead` or `right` past the last byte's letters
-/// (with `unpacked`, past the sentinel after the last letter), else [`ScanReach::Before`] iff
+/// or more than `past` letters after the last one, else [`ScanReach::Before`] iff
 /// `left < 0`. Protein and translated: `Past` iff a word lies wholly outside `[-1, length + 1)`
 /// (`left < -word` or `right > length + word`), the range leaves `readable`, or with `zero_words`
 /// it reads past `[0, length + 1)` (a sentinel word that can hit before the sequence or one past
@@ -119,14 +123,9 @@ pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanRea
         ScanData::Packed {
             letters,
             lead,
-            unpacked,
+            past,
         } => {
-            let letters = letters as i64;
-            let end = if unpacked {
-                letters + 1
-            } else {
-                4 * (letters / 4 + 1)
-            };
+            let end = (letters + past).min(4 * (letters / 4 + 1)) as i64;
             if left < -lead || right > end {
                 ScanReach::Past
             } else if left < 0 {
@@ -198,7 +197,7 @@ fn clamp_to_data(range: (i32, i32), offset: usize, end: i64) -> (i32, i32) {
     )
 }
 
-/// The scanned range of a searched sequence that reads past its letters
+/// The scanned range of a searched sequence that reads past its letters or past its chunk
 /// (`blastinput::db_mask::first_past_scan`): the frame (`None` for BLASTN and the protein
 /// programs) and the range `[left, right)` before any cut, in the sequence's (or frame's)
 /// coordinates.
@@ -207,6 +206,8 @@ pub struct PastScan {
     pub frame: Option<i8>,
     pub left: i64,
     pub right: i64,
+    /// The end of the range's chunk, for a range inside the sequence that ends past it.
+    pub chunk_end: Option<i64>,
 }
 
 /// One chunk of a subject's hard ranges ([`HardSplitState::next_chunk`]).

@@ -8172,6 +8172,7 @@ fn search_after_formatter(
             scanned_word,
             lead,
             ungapped: args.ungapped,
+            window: super::super::coordination::determine_window_size(&args),
         };
         database.check_mask_limits(mask, scan, args.megablast_index_loaded.as_deref())?;
     }
@@ -13974,10 +13975,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let trace_batch = traceback_subject::TraceBatch {
         // A batch split into query chunks traces what its chunks' indexed searches kept. (With
         // an index of only some volumes this is 1 for every subject: the traceback sees only
-        // subjects with kept HSPs, and a scanned subject shorter than a word has none.)
+        // subjects with kept HSPs, and a scanned subject shorter than a word has none, but with a
+        // database mask.)
         shortest_subject: prelim_subject::shortest_subject(
             effective_word_size,
-            args.megablast_index_loaded.is_some(),
+            args.megablast_index_loaded.is_some() || args.db_mask_resolved.is_some(),
         ),
         encoded_queries_blastna: &encoded_queries_blastna,
         encoded_queries_nomask,

@@ -61,7 +61,7 @@ use super::{
     COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_greedy_prelim::XPrelimSubject;
+use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
@@ -643,7 +643,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             hit_len_array.clear();
         }
 
-        if s_len < batch.effective_word_size {
+        if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
             advance_diag_table_offset(
                 &mut subject_scratch.diag_table_offset,
@@ -1502,7 +1502,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 /// The shortest subject that the preliminary stage searches (the traceback skips the shorter
 /// ones too). NCBI skips only an empty subject (`min_subj_seq_length` is 1); one shorter than a
 /// word has no word to scan (`BlastNaWordFinder`'s scan range ends below its start), so a
-/// non-negative window's scan can skip it, but:
+/// non-negative window's scan can skip it, but (`any_length`):
+/// - a sequence of a search with a database mask can have a range that ends past its letters,
+///   inside its last packed byte, and holds a word ([`scans_past`]);
 /// - the seeds of a MegaBLAST database index (`indexed`) can run past the end of a short sequence
 ///   into the next one of the index's local id, so an indexed search searches it;
 /// - with a negative window (`neg_window < 0`), `BlastNaWordFinder` still calls
@@ -1510,12 +1512,21 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
 ///   subject length plus window, which blocks later subjects' words, so any non-empty subject must
 ///   reach `collect_subject_prelim` -> `neg_chunk_hits` (which exits on a short chunk while
 ///   honoring masks and `-use_index`).
-pub(super) fn shortest_subject(effective_word_size: usize, indexed_or_neg: bool) -> usize {
-    if indexed_or_neg {
+pub(super) fn shortest_subject(effective_word_size: usize, any_length: bool) -> usize {
+    if any_length {
         1
     } else {
         effective_word_size
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+/// Whether one of the soft ranges `ranges` of a chunk of `s_len` letters ends past them: the scan
+/// is bounded by the range alone, so a chunk shorter than a word can have a word to scan. (A hard
+/// range is its chunk, and `-lcase_masking` gives ranges inside the subject.)
+#[cold]
+pub(super) fn scans_past(ranges: &[(i32, i32)], s_len: usize) -> bool {
+    ranges.iter().any(|&(_, right)| right > s_len as i32)
 }
 
 /// The preliminary search of one subject, `search_subject`'s preliminary stage (`scan`: the batch's
@@ -1612,7 +1623,8 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     if s_len_full
         < shortest_subject(
             effective_word_size,
-            scan.neg_window < 0
+            db_masked
+                || scan.neg_window < 0
                 || batch
                     .mb_index
                     .is_some_and(|index| index.is_indexed(s_idx as u32)),
@@ -1634,7 +1646,14 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
     // the whole subject once a call reads past its window (made then, shared by every chunk
     // and worker of this subject). Off unless the search uses the greedy aligner.
-    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, s_len_full);
+    // With `-db_hard_mask` a chunk is as long as its range, which can end past the sequence.
+    let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
+    let x_letters = if hard {
+        hard_letters(s_seq_packed_full, s_len_full, &soft_ranges)
+    } else {
+        s_len_full
+    };
+    let x_prelim_subject = XPrelimSubject::new(!use_dp, s_seq_packed_full, x_letters);
 
     let dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
     let mut split_state = SubjectSplitState::new(s_len_full, soft_ranges);
@@ -1651,7 +1670,6 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // `-db_hard_mask` takes its chunks from its hard ranges (`HardSplitState`, in the worker's
     // scratch; series NP, M4a-2b decision H1) in an instance of its own, so the chunk loops of
     // every other subject are the base's and the subject pays one test of the mask's kind (`HARD`).
-    let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734 (cited at
     // `IndexSeeds::is_indexed`)
     // The seeds of a sequence of an index volume with `-db_hard_mask`, placed into its hard

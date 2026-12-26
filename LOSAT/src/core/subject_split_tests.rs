@@ -108,7 +108,7 @@ fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
     let packed = ScanData::Packed {
         letters: 1000,
         lead: 0,
-        unpacked: false,
+        past: 4,
     };
     // L = 1000: 251 bytes, letters [0, 1004).
     assert_eq!(scan_reach(990, 1004, 11, packed), ScanReach::Own);
@@ -160,7 +160,7 @@ fn scan_reach_leaves_a_start_within_the_lead_to_the_batches() {
     let packed = |lead| ScanData::Packed {
         letters: 1000,
         lead,
-        unpacked: false,
+        past: 4,
     };
     assert_eq!(scan_reach(-3, 1000, 11, packed(3)), ScanReach::Before);
     assert_eq!(scan_reach(-1, 1004, 11, packed(3)), ScanReach::Before);
@@ -176,10 +176,10 @@ fn scan_reach_leaves_a_start_within_the_lead_to_the_batches() {
 #[test]
 fn scan_reach_of_unpacked_letters_ends_at_the_sentinel() {
     for letters in 1000..1004usize {
-        let data = |unpacked| ScanData::Packed {
+        let data = |unpacked: bool| ScanData::Packed {
             letters,
             lead: 0,
-            unpacked,
+            past: if unpacked { 1 } else { 4 },
         };
         let end = letters as i64 + 1;
         assert_eq!(scan_reach(900, end, 11, data(true)), ScanReach::Own);

@@ -17,12 +17,13 @@ fn dbmask(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// BLASTN's gapped scan of words of `scanned_word` letters, no start before a sequence kept.
+/// BLASTN's gapped two-hit scan of words of `scanned_word` letters, no start before a sequence kept.
 fn blastn_scan(scanned_word: usize) -> HardScan {
     HardScan::Nucleotide {
         scanned_word,
         lead: 0,
         ungapped: false,
+        window: 40,
     }
 }
 
@@ -1329,7 +1330,12 @@ fn translated_overlapping_masks_narrowed_and_walked() {
 }
 
 fn past(frame: Option<i8>, left: i64, right: i64) -> Option<PastScan> {
-    Some(PastScan { frame, left, right })
+    Some(PastScan {
+        frame,
+        left,
+        right,
+        chunk_end: None,
+    })
 }
 
 /// `super::first_past_scan` of a sequence whose scan no mapped byte bounds and whose starts before
@@ -1574,6 +1580,7 @@ fn first_past_scan_of_an_ungapped_hard_search_ends_at_the_sentinel() {
         scanned_word: 11,
         lead: 0,
         ungapped,
+        window: 40,
     };
     let to = |end| [(500, 900), (end, 1100)];
     assert_eq!(first_past_scan(&to(1001), 1000, scan(true), false), None);
@@ -1585,6 +1592,154 @@ fn first_past_scan_of_an_ungapped_hard_search_ends_at_the_sentinel() {
     assert_eq!(first_past_scan(&to(1002), 1000, scan(false), false), None);
 }
 
+// The one-hit scan of BLASTN's soft ranges ends at the last letter: a word that ends further would
+// hide hits of the thread's next sequence (`na_ungapped.c`'s `last_hit` against the offset that
+// `Blast_ExtendWordExit` moves on by L plus the window). A window below 4 bounds it alike; hard
+// ranges, whose chunk is as long as the range, are not bounded.
+#[test]
+fn first_past_scan_of_a_one_hit_search_ends_at_the_last_letter() {
+    let at = |right, window, soft| {
+        let scan = HardScan::Nucleotide {
+            scanned_word: 11,
+            lead: 0,
+            ungapped: false,
+            window,
+        };
+        first_past_scan(&[(500, 900), (right, 1100)], 1000, scan, soft).is_some()
+    };
+    assert!(!at(1000, 0, true));
+    assert!(at(1001, 0, true));
+    assert!(at(1004, 0, true));
+    assert!(at(1001, -5, true));
+    assert!(!at(1002, 2, true));
+    assert!(at(1003, 2, true));
+    assert!(!at(1004, 4, true));
+    assert!(at(1005, 40, true));
+    assert!(!at(1004, 0, false));
+    // A range without a word is not scanned.
+    let scan = HardScan::Nucleotide {
+        scanned_word: 28,
+        lead: 0,
+        ungapped: false,
+        window: 0,
+    };
+    assert_eq!(
+        first_past_scan(&[(0, 980), (1004, 1100)], 1000, scan, true),
+        None
+    );
+}
+
+/// `searched_past_scan` of a sequence whose index gives its length exactly, no byte mapped past it.
+fn searched_exact(masks: &[(u32, u32)], length: usize, scan: HardScan) -> Option<PastScan> {
+    searched_past_scan(
+        masks,
+        Some((length, length)),
+        &|| Some(length),
+        &|| Some((-1, length as i64 + 1)),
+        scan,
+        true,
+        &mut |_| {},
+    )
+}
+
+/// `past` of a range inside the sequence that ends past its chunk's end at `end`.
+fn past_chunk(frame: Option<i8>, left: i64, right: i64, end: i64) -> Option<PastScan> {
+    past(frame, left, right).map(|range| PastScan {
+        chunk_end: Some(end),
+        ..range
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:289-307
+// A range of a cut sequence that is not its chunk's last and ends past the chunk: refused, also
+// where every mask lies inside the sequence (the index's length alone does not decide it).
+#[test]
+fn first_past_scan_refuses_a_blastn_range_that_ends_past_its_chunk() {
+    let inverted = [(6_000_000, 5_900_000), (5_100_000, 4_000_000)];
+    // Ranges [0, 6000000), [5900000, 5100000), [4000000, L).
+    for window in [0, 40] {
+        let scan = HardScan::Nucleotide {
+            scanned_word: 11,
+            lead: 0,
+            ungapped: false,
+            window,
+        };
+        assert_eq!(searched_exact(&inverted, 6_200_000, scan), None);
+        // The second mask's end below the first chunk's end: [0, 5100000) is not its last.
+        assert_eq!(
+            searched_exact(&[(5_100_000, 4_000_000)], 6_200_000, scan),
+            past_chunk(None, 0, 5_100_000, 5_000_000)
+        );
+        // A range that ends in its chunk, and the same masks in a sequence of one chunk.
+        assert_eq!(
+            searched_exact(&[(4_900_000, 4_000_000)], 6_200_000, scan),
+            None
+        );
+    }
+    // The review's damaged end of -1, within the lead.
+    let scan = HardScan::Nucleotide {
+        scanned_word: 28,
+        lead: 12,
+        ungapped: false,
+        window: 0,
+    };
+    let damaged = [(6_000_000, u32::MAX), (5_100_000, 6_000_000)];
+    assert_eq!(
+        searched_exact(&damaged, 6_200_000, scan),
+        past_chunk(None, 0, 6_000_000, 5_000_000)
+    );
+    assert_eq!(
+        searched_exact(&[(4_900_000, 4_000_000)], 5_000_000, scan),
+        None
+    );
+}
+
+// As above for BLASTP and BLASTX.
+#[test]
+fn first_past_scan_refuses_a_protein_range_that_ends_past_its_chunk() {
+    for window in [0, 40] {
+        let scan = HardScan::Protein {
+            word: 3,
+            window,
+            zero_words: false,
+        };
+        assert_eq!(
+            searched_exact(&[(5_100_000, 4_000_000)], 6_200_000, scan),
+            past_chunk(None, 0, 5_100_000, 5_000_000)
+        );
+        assert_eq!(
+            searched_exact(&[(5_000_000, 4_000_000)], 6_200_000, scan),
+            None
+        );
+    }
+}
+
+// As above for TBLASTN and TBLASTX: the chunks are those of a frame of L / 3 residues.
+#[test]
+fn first_past_scan_refuses_a_translated_range_that_ends_past_its_chunk() {
+    for window in [0, 40] {
+        let scan = HardScan::Translated {
+            word: 3,
+            window,
+            zero_words: false,
+        };
+        assert_eq!(
+            searched_exact(&[(15_300_000, 12_000_000)], 16_200_000, scan),
+            past_chunk(Some(1), 0, 5_100_000, 5_000_000)
+        );
+        // The minus frames read the ranges from the other end: [0, 5400000 - 300000) of them.
+        assert_eq!(
+            searched_exact(&[(4_200_000, 900_000)], 16_200_000, scan),
+            past_chunk(Some(-1), 0, 5_100_000, 5_000_000)
+        );
+        // A frame of one chunk.
+        assert_eq!(
+            searched_exact(&[(12_000_000, 9_000_000)], 14_000_000, scan),
+            None
+        );
+    }
+}
+
 // BLASTN's starts before the sequence: each within the lead is handed on in a soft search, and
 // refused at once beyond it or in a hard one.
 #[test]
@@ -1593,6 +1748,7 @@ fn first_past_scan_hands_on_the_starts_within_the_lead() {
         scanned_word: 11,
         lead: 3,
         ungapped: false,
+        window: 0,
     };
     let at = |start: i32, soft| {
         let mut early = Vec::new();
@@ -1626,6 +1782,7 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
         scanned_word: 28,
         lead,
         ungapped: false,
+        window: 0,
     };
     let kept = mask();
     let checked = kept.clone();
@@ -1683,6 +1840,7 @@ fn the_masks_refusals_share_one_text() {
         frame: Some(-2),
         left: 330,
         right: 334,
+        chunk_end: None,
     };
     assert_eq!(
         mask(MaskKind::Soft)
@@ -1696,6 +1854,7 @@ fn the_masks_refusals_share_one_text() {
         frame: None,
         left: -4,
         right: 332,
+        chunk_end: None,
     };
     assert_eq!(
         mask(MaskKind::Hard)
@@ -1704,5 +1863,19 @@ fn the_masks_refusals_share_one_text() {
         "-db_hard_mask: the sequence of OID 0 (volume db/v.00) has masks that leave [-4, 332) to \
          the scan, which reads past its letters; LOSAT's BLASTN does not search such a database \
          with -db_hard_mask"
+    );
+    let past = PastScan {
+        frame: None,
+        left: 0,
+        right: 6_000_000,
+        chunk_end: Some(5_000_000),
+    };
+    assert_eq!(
+        mask(MaskKind::Soft)
+            .past_scan_refusal(0, volume, past, "BLASTN")
+            .to_string(),
+        "-db_soft_mask: the sequence of OID 0 (volume db/v.00) has masks that leave [0, 6000000) \
+         to the scan, which reads past the end of its chunk at 5000000; LOSAT's BLASTN does not \
+         search such a database with -db_soft_mask"
     );
 }

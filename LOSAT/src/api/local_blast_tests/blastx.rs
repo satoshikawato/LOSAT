@@ -1062,15 +1062,46 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
-// The refusals of outfmt 0 to 4 that BLASTX's writer makes before the rows of a `-db` call's
-// batch (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1
-// A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
-// record lcl|kcd8 that `-query_loc` skips (rows db.x73.bx.disp.skip.ql.*;
-// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
-// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+// The refusals of outfmt 0 to 4 that BLASTX's writer makes for a `-db` call's batch
+// (`report::render_queries_with`) are each format's (line RG item X7-2h, review RV2H-1 A-F5): a
+// query whose own record is a reported database sequence, whose query-anchored section NCBI
+// BLAST+ 2.17.0 aborts on (rows db.x73.bx.v_minus.*), refuses outfmt 1 and 3 alone, and outfmt 0
+// and 6 write it. A second query found for a database sequence whose lookup by its id throws (row
+// db.x73.bx.thr.f0.reject) refuses outfmt 0 alone, and outfmt 6 and 7 write it. The query
+// lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8
+// that `-query_loc` skips: outfmt 0 writes that record's title (rows db.x73.bx.disp.skip.ql.*),
+// so no format refuses. The other formats of a call write as their command lines alone (LOSAT
+// Web's outfmt 0 beside the argv's 6).
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
-    let argv = [
+    let own = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/kbx73/kcm_p",
+        "-query",
+        "tests/db_search/kbx73/kcm1_n.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+    let throws = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/kbx73/thr_nqy.fna",
+        "-evalue",
+        "1e-5",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(&throws, &[("6", false), ("0", true), ("7", false)]);
+    let skipped = [
         "losat",
         "blastx",
         "-db",
@@ -1083,7 +1114,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-query_loc",
         "41-400",
     ];
-    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
 // BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;

@@ -833,15 +833,32 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
-// The refusals of outfmt 0 to 4 that TBLASTX's writers make before any format of a `-db` call is
-// written (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
-// RV2H-1 A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as
-// the record lcl|kcd8 that `-query_loc` skips (rows db.x73.tx.disp.skip.ql.*;
-// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
-// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+// The refusals of outfmt 0 to 4 that TBLASTX's writers make for a `-db` call
+// (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): a query whose own record is a reported database sequence, whose query-anchored section
+// NCBI BLAST+ 2.17.0 aborts on (rows db.x73.tbx.own_lcl.mp2d.*), refuses outfmt 1 and 3 alone,
+// and outfmt 0 and 6 write it. The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's
+// scope finds as the record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title
+// (rows db.x73.tx.disp.skip.ql.*), so no format refuses. The other formats of a call write as
+// their command lines alone (LOSAT Web's outfmt 0 beside the argv's 6).
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
-    let argv = [
+    let own = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qnn_own_lcl_2.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+    let skipped = [
         "losat",
         "tblastx",
         "-db",
@@ -854,7 +871,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-query_loc",
         "41-400",
     ];
-    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
 // A plus-strand HSP of a sequence that NCBI's scope finds as a query, which straddles the found

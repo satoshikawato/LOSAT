@@ -1431,6 +1431,23 @@ impl<'a> FoundFrom<'a> {
         seen.of_with_own_in(seen.notes_of(self.scope), self.first + query, ordinal)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-447
+    // psiblast's and deltablast's next or saved PSSM reads each included Seq-align's subject
+    // range with a `CSeqVector` of its Seq-align id in the scope that the round's reports left,
+    // which answers the id with a query's Bioseq before any data loader is asked (line RG-XT item
+    // X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`).
+    /// The query Bioseq whose letters a read by the Seq-align id of the database sequence (or
+    /// `-subject` record) `ordinal` takes in the scope of the call's query `query`: `None` where
+    /// the scope finds no query for it ([`FoundFrom::hides_ordinal`]), `Some(None)` where it finds
+    /// one whose Bioseq LOSAT does not hold (a find by a generated id noted without the found
+    /// query's record, [`FoundShown::note_generated_to`]).
+    pub fn read_by_id(&self, query: usize, ordinal: u32) -> Option<Option<&'a FoundBioseq>> {
+        match self.of(query, ordinal) {
+            Some(bioseq) => Some(Some(bioseq)),
+            None => self.hides_ordinal([query], ordinal).then_some(None),
+        }
+    }
+
     /// Whether some reported sequence is found as a query (not only described as one,
     /// [`FoundFrom::described_query`]).
     #[inline]
@@ -1666,9 +1683,12 @@ pub(crate) enum FoundWriter<'s> {
     SubjectArchive,
 }
 
-/// Whether the search itself reads the found query Bioseq's letters to build a PSSM
-/// (`FoundWriters::search_reads`), and which program's PSSM wording applies when those letters
-/// differ from the database sequence's over an HSP.
+/// Whether the call's round makes psiblast's or deltablast's next or saved PSSM
+/// (`FoundWriters::search_reads`), which reads the found query's letters by the Seq-align id in
+/// the notes of one batch's scope (line RG-XT item X7-2d,
+/// `blastp::blast_engine::psi_round::SubjectKeys::letters`), and which program's PSSM wording
+/// applies where the run's scope (outfmt 5) and a batch's take other letters for a sequence
+/// ([`scopes_pssm_refusal`]).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
 /// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
@@ -1683,12 +1703,7 @@ pub(crate) enum SearchReads {
 }
 
 impl SearchReads {
-    /// Whether the search reads the found query's letters for a PSSM.
-    pub(crate) fn reads(self) -> bool {
-        !matches!(self, SearchReads::None)
-    }
-
-    /// The refusal effect text when the found query's letters differ over an HSP.
+    /// The refusal effect text of the PSSM that the round makes ([`scopes_pssm_refusal`]).
     pub(crate) fn effect(self) -> Option<&'static str> {
         match self {
             SearchReads::None => None,
@@ -1771,25 +1786,6 @@ pub(crate) enum WrittenFinds {
     Refused,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
-impl WrittenFinds {
-    /// Whether psiblast's and deltablast's PSSM reads of a reported sequence that the scope of
-    /// the reading query finds as a query take the letters of the found query's Bioseq that
-    /// LOSAT holds (`FoundBioseq::letters`), as NCBI's read takes them by the Seq-align id: every
-    /// program's rule but [`WrittenFinds::Refused`], whose found Bioseq's letters NCBI holds
-    /// otherwise than LOSAT's found query (a PSSM query in lower case, decision XT-115-6). Its one
-    /// reader is `check`, which gives no refusal of the PSSM ([`AfterRoundReport`]) where the rule
-    /// holds and `seen` keeps the found Bioseq, and refuses the PSSM after the round's report
-    /// where it does not and the PSSM's letters differ. The read itself
-    /// (`blastp::blast_engine::database::ListedTitles::pssm_holds`) takes the letters of every
-    /// find that `seen` keeps (`FoundShown::of`) without asking the rule: where the rule does not
-    /// hold, `check` refuses the run after the round's report wherever the PSSM's letters would
-    /// differ, so a PSSM that is written reads the same letters either way.
-    pub(crate) fn pssm_reads_found(self) -> bool {
-        !matches!(self, WrittenFinds::Refused)
-    }
-}
-
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
 /// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
 /// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
@@ -1798,9 +1794,11 @@ impl WrittenFinds {
 pub(crate) struct FoundWriters<'s> {
     pub program: crate::blastinput::app::Program,
     pub writers: Vec<FoundWriter<'s>>,
-    /// Whether the search itself reads the found query's letters: psiblast's and deltablast's
-    /// calls that make a PSSM of a round's alignments, whose next round then differs in every
-    /// format.
+    /// Whether the call's round makes psiblast's or deltablast's next or saved PSSM, which reads
+    /// the found query's letters in the notes of one batch's scope (line RG-XT item X7-2d): read
+    /// only by [`check`]'s walk that notes each scope apart (`split`), which refuses a sequence
+    /// whose letters the two scopes take apart ([`scopes_pssm_refusal`]); no report's verdict
+    /// asks it.
     pub search_reads: SearchReads,
     /// Which finds the reports may write as the found query (the program's rule).
     pub finds: WrittenFinds,
@@ -1817,24 +1815,23 @@ pub(crate) struct FoundWriters<'s> {
 }
 
 impl FoundWriters<'_> {
-    /// Whether any writer in `self` (or `search_reads`) reads the found query Bioseq's letters
+    /// Whether any writer in `self` reads the found query Bioseq's letters
     /// (`FoundMatch::aligned`) for an HSP with Seq-align identities `num_ident`: `false` when only
     /// the length (`slen`, `sframe`/`frames`, SAM without `SQ` or with `SR`) or TBLASTX `qseq`
     /// straddling is needed, so callers can compare against `SeqDb`'s stored length without
     /// decoding the database sequence's letters.
     pub(crate) fn needs_found_letters(&self, num_ident: usize) -> bool {
-        self.search_reads.reads()
-            || self.writers.iter().any(|writer| match *writer {
-                FoundWriter::Sam { target_letters } => target_letters,
-                FoundWriter::Table(None) => default_tabular_reads_letters(self.program),
-                FoundWriter::Table(Some(spec)) => {
-                    spec.kind != crate::report::tabular::TabularKind::TaxReport
-                        && found_fields(spec, self.program, num_ident).letters
-                }
-                // The `-subject` archive reads no letter of a found query: it writes the Bioseq.
-                FoundWriter::SubjectArchive => false,
-                _ => false,
-            })
+        self.writers.iter().any(|writer| match *writer {
+            FoundWriter::Sam { target_letters } => target_letters,
+            FoundWriter::Table(None) => default_tabular_reads_letters(self.program),
+            FoundWriter::Table(Some(spec)) => {
+                spec.kind != crate::report::tabular::TabularKind::TaxReport
+                    && found_fields(spec, self.program, num_ident).letters
+            }
+            // The `-subject` archive reads no letter of a found query: it writes the Bioseq.
+            FoundWriter::SubjectArchive => false,
+            _ => false,
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-986
@@ -1988,15 +1985,16 @@ impl FoundWriters<'_> {
     /// the archive, the pairwise report and the query-anchored formats where [`Self::finds_of`]
     /// gives [`WrittenFinds::All`] (line RG item X7-3), or every report writes the found query
     /// ([`Self::writes_found`]), in a program
-    /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
-    /// letters for a PSSM (`search_reads`) reads those of the noted find
-    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq, of
-    /// several queries the one that NCBI's batches take (`FoundShown::several_span`, decision
-    /// KB-84-2011-B1). The
-    /// callers add the run's conditions (`-query_loc`, the taxonomy database's texts of a load).
-    /// The verdict is the AND of [`Self::shows_one`] over the writers (line RG item X7-2h): each
-    /// report shows NCBI's bytes as its own command line would, whatever the other formats of the
-    /// call are; [`per_format`] asks the formats apart where the call's set fails.
+    /// that writes own-id finds ([`WrittenFinds::All`]). psiblast's and deltablast's next or saved
+    /// PSSM, made after the round's report, reads the found query's letters by the Seq-align id
+    /// as NCBI's scope gives them, of several queries the one that NCBI's batches take
+    /// (`FoundShown::several_span`, decision KB-84-2011-B1; line RG-XT item X7-2d,
+    /// `blastp::blast_engine::psi_round::SubjectKeys::letters`), so a call that makes one writes
+    /// these finds as any other call. The callers add the run's conditions
+    /// (`-query_loc`, the taxonomy database's texts of a load). The verdict is the AND of
+    /// [`Self::shows_one`] over the writers (line RG item X7-2h): each report shows NCBI's bytes
+    /// as its own command line would, whatever the other formats of the call are; [`per_format`]
+    /// asks the formats apart where the call's set fails.
     pub(crate) fn shows_shown(&self) -> bool {
         self.finds_gate() && self.writers.iter().all(|writer| self.shows_one(writer))
     }
@@ -2010,9 +2008,8 @@ impl FoundWriters<'_> {
         self.finds_gate() && (self.writes_one(writer) || self.shows_per_writer(writer))
     }
 
-    /// The program's rule that every writer's own-id verdict shares: the program writes own-id and
-    /// weak finds ([`WrittenFinds::All`] or [`WrittenFinds::WithoutRows`]). A search that reads the
-    /// found letters for a PSSM reads those of the noted find ([`WrittenFinds::pssm_reads_found`]).
+    /// The program's rule that every writer's own-id verdict shares: the program writes own-id
+    /// and weak finds ([`WrittenFinds::All`] or [`WrittenFinds::WithoutRows`]).
     fn finds_gate(&self) -> bool {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
     }
@@ -2064,17 +2061,16 @@ impl FoundWriters<'_> {
     /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
     /// report's) write in a description line the title of the query that NCBI's scope finds by
     /// the line's display id (line RG item X7-3, [`FoundShown::note_described`]): where such a
-    /// writer writes own and weak finds ([`Self::finds_of`]), in a call whose search makes no
-    /// PSSM of the found letters (`search_reads`, as [`Self::shows_shown`]): psiblast's and
-    /// deltablast's rounds that make a PSSM (`-num_iterations` 2 or more,
-    /// `-save_pssm_after_last_round`) refuse the title, and the description tables of a writer
+    /// writer writes own and weak finds ([`Self::finds_of`]); the description tables of a writer
     /// that does not write these finds refuse it on their own
-    /// (`common::database::refuse_display_id_of_a_query`).
+    /// (`common::database::refuse_display_id_of_a_query`). A next or saved PSSM of psiblast and
+    /// deltablast reads its subjects by their Seq-align ids, never by a display id, so a call that
+    /// makes one writes the title as any other (line RG-XT item X7-2d).
     pub(crate) fn describes_found(&self) -> bool {
         self.writers.iter().any(|writer| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
                 && self.finds_of(writer) == WrittenFinds::All
-        }) && !self.search_reads.reads()
+        })
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the
@@ -2133,14 +2129,13 @@ impl FoundWriters<'_> {
     /// the subject's minus strand (`minus`, `ReportedHsps::minus`) and `found()`, how
     /// the found query's record compares with the sequence over the HSPs ([`FoundMatch`], asked
     /// only where a report reads the found letters or length): the effect of the first report that
-    /// differs, then psiblast's next PSSM or the one it saves ([`SEARCH_EFFECT`], which NCBI makes
-    /// after the round's report), `None` where every report is NCBI's bytes (the Seq-annots and
+    /// differs, `None` where every report is NCBI's bytes (the Seq-annots and
     /// the archive; SAM where the found query has the sequence's length, and with `SQ` without
     /// `SR` its letters over the HSPs; tables of fields that read nothing of the found query, or
     /// only its id, letters and a length that are the sequence's own there; the organism report
-    /// of a sequence without a taxid, or without a taxonomy database; psiblast's PSSM of letters
-    /// that are the sequence's over the HSPs; probes of line RG item X7, `x71/probe2`,
-    /// `x71/fix2/ev2`, `x71/review2`).
+    /// of a sequence without a taxid, or without a taxonomy database; probes of line RG item X7,
+    /// `x71/probe2`, `x71/fix2/ev2`, `x71/review2`). psiblast's and deltablast's next or saved
+    /// PSSM reads the found query's letters as NCBI's (line RG-XT item X7-2d).
     pub(crate) fn generated_effect(
         &self,
         subject: &ParsedSubject,
@@ -2205,29 +2200,26 @@ impl FoundWriters<'_> {
         (taxdb, minus): (bool, bool),
         found: &dyn Fn() -> FoundMatch,
     ) -> Option<&'static str> {
-        self.writers
-            .iter()
-            .find_map(|writer| match *writer {
-                FoundWriter::Pairwise => Some(PAIRWISE_EFFECT),
-                FoundWriter::Anchored => Some(QUERY_ANCHORED_EFFECT),
-                FoundWriter::Xml | FoundWriter::Structured => Some(XML_EFFECT),
-                FoundWriter::Table(spec) => tabular_differs_for_generated_id(
-                    spec,
-                    self.program,
-                    num_ident,
-                    (shows, taxdb, minus),
-                    found,
-                )
-                .then_some(TABLE_EFFECT),
-                FoundWriter::TaxReport => (shows.taxid && taxdb).then_some(TABLE_EFFECT),
-                FoundWriter::Sam { target_letters } => {
-                    let found = found();
-                    (!found.length || (target_letters && !found.aligned)).then_some(SAM_EFFECT)
-                }
-                FoundWriter::Annots => None,
-                FoundWriter::SubjectArchive => Some(SUBJECT_ARCHIVE_EFFECT),
-            })
-            .or_else(|| self.search_reads.effect().filter(|_| !found().aligned))
+        self.writers.iter().find_map(|writer| match *writer {
+            FoundWriter::Pairwise => Some(PAIRWISE_EFFECT),
+            FoundWriter::Anchored => Some(QUERY_ANCHORED_EFFECT),
+            FoundWriter::Xml | FoundWriter::Structured => Some(XML_EFFECT),
+            FoundWriter::Table(spec) => tabular_differs_for_generated_id(
+                spec,
+                self.program,
+                num_ident,
+                (shows, taxdb, minus),
+                found,
+            )
+            .then_some(TABLE_EFFECT),
+            FoundWriter::TaxReport => (shows.taxid && taxdb).then_some(TABLE_EFFECT),
+            FoundWriter::Sam { target_letters } => {
+                let found = found();
+                (!found.length || (target_letters && !found.aligned)).then_some(SAM_EFFECT)
+            }
+            FoundWriter::Annots => None,
+            FoundWriter::SubjectArchive => Some(SUBJECT_ARCHIVE_EFFECT),
+        })
     }
 }
 
@@ -2555,9 +2547,7 @@ pub(crate) enum FormatWalk {
 /// 1. `walk` of the formats that have not failed alone: `Ok` is returned at once, which is the one
 ///    call of the ordinary path (no copy, no allocation: a call without a find, or with one
 ///    format that writes it, walks once).
-/// 2. A search-wide error ([`AfterRoundReport`]: psiblast's and deltablast's next PSSM, made after
-///    the round's reports) is returned unchanged.
-/// 3. Else each live format is walked alone (the union's error stands for the one live format of
+/// 2. Else each live format is walked alone (the union's error stands for the one live format of
 ///    a call with one): `FormatRefusal::check` of its error, which fails the call
 ///    (`FailsCall`: the error of that format's command line alone) or the format only
 ///    (`FailsAlone`: dropped from now on). Where the call fails, a refusal that the format's
@@ -2572,7 +2562,7 @@ pub(crate) enum FormatWalk {
 ///    here note each scope's finds apart (`FoundWriters::split`, [`FoundShown::run_notes`];
 ///    decision KB-65-PERFMT): each format writes or fails as its command line alone, outfmt 5
 ///    with the run's scope's find and the other formats with their batch's.
-/// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
+/// 3. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
 ///    writers change (one that each format alone met) does not fail it either (a database
@@ -2617,7 +2607,7 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
         walk(writers, FormatWalk::Live, &|_| true)
     };
     let union = match union {
-        Err(error) if !error.is::<AfterRoundReport>() => error,
+        Err(error) => error,
         done => return done,
     };
     let live: Vec<usize> = (0..formats)
@@ -2630,7 +2620,6 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
     let split = is_run_scope(&union) && live.iter().any(keeps_run) && !live.iter().all(keeps_run);
     let mut union = Some(union);
     let mut stays = vec![false; formats];
-    let mut after_round = None;
     let mut interim = None;
     let mut any_failed = false;
     for &format in &live {
@@ -2653,11 +2642,6 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
                 any_failed = true;
                 match refusals.check(format, Err(error)) {
                     Ok(_) => {}
-                    // The error of the call: a refusal before the round's reports comes before
-                    // one after them.
-                    Err(error) if error.is::<AfterRoundReport>() => {
-                        after_round.get_or_insert(error);
-                    }
                     // Not the format's alone refusal: its walk goes on as its command line alone.
                     Err(error) if is_interim(&error) => {
                         match walk(
@@ -2668,9 +2652,6 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
                             FormatWalk::Alone(format),
                             &|other| other == format,
                         ) {
-                            Err(alone) if alone.is::<AfterRoundReport>() => {
-                                after_round.get_or_insert(alone);
-                            }
                             Err(alone) if !is_interim(&alone) => return Err(alone),
                             _ => {}
                         }
@@ -2681,7 +2662,7 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
             }
         }
     }
-    if let Some(error) = after_round.or(interim) {
+    if let Some(error) = interim {
         return Err(error);
     }
     match union {
@@ -2726,12 +2707,9 @@ impl<R: FormatRefusals + ?Sized> FormatRefusals for AnswerRefusals<'_, '_, R> {
     }
     fn check(&mut self, format: usize, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         let checked = self.inner.check(format, checked);
-        if let Err(error) = &checked {
-            // The error that `per_format` returns: the first refusal after the round's reports,
-            // unless one before them comes.
-            if self.failed.is_none() || !error.is::<AfterRoundReport>() {
-                self.failed = Some(format);
-            }
+        // The error that `per_format` returns.
+        if checked.is_err() {
+            self.failed = Some(format);
         }
         checked
     }
@@ -2744,11 +2722,10 @@ impl<R: FormatRefusals + ?Sized> FormatRefusals for AnswerRefusals<'_, '_, R> {
 /// [`per_format`] of the call itself, the one walk of the ordinary path. Else each answer that
 /// has a live format is walked in the order of its first format, through [`AnswerRefusals`]: a
 /// format that fails alone is dropped for the later answers too, and where formats fail the call
-/// the error is that of the format of lowest position in the call's format list (a refusal before
-/// the round's reports before one after them, as [`per_format`] orders them), each format's error
-/// being its command line's alone; an answer whose first live format comes after the format of
-/// that error is not walked. The answers' results are joined in their order. `walk` is given the
-/// answer it walks and which of the call's formats the writers stand for ([`per_format_of`]).
+/// the error is that of the format of lowest position in the call's format list, each format's
+/// error being its command line's alone; an answer whose first live format comes after the format
+/// of that error is not walked. The answers' results are joined in their order. `walk` is given
+/// the answer it walks and which of the call's formats the writers stand for ([`per_format_of`]).
 pub(crate) fn per_answer<T, R>(
     writers: &FoundWriters<'_>,
     answers: &crate::report::db_subject::FormatAnswers,
@@ -2773,9 +2750,8 @@ where
         });
     }
     let mut joined = T::default();
-    // The call's error so far: whether it comes after the round's reports, the position of its
-    // format, and the error.
-    let mut call_error: Option<((bool, usize), anyhow::Error)> = None;
+    // The call's error so far: the position of its format, and the error.
+    let mut call_error: Option<(usize, anyhow::Error)> = None;
     for answer in 0..answers.answers().len() {
         let mut refused = AnswerRefusals {
             inner: &mut *refusals,
@@ -2786,10 +2762,7 @@ where
         let Some(first) = (0..refused.len()).find(|&format| !refused.refused(format)) else {
             continue;
         };
-        if call_error
-            .as_ref()
-            .is_some_and(|((after_round, at), _)| !after_round && *at < first)
-        {
+        if call_error.as_ref().is_some_and(|(at, _)| *at < first) {
             continue;
         }
         match per_format_of(writers, &mut refused, |writers, at, kept| {
@@ -2797,10 +2770,7 @@ where
         }) {
             Ok(done) => joined.extend(done),
             Err(error) => {
-                let key = (
-                    error.is::<AfterRoundReport>(),
-                    refused.failed.unwrap_or(first),
-                );
+                let key = refused.failed.unwrap_or(first);
                 if call_error.as_ref().is_none_or(|(known, _)| key < *known) {
                     call_error = Some((key, error));
                 }
@@ -3280,9 +3250,10 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
-    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), but not psiblast's and
-    /// deltablast's PSSM reads after a round's report (`FoundWriters::search_reads`; X7-2d) nor
-    /// the walks of BLASTX, TBLASTN and RPSTBLASTN (X7-4). Its load's texts of the taxonomy
+    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and
+    /// deltablast's PSSM reads after a round's report (line RG-XT item X7-2d,
+    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX,
+    /// TBLASTN and RPSTBLASTN (X7-4). Its load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     pub loads_found: bool,
     pub load_texts: bool,
@@ -3535,7 +3506,7 @@ pub(crate) fn span_skipped<'r, R>(
 ///   show NCBI's bytes for such a sequence ([`SeenRun::shows`]): that query is then noted in
 ///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence (and
 ///   psiblast's and deltablast's next or saved PSSM its letters,
-///   `blastp::blast_engine::database::ListedTitles::pssm_holds`). LOSAT keeps its refusal where
+///   `blastp::blast_engine::psi_round::SubjectKeys::letters`). LOSAT keeps its refusal where
 ///   the run loads the sequence and its load writes a text ([`found_load_effect`], as for a
 ///   generated id: NCBI loads nothing of a sequence that its scope finds as a query), where the id matches a query
 ///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
@@ -3555,10 +3526,9 @@ pub(crate) fn span_skipped<'r, R>(
 ///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
 ///   run's loads write the taxonomy database's texts (`SeenRun::load_texts`; probe
 ///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
-///   header ([`found_load_effect`]); then [`AfterRoundReport`] where only psiblast's next PSSM
-///   differs and that PSSM does not read the found query's letters
-///   ([`WrittenFinds::pssm_reads_found`]: no found Bioseq is kept for it); else nothing (every
-///   report is NCBI's bytes).
+///   header ([`found_load_effect`]); else nothing (every report is NCBI's bytes; psiblast's and
+///   deltablast's next or saved PSSM reads the found query's letters as NCBI's, line RG-XT item
+///   X7-2d).
 /// - Either way, beside outfmt 5, whose scope NCBI keeps for the run, a find of an earlier batch's
 ///   query that a report of one batch's scope shows apart from the sequence itself
 ///   (`earlier_batch`), or that is not noted: [`earlier_batch_refusal`], one text whether the
@@ -3617,12 +3587,12 @@ pub(crate) fn check(
             // reads the found query's letters in the scope of each format's command line alone:
             // outfmt 5's the run's, every other format's its batch's; LOSAT makes one PSSM per
             // round of the call, of the letters that the batch's notes hold
-            // (`blastp::blast_engine::database::ListedTitles::pssm_held`). Where the two scopes
-            // take other letters for the sequence, that PSSM is not outfmt 5's: refused where the
-            // round makes one. The error ends the call before the round's reports
-            // (`ListedTitles::refuse_ids_of_queries` -> `resolve_seen_queries` -> `prefetch_call`,
-            // before `report_call`); it is no [`AfterRoundReport`], which a caller holds until
-            // after the reports.
+            // (`blastp::blast_engine::psi_round::SubjectKeys::letters`, which reads
+            // `ReportPrep::found_queries`, a view of one batch's scope; line RG-XT item X7-2d).
+            // Where the two scopes take other letters for the sequence, that PSSM is not outfmt
+            // 5's: refused where the round makes one. The error ends the call before the round's
+            // reports (`ListedTitles::refuse_ids_of_queries` -> `resolve_seen_queries` ->
+            // `prefetch_call`, before `report_call`).
             if let Some(effect) = writers.search_reads.effect() {
                 if seen.scopes_take_other_letters(query, ordinal) {
                     return Err(scopes_pssm_refusal(subject, oid(), program, effect));
@@ -3693,37 +3663,27 @@ pub(crate) fn check(
                 return Err(named.earlier_batch_refusal(subject, program, EarlierFind::Generated));
             }
             let load_effect = found_load_effect(run, subject);
-            // psiblast's and deltablast's next or saved PSSM, made after the round's reports,
-            // reads the letters of the found query's Bioseq where `seen` holds it (X7-2d,
-            // `WrittenFinds::pssm_reads_found`).
-            let pssm_reads_found =
-                writers.finds.pssm_reads_found() && seen.notes_at(to).of(query, ordinal).is_some();
-            // The reports write the found query's Bioseq (line RG item X7-2b): its round's
-            // reports are NCBI's bytes, and so is the PSSM.
-            if writers.writes_found() && pssm_reads_found {
+            // The reports write the found query's Bioseq (line RG item X7-2b), as the walk's notes
+            // hold it (`FoundShown::notes_at`): its round's reports are NCBI's bytes;
+            // psiblast's and deltablast's next or saved PSSM, made after them, reads its letters
+            // as NCBI's (line RG-XT item X7-2d).
+            if writers.writes_found() && seen.notes_at(to).of(query, ordinal).is_some() {
                 return match load_effect {
                     Some(effect) => Err(named.generated_refusal(subject, program, effect)),
                     None => Ok(()),
                 };
             }
-            let effect = writers.generated_effect(
-                subject,
-                hsps.num_ident,
-                (run.taxdb, spelled(), hsps.minus),
-                &found,
-            );
-            let search_effect = writers.search_reads.effect();
-            let report_effect = effect
-                .filter(|&effect| Some(effect) != search_effect)
+            let effect = writers
+                .generated_effect(
+                    subject,
+                    hsps.num_ident,
+                    (run.taxdb, spelled(), hsps.minus),
+                    &found,
+                )
                 .or(load_effect);
-            return match (report_effect, effect) {
-                (Some(effect), _) => Err(named.generated_refusal(subject, program, effect)),
-                // psiblast's / deltablast's next PSSM, or the one it saves, made after the
-                // round's report, of letters that are not the found query's.
-                (None, Some(effect)) if !pssm_reads_found => {
-                    Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
-                }
-                (None, _) => Ok(()),
+            return match effect {
+                Some(effect) => Err(named.generated_refusal(subject, program, effect)),
+                None => Ok(()),
             };
         }
     };
@@ -3939,10 +3899,9 @@ pub(crate) fn untitled_effect(reason: &str) -> String {
     format!("writes that query in its place with its title, a PSSM query {reason}")
 }
 
-/// `check`'s refusal, before the round's reports (the error ends the call in `prefetch_call`; no
-/// [`AfterRoundReport`]), of a database sequence `subject` (`oid`) that a call of outfmt 5 and
-/// formats of one batch's scope notes apart
-/// (`FoundWriters::split`) where the two scopes take other letters for it
+/// `check`'s refusal, before the round's reports (the error ends the call in `prefetch_call`), of
+/// a database sequence `subject` (`oid`) that a call of outfmt 5 and formats of one batch's scope
+/// notes apart (`FoundWriters::split`) where the two scopes take other letters for it
 /// ([`FoundShown::scopes_take_other_letters`]) and the round makes psiblast's or deltablast's next
 /// or saved PSSM (`effect`, `SearchReads::effect`): NCBI makes each format's PSSM of its own
 /// scope's find, LOSAT one PSSM for the call's formats.
@@ -4140,8 +4099,8 @@ fn earlier_batch(
 
 /// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
 /// scope of the reporting query finds as a query, where the run `run` loads it
-/// (`SeenRun::loads_found`: psiblast's and deltablast's next or saved PSSM, whose read LOSAT
-/// still makes after the round's report, X7-2d), of which NCBI loads nothing: the taxonomy
+/// (`SeenRun::loads_found`: the walks of BLASTX, TBLASTN and RPSTBLASTN, line RG item X7-4),
+/// of which NCBI loads nothing: the taxonomy
 /// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
 /// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
 /// does not load it or its load writes nothing.
@@ -5476,25 +5435,6 @@ fn note_generated_titled(
 /// generates for a FASTA query read without `-parse_deflines` (`Query_N`), or the id of the PSSM
 /// query of `-in_pssm` that a report shows as a local id (`lcl|myprot`).
 pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or the PSSM's)";
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:281-310 (the round's report,
-// then `ComputePssmForNextIteration` of the query's Bioseq and the round's Seq-aligns)
-/// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
-/// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
-/// the round, so the caller writes the round's report first and gives the refusal where the
-/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`; the PSSM that one round of
-/// `-save_pssm_after_last_round` saves, after its query's report, `psiblast::pssm::PssmStop`,
-/// line RG item X7-1r), or none where the round makes no PSSM (review 2 of line RG item X7-1, S4).
-#[derive(Debug)]
-pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
-
-impl std::fmt::Display for AfterRoundReport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl std::error::Error for AfterRoundReport {}
 
 /// LOSAT's refusal of the reported database sequence `subject` (OID `oid`) whose Seq-align id
 /// NCBI's scope finds as the generated id of a query of the batch that reports it, where NCBI

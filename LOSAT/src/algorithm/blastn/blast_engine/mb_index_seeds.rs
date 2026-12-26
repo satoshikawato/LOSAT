@@ -45,11 +45,11 @@ use crate::utils::threading::SearchPool;
 /// The index's seeds of one query batch or query chunk (`CIndexedDb_New` after `DoPreSearch`, or
 /// `CIndexedDb_Old`): the index, the OIDs of the database's ordinal ids, the batch's
 /// concatenated query and lookup segments, the search options, the number of the search among
-/// the index's searches (from 1; 0 for a batch without a valid context, which NCBI does not
-/// search), whether the search reaches each volume (a database sequence of it is searched), each
-/// index volume's seeds once searched for this search (or the refusal of its search, which is
-/// kept when a reader reaches the volume), and LOSAT's refusal of the search, the first by volume
-/// and kind.
+/// the index's searches (from 1; 0 for a batch or query chunk without a valid context: NCBI does
+/// not search such a batch, see `IndexSeeds::new` for a chunk), whether the search reaches each
+/// volume (a database sequence of it is searched), each index volume's seeds once searched for
+/// this search (or the refusal of its search, which is kept when a reader reaches the volume),
+/// and LOSAT's refusal of the search, the first by volume and kind.
 pub(super) struct IndexSeeds<'a> {
     index: &'a LoadedIndex,
     oids: OidMap<'a>,
@@ -84,8 +84,9 @@ impl<'a> IndexSeeds<'a> {
         hard_masks: Option<(&'a super::database::BlastnDatabase, i32)>,
     ) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
-        // NCBI runs neither the preliminary search nor `DoPreSearch` for a batch (or a query
-        // chunk) without a valid context.
+        // NCBI runs neither the preliminary search nor `DoPreSearch` for a batch without a valid
+        // context. A query chunk without one gets 0 here too, where NCBI runs its `PreSearch`
+        // (`pre_search`): a gap kept for line RL4's item mbidx-invalid-chunk-presearch.
         let search = if context_valid.iter().any(|&valid| valid) {
             index
                 .searches
@@ -148,6 +149,7 @@ impl<'a> IndexSeeds<'a> {
     fn search_volume(&self, at: usize, pool: &SearchPool<'_>) -> Result<VolumeSeeds, String> {
         let path = &self.index.volumes[at].path;
         IndexVolume::open(&crate::utils::os_bytes::path_of_bytes(path))
+            .map_err(|unread| unread.why)
             .and_then(|volume| {
                 let masks = self.volume_masks(at);
                 search(
@@ -348,6 +350,26 @@ impl<'a> IndexSeeds<'a> {
             number += 1;
         }
         placed
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+    /// `CIndexedDb_Old::PreSearch` of an old-style index with a volume that does not load
+    /// (`LoadedIndex::load_failure`): the volumes before it are read and searched in turn, then
+    /// the load of that one throws, which ends the run (`cli::NativeError::exception`), after
+    /// LOSAT's refusal of an earlier volume's search (naming `program`) where there is one. The
+    /// caller runs it where NCBI does (`context_statistics::context_statistics`), also for a query
+    /// chunk without a valid context; the run ends there, so these seeds are not searched again.
+    pub(super) fn pre_search(&self, program: &str) -> anyhow::Result<()> {
+        let Some(failure) = &self.index.load_failure else {
+            return Ok(());
+        };
+        for at in 0..self.index.volumes.len() {
+            if self.volume(at).is_none() {
+                break;
+            }
+        }
+        self.check(program)?;
+        Err(crate::cli::NativeError::exception(failure).into())
     }
 
     /// After the preliminary stage: LOSAT's refusal of the search, the first by volume (an index

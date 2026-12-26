@@ -4,9 +4,9 @@
 //! NCBI's bytes, LOSAT's `makeblastdb` of FASTA files made from the genomes of `tests/fasta`
 //! (`@TESTS@` in a step is `tests`), and edits of the files), and gives NCBI's standard output,
 //! standard error and exit status (`ncbi/<name>.{out,err,rc}`, the row's directory written
-//! `@CWD@`), frozen with the local official release and NCBI's makembindex and makeblastdb. NCBI is
-//! not run here. A row's first `NAME=value` words are variables of its run
-//! (`masker_fixtures::take_variables`).
+//! `@CWD@`; of a row with `-out NAME` also the file NAME, `ncbi/<name>.file`), frozen with the
+//! local official release and NCBI's makembindex and makeblastdb. NCBI is not run here. A row's
+//! first `NAME=value` words are variables of its run (`masker_fixtures::take_variables`).
 //!
 //! A row with a refusal is one where NCBI reads the index in a way that leaves the search
 //! undefined or fails:
@@ -402,10 +402,26 @@ fn rows_that_differ() -> Vec<String> {
                 )
                 .unwrap();
                 let want_err = text(err);
+                // A row with `-out NAME`: the file NAME is NCBI's (`<name>.file`), in LOSAT's words.
+                let file_same = match case.words.iter().position(|word| word == "-out") {
+                    Some(at) => {
+                        let want =
+                            losat::wording::losat_output_bytes(text(file("file")).as_bytes())
+                                .into_owned();
+                        fs::read(dir.join(&case.words[at + 1]))
+                            .ok()
+                            .is_some_and(|got| {
+                                messages_unwrapped(&String::from_utf8_lossy(&got))
+                                    == messages_unwrapped(&String::from_utf8_lossy(&want))
+                            })
+                    }
+                    None => true,
+                };
                 let same = output.status.code() == Some(rc)
                     && messages_unwrapped(&String::from_utf8_lossy(&output.stdout))
                         == messages_unwrapped(&want_out)
-                    && stderr == want_err;
+                    && stderr == want_err
+                    && file_same;
                 if !same {
                     eprintln!(
                         "--- {}: LOSAT status {:?}, NCBI {rc}\nLOSAT stderr: {stderr:?}\n\

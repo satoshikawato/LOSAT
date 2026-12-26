@@ -213,35 +213,29 @@ fn a_length_of_k_invalid_seq_pos_throws_where_the_read_resolves_it() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
-/// Every read of a letter throws (`SeqMap::reads_no_letter`) where each segment with letters is
-/// a Seq-data that the vector does not convert to its coding: the protein letters of a Bioseq of
-/// the molecule `other` (psiblast's PSSM query, rows `psother_*`), read in IUPACna (`Incompatible
-/// sequence codings: 2 -> 1`). A segment that reads (nucleotide letters, a gap) or a protein
-/// Bioseq's letters read; a Bioseq without letters reads none to throw.
+/// The protein letters of a Bioseq of the molecule `other` (psiblast's PSSM query, rows
+/// `psother_*`) are read in IUPACna, which no protein coding converts to; nucleotide letters under
+/// that molecule read.
 #[test]
-fn a_bioseq_reads_no_letter_where_every_segment_has_an_incompatible_coding() {
-    let reads_no_letter = |inst: &str| with_map(inst, |map| map.reads_no_letter());
-    let other = "repr raw, mol other, length 4, seq-data iupacaa \"ACDE\"";
-    assert!(reads_no_letter(other));
-    assert_eq!(
-        outcome(other, true, 0, 3),
-        "Incompatible sequence codings: 2 -> 1"
-    );
-    assert!(reads_no_letter(
-        "repr raw, mol other, length 4, seq-data ncbistdaa '01020304'H"
-    ));
-    assert!(reads_no_letter(
-        "repr delta, mol other, length 4, ext delta { literal { length 2, seq-data iupacaa \"AC\" }, \
-         literal { length 2, seq-data ncbieaa \"DE\" } }"
-    ));
-    for reads in [
-        "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
-        "repr raw, mol aa, length 4, seq-data iupacaa \"ACDE\"",
-        "repr delta, mol other, length 4, ext delta { literal { length 2 }, \
-         literal { length 2, seq-data iupacaa \"DE\" } }",
-        "repr raw, mol other, length 0, seq-data iupacaa \"\"",
-    ] {
-        assert!(!reads_no_letter(reads), "{reads}");
+fn a_bioseq_of_the_molecule_other_is_read_as_nucleotides() {
+    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 10)] {
+        assert_eq!(
+            outcome(
+                &format!("repr raw, mol other, length 4, seq-data {data}"),
+                true,
+                0,
+                3
+            ),
+            format!("Incompatible sequence codings: {coding} -> 1")
+        );
     }
-    assert!(!reads_no_letter(&raw(8, 8)));
+    assert_eq!(
+        outcome(
+            "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
+            true,
+            0,
+            3
+        ),
+        "ok"
+    );
 }

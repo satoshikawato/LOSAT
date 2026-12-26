@@ -1276,7 +1276,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
 }
 
 // The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
-// queries' order; `of_query`, which also reads `UnreadRows`): a query that has some reads its
+// queries' order; `of_query`, which also reads `DisplayEnds`): a query that has some reads its
 // own, every other query none.
 #[test]
 fn the_writer_reads_the_other_rows_kept_for_its_query() {
@@ -1285,14 +1285,14 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
         (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
     ];
     for q in [0, 2, 3, 5, 9] {
-        assert!(of_query(&other_rows, q).is_empty(), "query {q}");
+        assert!(of_query(&other_rows, q).is_none(), "query {q}");
     }
-    assert_eq!(of_query(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(of_query(&other_rows, 1), Some(&vec![(SeqKey::Query, true)]));
     assert_eq!(
         of_query(&other_rows, 4),
-        &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
+        Some(&vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)])
     );
-    assert!(of_query::<(SeqKey, bool)>(&[], 0).is_empty());
+    assert!(of_query::<Vec<(SeqKey, bool)>>(&[], 0).is_none());
 }
 
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
@@ -2060,13 +2060,14 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     assert!(plan.runs_differ(&[gi, record]));
 }
 
-// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
-// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
-// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
-// row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
-// Bioseq of the request is not read.
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was
+// `rows_unread`) ends the display before it writes anything (`GroupEnd::Prepare`) where a row's
+// read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the exception
+// of NCBI's sequence vector, which the display's `catch` takes) and gives `None` where every row
+// reads, whose letters the writer then reads (`SeqMap::letters`); a row of no Bioseq of the
+// request is not read.
 #[test]
-fn rows_unread_is_false_where_every_row_reads() {
+fn display_end_is_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;
     let nucleotide = |id: &str, length: usize, held: usize| {
         format!(
@@ -2091,16 +2092,302 @@ fn rows_unread_is_false_where_every_row_reads() {
     );
     let mut buffers = MapBuffers::default();
     let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
-    let unread = |keys: [Option<usize>; 2]| {
-        rows_unread(&letters, &aln, &scope, |row| {
-            keys[row].map(BioseqKey::Query)
-        })
-        .expect("no refusal")
+    let codes = GeneticCodes::new(1, 1);
+    let database_rows = std::cell::RefCell::new(Vec::new());
+    let end = |keys: [Option<usize>; 2]| {
+        letters
+            .display_end(
+                &aln,
+                &scope,
+                |row| keys[row].map(BioseqKey::Query),
+                |row, _| {
+                    database_rows.borrow_mut().push(row);
+                    Ok(())
+                },
+                None,
+                &codes,
+            )
+            .expect("no refusal")
     };
-    assert!(!unread([Some(0), Some(0)]));
-    assert!(unread([Some(0), Some(1)]));
-    assert!(unread([Some(1), None]));
-    assert!(!unread([Some(0), None]));
+    assert_eq!(end([Some(0), Some(0)]), None);
+    assert_eq!(end([Some(0), Some(1)]), Some(GroupEnd::Prepare));
+    // The throw of row 0 ends the display before the database's row is read.
+    assert_eq!(end([Some(1), None]), Some(GroupEnd::Prepare));
+    assert!(database_rows.borrow().is_empty());
+    assert_eq!(end([Some(0), None]), None);
+    assert!(database_rows.borrow().contains(&1));
+}
+
+// D64-insreads round 1 (line WQA, agent I-D64ins1c, 2026-12-23; web-qa-20261119/fix-d64xn/
+// insreads/DESIGN.md): `LetterCache::display_end` on the group of the NCBI probes d10, c3050 and
+// c2300 (row 0: a query of 200 residues, 0..99 and 100..199; row 1: 0..99, 100..1999 against
+// row 0's gap, 2000..2099). d10's row 1 is a delta Bioseq of 3,200 residues whose second literal
+// (1000..1099) holds 10 of its 100 letters: the anchored views read the insertion 100..1999 only
+// in `x_DoFills`, whose throw ends the group at the block of the insertion (`Block(k)`: line 60
+// the second block, 50 the third, 101 the first); with no line length the reads stop after
+// `x_PrepareRowData`, and the flat map reads 100..1999 there (`Prepare`). c3050 and c2300: a raw
+// Bioseq of 3,200 residues holding 3,050 or 2,300 letters, read through the vector's cache of
+// 1,024 letters from each read's start: the anchored read of 2000..2099 fills to 3024 (c2300
+// throws there, c3050 reads every letter, the insertion too).
+#[test]
+fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
+    use crate::report::serial::seqalign::Strand;
+    let residues = |n: usize| {
+        "ACDEFGHIKLMNPQRSTVWY"
+            .bytes()
+            .cycle()
+            .take(n)
+            .map(char::from)
+            .collect::<String>()
+    };
+    let literal = |length: usize, held: usize| {
+        format!(
+            "literal {{ length {length}, seq-data ncbieaa \"{}\" }}",
+            residues(held)
+        )
+    };
+    let delta = format!(
+        "seq {{ id {{ local str \"d10\" }}, inst {{ repr delta, mol aa, length 3200, ext delta \
+         {{ {}, {}, {} }} }} }}",
+        literal(1000, 1000),
+        literal(100, 10),
+        literal(2100, 2100)
+    );
+    let raw = |id: &str, length: usize, held: usize| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol aa, length {length}, \
+             seq-data ncbieaa \"{}\" }} }}",
+            residues(held)
+        )
+    };
+    let (value, count) = parse_query_bioseqs(&[
+        raw("q2", 200, 200),
+        delta,
+        raw("c3050", 3200, 3050),
+        raw("c2300", 3200, 2300),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let pair = PairDenseg::new(
+        &[0, 0, -1, 100, 100, 2000],
+        [100, 1900, 100],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        pair.stored_starts(),
+        pair.lens(),
+        pair.strands,
+        pair.widths,
+        pair.first_minus,
+    );
+    let codes = GeneticCodes::new(1, 1);
+    // Row 1 is the request's Bioseq `subject` (1: d10, 2: c3050, 3: c2300).
+    let end = |subject: usize, anchored: bool, line: Option<usize>| {
+        let mut buffers = MapBuffers::default();
+        let mut aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+        if anchored {
+            aln.set_anchor(0).expect("row 0 is anchored");
+        }
+        letters
+            .display_end(
+                &aln,
+                &scope,
+                |row| Some(BioseqKey::Query([0, subject][row])),
+                |_, _| Ok(()),
+                line,
+                &codes,
+            )
+            .expect("no refusal")
+    };
+    assert_eq!(end(1, true, Some(60)), Some(GroupEnd::Block(1)));
+    assert_eq!(end(1, true, Some(50)), Some(GroupEnd::Block(2)));
+    assert_eq!(end(1, true, Some(101)), Some(GroupEnd::Block(0)));
+    assert_eq!(end(1, true, None), None);
+    assert_eq!(end(1, false, None), Some(GroupEnd::Prepare));
+    assert_eq!(end(2, true, Some(60)), None);
+    assert_eq!(end(3, true, Some(60)), Some(GroupEnd::Prepare));
+}
+
+// D64-insreads review r1 M1 (line WQA, agent I-D64ins7 of ad-WQA-95, 2026-12-24; web-qa-20261119/
+// fix-d64xn/insreads/review-r1.md): a Bioseq whose packed Seq-data ends inside its last byte
+// (`cut`: 1,498 letters, 374 bytes of NCBI2na that hold 1,496) does not read whole
+// (`bioseq_reads_whole`: the whole read's last fill, which reads the byte past the data, is left to
+// the display's reads; `read_bioseq_map`, the SAM report's whole read, refuses it), and
+// `LetterCache::display_end` refuses only a read whose fill reaches that byte. Row 1 (`cut`, width
+// 3) reads 100..219, whose fill (NCBI's cache of 1,024 letters from the read's start) is
+// 100..1123: it reads. Its next read, 220..1419, fills 1124..1497 and is refused, unless the
+// translation of the read before it (`TranslateNAToAA`) throws first: with no genetic code for the
+// row the display ends there (`GroupEnd::Prepare`, which NCBI's `catch` takes) and the read past
+// the data is not made.
+#[test]
+fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
+    use crate::report::serial::seqalign::Strand;
+    let (value, count) = parse_query_bioseqs(&[
+        format!(
+            "seq {{ id {{ local str \"whole\" }}, inst {{ repr raw, mol na, length 1500, \
+             seq-data iupacna \"{}\" }} }}",
+            "ACGT".repeat(375)
+        ),
+        format!(
+            "seq {{ id {{ local str \"cut\" }}, inst {{ repr raw, mol na, length 1498, \
+             seq-data ncbi2na '{}'H }} }}",
+            "1B".repeat(374)
+        ),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let bioseq = |at: usize| match queries[at].letters(None) {
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => bioseq,
+        _ => unreachable!("a query Bioseq"),
+    };
+    assert!(bioseq_reads_whole(bioseq(0), "a query Bioseq").expect("reads whole"));
+    assert!(!bioseq_reads_whole(bioseq(1), "a query Bioseq").expect("left to the display"));
+    assert!(matches!(
+        crate::blast_formatter::tabular::read_bioseq_map(bioseq(1), "a query Bioseq"),
+        Err(LetterEnd::Refusal(_))
+    ));
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let end = |starts: &[i64], lens: &[u32], codes: GeneticCodes| {
+        let pair = PairDenseg::new(
+            starts,
+            lens.iter().copied(),
+            [Strand::Plus, Strand::Plus],
+            [1, 3],
+        );
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            pair.stored_starts(),
+            pair.lens(),
+            pair.strands,
+            pair.widths,
+            pair.first_minus,
+        );
+        let mut buffers = MapBuffers::default();
+        let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+        letters.display_end(
+            &aln,
+            &scope,
+            |row| Some(BioseqKey::Query(row)),
+            |_, _| Ok(()),
+            None,
+            &codes,
+        )
+    };
+    assert_eq!(
+        end(&[0, 100], &[40], GeneticCodes::new(1, 1)).expect("no refusal"),
+        None
+    );
+    let past = end(&[0, 100, 40, 220], &[40, 400], GeneticCodes::new(1, 1))
+        .expect_err("a read past the data");
+    assert!(
+        past.to_string().contains("(NCBI reads past the data)"),
+        "{past}"
+    );
+    assert_eq!(
+        end(&[0, 100, 40, 220], &[40, 400], GeneticCodes::new(1, 0)).expect("no refusal"),
+        Some(GroupEnd::Prepare)
+    );
+}
+
+// D64-insreads step 7 (line WQA, agent I-D64ins2b, 2026-12-24; NCBI's `PruneSeqalign` keeps the
+// first `-num_alignments` hits, blast_format.cpp:1551; one list since I-2331bf, 2026-12-25):
+// outfmt 0 decodes the letters of the HSPs of the hits that `-num_alignments` shows, by rank
+// without a sort; under a sort that leaves hits out, of the subjects that the pre-pass gives as
+// shown (`QueryEnds::shown`, `align_letters`; a `-subject` Bioseq joined in a hit is its own
+// subject), else of every hit; the query-anchored views none; an HSP listed with an end is
+// skipped.
+#[test]
+fn written_hits_decode_the_alignments_that_the_display_shows() {
+    use AlignLetters::{Decoded as D, Skipped as S, Unread as U};
+    let counts = crate::blastinput::report_counts::ReportCounts {
+        hitlist_size: 500,
+        num_descriptions: 3,
+        num_alignments: 2,
+    };
+    // Each HSP's index, subject and hit rank: the HSP 2 is of the `-subject` Bioseq 5 joined in
+    // the hit of rank 1, whose run's subject is 1.
+    let reads = |ends: Option<&QueryEnds>, align: usize| -> Vec<AlignLetters> {
+        [(0, 0, 0), (1, 0, 0), (2, 5, 1), (3, 2, 2), (4, 4, 4)]
+            .iter()
+            .map(|&(i, subject, rank)| align_letters(ends, i, (subject, rank), align))
+            .collect()
+    };
+    let sorted = |ends: Vec<(usize, GroupEnd)>, shown: &[usize]| QueryEnds {
+        ends,
+        shown: Some(SubjectBits::of(6, shown.iter().copied())),
+    };
+    let (keep, align) = written_hits(&counts, false, PairwiseView::Pairwise, 5);
+    assert_eq!((keep, align), (3, 2));
+    assert_eq!(reads(None, align), [D, D, D, U, U]);
+    let (keep, align) = written_hits(&counts, true, PairwiseView::Pairwise, 5);
+    assert_eq!((keep, align), (usize::MAX, usize::MAX));
+    assert_eq!(
+        reads(Some(&sorted(Vec::new(), &[5, 2])), align),
+        [U, U, D, D, U]
+    );
+    assert_eq!(reads(None, align), [D; 5]);
+    assert_eq!(
+        reads(
+            Some(&sorted(vec![(2, GroupEnd::Prepare)], &[0, 4, 5])),
+            align
+        ),
+        [D, D, S, U, D]
+    );
+    let skipped = QueryEnds {
+        ends: vec![(3, GroupEnd::Prepare)],
+        shown: None,
+    };
+    assert_eq!(reads(Some(&skipped), align), [D, D, D, S, D]);
+    let anchored = PairwiseView::QueryAnchored {
+        anchored: true,
+        identity: true,
+    };
+    let (_, align) = written_hits(&counts, false, anchored, 5);
+    assert_eq!(reads(None, align), [U; 5]);
+}
+
+// Review r3 M1 of #2331 (line WQA, agent I-2331r3f, 2026-12-25): under a sort that leaves hits
+// out of outfmt 0's alignments, the pre-pass keeps for the writer the subjects that these show,
+// one bit each (`QueryEnds::shown`, `displayed_subjects`), not an entry for each HSP that it leaves
+// out (at 29fc6db9a1 a `(usize, Option<GroupEnd>)` of 24 bytes, in a list grown by push): with
+// `-num_alignments 0`, where no hit is shown, a query of 1,000 one-HSP hits keeps 16 words and no
+// HSP, and the writer reads the letters of none of its HSPs.
+#[test]
+fn a_sort_keeps_the_subjects_shown_one_bit_each() {
+    use crate::report::db_subject::PairwiseReads;
+    let hits: Vec<Vec<usize>> = (0..1000).map(|s| vec![s]).collect();
+    let none = PairwiseReads {
+        hits: hits.clone(),
+        described: Vec::new(),
+        aligned: 0,
+    };
+    let ends = QueryEnds {
+        ends: Vec::new(),
+        shown: Some(displayed_subjects(1000, &none)),
+    };
+    let shown = ends.shown.as_ref().expect("a sort's subjects");
+    assert_eq!(std::mem::size_of_val(&*shown.0), 128);
+    assert!((0..1000u32).all(|s| {
+        align_letters(Some(&ends), s as usize, (s, s), usize::MAX) == AlignLetters::Unread
+    }));
+    // The first two hits in the sort's order, the second with a `-subject` Bioseq joined (999).
+    let mut sorted = hits;
+    sorted.swap(0, 700);
+    sorted[1].push(999);
+    let two = PairwiseReads {
+        hits: sorted,
+        described: Vec::new(),
+        aligned: 2,
+    };
+    let shown = displayed_subjects(1000, &two);
+    let members: Vec<usize> = (0..1100).filter(|&s| shown.contains(s)).collect();
+    assert_eq!(members, [1, 700, 999]);
+    assert_eq!(std::mem::size_of_val(&*shown.0), 128);
+    // A subject past the query's is in no set.
+    assert_eq!(&*SubjectBits::of(3, [2, 5, 64]).0, &[0b100]);
 }
 
 /// A Seq-align with the scores `scores` after its `e_value` and `bit_score` and, where `seqid` is

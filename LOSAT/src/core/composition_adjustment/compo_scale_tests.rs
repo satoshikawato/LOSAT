@@ -93,7 +93,7 @@ fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
     assert_eq!(sbp.ideal_k, 0.13395614448848181);
     let info = PosMatrixInfo::new(
         &query,
-        &search.freq_ratios,
+        search.freq_ratios.iter().copied(),
         &sbp,
         32.0,
         file_ungapped(&search),
@@ -102,6 +102,51 @@ fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
     assert_eq!(info.ungapped_lambda, 0.32206865605351226 / 32.0);
     assert_eq!(info.gapped_k, 0.042084934723385127);
     assert_eq!(info.start_matrix.len(), 398);
+
+    // The scaling hands back the file's ratios bit for bit, and the redo's start ratios, made
+    // over them in place, are those of `s_GetPosBasedStartFreqRatios` from the file's ratios.
+    let bits = |rows: &[[f64; BLASTAA_SIZE]]| -> Vec<u64> {
+        rows.iter().flatten().map(|ratio| ratio.to_bits()).collect()
+    };
+    let scaled = crate::core::psi::scale_pos_matrix(
+        &query,
+        search.freq_ratios.iter().copied(),
+        &sbp,
+        32.0,
+        file_ungapped(&search),
+    );
+    assert_eq!(bits(&scaled.freq_ratios), bits(&search.freq_ratios));
+    let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();
+    // (The standard probabilities of `*` and X are 0.)
+    let start_row = |residue: u8, ratios: &[f64; BLASTAA_SIZE]| -> [f64; BLASTAA_SIZE] {
+        let residue = usize::from(residue);
+        std::array::from_fn(|j| {
+            if standard_prob[residue] > 1e-4 && standard_prob[j] > 1e-4 && ratios[j] > 1e-4 {
+                ratios[j] / standard_prob[j]
+            } else {
+                sbp.freq_ratios[residue][j]
+            }
+        })
+    };
+    let start: Vec<[f64; BLASTAA_SIZE]> = query
+        .iter()
+        .zip(&search.freq_ratios)
+        .map(|(&residue, ratios)| start_row(residue, ratios))
+        .collect();
+    assert_eq!(bits(&info.start_freq_ratios), bits(&start));
+
+    // Every test of a cell, on ratios around its bound: a standard letter and one that is not (A
+    // and U), with the same ratio in every column.
+    let above = f64::from_bits(1e-4f64.to_bits() + 1);
+    for letter in [b'A', b'U'] {
+        let residue = crate::utils::matrix::aa_char_to_ncbistdaa(letter);
+        for ratio in [0.0, 1e-4, above, 0.5, f64::INFINITY, f64::NAN] {
+            let mut rows = [[ratio; BLASTAA_SIZE]];
+            pos_based_start_freq_ratios(&[residue], &mut rows, &sbp);
+            let expected = start_row(residue, &[ratio; BLASTAA_SIZE]);
+            assert_eq!(bits(&rows), bits(&[expected]), "{} {ratio}", letter as char);
+        }
+    }
 }
 
 /// The ungapped block of a PSSM file (all three values present).
@@ -143,7 +188,8 @@ fn a_factor_1_pssm_without_score_frequencies_keeps_the_files_block() {
     let kbp_psi = file_ungapped(&search);
     assert_eq!(kbp_psi.lambda, 0.31673860011845001);
     assert_eq!(kbp_psi.k, 0.13910107343338302);
-    let info = PosMatrixInfo::new(&query, &search.freq_ratios, &sbp, 32.0, kbp_psi).unwrap();
+    let ratios = search.freq_ratios.iter().copied();
+    let info = PosMatrixInfo::new(&query, ratios, &sbp, 32.0, kbp_psi).unwrap();
     assert_eq!(info.ungapped_lambda, 0.31673860011845001 / 32.0);
     assert_eq!(info.gapped_k, 0.042574710048176159);
 }

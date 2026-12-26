@@ -36,10 +36,9 @@ pub(in super::super) fn info_of(consensus: &[u8]) -> PosMatrixInfo {
         },
     )
     .unwrap();
-    let ratios = vec![[0.0; crate::core::blast_util::BLASTAA_SIZE]; consensus.len()];
     PosMatrixInfo::new(
         consensus,
-        &ratios,
+        consensus.iter().map(|_| [0.0; 28]),
         &sbp,
         SCALING_FACTOR,
         KarlinBlk {

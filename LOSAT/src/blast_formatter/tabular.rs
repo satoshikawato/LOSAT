@@ -1178,25 +1178,22 @@ fn subject_holding_own_handle(
     let make = |handle: &[u8]| {
         let pass = own_key_joins_unlinked(id);
         let mut first: Option<usize> = None;
+        // The last copy that another id finds.
+        let mut by_another: Option<usize> = None;
         for at in index.own_holders(own) {
             if holds_handle(subjects[at], handle) {
                 first = Some(first.map_or(at, |first| first.min(at)));
+                if made.at_reads && has_another_handle(subjects[at], id) {
+                    by_another = by_another.max(Some(at));
+                }
             } else if !pass {
                 return Some(Finds::Several);
             }
         }
-        let first = first?;
-        let found_by_another = made.at_reads
-            && index.own_holders(own).any(|at| {
-                at != first
-                    && holds_handle(subjects[at], handle)
-                    && has_another_handle(subjects[at], id)
-            });
-        Some(if found_by_another {
-            Finds::Several
-        } else {
-            Finds::One(first)
-        })
+        if by_another > first {
+            return Some(Finds::Several);
+        }
+        first.map(Finds::One)
     };
     with_handle_key(id, |handle| made.get_or_make(handle, || make(handle)))
         .unwrap_or(Some(Finds::Several))

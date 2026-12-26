@@ -206,7 +206,7 @@ fn short_chunk_refusals_name_the_oid_and_pass_as_is() {
     let undefined_prefix = |program: &str, target: &str| {
         format!(
             "{program}: {target} has alignments across a chunk overlap whose \
-             merged score calculation is undefined in NCBI BLAST+"
+             merged score calculation is undefined in NCBI BLAST+ (zero length sum or"
         )
     };
     for (error, prefix, suffix) in [
@@ -219,6 +219,11 @@ fn short_chunk_refusals_name_the_oid_and_pass_as_is() {
             chunk_merge_undefined_refusal(17, Some(-2), "TBLASTN"),
             undefined_prefix("TBLASTN", "sequence of OID 17, frame -2"),
             "LOSAT's TBLASTN does not support it",
+        ),
+        (
+            chunk_merge_undefined_refusal_of("query frame -2", "RPSTBLASTN"),
+            undefined_prefix("RPSTBLASTN", "query frame -2"),
+            "LOSAT's RPSTBLASTN does not support it",
         ),
         (
             last_range_overlap_merge_refusal(17, "BLASTP"),

@@ -1,0 +1,13 @@
+--- a/LOSAT/src/algorithm/blastp/blast_engine/shared.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/shared.rs
+@@ -252,7 +252,9 @@
+         }
+         let t = Instant::now();
+         let len = ctx[0].aa_len;
+-        if !(3..=4096).contains(&len)
++        // Optional conservative policy. Keep force available to study long inputs.
++        if (auto && len > 512)
++            || !(3..=4096).contains(&len)
+             || ctx.len() * (len + 1) > 200000
+             || ctx.iter().enumerate().any(|(i, c)| {
+                 c.frame_base as usize != i * (len + 1)

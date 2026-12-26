@@ -168,6 +168,11 @@ def cases(s):
         for n,d in ([(128,12),(128,80),(1024,12)] if s=='large' else [(1024,80)]):
             for p in pair:
                 yield c(p,n,d,r=1)
+    elif s in ['held','longcheck']:
+        for g,l in [(0,900),(17,300),(17,450),(17,600),(17,900),(29,300),(29,450),(29,600),(29,900)]:
+            yield c('near',g=g,l=l)
+        for g in (17,29):
+            yield c('diverse',g=g,l=900)
     elif s=='bound':
         for n,d in [(128,1),(128,12),(1024,1),(1024,12),(1024,80)]:
             for p in pair:
@@ -191,7 +196,7 @@ def measure(opts,ds,tmp,i,case):
         chunk=tmp/f'{j}.faa'
         chunk.write_bytes(b''.join(b'>'+record for record in sf[j:j+32]))
         pieces.append(chunk)
-    test=opts.suite=='test'
+    test=opts.suite in ('test','longcheck')
     heavy=opts.suite in ('large','giant','limits')
     if opts.suite=='bound' and d*n>1536: heavy=True
     modes=DEFAULT.copy()
@@ -213,6 +218,9 @@ def measure(opts,ds,tmp,i,case):
             for order,mode in enumerate(schedule):
                 argv=['blastp'] if mode=='ncbi' else ['./devbin' if mode in ('dev','split','b32','b64') else './newbin','blastp']
                 env=dict(os.environ,LOSAT_SHARE=mode if mode in ('force','auto') else 'off')
+                if mode=='guard':
+                    argv[0]='./guardbin'
+                    env['LOSAT_SHARE']='auto'
                 if mode in ('b32','b64','u32','u64'):
                     # At length 300 a batch of 9600 letters is exactly 32 records.
                     # Keep the native CLI and one process with multiple engine blocks.
@@ -225,7 +233,7 @@ def measure(opts,ds,tmp,i,case):
                 trace=test and p=='boundary' and fmt=='6' and mode in ('off','force','auto')
                 if trace:
                     env['LOSAT_PROBE']='trace'
-                elif rep==0 and fmt=='6' and not heavy and mode in ('off','force','auto','u32','u64'):
+                elif rep==0 and fmt=='6' and not heavy and mode in ('off','force','auto','u32','u64','guard'):
                     env['LOSAT_PROBE']='1'
                 qs=pieces if mode=='split' else [q]
                 totals=[0]*11
@@ -311,7 +319,7 @@ def main():
     start=CLOCK()
     log('INFO',dict(options=vars(opts),runner=platform.platform(),python=platform.python_version(),
         cpu=next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),platform.machine()+' '+platform.processor()),
-        cpus=sorted(os.sched_getaffinity(0)),builds={bin:digest(Path(bin).read_bytes()) for bin in ['devbin','newbin']},
+        cpus=sorted(os.sched_getaffinity(0)),builds={bin:digest(Path(bin).read_bytes()) for bin in ['devbin','newbin']+(['guardbin'] if Path('guardbin').is_file() else [])},
         commit=os.getenv('GITHUB_SHA'),run=os.getenv('GITHUB_RUN_ID'),arena=os.getenv('MALLOC_ARENA_MAX'),
         ncbi=sp.check_output(['blastp','-version'],text=True).strip() if shutil.which('blastp') else None,
         ext=EXT,fields=FIELDS))

@@ -1410,10 +1410,11 @@ fn a_lookups_build_of_the_oid_list_owes_a_failed_search_no_line() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
 /// LOSAT's own reads of the titles and the taxids, which look through a database before its
-/// search (`taxdb_may_refuse`, the block search's title checks), stand for no read of NCBI: they
-/// answer an error for each record with parsed Seq-ids (`tests/db_search/dlz/dpigsl`) and leave no
-/// mark, so an error of the search's set-up after them owes no line (line DBID dlz-alias-sl, case
-/// B1 of review 2). The next read of the header as NCBI makes it marks.
+/// search (`taxdb_may_refuse`, the block search's title checks), stand for no read of NCBI: over
+/// `tests/db_search/dlz/dpigsl` each fails (`deflines`, `defline_taxids` and their two visits at a
+/// record with parsed Seq-ids, `visit_defline_set_taxids` at the list) and leaves no mark, so an
+/// error of the search's set-up after them owes no line (line DBID dlz-alias-sl, case B1 of review
+/// 2). The next read of the header as NCBI makes it marks.
 #[test]
 fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");

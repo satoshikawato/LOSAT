@@ -1458,8 +1458,8 @@ impl Volume {
 
     /// `with_header_record`'s read of the record without the mark: LOSAT's own reads that NCBI does
     /// not make, such as those of the titles and the taxids (`deflines`, `defline_taxids` and the
-    /// visits), with which LOSAT looks through a database before its search and which answer an
-    /// error for every record with parsed Seq-ids.
+    /// visits), with which LOSAT looks through a database before its search. `deflines`,
+    /// `defline_taxids` and their two visits answer an error for every record with parsed Seq-ids.
     fn read_header_record<T>(
         &self,
         oid: u32,

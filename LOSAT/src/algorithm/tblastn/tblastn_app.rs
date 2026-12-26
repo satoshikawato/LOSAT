@@ -98,10 +98,9 @@ fn batch_reached(
     first: usize,
 ) -> bool {
     let ended = failed.map(|(range, _)| range.start);
-    match reported {
-        Some(reported) => reported.loads.reaches_batch(first, ended),
-        None => crate::report::db_subject::HitLoads::default().reaches_batch(first, ended),
-    }
+    let no_walk = crate::report::db_subject::HitLoads::default();
+    let walk = reported.map_or(&no_walk, |reported| &reported.loads);
+    walk.reaches_batch(first, ended)
 }
 
 /// The first read of the database `database` (`-db`), where NCBI reads it, in the preliminary

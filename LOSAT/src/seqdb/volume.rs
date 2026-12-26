@@ -1444,6 +1444,9 @@ impl Volume {
     /// path of the header file, which the messages of its decode name: the open file's own, not a
     /// name built again for each record. The record is lent from the thread's buffer of the reads
     /// of a range (`DbFile::with_range`): a read of one header per sequence allocates no record.
+    /// The reads that stand for NCBI's own `GetHdr` and `GetSeqIDs` (`header`, `defline_set`,
+    /// `header_set_in`, `line_read`) come here, and only here a failure marks the volume
+    /// (`failed_header_read`): `read` holds the whole of such a read, its filter of the lines too.
     fn with_header_record<T>(
         &self,
         oid: u32,
@@ -1453,8 +1456,10 @@ impl Volume {
             .map_err(|error| self.failed_header_read(error))
     }
 
-    /// `with_header_record`'s read of the record, also LOSAT's own reads that NCBI does not make,
-    /// whose failure marks nothing.
+    /// `with_header_record`'s read of the record without the mark: LOSAT's own reads that NCBI does
+    /// not make, such as those of the titles and the taxids (`deflines`, `defline_taxids` and the
+    /// visits), with which LOSAT looks through a database before its search and which answer an
+    /// error for every record with parsed Seq-ids.
     fn read_header_record<T>(
         &self,
         oid: u32,
@@ -1506,7 +1511,7 @@ impl Volume {
 
     /// The `taxid` of each definition line of the sequence `oid` (volume-relative), 0 for none.
     pub fn defline_taxids(&self, oid: u32) -> Result<Vec<i32>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, |record, path| {
             self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
         })
     }
@@ -1604,10 +1609,11 @@ impl Volume {
     // list's test of a Seq-id, `filter::line_mask`): the lines of the alias files' id lists come
     // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
     // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
-    /// The `error` of a read of a header (one that cannot be read or decoded, or whose lines the
-    /// volume cannot filter), after the mark that NCBI built the OID list before it, which the
-    /// database asks its volumes for (`SeqDb::take_cerr`). Only a failed read comes here: a read
-    /// that succeeds tests nothing for the mark.
+    /// The `error` of a read that stands for NCBI's of a header (one that cannot be read or
+    /// decoded, or whose lines the volume cannot filter), after the mark that NCBI built the OID
+    /// list before it, which the database asks its volumes for (`SeqDb::take_cerr`). Called by
+    /// `with_header_record` alone, on its cold path: a read that succeeds tests nothing for the
+    /// mark, and LOSAT's own reads (`read_header_record`) set none.
     #[cold]
     #[inline(never)]
     fn failed_header_read(&self, error: SeqDbError) -> SeqDbError {
@@ -1863,16 +1869,15 @@ impl Volume {
             let kept = self.with_header_record(oid, holds_a_seqid)?;
             return Ok((kept, false));
         }
-        let set = self.with_header_record(oid, decode_full)?;
-        let kept = self
-            .filtered_mask(oid, &set)
-            .map_err(|error| self.failed_header_read(error))?
-            .is_some_and(|mask| {
+        self.with_header_record(oid, |record, path| {
+            let set = decode_full(record, path)?;
+            let kept = self.filtered_mask(oid, &set)?.is_some_and(|mask| {
                 mask.iter()
                     .zip(&set.deflines)
                     .any(|(&keep, defline)| keep && !defline.ids.is_empty())
             });
-        Ok((kept, set.utf8))
+            Ok((kept, set.utf8))
+        })
     }
 
     /// `decoded`, the definition lines of `record` (one sequence's header), without those
@@ -2011,7 +2016,7 @@ impl Volume {
     /// taxids of the same decode). The reads of the stored titles (`deflines`, `visit_deflines_as`)
     /// decode the taxid; only `stored_deflines` skips it.
     pub fn deflines_as(&self, oid: u32, want_taxid: bool) -> Result<Vec<Defline>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, |record, path| {
             self.kept_lines(
                 oid,
                 record,
@@ -2469,7 +2474,6 @@ impl Volume {
                     path,
                     decode_deflines_as(record, path, oid, want_taxid),
                 )
-                .map_err(|error| self.failed_header_read(error))
             },
             visit,
         )
@@ -2492,7 +2496,6 @@ impl Volume {
             &|oid| self.defline_taxids(oid),
             &|oid, record, path| {
                 self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
-                    .map_err(|error| self.failed_header_read(error))
             },
             visit,
         )
@@ -2519,7 +2522,11 @@ impl Volume {
             first,
             end,
             piece_bytes,
-            &|oid| self.defline_set(oid).map(taxids),
+            &|oid| {
+                self.read_header_record(oid, |record, path| {
+                    self.decode_kept_set(oid, record, path).map(taxids)
+                })
+            },
             &|oid, record, path| self.decode_kept_set(oid, record, path).map(taxids),
             visit,
         )

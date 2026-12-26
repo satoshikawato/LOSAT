@@ -987,35 +987,31 @@ fn round_call_error(
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
 /// The error of a query's search of a deltablast batch whose database cannot be read (`failure`),
-/// after the lines of the alias files' id lists: the read of a sequence file that cannot be opened
-/// follows the search's first request of OIDs, which builds the OID list (`start_posts` where
-/// `-show_domain_hits` took the lines, else `search_start_posts`); the setup's read of OID 0 comes
-/// before the request, without the lines (NCBI 2.17.0, probes of line DBID dlz-alias-sl).
+/// after the lines of the alias files' id lists (`start_posts`): the read of a sequence file that
+/// cannot be opened follows the search's first request of OIDs, which builds the OID list; the
+/// setup's read of OID 0 comes before the request, without the lines (NCBI 2.17.0, probes of line
+/// DBID dlz-alias-sl).
 #[cold]
 #[inline(never)]
 fn unreadable_delta_search(
     failure: crate::algorithm::common::database::PsiSearchReadFailure,
     args: &ResolvedBlastpArgs,
-    subject_source: BlastpSubjectSource<'_>,
     start_posts: Option<crate::report::diag_log::Posts>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<anyhow::Error> {
-    if let (false, Some(database)) = (failure.precedes_setup_checks(), subject_source.database()) {
-        start_posts
-            .unwrap_or_else(|| {
-                crate::algorithm::common::database::search_start_posts(database.seqdb())
-            })
-            .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    if let Some(posts) = start_posts.filter(|_| !failure.precedes_setup_checks()) {
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     Ok(failure.error(args.app.name()))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-/// Writes the lines `start_posts` that `-show_domain_hits` took from the first query's search,
-/// which makes the first request of OIDs, after that search: before the later queries' profile
-/// inputs and before the search's error; none where the search failed (not `searched`) before the
-/// request (`SeqDb::search_built_oid_list`; NCBI 2.17.0, case B2 of review 1 of line DBID
-/// dlz-alias-sl). Once: `start_posts` is none after.
+/// Writes the lines `start_posts` of a deltablast batch (`search_delta_batch`) after its first
+/// query's search, which makes the first request of OIDs: before the later queries' profile
+/// inputs, the lines of the domain database's reopening and their errors among them, and before
+/// the search's error; none where the search failed (not `searched`) before the request
+/// (`SeqDb::search_built_oid_list`; NCBI 2.17.0, cases B2 of review 1 and S1 of review 2 of line
+/// DBID dlz-alias-sl). Once: `start_posts` is none after.
 #[inline(never)]
 fn write_delta_start(
     start_posts: &mut Option<crate::report::diag_log::Posts>,
@@ -1859,18 +1855,16 @@ fn search_delta_batch(
     let mut first_pssm = None;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:93-150
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-    // `CDeltaBlast::Run` makes the search's first request of `-db`'s OIDs after the domain
-    // search and the PSSMs, before the application formats the batch: NCBI's lines of the alias
-    // files' id lists where it builds the OID list there (`search_start_posts`) come before the
-    // first domain section of `-show_domain_hits` (taken here, before the rounds' calls take
-    // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3). A batch
-    // that stops is not formatted: the first search of `-db` writes them, as without the option
-    // (none where the first query fails; NCBI 2.17.0 probes `dbn.se.sdh`, `dbn.efirst.sdh` of fix
-    // round 1 of line RL4 item deltablast-rpsdb-nomatrix-row).
-    let mut start_posts = domain_reports
-        .as_ref()
-        .filter(|_| stop_at.is_none())
-        .and(subject_source.database())
+    // `CDeltaBlast::Run` makes the search's first request of `-db`'s OIDs in its search of the
+    // batch's first query, before the later queries' profile inputs, and before the application
+    // formats the batch: NCBI's lines of the alias files' id lists where it builds the OID list
+    // there (`search_start_posts`) come after that search (`write_delta_start`; taken here,
+    // before the rounds' calls take them), in a batch that stops too, and none where the first
+    // query fails before its search (NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of
+    // line RG-F3; `dbn.se`, `dbn.se.sdh`, `dbn.efirst.sdh` of fix round 1 of line RL4 item
+    // deltablast-rpsdb-nomatrix-row, row `db.aff.dl.dbn.se.6`).
+    let mut start_posts = subject_source
+        .database()
         .map(|database| crate::algorithm::common::database::search_start_posts(database.seqdb()));
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
@@ -1991,21 +1985,9 @@ fn search_delta_batch(
             return Err(unreadable_delta_search(
                 failure,
                 args,
-                subject_source,
                 start_posts,
                 outputs,
             )?);
-        }
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-        // A batch that stops makes no report, which writes the posts of the search's first
-        // request of `-db`'s OIDs (`search_start_posts`) where the batch's search made it: the
-        // query's search makes it, so its lines come here, before the later queries' profile
-        // inputs and the engine's error (once: none after, nor in a later batch; NCBI 2.17.0
-        // probe `dbn.se` of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, row
-        // `db.aff.dl.dbn.se.6`).
-        if let Some(database) = call.call_source.database().filter(|_| stop_at.is_some()) {
-            crate::algorithm::common::database::search_start_posts(database.seqdb())
-                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         let searched = search_call(
             round_args,

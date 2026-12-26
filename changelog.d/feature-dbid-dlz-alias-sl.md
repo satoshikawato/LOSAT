@@ -8,7 +8,12 @@
   `LENGTH` given), the alias file's warning about its list now comes where NCBI BLAST+ 2.17.0 writes it: before the
   error of a sequence file that cannot be read (`blastp`, `psiblast`, `tblastn` and `tblastx`, and `deltablast` with
   more than one thread, wrote the error alone), and not before an error of the search's set-up (`blastn`, `blastx` and
-  `tblastx` wrote it before `The average subject length is too short`); `blastx` and `tblastx` over such a database whose sequences
-  cannot be read and whose average length is 0 now report the length error, as NCBI BLAST+ does (they reported the read's error).
+  `tblastx` wrote it before `The average subject length is too short`). This holds for every failed search but a batch
+  that LOSAT refuses for its query ids (one id twice in a record, or two records that share a part of their ids).
+  `blastx` and `tblastx` over such a database whose sequences cannot be read and whose average length is 0 now report
+  the length error, as NCBI BLAST+ does (they reported the read's error).
   The warning also comes before the error of a sequence header that cannot be decoded (`tblastn`, `rpsblast`,
   `rpstblastn` and `deltablast -rpsdb` wrote the error alone) and before `Traceback failed` of `tblastn`.
+  `deltablast` over such a `-db` writes the warning at its first query's search: before the error of a later query's
+  domains and with `-outfmt 11` (it wrote none), and before the warning of a later query's opening of `-rpsdb` (it
+  wrote it after).

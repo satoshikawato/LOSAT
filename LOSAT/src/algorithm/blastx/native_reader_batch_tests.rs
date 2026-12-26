@@ -37,7 +37,8 @@ fn unit_results(queries: usize, skipped: bool) -> Vec<BatchResults> {
 }
 
 /// A call that writes a tabular and a pairwise report checks the pairwise one's sort, whichever
-/// is first, and two pairwise reports are checked in the sort of each.
+/// is first, and two pairwise reports are checked in the sort of each: outfmt 0's in all its hits,
+/// outfmt 1's in those of its description table.
 #[test]
 fn the_asks_of_several_formats_keep_the_sorts_of_the_pairwise_ones() {
     let asks = |outfmt: u8| {
@@ -45,22 +46,27 @@ fn the_asks_of_several_formats_keep_the_sorts_of_the_pairwise_ones() {
         options.outfmt = outfmt;
         options.formatting.sort_hits = Some(2);
         options.formatting.sort_hsps = Some(1);
+        options.num_descriptions = 3;
         ReportedAsks::at(&options, None)
     };
-    let sort = |hsps| {
-        Some(crate::report::hit_sort::ReportSort {
-            hits: Some(2),
-            hsps,
+    let sort = |hsps, hits| {
+        Some(crate::report::pairwise::JoiningSort {
+            sort: crate::report::hit_sort::ReportSort {
+                hits: Some(2),
+                hsps,
+            },
+            hits,
         })
     };
+    let (all, table) = (usize::MAX, 3);
     let sorts = |first: u8, later: u8| {
         let pairwise = asks(first).or(asks(later)).pairwise;
         pairwise.map(|reading| reading.sorts())
     };
-    assert_eq!(sorts(6, 0), Some([sort(Some(1)), None]));
-    assert_eq!(sorts(0, 6), Some([sort(Some(1)), None]));
-    assert_eq!(sorts(0, 1), Some([sort(Some(1)), sort(None)]));
-    assert_eq!(sorts(1, 0), Some([sort(None), sort(Some(1))]));
+    assert_eq!(sorts(6, 0), Some([sort(Some(1), all), None]));
+    assert_eq!(sorts(0, 6), Some([sort(Some(1), all), None]));
+    assert_eq!(sorts(0, 1), Some([sort(Some(1), all), sort(None, table)]));
+    assert_eq!(sorts(1, 0), Some([sort(None, table), sort(Some(1), all)]));
     assert_eq!(sorts(6, 7), None);
 }
 

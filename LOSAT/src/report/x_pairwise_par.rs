@@ -552,24 +552,30 @@ impl<'h> QueryGroup<'h> {
     /// The check of one query's hits before its pairwise reports
     /// (`common::database::refuse_sorted_joined_hits`): `apart(a, b)` of the own subjects `a` and
     /// `b` of the last HSP of a hit and the first HSP of the next hit, for each two hits that the
-    /// sort `sort` (`-sorthits`, `-sorthsps`; TBLASTX's `tblastx`) puts next to each other and
+    /// sort of `joining` (`-sorthits`, `-sorthsps`; TBLASTX's `tblastx`) puts next to each other and
     /// that `joins(a, b)` does not join, where the HSPs `hits` (as [`Self::read_order`] takes them,
     /// with their values `scores`) are grouped, sorted and joined as [`Self::read_order`] groups,
     /// sorts and joins them (`sort_group`, the one answer to which hits the sort joins); the first
-    /// error of `apart`. Nothing is read (or allocated) where `sort` sorts nothing.
+    /// error of `apart`. Of those, only the pairs whose first hit is one of the first `joining.hits` hits
+    /// are asked: NCBI's description table takes the Seq-aligns after its last line's into that
+    /// line while their ids match, and a hit of several copies is one line. Nothing is read (or
+    /// allocated) where the sort sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
         joins: impl Fn(u32, u32) -> bool,
-        (sort, tblastx): (super::hit_sort::ReportSort, bool),
+        (joining, tblastx): (super::pairwise::JoiningSort, bool),
         mut apart: impl FnMut(u32, u32) -> Result<(), E>,
     ) -> Result<(), E> {
+        let super::pairwise::JoiningSort { sort, hits: shown } = joining;
         if !sort.sorts() {
             return Ok(());
         }
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
         let (_, order, grouped) = group_rows(&hits, &joins);
         let mut refused = Ok(());
+        // The number of the hit that `before` ends, from 1.
+        let mut hit = 1;
         sort_group(
             &order,
             &grouped,
@@ -577,8 +583,11 @@ impl<'h> QueryGroup<'h> {
             |&(own, _)| own,
             |before, first| {
                 let joined = joins(before, first);
-                if !joined && refused.is_ok() {
-                    refused = apart(before, first);
+                if !joined {
+                    if refused.is_ok() && hit <= shown {
+                        refused = apart(before, first);
+                    }
+                    hit += 1;
                 }
                 joined
             },

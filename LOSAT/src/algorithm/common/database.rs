@@ -5848,6 +5848,7 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// two a query needs:
 /// - where the sort puts the hits in another order, any two may become neighbours: with no two
 ///   matching ids (`any_joined_in_reports`) neither check can refuse, else both run;
+/// - a sort whose report shows no hit's joins (outfmt 1 to 4 without descriptions) needs neither;
 /// - `-sorthsps` alone keeps the order of the hits, but a hit that shows two subjects may then
 ///   begin or end with the other one's HSP, which can match the hit beside it: the sorted check
 ///   runs where two neighbours of the search's order have matching ids;
@@ -5860,7 +5861,7 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 pub(crate) fn check_joined_hits<'a, S, T, I>(
     query: usize,
     subjects: impl Fn() -> S,
-    (sorts, tblastx): ([Option<crate::report::hit_sort::ReportSort>; 2], bool),
+    (sorts, tblastx): ([Option<crate::report::pairwise::JoiningSort>; 2], bool),
     hsps: impl Fn() -> Result<I>,
     scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
     subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
@@ -5870,7 +5871,11 @@ where
     S: IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
     I: IntoIterator<Item = (u32, T)>,
 {
-    let sorts_hits = sorts.iter().flatten().any(|sort| sort.sorts_hits());
+    let sorts = sorts.map(|joining| joining.filter(|joining| joining.hits > 0));
+    let sorts_hits = sorts
+        .iter()
+        .flatten()
+        .any(|joining| joining.sort.sorts_hits());
     if sorts_hits {
         let ids: Vec<_> = subjects()
             .into_iter()
@@ -5882,14 +5887,14 @@ where
         }
     }
     let matched = refuse_joined_hits(query, subjects(), oids, program)?;
-    for sort in sorts.into_iter().flatten() {
-        if sorts_hits || (sort.sorts() && matched) {
+    for joining in sorts.into_iter().flatten() {
+        if sorts_hits || (joining.sort.sorts() && matched) {
             refuse_sorted_joined_hits(
                 query,
                 hsps()?,
                 &scores,
                 &subject,
-                (sort, tblastx),
+                (joining, tblastx),
                 (oids, program),
             )?;
         }
@@ -5952,13 +5957,14 @@ fn refuse_joined_hits<'a>(
 /// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids);
 /// `oids` the OIDs, by which the refusal names them. The sort's hits are the writer's
 /// (`QueryGroup::sorted_neighbours`). `sort` is as one pairwise format reads it
-/// (`PairwiseView::report_sort`: `-sorthsps` for outfmt 0 only).
+/// (`PairwiseView::report_sort`: `-sorthsps` for outfmt 0 only), with the number of hits that show
+/// what is joined in them: a pair behind the description table of outfmt 1 to 4 is not refused.
 fn refuse_sorted_joined_hits<'a, T>(
     query: usize,
     hsps: impl IntoIterator<Item = (u32, T)>,
     scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
     subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
-    sort: (crate::report::hit_sort::ReportSort, bool),
+    sort: (crate::report::pairwise::JoiningSort, bool),
     (oids, program): (crate::seqdb::OidMap<'_>, &str),
 ) -> Result<()> {
     crate::report::x_pairwise_par::QueryGroup::sorted_neighbours(

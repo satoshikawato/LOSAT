@@ -6100,7 +6100,7 @@ impl ListedTitles<'_> {
     pub(super) fn check_joined_hits<I, T>(
         &self,
         (query, hit_list): (usize, &BlastpHitList),
-        sorts: [Option<crate::report::hit_sort::ReportSort>; 2],
+        sorts: [Option<crate::report::pairwise::JoiningSort>; 2],
         hsps: impl Fn() -> I,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         shown: (&ShownRecords, &HitLoads),

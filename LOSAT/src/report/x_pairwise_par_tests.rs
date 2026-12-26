@@ -661,12 +661,14 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
 // NCBI's pairwise reports; LOSAT refuses them (`common::database::refuse_sorted_joined_hits`).
 // The check asks `apart` of the own subjects of each two hits that the writer's sort
 // (`sort_group`) puts next to each other and does not join, and of no others, and stops at its
-// first refusal; it reads nothing where nothing is sorted. `-sorthsps` (outfmt 0 only) orders the
+// first refusal; it reads nothing where nothing is sorted. Of the pairs, it asks those whose first
+// hit is within the hits that show what is joined in them (`JoiningSort::hits`). `-sorthsps` (outfmt 0 only) orders the
 // HSPs of each hit, so outfmt 0 and outfmt 1 to 4 of one run can ask of other subjects: each sort
 // is checked (`PairwiseReading::sorts`).
 #[test]
 fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
     use super::super::hit_sort::{HspScores, ReportSort};
+    use super::super::pairwise::JoiningSort;
     // In the order of the rows: subject 3, subject 9 (two HSPs) and 4, whose Seq-align id
     // matches that of 3.
     let rows: Vec<PairwiseHit> = [(3, 50.0), (9, 90.0), (9, 60.0), (4, 50.0)]
@@ -678,13 +680,19 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
         })
         .collect();
     let matching = |a: u32, b: u32| matches!((a, b), (3, 4) | (4, 3));
-    let check = |hits: Option<u8>, hsps: Option<u8>, copies: bool| {
+    let check_of = |hits: Option<u8>, hsps: Option<u8>, copies: bool, shown: usize| {
         let mut asked = Vec::new();
         let refused = QueryGroup::sorted_neighbours(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
             |previous, s_idx| copies && matching(previous, s_idx),
-            (ReportSort { hits, hsps }, false),
+            (
+                JoiningSort {
+                    sort: ReportSort { hits, hsps },
+                    hits: shown,
+                },
+                false,
+            ),
             |before, first| {
                 asked.push((before, first));
                 if matching(before, first) {
@@ -696,6 +704,7 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
         );
         (asked, refused)
     };
+    let check = |hits, hsps, copies| check_of(hits, hsps, copies, usize::MAX);
     // No sort: nothing is asked.
     for (hits, hsps) in [(None, None), (Some(0), None), (Some(0), Some(0))] {
         assert_eq!(
@@ -731,6 +740,14 @@ fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
     // Copies of one record are one hit: the two are not asked.
     assert_eq!(check(Some(1), None, true), (vec![(9, 3)], Ok(())));
     assert_eq!(check(Some(2), None, true), (vec![(9, 4)], Ok(())));
+    // Only the pairs whose first hit is within the hits shown are asked.
+    for (shown, asked) in [
+        (0, (vec![], Ok(()))),
+        (1, (vec![(9, 3)], Ok(()))),
+        (2, (vec![(9, 3), (3, 4)], Err((3, 4)))),
+    ] {
+        assert_eq!(check_of(Some(1), None, false, shown), asked, "{shown}");
+    }
 }
 
 // Review 3 of line RG T3a, D1; review 2 of line DBID pfoff-3, M1, and review 1's H1: the

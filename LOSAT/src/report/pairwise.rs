@@ -377,10 +377,13 @@ impl PairwiseView {
     ) -> PairwiseReading {
         let sort = self.report_sort(sort);
         // A query-anchored view shows which hits are joined in its description table alone.
-        let shows_joins = self == Self::Pairwise || shown.descriptions > 0;
+        let hits = match self {
+            Self::Pairwise => usize::MAX,
+            Self::QueryAnchored { .. } => shown.descriptions,
+        };
         PairwiseReading {
             sort,
-            joining_sorts: [shows_joins.then_some(sort), None],
+            joining_sorts: [Some(JoiningSort { sort, hits }), None],
             shown,
         }
     }
@@ -399,6 +402,15 @@ impl PairwiseView {
     }
 }
 
+/// The sort of a pairwise report and how many of the hits it puts in order show what is joined
+/// in them: all in outfmt 0 (a heading at each hit's alignments), those of the description table
+/// (`-num_descriptions`) in outfmt 1 to 4 (`PairwiseView::reading`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoiningSort {
+    pub sort: super::hit_sort::ReportSort,
+    pub hits: usize,
+}
+
 /// How a pairwise report (outfmt 0 to 4) reads the subjects of each query, for the models of its
 /// reads made before it is written (`x_pairwise_par::QueryGroup::read_order`): the order of its
 /// sorted hits (`sort`, `PairwiseView::report_sort` of `-sorthits` and `-sorthsps`) and what it
@@ -408,32 +420,37 @@ impl PairwiseView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairwiseReading {
     pub sort: super::hit_sort::ReportSort,
-    /// The sorts of the call's pairwise formats whose reports show which hits are joined, each
-    /// once (`sorts`): no sort of a query-anchored view without descriptions.
-    pub joining_sorts: [Option<super::hit_sort::ReportSort>; 2],
+    /// The sorts of the call's pairwise formats, each once (`sorts`).
+    pub joining_sorts: [Option<JoiningSort>; 2],
     pub shown: crate::report::db_subject::Shown,
 }
 
 impl PairwiseReading {
     /// The reading of a call of several pairwise formats: this one, the first format's, with the
-    /// joining sort of `later`, a later format's, where it differs. A call has at most two sorts:
-    /// outfmt 0's, and that of outfmt 1 to 4, which do not read `-sorthsps`
-    /// (`PairwiseView::report_sort`).
+    /// sort of `later`, a later format's, where it differs; of two formats with one sort, the
+    /// larger number of hits holds. A call has at most two sorts: outfmt 0's, and that of outfmt 1
+    /// to 4, which do not read `-sorthsps` (`PairwiseView::report_sort`).
     pub(crate) fn with_later(self, later: Self) -> Self {
-        let joining_sorts = match (self.joining_sorts, later.joining_sorts) {
-            ([None, _], sorts) => sorts,
-            ([Some(first), None], [Some(sort), _]) if sort != first => [Some(first), Some(sort)],
-            (sorts, _) => sorts,
-        };
+        let mut joining_sorts = self.joining_sorts;
+        for JoiningSort { sort, hits } in later.joining_sorts.into_iter().flatten() {
+            // The place of the same sort, else the first free one.
+            let place = joining_sorts
+                .iter_mut()
+                .find(|own| own.is_none_or(|own| own.sort == sort));
+            if let Some(place) = place {
+                let hits = place.map_or(hits, |own| own.hits.max(hits));
+                *place = Some(JoiningSort { sort, hits });
+            }
+        }
         Self {
             joining_sorts,
             ..self
         }
     }
 
-    /// The sorts of the call's pairwise reports that show which hits are joined, each once, for
-    /// the check of those hits (`common::database::check_joined_hits`).
-    pub(crate) fn sorts(self) -> [Option<super::hit_sort::ReportSort>; 2] {
+    /// The sorts of the call's pairwise reports, each once, with the hits that show what is joined
+    /// in them, for the check of those hits (`common::database::check_joined_hits`).
+    pub(crate) fn sorts(self) -> [Option<JoiningSort>; 2] {
         self.joining_sorts
     }
 }

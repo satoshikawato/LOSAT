@@ -910,6 +910,58 @@ fn the_sort_of_a_query_anchored_report_without_descriptions_is_not_checked() {
     }
 }
 
+// NCBI BLAST+ 2.17.0 (rows db.sortjoin.*.m2.sh2.nd1.1, .nd2.1.reject): the description table takes
+// the Seq-aligns after its last line's into that line while their ids match, so a pair on the last
+// line is joined there and one behind it is not shown. Outfmt 0 shows the pair in the headings of
+// the alignments, whichever format is first.
+#[test]
+fn a_pair_behind_the_description_table_of_a_query_anchored_report_is_not_refused() {
+    let f = parsed_subjects("pfound_v5");
+    // `-sorthits 1`: 0, then the pair 6 and 7, then 8.
+    let hits = [6u32, 8, 7, 0].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let sort = (Some(1), None);
+    let refused = |outfmts: &[i32], descriptions| {
+        let error = formats_refusal(&hits, outfmts, sort, descriptions)
+            .0
+            .err()?;
+        Some(error.to_string())
+    };
+    for outfmts in [&[1][..], &[2], &[3], &[4], &[1, 3]] {
+        assert_eq!(refused(outfmts, 1), None, "{outfmts:?}");
+        let error = refused(outfmts, 2).unwrap();
+        assert!(
+            error.contains("database sequences 6 and 7 follow each other in the hits of query 2"),
+            "{outfmts:?}: {error}"
+        );
+    }
+    // One sort, two numbers of hits: the larger one holds.
+    for outfmts in [&[0][..], &[0, 1], &[1, 0], &[1, 3, 0]] {
+        assert!(refused(outfmts, 1).is_some(), "{outfmts:?}");
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (psort_m2 searched with a copy of its gb|JHT00002.1|, `-sorthits 2`): copies of
+// one record before the pair are one line of the description table.
+#[test]
+fn copies_before_the_pair_count_as_one_line_of_the_description_table() {
+    let copy = genbank_subject("BBB22222", Some(1));
+    let (first, second) = (
+        genbank_subject("AAA11111", None),
+        genbank_subject("AAA11111", Some(1)),
+    );
+    // `-sorthits 1`: the two copies, then the pair.
+    let hits = [(0u32, &copy), (2, &first), (1, &copy), (3, &second)];
+    formats_refusal(&hits, &[1], (Some(1), None), 1).0.unwrap();
+    let error = formats_refusal(&hits, &[1], (Some(1), None), 2)
+        .0
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("database sequences 2 and 3 follow each other"),
+        "{error}"
+    );
+}
+
 // One subject of each pair: no order joins two of them.
 #[test]
 fn the_check_of_the_sort_reads_no_hsp_where_no_two_ids_match() {

@@ -183,35 +183,36 @@ fn a_run_of_an_import_writes_its_option_warnings_after_the_database() {
     assert_eq!(after(&plain), (String::new(), None));
 }
 
-/// A refusal of the strategy's records for the call's formats (a query id with a range in the BLAST
-/// archive) comes where the command line's reader meets the query: after the lines that the run of
-/// the import writes before its inputs and after its database arguments (the warnings of the
-/// options that the strategy replaces). An error among them is the call's, with the error archive
-/// that the command line writes for it. NCBI BLAST+ 2.17.0 and LOSAT's command line with the
-/// strategy and `-parse_deflines -outfmt 11`: `-use_index true` gives exit status 1, the index
-/// error and a 445-byte archive (LOSAT's words); with `-query_loc 9-1` exit status 3, the error of
-/// the range and a 397-byte archive; without `-use_index` the warning of `mt_mode` before LOSAT's
-/// refusal.
+/// The errors of the lines that the run of an import writes before its inputs come as the command
+/// line meets them for a strategy whose query id has a range under `-parse_deflines`
+/// (`Query_1:1-5`), after the import's warnings and with the error archive that the command line
+/// writes for them; without them the run writes the archive, whose query Bioseq holds NCBI's
+/// Seq-hist alignment to the defline's id, after the warning of the option that the strategy
+/// replaces. NCBI BLAST+ 2.17.0 and LOSAT's command line with the strategy and `-parse_deflines
+/// -outfmt 11`: `-use_index true` gives exit status 1, the index error and a 445-byte archive
+/// (LOSAT's words); with `-query_loc 9-1` exit status 3, the error of the range and a 397-byte
+/// archive; without `-use_index` exit status 0, the warning of `mt_mode` and the archive of the row
+/// `I.blastn.query_range_id.pd.f11` of `tests/fixtures/strategy/import/import_cases.tsv` (line
+/// RG-XT unit U11: LOSAT refused the strategy's records there before, after the same warning).
 #[test]
-fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
+fn a_strategy_with_a_ranged_query_meets_the_lines_before_the_inputs_first() {
     let strategy = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
+    assert_eq!(strategy, strategy_file("craft/blastn.query_range_id"));
     let call = |argv: &[&str]| {
         let argv = [&["-parse_deflines"], argv].concat();
         let search = validate(Program::Blastn, &argv).unwrap();
         let strategy = search.read_strategy(&strategy).unwrap();
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
-        let error = run(
+        let ended = run(
             &search,
             Inputs::strategy(&strategy),
             &mut [("11", &mut report)],
             &mut diagnostics,
-        )
-        .unwrap_err();
-        let report = String::from_utf8(report).unwrap();
+        );
         (
             String::from_utf8(diagnostics).unwrap(),
-            error.to_string(),
-            report,
+            ended.err().map(|error| error.to_string()),
+            String::from_utf8(report).unwrap(),
         )
     };
     let archive = |report: &str, error: &str, len: usize| {
@@ -222,32 +223,43 @@ fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
     };
     let (written, error, report) = call(&["-use_index", "true"]);
     assert_eq!(written, INDEX_WARNING);
+    let error = error.expect("the error of -use_index without a name");
     let index = "Can not deduce database index name";
     assert!(error.contains(index), "{error}");
     archive(&report, index, 445);
     let (written, error, report) = call(&["-use_index", "true", "-query_loc", "9-1"]);
     assert_eq!(written, INDEX_WARNING);
+    let error = error.expect("the error of -query_loc");
     let range = "Invalid specification of query location (start cannot be larger than stop)";
     assert!(error.contains(range), "{error}");
     archive(&report, range, 397);
     let (written, error, report) = call(&[]);
     assert_eq!(
-        written,
-        "Warning: [blastn] mt_mode cannot be overridden when using a search strategy\n"
+        (written.as_str(), error),
+        (
+            "Warning: [blastn] mt_mode cannot be overridden when using a search strategy\n",
+            None
+        )
     );
-    assert!(error.contains("a query Seq-id with a range"), "{error}");
-    assert_eq!(report, "");
+    let ncbi = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strategy/import/bytes/f36bc4e739dffa7f"
+    ))
+    .expect("NCBI's archive of the row");
+    let ncbi = String::from_utf8(crate::wording::losat_output_bytes(&ncbi).into_owned()).unwrap();
+    assert!(report.contains("hist {"), "{report}");
+    assert_eq!(report, ncbi, "NCBI's archive");
 }
 
 /// A `-out` that cannot be made ends `run_to_file` with the command line's error of `-out`, which
-/// comes after the import's warnings and before the reader meets the query, whether or not the
-/// strategy's records are refused. NCBI BLAST+ 2.17.0 and LOSAT's command line with the strategy
+/// comes after the import's warnings and before the reader meets the query, also for a strategy
+/// whose query id has a range (which LOSAT refused before line RG-XT unit U11). NCBI BLAST+ 2.17.0 and LOSAT's command line with the strategy
 /// of the query `Query_1:1-5` and `-parse_deflines -outfmt 11 -out /nosuch/dir/o`: exit status 1,
 /// `Command line argument error: Argument "out". File is not accessible:  `/nosuch/dir/o'`, after
 /// the warning of `-use_index true` with it (review 4 of line WPUB's strategy errors, X1: the
 /// refused records gave "the -out file could not be made").
 #[test]
-fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_a_refusal_of_the_records() {
+fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_the_records_are_read() {
     let missing = crate::utils::test_dir::temp_dir()
         .join(format!(
             "losat-x1-{}-missing",
@@ -276,8 +288,8 @@ fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_a_refusal_o
         )
         .into(),
     );
-    let refused = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
-    for strategy in [strategy_file("blastn.sub.ss"), refused] {
+    let ranged = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
+    for strategy in [strategy_file("blastn.sub.ss"), ranged] {
         for (argv, warned) in [(&[][..], ""), (&["-use_index", "true"][..], INDEX_WARNING)] {
             let (written, error) = call(argv, &strategy);
             assert_eq!((written.as_str(), &error), (warned, &expected), "{argv:?}");

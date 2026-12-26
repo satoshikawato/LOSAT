@@ -240,13 +240,20 @@ fn pack_groups(
         if (first | second | third | fourth) & AMBIGUOUS_LETTER == 0 {
             return (first << 6) | (second << 4) | (third << 2) | fourth;
         }
-        // At least one ambiguous letter: the four letters in order.
-        let first = subject_ncbi2na_code(group[0], length, random);
-        let second = subject_ncbi2na_code(group[1], length, random);
-        let third = subject_ncbi2na_code(group[2], length, random);
-        let fourth = subject_ncbi2na_code(group[3], length, random);
-        (first << 6) | (second << 4) | (third << 2) | fourth
+        pack_ambiguous_group(group, length, random)
     }));
+}
+
+/// The packed byte of `group`, four letters of a subject of `length` letters of which at least one
+/// is ambiguous: the letters in order. It stays out of the loop of `pack_groups`, whose values then
+/// fit in the registers.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+#[inline(never)]
+fn pack_ambiguous_group(group: &[u8], length: usize, random: &mut Option<NcbiRandom>) -> u8 {
+    group.iter().fold(0, |byte, &letter| {
+        (byte << 2) | subject_ncbi2na_code(letter, length, random)
+    })
 }
 
 /// The ncbi2na code of the next letter of a subject of `length` letters; `random` is the

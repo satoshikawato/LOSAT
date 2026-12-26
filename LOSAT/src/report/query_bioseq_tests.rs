@@ -7198,10 +7198,15 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
 /// not, `m` one whose caller does not know whether its description lines write the record, `n` one
 /// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
-/// search (BLASTP), else batch by batch (BLASTN). By reporting query: `=` the record's own title,
+/// search (BLASTP), else batch by batch (BLASTN); `held`: the check of a batch holds the records of
+/// the batches before, else its own alone. By reporting query: `=` the record's own title,
 /// else the number of the input record whose title its line writes; `!` LOSAT's refusal, which ends
 /// the run.
-fn described_over_batches(batches: &str, ahead: bool, lookup: DisplayLookup) -> String {
+fn described_over_batches(
+    batches: &str,
+    (ahead, held): (bool, bool),
+    lookup: DisplayLookup,
+) -> String {
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -7274,8 +7279,9 @@ fn described_over_batches(batches: &str, ahead: bool, lookup: DisplayLookup) -> 
         if !ahead {
             add(&mut scopes, batch);
         }
+        let known = if held { 0 } else { searched.start }..usize::MAX;
         let record = |h: usize| {
-            let at = *searched_at.get(h).filter(|_| h < searched.end)?;
+            let at = *(searched_at.get(h)).filter(|_| (known.start..searched.end).contains(&h))?;
             Some(QueryRecordRef::of(&records[at]))
         };
         let read = |first: usize, read: std::ops::Range<usize>| {
@@ -7284,7 +7290,7 @@ fn described_over_batches(batches: &str, ahead: bool, lookup: DisplayLookup) -> 
         };
         let run = SeenRun {
             can_show: true,
-            known: 0..usize::MAX,
+            known: known.clone(),
             record: &record,
             skipped: Some(SkippedOf {
                 end: input_span.end,
@@ -7344,7 +7350,7 @@ fn described_over_batches(batches: &str, ahead: bool, lookup: DisplayLookup) -> 
             }
             let records = [(name, &sequence)];
             let start = (&scopes, searched.start);
-            if check_replaced_queries(&mut seen, records, start, &run, "BLASTP").is_err() {
+            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err() {
                 return shown + "!";
             }
         }
@@ -7437,12 +7443,12 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         // A query that repeats the record: the first lookup took another query, which NCBI then
         // searches in the repeat's place; the repeat, read by then; or the record itself.
         (".1r | tr", "0!"),
-        (".1r tr", "11"),
+        (".1r tr", "=="),
         ("qr | tr", "=="),
         ("qr | .1r | tr", "==="),
         ("qu | .1r | tr | qr", "1!"),
-        ("tr | .1r", "00"),
-        (".1u | tr | qr", "11"),
+        ("tr | .1r", "=="),
+        (".1u | tr | qr", "=="),
         // One that the range skips is not searched: the other query's Bioseq stays.
         (".1r | ts qr", "00"),
     ] {
@@ -7455,8 +7461,8 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
 /// Of `the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run`: the run of
 /// `batches` shows `wanted` ([`described_over_batches`]) in both kinds of program.
 fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
-    let ahead = described_over_batches(batches, true, lookup);
-    let by_batch = described_over_batches(batches, false, lookup);
+    let ahead = described_over_batches(batches, (true, true), lookup);
+    let by_batch = described_over_batches(batches, (false, true), lookup);
     // A program that reads its queries ahead refuses such a record at its first report.
     let refused = wanted.contains('!');
     assert!(
@@ -7464,6 +7470,31 @@ fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
         "{batches}: {ahead}"
     );
     assert_eq!(by_batch, wanted, "{batches}");
+}
+
+// Line RG-XT item qloc-ownid, review RVQLJ N4: a query that repeats the `-subject` record, beside
+// another that its display id matches weakly, is written as the record also by a check that holds
+// its own batch's records alone: the run's keys tell which of the two the first lookup took
+// (`QueryScopes::taken_at`), and nothing is read of an earlier batch's query.
+#[test]
+fn a_repeat_of_a_subject_record_is_written_without_the_records_of_the_batches_before() {
+    for (batches, wanted) in [
+        (".1u | tr", "="),
+        (".1u | tr | qr", "=="),
+        ("qr | .1u | tr", "=="),
+        ("tr | .1r", "=="),
+        ("tu | .1s qr", "="),
+        // The other query, taken before the repeat was read, stays refused.
+        (".1r | tr", "0!"),
+    ] {
+        for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
+            for ahead in [true, false] {
+                let shown = described_over_batches(batches, (ahead, false), lookup);
+                let refused = ahead && wanted.contains('!') && shown.ends_with('!');
+                assert!(shown == wanted || refused, "{batches}: {shown}");
+            }
+        }
+    }
 }
 
 // `Described::of`: the description lines of a query's final list as `-num_descriptions` cuts it.

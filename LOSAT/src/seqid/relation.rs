@@ -2240,13 +2240,14 @@ impl QueryFinds<'_> {
         .is_some()
     }
 
-    /// The number of the first query that has one of the own keys `own` of an id
-    /// (`defline_set::scope_keys`): the first added that holds the id itself; `None` where none
-    /// does, or where the scope keeps the keys alone.
-    pub(crate) fn first_holder(self, own: &[u64]) -> Option<usize> {
+    /// The number of the first query that has one of the keys `keys` of an id: the first added that
+    /// holds the id itself for its own keys (`defline_set::scope_keys`), that the id matches weakly
+    /// for its weak keys ([`weak_keys`]); `None` where none does, or where the scope keeps the keys
+    /// alone.
+    pub(crate) fn first_holder(self, keys: &[u64]) -> Option<usize> {
         match self {
             QueryFinds::Keys(_) => None,
-            QueryFinds::Index(index) => own.iter().filter_map(|&key| index.first_holder(key)).min(),
+            QueryFinds::Index(index) => (keys.iter()).filter_map(|&key| index.first_holder(key)).min(),
         }
     }
 

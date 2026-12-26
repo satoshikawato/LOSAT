@@ -4505,7 +4505,7 @@ fn check_found_records(
         };
         let mut seen = reports.seen.borrow_mut();
         crate::report::query_bioseq::check_replaced_queries(
-            &mut seen,
+            &seen,
             finds.records(parsed),
             (scopes, start),
             &run,

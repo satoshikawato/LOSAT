@@ -1709,8 +1709,9 @@ pub(crate) struct QueryScopes {
     /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
     /// searched query and the number of its first record in the scope (`batch_of_find`).
     batch_starts: Option<Vec<(usize, usize)>>,
-    /// With `QueryScopeSpan::Run`: the first searched query of each batch added (`read_span_of`).
-    batch_firsts: Vec<usize>,
+    /// With `QueryScopeSpan::Run`: the first searched query of each batch added (`read_span_of`) and
+    /// the number of its first record in the scope (`taken_at`).
+    batch_firsts: Vec<(usize, usize)>,
     /// With `QueryScopeSpan::Run` under `-query_loc`: the own keys (`defline_set::scope_keys`)
     /// that only records that the range skips have (`later_searched_holds`).
     only_skipped: rustc_hash::FxHashSet<u64>,
@@ -3293,7 +3294,7 @@ impl QueryScopes {
         match self.span {
             QueryScopeSpan::Run => {
                 scope.index.settle();
-                self.batch_firsts.push(first_searched);
+                self.batch_firsts.push((first_searched, before));
                 if let Some(batch_starts) = self.batch_starts.as_mut() {
                     batch_starts.push((first_searched, before));
                 }
@@ -3535,8 +3536,22 @@ impl QueryScopes {
     /// at that report resolves an id (`report::query_bioseq::FirstReports`).
     pub(crate) fn read_span_of(&self, query: usize) -> std::ops::Range<usize> {
         let span = self.span_of(query);
-        let batch = span_among(&self.batch_firsts, |&start| start, query);
+        let batch = span_among(&self.batch_firsts, |&(first, _)| first, query);
         span.start..batch.end.min(span.end)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
+    /// What a lookup of the id with the own keys `own` and the weak keys `weak` takes at the report
+    /// of the searched query `query`, of the records that the run's scope holds then (those of
+    /// `read_span_of`, the skipped ones too): a query of the id itself (`Some(false)`), one that the
+    /// id matches weakly alone (`Some(true)`), or none, the sequence itself. Of the run's keys, so
+    /// also where the caller holds none of those queries' records.
+    pub(crate) fn taken_at(&self, query: usize, own: &[u64], weak: &[u64]) -> Option<bool> {
+        let finds = self.of_query(query);
+        let next = (self.batch_firsts).partition_point(|&(first, _)| first <= query);
+        let end = (self.batch_firsts.get(next)).map_or(usize::MAX, |&(_, record)| record);
+        let held = |keys| finds.first_holder(keys).is_some_and(|first| first < end);
+        held(own).then_some(false).or(held(weak).then_some(true))
     }
 
     /// Whether a searched query of the batches added has one of the own keys `own` of an id

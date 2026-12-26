@@ -3337,6 +3337,28 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     assert!(!batches.rounds_join(1..2));
 }
 
+// Line RG-XT item qloc-ownid (review RVQLJ N4): what a lookup takes at a report, by the keys of the
+// queries that the run's scope holds then, those that a range skips too (`QueryScopes::taken_at`).
+#[test]
+fn a_lookup_takes_what_the_run_holds_at_its_report() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::ReportedKeys;
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    // By batch: another id; a skipped version of the accession and a searched other id; the id.
+    let batches: [(&[u8], &[bool], usize); 3] = [
+        (b">lcl|q0\nMKV\n", &[false], 0),
+        (b">gb|KCW91004.1|\nMKV\n>lcl|q1\nMKV\n", &[true, false], 1),
+        (b">gb|KCW91004|\nMKV\n", &[false], 2),
+    ];
+    for (fasta, skipped, first) in batches {
+        (scopes.add_batch(&parsed_records(fasta), skipped, first)).unwrap();
+    }
+    let record = &parsed_records(b">gb|KCW91004|\nMKV\n")[0];
+    let keys = ReportedKeys::of(&record.believed().unwrap().ids[0], None);
+    let taken = |query| scopes.taken_at(query, &keys.own, &keys.weak);
+    assert_eq!([taken(0), taken(1), taken(2)], [None, Some(true), Some(false)]);
+}
+
 // Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, B2): deltablast's round 1 reports each
 // record of a `-subject` set as a call of its own, whose HSP lists name it as subject 0
 // (`psi_round::subject_results`): each call's finds are its record's alone, at index 0, so a

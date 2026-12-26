@@ -1515,7 +1515,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             other_batches: None,
         };
         crate::report::query_bioseq::check_replaced_queries(
-            &mut seen,
+            &seen,
             finds.records(parsed),
             (scopes.run(), first),
             &run,

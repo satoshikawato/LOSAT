@@ -317,20 +317,13 @@ pub struct FoundShown {
     /// The largest span of `holders` that [`FoundShown::read_pick`] made: a later batch's lookup
     /// reads on in its holders, so that a run keeps one reading of its queries, not one a batch.
     read_span: Option<std::ops::Range<usize>>,
-    /// What the lookups of `-subject` records' ids found ([`FoundShown::read_pick`]), by the id's
-    /// first own key, which of the record's ids it is and the end of the queries read by then:
-    /// what a scope of whole batches finds does not change.
-    read_picks: rustc_hash::FxHashMap<(u64, RecordId, usize), Option<ReadPick>>,
+    /// What the lookups of `-subject` records' display ids found ([`FoundShown::read_pick`]), by the
+    /// id's first own key and the end of the queries read by then: what a scope of whole batches
+    /// finds does not change.
+    read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
 }
 
-/// Which of a `-subject` record's two ids a lookup asks for ([`FoundShown::read_pick`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum RecordId {
-    SeqAlign,
-    Display,
-}
-
-/// The query that a lookup of a `-subject` record's id takes among the queries read by then
+/// The query that a lookup of a `-subject` record's display id takes among the queries read by then
 /// ([`FoundShown::read_pick`]): whether it matches the id weakly alone, and its holder
 /// ([`SpanHolders`]), `Err` where LOSAT does not tell which of several queries NCBI takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1213,8 +1206,9 @@ impl FoundShown {
     /// first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
-    /// ([`check_replaced_queries`]); not where that query is the record itself (`twin`,
-    /// [`Named::Twin`]) and the lookup took the record. Nothing where no report looked the id up
+    /// ([`check_replaced_queries`]). Where a query repeats the record (`twin`, [`Named::Twin`]) and
+    /// no lookup took another one (`QueryScopes::taken_at`), nothing is noted: the repeat's
+    /// contents are the record's. Nothing where no report looked the id up
     /// ([`Described::No`]).
     fn describe_record(
         &mut self,
@@ -1229,17 +1223,18 @@ impl FoundShown {
             return Ok(());
         }
         let display = subject.display_other_id().ok_or(NotNoted::NoHolder)?;
-        let [pick, sure] = [first.possible, first.sure.min(query)].map(|of| {
+        let lookups = [first.possible, first.sure.min(query)];
+        let took_other =
+            |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
+        if twin && !lookups.iter().any(took_other) {
+            return Ok(());
+        }
+        let [pick, sure] = lookups.map(|of| {
             let span = scopes.read_span_of(of);
-            self.read_pick(
-                (RecordId::Display, display, keys),
-                span,
-                (scopes, query),
-                run,
-            )
+            self.read_pick((display, keys), span, (scopes, query), run)
         });
         let (pick, sure) = (pick?, sure?);
-        let took_another = pick.map_or(!twin, |pick| pick.weak);
+        let took_another = pick.is_none_or(|pick| pick.weak);
         if pick != sure
             || !weak && took_another && scopes.later_searched_holds(query, &keys.display)
         {
@@ -1259,8 +1254,8 @@ impl FoundShown {
         )
     }
 
-    /// The query that the lookup of the id `id` (`which` of a `-subject` record's, of the reported
-    /// keys `keys`) takes among the queries of `span`, those that the scope holds after a whole
+    /// The query that the lookup of the display id `id` of a `-subject` record (of the reported keys
+    /// `keys`) takes among the queries of `span`, those that the scope holds after a whole
     /// batch (`QueryScopes::read_span_of`): the first added of several; `None` where none holds
     /// the id. `scopes` and the searched query whose batch the caller `run` reads: a span that
     /// ends there reads on in the holders of the batches before ([`FoundShown::read_span`]), one
@@ -1268,8 +1263,7 @@ impl FoundShown {
     /// `Err` where the caller does not hold the whole span.
     fn read_pick(
         &mut self,
-        (which, id, keys): (
-            RecordId,
+        (id, keys): (
             &crate::seqid::model::ParsedSeqId,
             &crate::seqid::relation::ReportedKeys,
         ),
@@ -1278,11 +1272,7 @@ impl FoundShown {
         run: &SeenRun<'_, '_>,
     ) -> Result<Option<ReadPick>, NotNoted> {
         use crate::seqid::relation::Found;
-        let own_keys = match which {
-            RecordId::SeqAlign => &keys.own,
-            RecordId::Display => &keys.display,
-        };
-        let at = own_keys.first().map(|&key| (key, which, span.end));
+        let at = keys.display.first().map(|&key| (key, span.end));
         if let Some(pick) = at.and_then(|at| self.read_picks.get(&at)) {
             return Ok(*pick);
         }
@@ -1293,11 +1283,7 @@ impl FoundShown {
         let held = (&run.record, run.skipped);
         let kept = self.holders.contains_key(&span);
         let holders = self.span_holders(span.clone(), run.known.clone(), held)?;
-        let found = match which {
-            RecordId::SeqAlign => holders.index.found(keys),
-            RecordId::Display => holders.index.display_found(keys),
-        };
-        let pick = found.map(|found| ReadPick {
+        let pick = holders.index.display_found(keys).map(|found| ReadPick {
             weak: found.weak(),
             holder: match found {
                 Found::Query { item, .. } => Ok(holders.holder(item)),
@@ -4567,15 +4553,10 @@ fn check_twin(
     let keys = subject.reported_keys();
     let first = seen.first_report(keys, query);
     let looks_up = |writer: &FoundWriter<'_>| writer.looks_seq_align_id_up();
-    if scopes.of_query(query).found(keys).is_some()
-        && (run.writers).is_some_and(|writers| writers.writers.iter().any(looks_up))
+    if (run.writers).is_some_and(|writers| writers.writers.iter().any(looks_up))
+        && scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
     {
-        let id = (RecordId::SeqAlign, subject.alignment_id(), keys);
-        let span = scopes.read_span_of(first);
-        let pick = seen.read_pick(id, span, (scopes, query), run);
-        if !matches!(pick, Ok(pick) if pick.is_none_or(|pick| !pick.weak)) {
-            return Err(named.generated_refusal(subject, program, ""));
-        }
+        return Err(named.generated_refusal(subject, program, ""));
     }
     check_display_find(
         seen,
@@ -4600,7 +4581,7 @@ fn check_twin(
 /// program that reads its queries batch by batch; one that reads them before its search refuses
 /// the record at that first report ([`check`]).
 pub(crate) fn check_replaced_queries<'s>(
-    seen: &mut FoundShown,
+    seen: &FoundShown,
     records: impl IntoIterator<Item = (Named<'s>, &'s ParsedSubject)>,
     (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
     run: &SeenRun<'_, '_>,
@@ -4613,36 +4594,29 @@ pub(crate) fn check_replaced_queries<'s>(
     for (named, subject) in records {
         let keys = subject.reported_keys();
         let own = scopes.of_query(start).found(keys).is_some();
-        let own_first = (own && looks_own_up).then(|| {
-            let id = (RecordId::SeqAlign, subject.alignment_id(), keys);
-            (id, seen.first_reports.reported(keys))
-        });
+        let own_first = (own && looks_own_up)
+            .then(|| ((&keys.own, &keys.weak), seen.first_reports.reported(keys)));
         let twin = matches!(named, Named::Twin(_));
         let display = subject.display_other_id().filter(|_| !own || twin);
-        let displays = display.into_iter().flat_map(|id| {
+        let displays = display.into_iter().flat_map(|_| {
             let looks_up = |lookup: &DisplayLookup| match lookup {
                 DisplayLookup::Lines => true,
                 DisplayLookup::Rows => matches!(subject.sam_lookup(), SamLookup::Display),
             };
             let first_of = |lookup| seen.first_reports.described(keys, start, lookup).possible;
             (writers.display_lookups().filter(looks_up))
-                .map(|lookup| ((RecordId::Display, id, keys), Some(first_of(lookup))))
+                .map(|lookup| ((&keys.display, &keys.display_weak), Some(first_of(lookup))))
                 .collect::<Vec<_>>()
         });
-        let lookups: Vec<_> = own_first.into_iter().chain(displays).collect();
-        for (id, first) in lookups {
-            let own_keys = match id.0 {
-                RecordId::SeqAlign => &keys.own,
-                RecordId::Display => &keys.display,
-            };
+        for ((own_keys, weak_keys), first) in own_first.into_iter().chain(displays) {
             let Some(first) = first.filter(|&first| first < start) else {
                 continue;
             };
             if !scopes.later_searched_holds(start, own_keys) {
                 continue;
             }
-            let pick = seen.read_pick(id, scopes.read_span_of(first), (scopes, start), run);
-            if !matches!(pick, Ok(pick) if pick.map_or(twin, |pick| !pick.weak)) {
+            let taken = scopes.taken_at(first, own_keys, weak_keys);
+            if taken.unwrap_or(!twin) {
                 return Err(named.generated_refusal(subject, program, ""));
             }
         }

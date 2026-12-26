@@ -541,6 +541,11 @@ impl FormatObserver for CountedObserver<'_> {
         self.shared += 1;
         self.observer.phi_occurrences(occurrences);
     }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.shared += 1;
+        self.observer.phi_pattern_positions(query, positions);
+    }
 }
 
 /// The observer of a diverged format's run alone (`ReportOutputs::search_formats_alone`): the
@@ -680,6 +685,12 @@ impl FormatObserver for AloneObserver<'_> {
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         if self.after_given() {
             self.observer.phi_occurrences(occurrences);
+        }
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        if self.after_given() {
+            self.observer.phi_pattern_positions(query, positions);
         }
     }
 }
@@ -1891,6 +1902,10 @@ impl FormatObserver for PlacedObserver<'_> {
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.observer.phi_occurrences(occurrences);
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.observer.phi_pattern_positions(query, positions);
     }
 }
 

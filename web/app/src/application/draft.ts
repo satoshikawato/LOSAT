@@ -1485,6 +1485,12 @@ export class SearchDraft {
   parameters(): Array<readonly [string, string | true]> {
     const { program, values, description, querySource, queryFile, subjectSource, database } = this.state.get();
     const parameters = formParameters(programById(program), values[program], description?.parameters);
+    // A file that the run reads from its directory is named by its path there (`assembleSearchDirectory`).
+    const optionFiles = this.optionFiles(this.state.get());
+    for (const [index, [flag]] of parameters.entries()) {
+      const file = optionFiles[flag];
+      if (file !== undefined) parameters[index] = [flag, normalizeRunPath(file.name) ?? file.name];
+    }
     const described = description === undefined ? undefined : new Set(description.parameters.map((option) => option.flag));
     if (program === 'psiblast' && querySource === 'msa') {
       if (queryFile.ignoreMsaMaster && (described === undefined || described.has('-ignore_msa_master'))) {
@@ -1964,6 +1970,25 @@ export class SearchDraft {
     return undefined;
   }
 
+  /**
+   * The chosen files of the program's options of the kind `file` that the run reads from its directory
+   * (PSIBLAST's `-phi_pattern`), by flag: those whose box is checked with a file. The WindowMasker
+   * counts reach the run by their own path (the request's `windowMasker`).
+   */
+  private optionFiles(state: DraftState): Readonly<Record<string, File>> {
+    const { program, values, files, description } = state;
+    const chosen: Record<string, File> = {};
+    for (const section of describedSections(programById(program), description?.parameters)) {
+      for (const field of section.fields) {
+        if (field.kind !== 'file' || field.flag === WINDOW_MASKER_FLAG) continue;
+        const file = files[program][field.flag];
+        const value = values[program][field.flag];
+        if (file !== undefined && typeof value === 'string' && value !== '') chosen[field.flag] = file;
+      }
+    }
+    return chosen;
+  }
+
   private activeDatabaseFilterFiles(state: DraftState): Readonly<Record<string, File>> {
     if (state.subjectSource !== 'database') return {};
     const described = state.description === undefined ? undefined : new Set(state.description.parameters.map((option) => option.flag));
@@ -1992,6 +2017,7 @@ export class SearchDraft {
       ...(usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined
         ? { filteringDb: { discovery: filteringDb.discovery, selectedName: filteringDb.selected } }
         : {}),
+      optionFiles: this.optionFiles(state),
       ...(querySource !== 'fasta' && queryFile.file !== undefined ? { queryFile: queryFile.file } : {}),
     });
   }

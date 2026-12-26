@@ -1660,9 +1660,10 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
     );
 }
 
-/// An observer that keeps the queries' statistics it is given (`FormatObserver::query_stats`).
+/// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`) and whose
+/// pattern positions (`FormatObserver::phi_pattern_positions`) it is given.
 #[derive(Default)]
-struct Stats(Vec<usize>);
+struct Stats(Vec<usize>, Vec<usize>);
 
 impl FormatObserver for Stats {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
@@ -1672,10 +1673,14 @@ impl FormatObserver for Stats {
     fn query_stats(&mut self, q_idx: usize, _stats: XmlStats) {
         self.0.push(q_idx);
     }
+
+    fn phi_pattern_positions(&mut self, query: usize, _positions: Vec<u64>) {
+        self.1.push(query);
+    }
 }
 
-// The call's hit list and the search's own events (no format's, here the queries' statistics)
-// come once: from the shared search where it gave them, else from the runs alone after those that
+// The call's hit list and the search's own events (no format's, here the queries' statistics
+// and pattern positions) come once: from the shared search where it gave them, else from the runs alone after those that
 // the call's searches gave, where the shared search ended at an error of its own (K10's archive
 // bail, K12's prefetch limit, TX17's outfmt 17) before giving them all. Each search of the
 // script gives two hit lists, each after its query's statistics; the shared search gives none
@@ -1713,6 +1718,7 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
                     }
                     if let Some(observer) = outputs.observer.as_deref_mut() {
                         observer.query_stats(query, XmlStats::NONE);
+                        observer.phi_pattern_positions(query, vec![1]);
                     }
                     if let Some(hits) = outputs.hits.as_deref_mut() {
                         hits(std::sync::Arc::new(Vec::new()));
@@ -1731,6 +1737,7 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
         assert!(result.is_ok(), "{before:?}: {result:?}");
         assert_eq!(lists, 2, "{before:?}: each hit list once");
         assert_eq!(stats.0, [0, 1], "{before:?}: each query's statistics once");
+        assert_eq!(stats.1, [0, 1], "{before:?}: each query's positions once");
     }
 }
 

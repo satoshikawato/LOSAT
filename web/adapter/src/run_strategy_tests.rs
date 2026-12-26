@@ -2218,6 +2218,40 @@ fn the_files_of_a_database_search_are_no_strategy_file() {
     assert!(files(&streams).is_empty());
 }
 
+/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) is a file that the search reads, as the PSSM
+/// inputs are: the command line's strategy file of its name empties it before the search reads it
+/// (LOSAT's command line and NCBI BLAST+ 2.17.0 then fail with `PHI pattern not read`, exit status
+/// 1), and LOSAT Web refuses that name under the option, at NCBI's first request, as it refuses the
+/// file of `-in_pssm` or `-in_msa`.
+#[test]
+fn a_pattern_file_is_no_strategy_file() {
+    let pattern = "tests/fixtures/phi/ploop.pat";
+    let argv = [
+        "psiblast",
+        "-db",
+        "tests/db_search/paja",
+        "-query",
+        "q",
+        "-num_iterations",
+        "1",
+        "-outfmt",
+        "6",
+        "-phi_pattern",
+        pattern,
+        "-export_search_strategy",
+        pattern,
+    ];
+    let (result, streams) = database_run(&argv, "tests/fasta/psiblast/tk.faa");
+    assert_eq!(
+        result.unwrap_err(),
+        format!(
+            "-export_search_strategy {DB_ROOT}/{pattern} (the file of -phi_pattern too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"
+        )
+    );
+    assert!(files(&streams).is_empty());
+    assert!(streams.get(&6).is_none_or(Vec::is_empty));
+}
+
 /// The run's files go to the host once, after the run (`RunFileArchive::close`): a file handed over
 /// after that is refused, so that a file that the engine hands over late is its error and not a
 /// file lost without one (review 2 of line RG F1w, N-a). Each file comes with the option that

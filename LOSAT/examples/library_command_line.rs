@@ -663,10 +663,9 @@ fn web_call(
 }
 
 /// The argv's command `command` as the call takes it, as LOSAT Web's adapter makes it: psiblast's
-/// as BLASTP's arguments (LOSAT Web's refusal of `-phi_pattern`; its PSSM files on the disk),
-/// blastn's repeat filter of `-filtering_db` found with the run's `settings`, a `-subject`
-/// search's taxonomy database looked up with them (`give_subject_taxdb`), and the ids of the
-/// records' reading (`records`).
+/// as BLASTP's arguments (its PSSM files on the disk), blastn's repeat filter of `-filtering_db`
+/// found with the run's `settings`, a `-subject` search's taxonomy database looked up with them
+/// (`give_subject_taxdb`), and the ids of the records' reading (`records`).
 fn call_command(
     command: losat::web_adapter::Commands,
     settings: &losat::web_adapter::ApplicationSettings,
@@ -675,10 +674,7 @@ fn call_command(
     use losat::web_adapter::{Commands, RunFiles};
     let mut command = match command {
         Commands::Psiblast(psi) => {
-            let mut blastp = psi.into_blastp_args().and_then(|args| {
-                losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                Ok(args)
-            })?;
+            let mut blastp = psi.into_blastp_args()?;
             losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
             Commands::Blastp(blastp)
         }

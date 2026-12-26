@@ -3944,8 +3944,8 @@ impl<T> XQuerySlots<T> {
             let query = query_of(&hit);
             if let Some(slot) = slots.get_mut(query as usize) {
                 // Full only at the query's first hit (the slot has no buffer then, and one of
-                // the query's count after it): the test is the one `push` makes, so that a hit
-                // costs no more here than in a list per query of the batch.
+                // the query's count after it): the test is the one `push` makes, so that a
+                // query's later hits cost no more here than in `update_per_query`.
                 if slot.len() == slot.capacity() {
                     slot.reserve_exact(std::mem::take(&mut counts[query as usize]));
                     touched.push(query);

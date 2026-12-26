@@ -147,7 +147,7 @@ batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1
 batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
 batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
-batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	2	1	#2309 (rps -sum_stats): RpsRun::sum_stats_cutoffs walks the run's query batches (RpsRun::batches) to give each context the cutoff with sum statistics over its batch's average context length, as NCBI computes it per batch (blast_parameters.c:949-977); rpsblast and rpstblastn are not on the batch driver yet
+batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1	

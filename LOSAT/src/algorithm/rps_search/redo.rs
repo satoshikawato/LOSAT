@@ -189,13 +189,16 @@ impl RpsTraceback<'_> {
                 consensus,
                 consensus,
                 KarlinParams {
-                    lambda: self.gapped.lambda / SCALING_FACTOR,
+                    lambda: self.start_lambda / SCALING_FACTOR,
                     k,
                     ..self.gapped
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (redo.x_drop_final_bits, self.x_drop_final),
+                (
+                    redo.x_drop_final_bits,
+                    self.set_ups[q_idx as usize].x_drop_final,
+                ),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )
@@ -298,7 +301,11 @@ impl RpsTraceback<'_> {
         if let Some(hit_list) = hit_list.as_mut() {
             hit_list.sort_by_evalue();
         }
-        Ok(RpsTraced { hit_list, k_mark })
+        Ok(RpsTraced {
+            hit_list,
+            k_mark,
+            ..RpsTraced::default()
+        })
     }
 }
 

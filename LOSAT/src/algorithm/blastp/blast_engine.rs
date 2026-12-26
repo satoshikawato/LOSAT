@@ -10998,6 +10998,9 @@ impl NextBatch {
 struct DomainResults<'a> {
     lists: &'a [Option<BlastpHitList>],
     gapped_k: Option<&'a [f64]>,
+    /// The effective lengths of the call's query where the domain search moved them
+    /// (`delta_hooks::CddDomains::moved_lengths`).
+    moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
     /// own (`DeltaRun::scope_domain`), with the run's answers of the two loaders
@@ -12225,11 +12228,13 @@ fn x_lookup_after_prelim(
 enum PrelimOnly<'a> {
     Chunk(&'a mut Vec<Option<BlastpHitList>>),
     /// deltablast's domain search (`delta_hooks`): the RPS engine's whole search is its
-    /// preliminary stage, so the lists and per-query gapped K it hands over are the search's final
+    /// preliminary stage, so the lists, per-query gapped K and moved effective lengths
+    /// (`rps_hooks::RpsSearched::moved_lengths`) it hands over are the search's final
     /// ones.
     Domain {
         lists: &'a mut Vec<Option<BlastpHitList>>,
         gapped_k: &'a mut Vec<f64>,
+        moved_lengths: &'a mut Vec<(usize, crate::stats::setup::ContextEffLengths)>,
     },
     /// The block's lists, and what the call of all queries made once for all its blocks: its
     /// subjects, encoded, with `-lcase_masking` their scan ranges (`x_soft_subject`), and the
@@ -12257,11 +12262,17 @@ impl PrelimOnly<'_> {
         mut preliminary_hit_lists: Vec<Option<BlastpHitList>>,
         mut x_compact_hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>>,
         rps_gapped_k: Option<Vec<f64>>,
+        rps_moved_lengths: Vec<(usize, crate::stats::setup::ContextEffLengths)>,
     ) {
         match self {
-            PrelimOnly::Domain { lists, gapped_k } => {
+            PrelimOnly::Domain {
+                lists,
+                gapped_k,
+                moved_lengths,
+            } => {
                 *lists = preliminary_hit_lists;
                 *gapped_k = rps_gapped_k.unwrap_or_default();
+                *moved_lengths = rps_moved_lengths;
             }
             PrelimOnly::Chunk(chunk_lists) => {
                 // A chunk's lists leave as `BlastpHitList`s of full HSPs, so the chunk merge
@@ -13706,6 +13717,7 @@ fn search_call<'a>(
     };
     let prelim_run::PrelimOutcome {
         rps_gapped_k,
+        rps_moved_lengths,
         rps_multi_volume,
         rps_unlisted,
     } = match db_masking.as_ref() {
@@ -13758,7 +13770,12 @@ fn search_call<'a>(
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {
-        prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists, rps_gapped_k);
+        prelim.hand_off(
+            preliminary_hit_lists,
+            x_compact_hit_lists,
+            rps_gapped_k,
+            rps_moved_lengths,
+        );
         // EXPERIMENT (LOSAT_X_BPLKPAHEAD), item SC2d: the last query chunk of its block's split batch
         // (`XAheadBlock::x_last_table`): no scan of the block runs any more; the pool's arrays of
         // initial hits are freed and the chunk's flat table's vectors go to the next block's build,
@@ -13772,6 +13789,18 @@ fn search_call<'a>(
     }
     // Diagnostic (LOSAT_TIMING): the search stops here and goes on after the chunks' searches.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
+    // The reports print the effective lengths that the RPS traceback's set-up computed last (the
+    // requests' spaces are their own, `rps_request_spaces`). The subjects' statistics borrow the
+    // spaces.
+    drop(subject_parameters);
+    let (mut search_spaces, mut exact_search_spaces) = (search_spaces, exact_search_spaces);
+    for (query, lengths) in rps_moved_lengths {
+        search_spaces[query] = SearchSpace {
+            effective_space: lengths.eff_searchsp as f64,
+            length_adjustment: i64::from(lengths.length_adjustment),
+        };
+        exact_search_spaces[query] = Some(lengths.eff_searchsp);
+    }
     // The search strategy's requests carry each batch's `EffectiveSearchSpace` option, the
     // archive's (`FirstContext::context0_space`), now that the call's set-up has computed them.
     if let Some(call) = reports.call_requests {
@@ -14120,9 +14149,7 @@ fn search_call<'a>(
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();
-    // The subjects' statistics and the search-space closure borrow the call's values, which the
-    // held call takes.
-    drop(subject_parameters);
+    // The search-space closure borrows the call's values, which the held call takes.
     drop(option_space_of);
     Ok(Some(SearchedCall {
         requested_formats,

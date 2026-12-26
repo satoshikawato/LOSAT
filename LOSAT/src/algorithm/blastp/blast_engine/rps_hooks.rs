@@ -27,6 +27,7 @@ use crate::algorithm::tblastx::lookup::{
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopesFrom;
+use crate::stats::setup::ContextEffLengths;
 use crate::stats::KarlinParams;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
@@ -266,6 +267,9 @@ pub(super) fn volume_count(database: &database::BlastpDatabase) -> usize {
 pub(super) struct RpsSearched {
     /// The gapped K of each query's outfmt 0 footer.
     pub(super) gapped_k: Vec<f64>,
+    /// The queries whose reports print the effective lengths that the first unit's traceback set-up
+    /// computed at the moved Lambda, with those (`RpsTraced::moved_lengths`).
+    pub(super) moved_lengths: Vec<(usize, ContextEffLengths)>,
     /// The number of volumes searched.
     pub(super) volumes: usize,
     /// The HSPs of each query's profiles that the alias files' OID range leaves out past the
@@ -431,6 +435,7 @@ pub(super) fn rps_search(
         }
     }
     let mut gapped_k = Vec::new();
+    let mut moved_lengths = Vec::new();
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
     // scratches (`RpsWorkers`) live only for this search and are dropped before prefetch/reports
     // or DELTABLAST's main `-db` rounds.
@@ -587,6 +592,7 @@ pub(super) fn rps_search(
             gapped: *run.gapped_params,
             gumbel: gumbel.as_ref(),
             batches: &spans,
+            eff_lengths: lengths,
             // The hit cutoff's subject length (`RpsUnit::setup_subject_length`): the unit's
             // shortest length with the Gumbel block (where the cutoff reads it), else its total
             // over its count, which only the cutoff with sum statistics reads. `None` (NCBI's
@@ -657,7 +663,10 @@ pub(super) fn rps_search(
         let start = starts[index];
         let mut lists: Vec<Option<BlastpHitList>> = Vec::with_capacity(traced.len());
         let mut k_marks = Vec::with_capacity(traced.len());
-        for traced in traced {
+        for (query, traced) in traced.into_iter().enumerate() {
+            if let Some(moved) = traced.moved_lengths.filter(|_| position == 0) {
+                moved_lengths.push((query, moved.lengths));
+            }
             let mut list = traced.hit_list;
             if let Some(list) = list.as_mut() {
                 shift_ordinal_ids(list, start);
@@ -740,6 +749,7 @@ pub(super) fn rps_search(
     }
     Ok(RpsSearched {
         gapped_k,
+        moved_lengths,
         volumes: order.len(),
         unlisted,
     })

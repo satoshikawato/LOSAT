@@ -1210,8 +1210,8 @@ impl RpsVolumeSetup {
             );
         }
         // NCBI's scaled values: `scale` cast to `Int4` multiplies the costs and cutoffs (a whole
-        // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave `Int4`
-        // and one that changes Lambda).
+        // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave
+        // `Int4`).
         self.check_scale(aux)?;
         // (The concatenated length is refused, or not, by its unit where NCBI's engine first
         // meets it: `RpsUnit::check_engine_length`. The profiles' letters are read as stored,

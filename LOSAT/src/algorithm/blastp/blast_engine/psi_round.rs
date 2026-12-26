@@ -1470,6 +1470,8 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// The query's moved effective lengths of that search (`CddDomains::moved_lengths`).
+    moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
     /// the two loaders (`DomainResults::scope_next`).
     scope_next: Option<(
@@ -1607,6 +1609,7 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
                 db_walk,
@@ -2063,6 +2066,7 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                moved_lengths: domains.moved_lengths(),
                 scope_next,
                 xml2_carries,
                 record_hits,

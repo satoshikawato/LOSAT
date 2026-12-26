@@ -2,7 +2,8 @@
   before, for archives whose alignments name an accession alone (`pir|AB12|`) that several query or
   `-subject` sequences hold alike as a name only (`gb||AB12`, `prf||AB12`). This holds for the
   archive's first object in every output format. In a later object NCBI's choice can depend on
-  memory addresses; LOSAT refuses the archive there and names the case.
+  memory addresses, also where several sequences hold the id itself; LOSAT refuses the archive there
+  and names the case.
 - `losat blast_formatter -archive` of a search against `-subject` sequences looks the sequences up in
   NCBI's order. So where several `-subject` sequences hold one id, also under another name or release,
   the reports (sorted ones, SAM and the organism report too) and the `-outfmt 11` archive show the

@@ -1851,7 +1851,7 @@ pub(super) fn prefetch_reported_subjects(
             // No report's reads are modelled before it (`prefetch_taxids` is off).
             titles
                 .batch_prefetch(
-                    database,
+                    (database, hit_loads),
                     loaded(span.start, false),
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     &crate::algorithm::common::database::PrefetchQueries::new(
@@ -1988,7 +1988,7 @@ pub(super) fn prefetch_reported_subjects(
                                 )?;
                                 titles
                                     .batch_prefetch(
-                                        database,
+                                        (database, hit_loads),
                                         loaded(batch.searched.start, false),
                                         traceback.iter().copied(),
                                         &queries,
@@ -2016,7 +2016,7 @@ pub(super) fn prefetch_reported_subjects(
                                 }
                                 titles
                                     .batch_prefetch(
-                                        database,
+                                        (database, hit_loads),
                                         loaded(batch.searched.start, false),
                                         database::ListedTitles::reported_ranks(lists),
                                         &queries,

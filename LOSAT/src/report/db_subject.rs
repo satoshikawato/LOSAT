@@ -5757,6 +5757,19 @@ impl ParsedSubject {
         self.scope_finds_none_of_other() && !self.scope_finds_none
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    /// This subject as a load reads it where NCBI's places give its own record for the Seq-align
+    /// id before any lookup (`HitLoad::Shown` of the sequence itself, [`ScopeWalk::answer`];
+    /// `x_GetOid` returns the registered sequence): the same record without the lookup's answer, so
+    /// that the load reads no other sequence's header or taxids
+    /// (`common::database::batch_prefetch`).
+    pub fn loaded_as_itself(&self) -> Self {
+        Self {
+            resolution: ScopeResolution::default(),
+            ..self.clone()
+        }
+    }
+
     /// LOSAT's words for why the handle is empty (`empty_handle`), after the Seq-align id in a
     /// refusal at a row where NCBI has no result (`report::tabular::failed_database_subject`).
     pub fn empty_handle_cause(&self) -> String {

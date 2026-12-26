@@ -76,7 +76,7 @@ use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
-use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
+use crate::report::tabular_seqalign::{row_extent, translation_error, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
@@ -3990,13 +3990,27 @@ fn validate_object_hits<'r>(
             let untranslated = untranslatable(ds.widths, codes);
             let mut skips =
                 !whole || unreadable_row || untranslated || core.edge.skips_pairwise_hsp();
-            // Whether it does before it reaches the subject row. A translated query row of whole
-            // codons throws only for want of a genetic code (`hsp_core` refuses one past the end
-            // of its record).
+            // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1281
+            // Whether it does before it reaches the subject row: NCBI reads each row's definition
+            // lines, then its letters, the query's first. Where the subject row throws, so that
+            // `read_aln_rows` below is not asked, whether the query row translates is told by its
+            // length. A gapped query row of a strand other than minus that runs from its high end
+            // (`seqalign::high_end_row`) can start past the record's end and so be cut inside a
+            // codon: `hsp_core` checks only the end of its last segment (row
+            // `d63r5_d_pasts_nd0_html`; `d63r5_d_past_nd0_html` is told by `read_aln_rows`).
             let mut skips_first = unreadable_row
                 || core.edge.skips_pairwise_hsp()
                 || unread_row == Some(0)
-                || (ds.widths[0] == 3 && codes.display(0).is_none());
+                || ((unread_row.is_some() || untranslated)
+                    && core.aln.width(0) == 3
+                    && translation_error(
+                        &core.aln,
+                        0,
+                        lengths.map(|length| length as u64),
+                        codes.display_for_widths(ds.widths),
+                    )
+                    .is_some());
             // A row that the display cannot translate is not read (`untranslatable`).
             if reads_rows && (core.aln.width(0) == 3 || core.aln.width(1) == 3) && !untranslated {
                 let plus = pair_plus(ds.strands, ds.first_minus);

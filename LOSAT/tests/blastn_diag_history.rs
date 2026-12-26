@@ -26,9 +26,10 @@
 //! with one thread's. On the database's inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the archive LOSAT writes at one
 //! thread, its version identifier masked (checked 2026-12-25; the 9 MB archive is not kept here).
 //!
-//! With the code before the check (dev 86f6883b56) every test here fails but one:
-//! `megablast_partly_indexed_db_...` passes there. It guards the check's own counts and fails when an
-//! indexed chunk leaves its counts for the next one (`drop_counts`).
+//! With the code before the check (dev 86f6883b56) every test here fails but two, which guard the
+//! check itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
+//! the next one (`drop_counts`), `megablast_db_second_scan_that_passes_...` when a second scan
+//! leaves its own.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449, 832-948
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
@@ -270,6 +271,49 @@ fn megablast_subject_every_thread_count_matches_one_thread() {
         [OsStr::new("-subject"), subject.as_os_str()],
         &[2, 3, 4],
         &[&[("LOSAT_X_BNSTREAM", "1")], &[("LOSAT_X_BNSTREAM", "0")]],
+    );
+}
+
+/// The hit-dense queries against the database of `sequences` at 2, 3 and 4 threads.
+fn short_db_matches_one_thread(label: &str, sequences: &[&str]) {
+    let dir = unique_dir(label);
+    std::fs::write(dir.join("query.fa"), queries(0)).unwrap();
+    let (fasta, db) = (dir.join("db.fa"), dir.join("db"));
+    write_fasta(&fasta, sequences);
+    make_database(&fasta, &db, None);
+    matches_one_thread(
+        &dir,
+        MEGABLAST,
+        [OsStr::new("-db"), db.as_os_str()],
+        &[2, 3, 4],
+        &[&[]],
+    );
+}
+
+/// 40 letters without a hit.
+const TINY: &str = "GCTTAACGGATCCATTGCAGTCAAGGTACCTTGACGATCA";
+
+/// A first sequence without a hit before the two dense ones: the first sequence, whose history is
+/// known, leaves no cell, so the second starts from empty chains and is checked like any other.
+/// Both dense ones are searched again. (Dev bc7b0f199c fails: 3,882 ungapped extensions at two
+/// threads, 3,884 at one.)
+#[test]
+fn megablast_db_after_a_tiny_first_sequence_matches_one_thread() {
+    let dense = dense_sequences();
+    short_db_matches_one_thread("losat-diag-history-tiny", &[TINY, &dense[0], &dense[1]]);
+}
+
+/// The first 2,000 letters of each dense sequence: the second one's reach is above what the first
+/// one's few cells allow, and the second scan finds every decision to be the one-thread one, so
+/// nothing is searched again (from a build that counts them; the longer pieces are). It guards the
+/// second scan's own effects: hits and counts it must not add. (Dev bc7b0f199c passes, 191 ungapped
+/// extensions at one and two threads.)
+#[test]
+fn megablast_db_second_scan_that_passes_matches_one_thread() {
+    let dense = dense_sequences();
+    short_db_matches_one_thread(
+        "losat-diag-history-second-scan",
+        &[&dense[0][..2000], &dense[1][..2000]],
     );
 }
 

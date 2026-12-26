@@ -12,13 +12,19 @@ t=1 if case.endswith('1t') else len(cpus)
 def log(kind,**kw):
     with (out/'records.jsonl').open('a') as f: print(json.dumps(dict(kind=kind,case=case,**kw),separators=(',',':')),file=f)
 def sha(p):
-    return hashlib.file_digest(open(p,'rb'),'sha256').hexdigest()
+    h=hashlib.sha256()
+    with open(p,'rb') as f:
+        for chunk in iter(lambda:f.read(1<<20),b''):h.update(chunk)
+    return h.hexdigest()
 def env():
     cache={}
     for i in cpus:
         for p in P(f'/sys/devices/system/cpu/cpu{i}/cache').glob('index*'):
             cache[str(p)]={n:(p/n).read_text().strip() for n in ('level','type','size','shared_cpu_list','coherency_line_size')}
-    info=sp.getoutput("""uname -a; lscpu; lscpu -e; free -b; cat /proc/self/cgroup /sys/fs/cgroup/{cpu.max,memory.max,memory.swap.max} /proc/sys/kernel/perf_event_paranoid
+    if not any(v['level']=='3' for v in cache.values()):
+        os.environ.setdefault('LOSAT_X_BPCACHE_L3','33554432')
+        os.environ.setdefault('LOSAT_X_BPCACHE_L2','1048576')
+    info=sp.getoutput("""uname -a; head -30 /proc/cpuinfo; lscpu; lscpu -e; free -b; cat /proc/self/cgroup /sys/fs/cgroup/{cpu.max,memory.max,memory.swap.max} /proc/sys/kernel/perf_event_paranoid
 perf stat -e cycles,instructions,cache-references,cache-misses,LLC-loads,LLC-load-misses true
 ./devbin --version; python3 --version""".replace('/sys/fs/cgroup/{cpu.max,memory.max,memory.swap.max}','/sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max'))
     (out/'host.txt').write_text(info)
@@ -78,6 +84,8 @@ def run(bin,inp,thr,extra,label,rep,kind='trial'):
         a=last=time.perf_counter_ns()
         proc=sp.Popen(cmd,env=args,stderr=ef,stdout=sp.DEVNULL,preexec_fn=pin)
         stat=P(f'/proc/{proc.pid}/status')
+        try:io_fd=open(f'/proc/{proc.pid}/io')
+        except OSError:io_fd=None
         while os.waitid(os.P_PID,proc.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is None:
             b=stat.read_bytes().partition(b'\nRssAnon:')[2]
             if b:
@@ -85,7 +93,11 @@ def run(bin,inp,thr,extra,label,rep,kind='trial'):
                 k=time.perf_counter_ns();mx=max(mx,k-last);last=k
             time.sleep(.001)
         ns=time.perf_counter_ns()-a
-        io_counts={k:int(v) for k,v in (line.split(':') for line in P(f'/proc/{proc.pid}/io').read_text().splitlines())}
+        io_counts={}
+        if io_fd:
+            try:io_counts={k:int(v) for k,v in (line.split(':') for line in io_fd.read().splitlines())}
+            except OSError:pass
+            io_fd.close()
         _,s,r=os.wait4(proc.pid,0);proc.returncode=os.waitstatus_to_exitcode(s)
     after,_=resident(paths)
     h=sha(report) if report.exists() else '-'
@@ -142,7 +154,7 @@ def diagnostic():
                 print('SCAN',thr,rep,k,[round(x['ns']/1e6,3) for x in info],info[0]['checksum'],flush=True)
     if copies==256:measure(inp,{'A':base,'off':('newbin',{}),'C50':cache(50)},trace=False)
 def calib():
-    inp=data(2400,2000,'60',938222)
+    inp=data(600 if case=="calib1t" else 2400,2000,'60',938222)
     modes={'A':base,'off':('newbin',{}),**{'B'+str(k):fixed(k*1000) for k in [0,10,20,40,50,60,80,100]},**{'C'+str(k):cache(k) for k in [25,50,75]}}
     rows=measure(inp,modes)
     med=lambda key,field:statistics.median(r[field] for r in rows[key])
@@ -164,7 +176,7 @@ def calib():
 if __name__=='__main__':
     try:
         env()
-        if case=='calib':calib()
+        if case.startswith('calib'):calib()
         elif case.startswith('scan'):diagnostic()
         elif case=='compat':
             sp.run(['python3','ram/compat.py'],check=True)

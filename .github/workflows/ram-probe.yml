@@ -7,7 +7,7 @@ permissions:
   actions: read
 env:
   CARGO_PROFILE_RELEASE_LTO: 'off'
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
   CARGO_PROFILE_RELEASE_DEBUG: '0'
   RUST_MIN_STACK: '8388608'
   MALLOC_ARENA_MAX: '2'
@@ -19,22 +19,30 @@ jobs:
       fail-fast: false
       matrix:
         target: [devbin, newbin, diagbin]
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
     steps:
+      - name: Minimal Linux tools
+        run: |
+          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
+          $S apt-get update -qq
+          $S apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev python3 git procps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           sparse-checkout: |
-            LOSAT
+            LOSAT/src
+            LOSAT/build
+            LOSAT/examples
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
             ram
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
       - name: Build isolated binaries
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.92.0
+          . "$HOME/.cargo/env"
           rustc -vV
           git rev-parse HEAD:LOSAT
           if [[ "$TARGET" != devbin ]]; then python3 ram/plan_patch.py; fi
@@ -54,13 +62,18 @@ jobs:
           retention-days: 3
   pilot:
     needs: compile
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        scenario: [calib, scan12, scan80, scan256, compat]
+        scenario: [calib1t, scan12, compat]
     steps:
+      - name: Minimal Linux tools
+        run: |
+          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
+          $S apt-get update -qq
+          $S apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev python3 git procps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

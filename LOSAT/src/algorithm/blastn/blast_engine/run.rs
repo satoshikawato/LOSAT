@@ -81,7 +81,8 @@ use crate::core::blast_hits::reap_by_query_coverage;
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
-    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, SubjectLetters,
+    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
+    SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -8615,7 +8616,7 @@ struct PreparedSubjects<'a> {
     metadata: SubjectMetadata,
     /// The packed letters of each record, made at the start of the search
     /// (`pack_letters`); empty when `stores` holds them.
-    packed: std::sync::OnceLock<Vec<Vec<u8>>>,
+    packed: std::sync::OnceLock<PackedRecords>,
 }
 
 impl<'a> PreparedSubjects<'a> {
@@ -8646,14 +8647,14 @@ impl<'a> PreparedSubjects<'a> {
         let t_encode = crate::utils::xtiming::clock();
         self.packed.get_or_init(|| match self.stores {
             // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-            Some(_) => Vec::new(),
+            Some(_) => PackedRecords::default(),
             None => x_pack_records(self.records, pool),
         });
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
     }
 
     /// The packed letters that `pack_letters` made.
-    fn packed(&self) -> &[Vec<u8>] {
+    fn packed(&self) -> &PackedRecords {
         self.packed
             .get()
             .expect("pack_letters ran before the batches")
@@ -8668,7 +8669,7 @@ impl<'a> PreparedSubjects<'a> {
     fn subject(&self, index: usize) -> BlastnSubjectRef<'_> {
         match self.stores {
             Some(stores) => BlastnSubjectRef::packed_record(&stores[index]),
-            None => BlastnSubjectRef::record(&self.records[index], &self.packed()[index]),
+            None => BlastnSubjectRef::record(&self.records[index], self.packed().get(index)),
         }
     }
 }

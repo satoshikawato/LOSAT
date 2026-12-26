@@ -2,6 +2,7 @@ use super::constants::MAX_DIRECT_LOOKUP_WORD_SIZE;
 use super::disc_lookup::{
     compute_discontiguous_index, get_disc_template_type, DiscTemplateType, DiscWordType,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::core::blast_encoding::{
     encode_iupac_to_blastna, encode_subject_ncbi2na_packed, COMPRESSION_RATIO,
@@ -251,7 +252,7 @@ fn packed_kmer_at(packed: &[u8], start: usize, k: usize) -> u64 {
 /// Compute database word counts for lookup filtering (limit_lookup).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1122-1177
-pub fn build_db_word_counts<R: InputRecord>(
+pub(crate) fn build_db_word_counts<R: InputRecord>(
     queries_blastna: &[&[u8]],
     query_masks: &[Vec<MaskedInterval>],
     subjects: &[R],
@@ -259,7 +260,7 @@ pub fn build_db_word_counts<R: InputRecord>(
     full_word_size: usize,
     max_word_count: u8,
     approx_table_entries: usize,
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
 ) -> Vec<u8> {
     if lut_word_length == 0 {
         return Vec::new();
@@ -305,10 +306,8 @@ pub fn build_db_word_counts<R: InputRecord>(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
         if let Some(packed_cache) = subjects_packed {
-            if let Some(packed) = packed_cache.get(subject_idx) {
-                scan_subject(seq.len(), packed.as_slice());
-                continue;
-            }
+            scan_subject(seq.len(), packed_cache.get(subject_idx));
+            continue;
         }
 
         let packed = encode_subject_ncbi2na_packed(seq);

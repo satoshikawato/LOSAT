@@ -3764,35 +3764,39 @@ Rebuilding less:
   query at one thread 0.999 at -38.0 MiB (26.0 MiB), 100 queries at 8 threads 0.999 at -38.2 MiB. It saves memory
   wherever subjects are held (-3 to -38 MiB) and never adds any, and no measured cell loses time, so it has no rule.
 - `LOSAT_X_BNPACKPAR=1` (BLASTN, every task, a subject set whose records keep their letters, speed; in the strict set
-  from the pull request that added it, 2026-12-22 (perf/spd-wasm-w4bn); `=0` runs the serial loop before it) packs
-  the records of such a set (the library entry `run_local` and LOSAT Web, which register letters; on the command line
-  `-subject` with `-subject_loc`, with `-outfmt 11` or `-export_search_strategy`, or with `LOSAT_X_BNSTORE=0`) on the
-  threads of the run's search pool (`blastn/x_subject_store.rs` `x_pack_records`, called by
-  `PreparedSubjects::pack_letters`, just before `run_in_pool`): a rayon map over the records, each record a piece of its
-  own (a genome's file holds its chromosomes first; by rayon's splitting rule, pieces of many records would leave 97 % of
-  the D. melanogaster letters to one thread at 8 and 16 threads), indexed, so each record's
-  packed bytes (`encode_subject_ncbi2na_packed`) land in its slot of the result, which is allocated once as the serial
-  collect allocates it. Cause removed: the thread that starts the search packed every record one after another before
-  the first query batch; no other thread worked meanwhile (in the library and LOSAT Web the run's pool waited, on the
-  command line it had not started). In the Web engine, a 493 nt cDNA against the
-  D. melanogaster genome of 1,870 records, 144 Mb: 25.8 % of the run at one thread and 27.2-29.8 % at 8 threads.
-  Each record's bytes are a function of that record alone (its ambiguous letters resolved by a `CRandom` seeded with
-  its length, as NCBI's `s_Ncbi4naToNcbi2na`), so the thread and the order change no byte. The form holds for every
-  such set at every thread count (no rule; a search of one thread has no pool, so its caller packs the records as
-  before); it gains least where one record holds most of the letters (bounded by that record: chromosome 3R is 22 %
-  of the D. melanogaster genome's bases). `LOSAT_TIMING`'s Encode phase measures the same span; with
-  `LOSAT_X_STATS=1` a `[X_STATS] BNPACKPAR pool_records= serial_records=` line gives the records packed on a pool and
-  on the caller's thread. Tests: the lib tests `blastn::x_subject_store::tests` (`pool_packing_equals_the_serial_loop`:
-  empty sets and records, every length remainder, random records with and without N runs, IUPAC codes and lower case,
-  one record of 300,001 letters among small ones, at 1, 2, 3 and 8 threads with the switch on and off, against the
-  serial loop; `packing_runs_on_the_pool_threads`: the records are packed on at least two workers of a pool of three,
-  and never on a pool with the switch off or at one thread; `a_genomes_first_records_are_packed_on_several_threads`:
-  seven long records before 1,800 short ones are packed on at least two workers) and `LOSAT/tests/blastn_subject_pack_par.rs` (three
-  frozen NCBI BLAST+ reports, `-outfmt 11`, `-subject_loc` and `-task blastn` with `LOSAT_X_BNSTORE=0`, at one and
-  four threads, the default and `=0`, with the counters; `run_local` at three threads against NCBI's report and the
-  CLI's with `=0`).
-  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation, dev d7e38b38e8, warm);
-  the wall and peak RSS of this form at 1, 8 and 16 threads are in the pull request's tables.
+  from the pull request that added it, 2026-12-22 (perf/spd-wasm-w4bn); `=0` packs in one serial loop) packs the records
+  of such a set (the library entry `run_local` and LOSAT Web, which register letters; on the command line `-subject`
+  with `-subject_loc`, with `-outfmt 11` or `-export_search_strategy`, or with `LOSAT_X_BNSTORE=0`) on the threads of
+  the run's search pool (`blastn/x_subject_store.rs` `x_pack_records`, called by `PreparedSubjects::pack_letters`, just
+  before `run_in_pool`). The packed bytes of all records lie in one buffer, in record order, with an array of their
+  starts (`PackedRecords`; the serial loop before it gave each record a `Vec`), both allocated once by the calling
+  thread at `1` and at `0`. The records are cut into at most 8 x threads + 1 pieces of consecutive records (`pieces`: a
+  piece ends with the record that brings its bytes to an eighth of a thread's share), and each piece writes into its own
+  part of the buffer (`encode_subject_ncbi2na_packed_into`). So a genome's chromosomes, first in its file, go to
+  different threads, short records travel together, and no thread allocates: a `Vec` per record, this switch's first
+  form, made the workers of threaded WebAssembly wait for the allocator's one lock (300,000 records of 120 nt: Encode 39
+  -> 108 ms at 8 threads, 41 -> 149 ms at 16). Cause removed: the thread that starts the search packed every record one
+  after another before the first query batch; no other thread worked meanwhile (in the library and LOSAT Web the run's
+  pool waited, on the command line it had not started). In the Web engine, a 493 nt cDNA against the D. melanogaster
+  genome of 1,870 records, 144 Mb: 25.8 % of the run at one thread and 27.2-29.8 % at 8 threads. Each record's bytes are
+  a function of that record alone (its ambiguous letters resolved by a `CRandom` seeded with its length, as NCBI's
+  `s_Ncbi4naToNcbi2na`), so the thread and the order change no byte. The form holds for every such set at every thread
+  count (no rule; a search of one thread has no pool, so its caller packs the records as before); it gains least where
+  one record holds most of the letters (bounded by that record: chromosome 3R is 22 % of the D. melanogaster genome's
+  bases). `LOSAT_TIMING`'s Encode phase measures the same span; with `LOSAT_X_STATS=1` a `[X_STATS] BNPACKPAR
+  pool_records= serial_records=` line gives the records packed on a pool and on the caller's thread. Tests: the lib
+  tests `blastn::x_subject_store::tests` (`pool_packing_equals_the_serial_loop`: empty sets and records, every length
+  remainder, random records with and without N runs, IUPAC codes and lower case, one record of 300,001 letters among
+  small ones, at 1, 2, 3 and 8 threads with the switch on and off, against the serial loop;
+  `the_pieces_are_the_set_cut_by_its_bytes`: the pieces hold every record once and in order, their parts of the buffer
+  fit, and they are as many and as large as the rule says, at 1 to 500 threads; `packing_runs_on_the_pool_threads`: the
+  records are packed on at least two workers of a pool of three, and never on a pool with the switch off or at one
+  thread; `a_genomes_first_records_are_packed_on_several_threads`: seven long records before 1,800 short ones are packed
+  on at least two workers) and `LOSAT/tests/blastn_subject_pack_par.rs` (three frozen NCBI BLAST+ reports, `-outfmt 11`,
+  `-subject_loc` and `-task blastn` with `LOSAT_X_BNSTORE=0`, at one and four threads, the default and `=0`, with the
+  counters; `run_local` at three threads against NCBI's report and the CLI's with `=0`).
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation, dev d7e38b38e8, warm); the
+  wall and peak RSS of this form at 1, 8 and 16 threads are in the pull request's tables.
 - SEEDRELEASE (graduated 2026-10-22, in the set since 2026-10-13; no variable; always on) (TBLASTX, memory)
   the tables that only the scan reads are freed before the HSP list of the batch's last subject is merged
   and linked, which is where the heap of a large search peaks

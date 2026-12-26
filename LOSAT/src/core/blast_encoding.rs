@@ -26,6 +26,8 @@
 //! - Base 2: bits 2-3 (shift 2)
 //! - Base 3: bits 0-1 (shift 0)
 
+use std::mem::MaybeUninit;
+
 use crate::utils::random_gen::NcbiRandom;
 
 /// Compression ratio: 4 nucleotides per byte
@@ -174,10 +176,36 @@ const UNAMBIGUOUS_NCBI2NA: [u8; 256] = {
 /// seeded with the length and made at the first of them (the generator is not drawn from
 /// for unambiguous letters, so a subject without one needs none).
 pub fn encode_subject_ncbi2na_packed(seq: &[u8]) -> Vec<u8> {
-    if seq.is_empty() {
-        return Vec::new();
+    let bytes = subject_ncbi2na_packed_len(seq.len());
+    let mut packed = Vec::with_capacity(bytes);
+    encode_subject_ncbi2na_packed_into(seq, &mut packed.spare_capacity_mut()[..bytes]);
+    // SAFETY: the call above wrote each of the first `bytes` bytes.
+    unsafe { packed.set_len(bytes) };
+    packed
+}
+
+/// The number of bytes of `length` letters in packed ncbi2na: one for every four letters and the
+/// last one, which holds the remainder count; none without letters.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+pub(crate) const fn subject_ncbi2na_packed_len(length: usize) -> usize {
+    if length == 0 {
+        0
+    } else {
+        length / COMPRESSION_RATIO + 1
     }
+}
+
+/// `encode_subject_ncbi2na_packed` into `packed`, whose length is `subject_ncbi2na_packed_len` of
+/// the letters' number (it panics otherwise); every byte of `packed` is written.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+pub(crate) fn encode_subject_ncbi2na_packed_into(seq: &[u8], packed: &mut [MaybeUninit<u8>]) {
     let length = seq.len();
+    assert_eq!(packed.len(), subject_ncbi2na_packed_len(length));
+    let Some((last_byte, whole_bytes)) = packed.split_last_mut() else {
+        return;
+    };
     let mut random: Option<NcbiRandom> = None;
     let mut code = |letter: u8| -> u8 {
         let code = UNAMBIGUOUS_NCBI2NA[letter as usize];
@@ -188,15 +216,16 @@ pub fn encode_subject_ncbi2na_packed(seq: &[u8]) -> Vec<u8> {
         let random = random.get_or_insert_with(|| NcbiRandom::new(length as u32));
         resolve_ncbi4na_base(mask, random)
     };
-    let mut packed = Vec::with_capacity(length / COMPRESSION_RATIO + 1);
-    let mut groups = seq.chunks_exact(COMPRESSION_RATIO);
-    for group in &mut groups {
+    let groups = seq.chunks_exact(COMPRESSION_RATIO);
+    let remainder = groups.remainder();
+    // As many whole bytes as groups: the assertion above.
+    for (group, byte) in groups.zip(whole_bytes) {
         let first = UNAMBIGUOUS_NCBI2NA[group[0] as usize];
         let second = UNAMBIGUOUS_NCBI2NA[group[1] as usize];
         let third = UNAMBIGUOUS_NCBI2NA[group[2] as usize];
         let fourth = UNAMBIGUOUS_NCBI2NA[group[3] as usize];
         if (first | second | third | fourth) & AMBIGUOUS_LETTER == 0 {
-            packed.push((first << 6) | (second << 4) | (third << 2) | fourth);
+            byte.write((first << 6) | (second << 4) | (third << 2) | fourth);
             continue;
         }
         // At least one ambiguous letter: the four letters in order.
@@ -204,14 +233,13 @@ pub fn encode_subject_ncbi2na_packed(seq: &[u8]) -> Vec<u8> {
         let second = code(group[1]);
         let third = code(group[2]);
         let fourth = code(group[3]);
-        packed.push((first << 6) | (second << 4) | (third << 2) | fourth);
+        byte.write((first << 6) | (second << 4) | (third << 2) | fourth);
     }
     let mut last = (length % COMPRESSION_RATIO) as u8;
-    for (index, &letter) in groups.remainder().iter().enumerate() {
+    for (index, &letter) in remainder.iter().enumerate() {
         last |= code(letter) << (6 - 2 * index);
     }
-    packed.push(last);
-    packed
+    last_byte.write(last);
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::blast_encoding::encode_subject_ncbi2na_packed;
 use crate::utils::threading::with_search_pool;
 
 struct Rng(u64);
@@ -76,11 +77,62 @@ fn sets() -> Vec<Vec<FastaRecord>> {
     sets
 }
 
+/// The pieces are all the records once and in order, each with a part of the buffer as long as its
+/// records' packed bytes; they are at most `8 * threads + 1`, and each but the last holds an eighth
+/// of a thread's share of the bytes, which only its last record reaches.
+#[test]
+fn the_pieces_are_the_set_cut_by_its_bytes() {
+    let of_lengths = |lengths: &[usize]| {
+        records_of(
+            &lengths
+                .iter()
+                .map(|&len| vec![b'A'; len])
+                .collect::<Vec<_>>(),
+        )
+    };
+    let with_long = |at: usize| {
+        let mut lengths = vec![120; 1000];
+        lengths.splice(at..at, [50_000, 70_000, 40_000]);
+        of_lengths(&lengths)
+    };
+    let mut sets = sets();
+    sets.push(of_lengths(&[120; 1000]));
+    sets.extend([with_long(0), with_long(500), with_long(1000)]);
+    let bytes = |record: &FastaRecord| subject_ncbi2na_packed_len(record.seq().len());
+    for set in &sets {
+        let total: usize = set.iter().map(bytes).sum();
+        for threads in [1, 2, 3, 8, 16, 500] {
+            let mut buffer = vec![MaybeUninit::uninit(); total];
+            let pieces = pieces(set, &mut buffer, threads);
+            assert!(pieces.len() <= 8 * threads + 1, "{threads} threads");
+            let names = pieces.iter().flat_map(|(records, _)| records.iter());
+            assert!(names
+                .map(std::ptr::from_ref)
+                .eq(set.iter().map(std::ptr::from_ref)));
+            for (index, (records, part)) in pieces.iter().enumerate() {
+                let (last, before) = records.split_last().expect("a piece has a record");
+                let before: usize = before.iter().map(bytes).sum();
+                assert_eq!(part.len(), before + bytes(last));
+                let reaches = |bytes: usize| bytes > 0 && bytes * 8 * threads >= total;
+                assert!(!reaches(before));
+                assert!(reaches(part.len()) || index + 1 == pieces.len());
+            }
+        }
+    }
+}
+
 /// The loop the run used before the switch: each record packed in turn on this thread.
 fn serial(records: &[FastaRecord]) -> Vec<Vec<u8>> {
     records
         .iter()
         .map(|record| encode_subject_ncbi2na_packed(record.seq()))
+        .collect()
+}
+
+/// The packed letters of each record of `packed`.
+fn vectors(packed: &PackedRecords) -> Vec<Vec<u8>> {
+    (0..packed.starts.len() - 1)
+        .map(|index| packed.get(index).to_vec())
         .collect()
 }
 
@@ -102,9 +154,13 @@ fn pool_packing_equals_the_serial_loop() {
     for &threads in threads {
         with_search_pool(threads, "blastn", |pool| {
             for (set, want) in sets.iter().zip(&wants) {
-                assert_eq!(&x_pack_records(set, pool), want, "{threads} threads");
-                assert_eq!(&pack_records(set, pool, true, &|_| {}), want);
-                assert_eq!(&pack_records(set, pool, false, &|_| {}), want);
+                assert_eq!(
+                    &vectors(&x_pack_records(set, pool)),
+                    want,
+                    "{threads} threads"
+                );
+                assert_eq!(&vectors(&pack_records(set, pool, true, &|_| {})), want);
+                assert_eq!(&vectors(&pack_records(set, pool, false, &|_| {})), want);
             }
             Ok(())
         })
@@ -155,7 +211,7 @@ fn packing_runs_on_the_pool_threads() {
         }
     };
     with_search_pool(3, "blastn", |pool| {
-        assert_eq!(pack_records(set, pool, true, &probe), want);
+        assert_eq!(vectors(&pack_records(set, pool, true, &probe)), want);
         assert_eq!(calls.load(Ordering::SeqCst), set.len());
         assert_eq!(in_pool_of_three.load(Ordering::SeqCst), set.len());
         {
@@ -166,13 +222,13 @@ fn packing_runs_on_the_pool_threads() {
             );
         }
         calls.store(0, Ordering::SeqCst);
-        assert_eq!(pack_records(set, pool, false, &probe), want);
+        assert_eq!(vectors(&pack_records(set, pool, false, &probe)), want);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         Ok(())
     })
     .unwrap();
     with_search_pool(1, "blastn", |pool| {
-        assert_eq!(pack_records(set, pool, true, &probe), want);
+        assert_eq!(vectors(&pack_records(set, pool, true, &probe)), want);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         Ok(())
     })
@@ -181,8 +237,8 @@ fn packing_runs_on_the_pool_threads() {
 
 /// A genome's file: seven chromosomes first, then 1,800 short sequences. The chromosomes are packed
 /// by more than one worker of a pool of three: each probe call of a chromosome waits until a second
-/// worker packs one (the first call that waits 10 s in vain ends all waiting). A map whose pieces
-/// hold many records gives the seven to the one worker that takes the first piece, and fails.
+/// worker packs one (the first call that waits 10 s in vain ends all waiting). Pieces cut by the
+/// number of records give the seven to the one worker that takes the first piece, and fail.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -224,7 +280,7 @@ fn a_genomes_first_records_are_packed_on_several_threads() {
         }
     };
     with_search_pool(3, "blastn", |pool| {
-        assert_eq!(pack_records(&set, pool, true, &probe), want);
+        assert_eq!(vectors(&pack_records(&set, pool, true, &probe)), want);
         Ok(())
     })
     .unwrap();

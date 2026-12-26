@@ -41,8 +41,8 @@ use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_bn_pv_once, x_bn_rank_once, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
-    OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, OFFSET_ARRAY_SIZE,
+    x_bn_pv_once, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
+    SubjectChunk, UngappedHit, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
 use std::mem::MaybeUninit;
@@ -505,19 +505,18 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // presence vector in front and tests its own bit after it, in the closure too, so a
         // word that passes the vector without a run of its cell is not kept either (the
         // vector's test first: a word it drops reads no bit of the head).
-        // EXPERIMENT (LOSAT_X_BNRANKONCE): with `rank_once` a word's run is the one of the
-        // head's element the ring hands over with it (`XHead::run_at`; a packed head's word is
-        // ranked once, where it enters the ring), else the cell's run read again (`XHead::run`).
-        // The ring's methods are called as `XRing`'s, not as those of `Ring` itself (a head of
-        // one element per cell), whose `emit` gets the word only.
+        // A word's run is the one of the head's element the ring hands over with it
+        // (`XHead::run_at`; a packed head's word is ranked once, where it enters the ring; the
+        // form of LOSAT_X_BNCSR's and LOSAT_X_MBCSR's scans, LOSAT_X_BNRANKONCE before
+        // #2294). The ring's methods are called as `XRing`'s, not as those of `Ring` itself (a
+        // head of one element per cell), whose `emit` gets the word only.
         // `x_scan_csr!(head, |k| test)`: the scan of `head` whose per-word closure
         // keeps a word `k` for the ring when `test` holds (`XWordBatch`).
-        let rank_once = x_bn_rank_once(true);
         macro_rules! x_scan_csr {
             ($head:expr, |$k:ident| $has:expr) => {{
                 use x_dc_csr::XHead;
                 let head = $head;
-                let mut x_on_word_csr = |(kmer_start, s_range, index): (usize, usize, u64),
+                let mut x_on_word_csr = |(kmer_start, s_range, _index): (usize, usize, u64),
                                          e: usize| {
                     if offset_pairs_len >= OFFSET_ARRAY_SIZE {
                         pair_extend::extend_offset_pairs(
@@ -530,11 +529,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                             true,
                         );
                     }
-                    let run: &[u32] = if rank_once {
-                        head.run_at(e)
-                    } else {
-                        head.run(index as usize)
-                    };
+                    let run: &[u32] = head.run_at(e);
                     if (debug_mode || blastn_debug) && run.len() > 1000 {
                         crate::report::ostream::diag_line!(
                             "[WARN] Large matches_slice: len={} for kmer at position {}",
@@ -611,7 +606,6 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             None => x_scan_csr!(csr, |k| pv_view.has_hits(k)),
         }
     } else {
-        x_bn_rank_once(false);
         let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
         // A word whose chain is empty (the presence vector, which `for_each_hit` tests first)
         // adds no pair: tested here, inline in the scan, so such a word makes no call to

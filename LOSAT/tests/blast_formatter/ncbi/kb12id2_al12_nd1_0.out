@@ -1,0 +1,96 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: al12
+           3 sequences; 91 total letters
+
+
+
+Query= lcl|q1 first query
+
+Length=37
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XBEST best x                                                          82.0    8e-29
+
+
+>XBEST best x
+Length=37
+
+ Score = 82.0 bits (201),  Expect = 8e-29, Method: Compositional matrix adjust.
+ Identities = 37/37 (100%), Positives = 37/37 (100%), Gaps = 0/37 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKKWWGVMCHFRSEQNDTYW  37
+           KTPAIRLLDKAKIPYELHKKWWGVMCHFRSEQNDTYW
+Sbjct  1   KTPAIRLLDKAKIPYELHKKWWGVMCHFRSEQNDTYW  37
+
+
+
+Lambda      K        H
+   0.323    0.137    0.505 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2788
+
+
+Query= lcl|q2 second query
+
+Length=30
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ABCDE12 other loc                                                     61.6    8e-21
+
+
+>ABCDE12 other loc
+Length=24
+
+ Score = 61.6 bits (148),  Expect = 8e-21, Method: Compositional matrix adjust.
+ Identities = 1/30 (3%), Positives = 2/30 (7%), Gaps = 0/30 (0%)
+
+Query  1   MSKGEELFTGVVPILVELDGDVNGHKFSVS  30
+            +    L                       
+Sbjct  1   KTPAIRLLDKAKIPYELHKKWWGV------  30
+
+
+
+Lambda      K        H
+   0.323    0.137    0.505 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2788
+
+
+  Database: al12
+    Posted date:  Dec 24, 2026  4:54 AM
+  Number of letters in database: 91
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

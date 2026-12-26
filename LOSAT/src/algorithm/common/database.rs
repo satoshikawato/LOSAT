@@ -6710,7 +6710,7 @@ impl<'d> ShownHolders<'d> {
     /// `description_line_refusal`). Those about another sequence's record (the positive list, the
     /// UTF8String, the taxonomy texts, a generated id) are not asked where the holder is the
     /// subject's own record, whose blob the batch's prefetch reads without a lookup
-    /// ([`PrefetchSubject::own_load`]).
+    /// ([`PrefetchSubject::own_load`]; TBLASTN and BLASTX give the prefetch the record itself).
     pub(crate) fn shown(
         &self,
         loads: crate::report::db_subject::ScopeLoads<'_>,
@@ -6733,9 +6733,11 @@ impl<'d> ShownHolders<'d> {
         // (`HitLoad::Placed`). What another sequence's record would change (its Seq-ids under a
         // positive list, the values where a generated id finds a query, the texts of its load) is
         // not asked of it: NCBI loads its own blob without the lookup, and so does LOSAT's
-        // prefetch (`PrefetchSubject::own_load`), so no text of the sequence that the lookup gives
-        // is written there; the subject for whose id it was loaded is checked with this record as
-        // its holder.
+        // prefetch (`PrefetchSubject::own_load`; TBLASTN and BLASTX give the prefetch the record
+        // itself), so no text of the sequence that the lookup gives is written there; the subject
+        // for whose id it was loaded is checked with this record as its holder. In a batch without
+        // the prefetch, BLASTP, psiblast, BLASTN and TBLASTX still read by the lookup and can write
+        // a text of that sequence, which NCBI does not (over a damaged taxonomy database; open).
         let own = holder.ordinal() == ordinal;
         let record = self.holder_record(holder)?;
         let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
@@ -13359,10 +13361,16 @@ pub(crate) fn batch_prefetch<'s, 'b>(
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
     // `x_GetOid` gives the sequence that an earlier load registered for the id before it looks
     // the id up: such a subject's load reads its own blob, never the lookup's sequence.
-    let own: std::collections::HashMap<u32, crate::report::db_subject::ParsedSubject> = subjects
-        .iter()
-        .filter_map(PrefetchSubject::own_load)
-        .collect();
+    // One record for each sequence, however many entries (TBLASTX: one for each HSP) name it.
+    let mut own: std::collections::HashMap<u32, crate::report::db_subject::ParsedSubject> =
+        Default::default();
+    for subject in subjects.iter() {
+        if let std::collections::hash_map::Entry::Vacant(place) = own.entry(subject.ordinal) {
+            if let Some((_, record)) = subject.own_load() {
+                place.insert(record);
+            }
+        }
+    }
     let mut loaded = Vec::new();
     let mut flips = Vec::new();
     for prefetched @ PrefetchSubject {

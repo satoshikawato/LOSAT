@@ -6,7 +6,8 @@
   `-outfmt 13` to `16` and a table's `slen` without other subject fields give the length of the
   sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`. LOSAT
   still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7` and `10` (after
-  NCBI's rows before the stop). It also still refuses it where NCBI shows it and another hit of the
+  NCBI's rows before the stop); and where NCBI writes an uninitialised number (`staxid` in the first
+  row of a query's report). It also still refuses it where NCBI shows it and another hit of the
   same query whose ID matches as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16`
   and in tables of `qcovs` or `qcovus`, or next to it in the order of `-sorthits 1` to `4` in
   `-outfmt 0` to `4`; where that order keeps the two apart, as `-sorthits 1` and `3` can, LOSAT
@@ -28,10 +29,11 @@
   length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
   LOSAT still refuses this in `-outfmt 17`. It also refuses a run where the sequence is `Unknown`
   in one query batch and written as itself in a later one: `tblastn` and `tblastx` in every format;
-  `blastp` with `-outfmt 13` to `16`, `18` and tables with a taxonomy name (`sscinames`,
-  `scomnames`, `sblastnames`, `sskingdoms`); `psiblast` with `-outfmt 18`, those tables, and `15`
-  with `-num_iterations 3`; `deltablast` with `-outfmt 15`. So `-outfmt 18` refuses such runs in
-  `blastp` and `tblastx`, where v0.2.0 could write a wrong report without a message.
+  `blastp` with `-outfmt 13` to `16`, `18` and tables with a taxonomy name (`ssciname`,
+  `scomname`, `sblastname`, `sskingdom` and their plural fields); `psiblast` with `-outfmt 18`,
+  those tables, and `13` to `16` with `-num_iterations` above 1; `deltablast` with `-outfmt 13` to
+  `16`. So `-outfmt 18` refuses such runs in these programs, where v0.2.0 could write a wrong
+  report without a message.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

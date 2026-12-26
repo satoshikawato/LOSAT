@@ -8,6 +8,7 @@ k06_closed_directory	cwd	{R}/d	closed/db	\e	error	No alias or index file found f
 k07_closed_directory_absolute	cwd	<unset>	{R}/d/closed/db	\e	error	No alias or index file found for protein database [{R}/d/closed/db] in search path [{R}/cwd::]. Please verify the spelling of the BLAST database and its molecule type.	2	error	No alias or index file found for protein database [{R}/d/closed/db] in search path [{R}/cwd::]. Please verify the spelling of the BLAST database and its molecule type.	2	\e
 k08_recursion_through_the_path	rec	{R}/d	rec_a	\e	other	\e	139	other	\e	139	unsupported:name each other through the database search path
 k09_all_volumes	cwd	{R}/d	prot_mv	\e	ok	\e	0	ok	\e	0	\e
+k10_recursion_through_the_path_and_beside	mut/w	{R}/mut/x:{R}/mut/z	mut_a	\e	error	Illegal configuration: DB alias files are mutually recursive.	2	error	Illegal configuration: DB alias files are mutually recursive.	2	\e
 m04_open_file_limit	cwd	{R}/d	prot_mv	4	error	Too many open files, please raise the open file limit	2	error	Too many open files, please raise the open file limit	2	\e
 m06_open_file_limit	cwd	{R}/d	prot_mv	6	error	Too many open files, please raise the open file limit	2	error	Too many open files, please raise the open file limit	2	\e
 m08_open_file_limit	cwd	{R}/d	prot_mv	8	error	Too many open files, please raise the open file limit	2	error	Too many open files, please raise the open file limit	2	\e

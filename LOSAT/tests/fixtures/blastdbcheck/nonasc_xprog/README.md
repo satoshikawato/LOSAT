@@ -287,7 +287,8 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
   run directory is `<RUN>`.
 - `pf_<shape>_<row>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", frozen 2026-11-30; rows listed in
-  `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  `pf_rows.tsv`; test `descending_ambiguity_runs_parity`, and its blastn rows again with the
+  traceback on ranges in `descending_ambiguity_runs_parity_on_ranges`): NCBI `blastn` (megablast and
   `-task blastn`), `tblastn` (`-comp_based_stats` 0 and 2, batches of several queries) and
   `tblastx` with `-db swap` in `pf_<shape>/`, a one-sequence database (`makeblastdb
   -blastdb_version 4`) whose ambiguity runs were reversed in `swap.nsq`, so their offsets
@@ -301,7 +302,8 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   cell of the round-8 probe (`pf_probe.py`, 776 cells) where LOSAT before the change differed
   from NCBI, at outfmt 0 with 1 thread and at `6 std sseq qseq` with 1 and 4 threads.
 - `pf_q3_<shape>_<row>_dm<K>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", question 3, frozen 2026-11-30;
-  rows in `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  rows in `pf_rows.tsv`; tests `descending_ambiguity_runs_parity` and, for the blastn rows,
+  `descending_ambiguity_runs_parity_on_ranges`): NCBI `blastn` (megablast and
   `-task blastn`) and `tblastn` (`-comp_based_stats 2`, the default) with `-db dm<K>` in
   `pf_q3_<shape>/`, a database (`makeblastdb -blastdb_version 4`) whose first sequence's ambiguity
   data count more runs than they store: `dm0` count + 1, `dm1` the runs reversed and count + 1,
@@ -318,7 +320,8 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   NCBI's three runs were equal, LOSAT before the change refused and LOSAT after it matches NCBI
   (124 rows); 1 and 4 threads.
 - `pf_r15_*` to `pf_r18_*` (RG-D2 item 6 "pf", rounds 15-18, frozen 2026-12-01; rows in
-  `pf_rows.tsv`, 62 rows, in `pf_r<N>_<shape>/`; test `descending_ambiguity_runs_parity`): NCBI's
+  `pf_rows.tsv`, 62 rows, in `pf_r<N>_<shape>/`; tests `descending_ambiguity_runs_parity` and, for
+  the blastn rows, `descending_ambiguity_runs_parity_on_ranges`): NCBI's
   results (each row ran twice with the same bytes) on the databases above, for the readers that
   the first rounds left out. `pf_r15_w1_*` and `pf_r15_w2_*`: `tblastn` (`-comp_based_stats` 0 and
   the default 2; `-outfmt` 6, `6 std sseq qseq` and 0; `-ungapped -comp_based_stats 0` at one
@@ -342,7 +345,8 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6 and `6 std sseq qseq`,
   1 and 4 threads; `ov70k` `tblastn` archives `dm0` and `dm1`.
 - `pf_r22_*` (RG-D2 item 6 "pf", round 22, frozen 2026-12-01; rows in `pf_rows.tsv`, 18 rows, in
-  `pf_r22_x9/` and `pf_r22_s9/`; test `descending_ambiguity_runs_parity`): the reads of alignments on
+  `pf_r22_x9/` and `pf_r22_s9/`; tests `descending_ambiguity_runs_parity` and, for the blastn rows,
+  `descending_ambiguity_runs_parity_on_ranges`): the reads of alignments on
   the minus strand and of holders in `tblastx`. `x9/dm` holds volume `a` (OID 0, 70,000 bases with
   an `N` at 66000, its ambiguity count + 1) and volume `b` with the same Seq-id (`-parse_seqids`;
   `dm/ab` is their alias, so `a` is the holder whose letters the reports of OID 1 show). For a

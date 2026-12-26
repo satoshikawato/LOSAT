@@ -2,13 +2,14 @@
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
 //! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
 //! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
-//! as NCBI's code writes it on the platform (`ncbi_platform_path`).
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`), and a link to a directory of
+//! 0 bytes (`link_a_directory_of_0_bytes`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
 
 /// `std::env::temp_dir()` off WASI. On WASI Rust's `temp_dir()` panics ("no filesystem on wasm",
-/// `library/std/src/sys/pal/wasip1/os.rs:119` of 1.92), and the panic aborts the whole test binary
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:119), and the panic aborts the whole test binary
 /// (`panic=abort` on `wasm32`). There a host gives a module directories only by its preopens, so
 /// the `TMPDIR` variable names the directory when it is set and not empty, and `/tmp` is the
 /// default (`web/tools/wasi-test-runner.mjs` preopens `/`).
@@ -30,7 +31,7 @@ pub(crate) fn temp_dir() -> std::path::PathBuf {
 }
 
 /// `std::process::id()` off WASI. On WASI Rust's `process::id()` panics ("unsupported",
-/// `library/std/src/sys/pal/wasip1/os.rs:131` of 1.92) and the panic aborts the test binary. There
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:131) and the panic aborts the test binary. There
 /// the number is made once per process from the clock, so that the tests of two runs at the same
 /// time (the sweep of `web/tools/wasi-test-runner.mjs` runs) do not share their directories.
 ///
@@ -52,6 +53,25 @@ pub(crate) fn process_id() -> u32 {
             // starts gives the same number to both, which only a test run on a coarse clock meets.
             (since.as_secs() as u32).wrapping_mul(1_000_003) ^ since.subsec_nanos()
         })
+    }
+}
+
+/// Links `link` to a directory of 0 bytes, as an empty directory is on btrfs (the default file
+/// system of Fedora and openSUSE), where opening and reading its length succeed: a directory of
+/// sysfs, which has 0 bytes too. `false`, with the reason printed, where there is none (a test
+/// then skips that case).
+#[cfg(unix)]
+pub(crate) fn link_a_directory_of_0_bytes(link: &std::path::Path) -> bool {
+    let sysfs = std::path::Path::new("/sys/kernel");
+    match std::fs::metadata(sysfs) {
+        Ok(meta) if meta.is_dir() && meta.len() == 0 => {
+            std::os::unix::fs::symlink(sysfs, link).unwrap();
+            true
+        }
+        _ => {
+            eprintln!("skipped: no directory of 0 bytes at /sys/kernel");
+            false
+        }
     }
 }
 

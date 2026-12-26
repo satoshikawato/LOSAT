@@ -367,7 +367,8 @@ impl FastaRecord {
     /// scope finds, whose ids its reports show) and whose own are `RecordSource::own_ids`. The
     /// one producer of the query's Seq-loc id: the Seq-aligns', the archive's, and the one NCBI's
     /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`,
-    /// `blast_xml::names::dropped_query_text`).
+    /// `blast_xml::names::dropped_query_text`), and the one that NCBI's warnings name
+    /// (`RecordNames::warning_id`).
     pub fn seq_loc_believed(&self) -> Option<&believed::BelievedIds> {
         match self.source.as_deref()?.own_ids() {
             Some(own) => own.filter(|ids| ids.shown),
@@ -636,9 +637,12 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533-543
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
+    /// of its Seq-loc (`GetSeqId` of the query source; `seq_loc`), whatever record NCBI's scope
+    /// finds for it, whose title the warning shows (`GetTitle`).
     pub fn warning_id(self) -> &'a [u8] {
-        match self.believed {
+        match self.seq_loc {
             Some(ids) => &ids.warning_id,
             None => self.local_id.as_bytes(),
         }
@@ -725,7 +729,8 @@ pub trait InputRecord: Sized {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:366-372
     fn title_bytes(&self) -> Cow<'_, [u8]>;
 
-    /// The id of the record in NCBI's warnings when `-parse_deflines` read it.
+    /// The id of the record in NCBI's warnings when `-parse_deflines` read it: its Seq-loc's
+    /// (`RecordNames::warning_id`).
     fn believed_warning_id(&self) -> Option<&[u8]>;
 }
 
@@ -743,7 +748,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.believed().map(|ids| ids.warning_id.as_slice())
+        self.seq_loc_believed().map(|ids| ids.warning_id.as_slice())
     }
 }
 
@@ -796,6 +801,31 @@ impl ReadError {
             ReadError::Parse { message, .. } => crate::blastinput::app::query_error(&message),
             ReadError::Unsupported(error) => error,
             ReadError::Write(error) => error.into(),
+        }
+    }
+
+    /// This error once more, for a program that reads its batches again
+    /// (`query_batch::QueryReading::again`): the same text and exit status.
+    pub(crate) fn again(&self) -> Self {
+        match self {
+            ReadError::Parse {
+                code,
+                message,
+                line,
+            } => ReadError::Parse {
+                code: *code,
+                message: message.clone(),
+                line: *line,
+            },
+            ReadError::Unsupported(error) => {
+                ReadError::Unsupported(match error.downcast_ref::<crate::cli::NativeError>() {
+                    Some(native) => native.clone().into(),
+                    None => anyhow::anyhow!("{error:#}"),
+                })
+            }
+            ReadError::Write(error) => {
+                ReadError::Write(std::io::Error::new(error.kind(), error.to_string()))
+            }
         }
     }
 

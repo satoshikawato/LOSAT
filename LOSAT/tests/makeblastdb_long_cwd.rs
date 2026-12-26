@@ -26,16 +26,16 @@
 //! working directory that it cannot read (as `/db.01.pin`) and leaves those that the new build
 //! does not write over, which LOSAT removes too (PD-LOSAT-NCBI-DEFECTS exception #2199-2,
 //! Q-DELDB-LONG=A and Q-DELDB-LONG1=A): the tests of `BLASTDB=.` over an old database. The same
-//! holds of an old database of one volume, whose `-parse_seqids` ID index files NCBI leaves and,
-//! at version 4, whose removal it does not report (Q-DELDB-LONG3=A). A `[BLAST] BLASTDB` of `.`
-//! from `~/.ncbirc` or `NCBI_CONFIG__BLAST__BLASTDB` puts `.` on the search path too, so the
-//! same departures follow (Q-DELDB-LONGCFG=A). These tests pin LOSAT's behaviour of today (no
-//! fail-before); each names NCBI's different result.
+//! holds of an old database of one volume, whose `-parse_seqids` ID index files NCBI leaves; of
+//! one of version 4 it removes nothing, so it writes no line (Q-DELDB-LONG3=A). A
+//! `[BLAST] BLASTDB` of `.` from `~/.ncbirc` or `NCBI_CONFIG__BLAST__BLASTDB` puts `.` on the
+//! search path too, so the same departures follow (Q-DELDB-LONGCFG=A). These tests pin LOSAT's
+//! behaviour of today (no fail-before); each names NCBI's different result.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710 (`CreateAbsolutePath`),
 //! :3708-3716 (`GetCwd`), c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103,
 //! c++/src/app/blastdb/makeblastdb.cpp:1296-1300, c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
-//! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+//! (`DeleteBlastDb`), c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 //! (`GenerateSearchPath`), c++/src/app/blastdb/makeblastdb.cpp:1300-1310 (the metadata file after
 //! the open), c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:122-128 (`File (...) not found.`).
 #![cfg(target_os = "linux")]
@@ -96,8 +96,8 @@ fn db_files(dir: &Path) -> Vec<String> {
     files
 }
 
-/// A command of `losat` without LOSAT's variables, `BLASTDB`, `NCBI` and the `NCBI_CONFIG`
-/// variables, its home `home`.
+/// A command of `losat` without LOSAT's variables, `BLASTDB`, `NCBI`, the `NCBI_DONT_USE` and the
+/// `NCBI_CONFIG` variables, its home `home`.
 fn losat(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -106,7 +106,14 @@ fn losat(home: &Path) -> Command {
             command.env_remove(name);
         }
     }
-    command.env_remove("BLASTDB").env_remove("NCBI");
+    for name in [
+        "BLASTDB",
+        "NCBI",
+        "NCBI_DONT_USE_NCBIRC",
+        "NCBI_DONT_USE_LOCAL_CONFIG",
+    ] {
+        command.env_remove(name);
+    }
     empty_home(&mut command, home);
     command
 }
@@ -1190,7 +1197,7 @@ fn dot_registry_home(base: &Path, case: &str) -> PathBuf {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONGCFG=A)
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
 /// The removals over an old database in a working directory of 4095 bytes with `BLASTDB` unset
 /// and `[BLAST] BLASTDB=.` in `~/.ncbirc` (probes of 2026-12-25, line WQA-LOG item
@@ -1266,7 +1273,7 @@ fn a_blastdb_dot_of_the_registry_file_removes_the_databases_that_blastdb_dot_doe
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONGCFG=A)
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1310
 /// A fresh makeblastdb build in a working directory of 4095 bytes whose search path gets `.`
 /// from the registry: `[BLAST] BLASTDB=.` in `~/.ncbirc` with `BLASTDB` naming an empty folder or

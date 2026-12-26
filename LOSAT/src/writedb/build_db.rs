@@ -469,15 +469,16 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   which the run's later look-ups take for absent, as NCBI's run finds it
 //   gone; the old alias file and the volumes beside it are removed, so the
 //   new database opens and the build ends with exit status 0, as NCBI's.
-// * In a working directory that NCBI cannot read (4095 bytes) with a `.` on
-//   the search path (`BLASTDB` or the registry's `[BLAST] BLASTDB`), NCBI
-//   finds the database through that `.` but looks for its volume files as
-//   `/db.pin` and so on, and removes only what it can name without them: the
-//   alias file and the LMDB files. Of an old database of one volume it leaves
-//   the `-parse_seqids` ID index files, and of a version 4 one, which has
-//   neither of the former, it writes no "Deleted existing" line. LOSAT removes
-//   the database whole (exception #2199-2, Q-DELDB-LONG=A, Q-DELDB-LONG1=A,
-//   Q-DELDB-LONG3=A and Q-DELDB-LONGCFG=A).
+// * In a working directory that NCBI cannot read (4095 bytes or more) with a
+//   `.` on the search path (`BLASTDB` or the registry's `[BLAST] BLASTDB`),
+//   NCBI finds the database of an `-out` without a folder (`db`, not `sub/db`)
+//   through that `.` but looks for its volume files as `/db.pin` and so on, and
+//   removes only the alias file and the LMDB files. The volume files that the
+//   new build does not write over stay (of an old database of one volume the
+//   `-parse_seqids` ID index files), and where nothing was removed (an old
+//   version 4 database of one volume) it writes no "Deleted existing" line.
+//   LOSAT removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
+//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A and Q-DELDB-LONGCFG=A).
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed: the first point

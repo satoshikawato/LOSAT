@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pdbv5ids",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pdbv5ids",
+  "number-of-letters": 440,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T00:56:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49972,
+  "bytes-to-cache": 555,
+  "files": [
+    "pdbv5ids.pdb",
+    "pdbv5ids.phr",
+    "pdbv5ids.pin",
+    "pdbv5ids.pog",
+    "pdbv5ids.pos",
+    "pdbv5ids.pot",
+    "pdbv5ids.psq",
+    "pdbv5ids.ptf",
+    "pdbv5ids.pto"
+  ]
+}

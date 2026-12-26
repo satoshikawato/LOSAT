@@ -1355,9 +1355,9 @@ pub(super) fn scope_index(
         let first_own = own(first);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
         if repeated_bioseq(&index, &first_own, equal).is_none() {
-            index.add_keys(at, first_own.keys(), first);
-            for id in ids {
-                index.add_keys(at, own(id).keys(), id);
+            let rest = ids.map(|id| (id, own(id)));
+            for (id, keys) in std::iter::once((first, first_own)).chain(rest) {
+                index.add_keys(at, keys.keys(), id);
             }
         }
     }
@@ -1964,7 +1964,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:956-1050, 1769-1786
     /// `queries_holding` of `id`, whose own keys the caller made for its lookups of `id` in both
-    /// data sources (in its entry `entry`, [`Self::entry`]: `subjects_holding` next), with the miss of a
+    /// data sources (in its entry `entry`, [`Self::id_entry`]: `subjects_holding` next), with the miss of a
     /// query location's `-subject` lookup (`locations_holding`), whose words the subject
     /// lookups give; two copies of `-subject` Bioseqs that hold `id` find none of the queries
     /// ([`subject_side`]). Of the queries given as Bioseqs, none where the object's scope keeps
@@ -2031,7 +2031,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         if self.query_of.is_empty() {
             return Ok(None);
         }
-        let found = self.subjects_holding_with(&self.entry(id), id, blockers);
+        let found = self.subjects_holding_with(&self.id_entry(id), id, blockers);
         let Some(found) = found.or_else(SubjectMiss::taken)? else {
             return Ok(None);
         };
@@ -2485,7 +2485,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Err(SubjectMiss::Conflict { .. }) => Ok(false),
             Err(miss) => Err(refused_in(formats, &miss.words())),
         };
-        let entry = self.entry(id);
+        let entry = self.id_entry(id);
         Ok(!held(self.queries_holding_own(&entry, id))?
             && !held(self.subjects_holding(&entry, id))?)
     }
@@ -2503,9 +2503,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The entry of `id` for its lookups in both data sources (`queries_holding_own`,
     /// `subjects_holding`): that of the object's table, else made now; its handle only where a
     /// scope of `-subject` Bioseqs keeps answers by it.
-    fn entry(&self, id: &ParsedSeqId) -> IdEntry {
+    fn id_entry(&self, id: &ParsedSeqId) -> IdEntry {
         match &self.subject_scope {
-            Some(scope) => scope.entry(id),
+            Some(scope) => scope.id_entry(id),
             None => IdEntry {
                 own: self.own_keys(id),
                 handle: None,
@@ -2599,7 +2599,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// lookup bound it ([`QueryBinds`]); `None` where the scope keeps an answer for its handle
     /// (`queries_holding_own`) or for any other id.
     pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(&scope.entry(id))) {
+        if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(&scope.id_entry(id))) {
             return None;
         }
         self.query_binds.conflict(id)
@@ -2629,7 +2629,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         if !self.readded() {
             return None;
         }
-        match self.subjects_holding(&self.entry(id), id) {
+        match self.subjects_holding(&self.id_entry(id), id) {
             Err(SubjectMiss::Conflict { source, by_address }) => Some((source, by_address)),
             _ => None,
         }
@@ -2645,7 +2645,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `None` where a query Bioseq holds it and the scope keeps no answer for its handle
     /// (`queries_holding_own`), else the `-subject` Bioseqs' answer (`subjects_holding`).
     pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
-        let entry = self.entry(id);
+        let entry = self.id_entry(id);
         if !matches!(self.queries_holding_own(&entry, id), Ok(None)) {
             return None;
         }
@@ -2748,6 +2748,14 @@ pub(super) struct ScopeHandle(Vec<u8>);
 
 impl Borrow<[u8]> for ScopeHandle {
     fn borrow(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for ScopeHandle {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
         &self.0
     }
 }
@@ -3028,6 +3036,15 @@ impl Handles {
     fn number_of_key(&mut self, key: &ScopeHandle) -> u32 {
         self.by_key.bytes.extend_from_slice(&key.0);
         self.by_key.number_written()
+    }
+
+    /// The [`ScopeHandle`] bytes of the handle of `id`: those kept, else made now; `None` for an
+    /// id without one.
+    pub(super) fn key_of(&self, id: &ParsedSeqId) -> Option<Cow<'_, [u8]>> {
+        match self.kept(id) {
+            Some(entry) => entry.handle.map(|at| Cow::Borrowed(self.handle_key(at))),
+            None => ScopeHandle::of(id).map(|key| Cow::Owned(key.0)),
+        }
     }
 
     /// The [`ScopeHandle`] bytes of the handle `handle`.
@@ -4514,7 +4531,7 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
     ) -> Result<(SubjectSource, bool)> {
         // The id's entry, asked once for both data sources.
-        let entry = scope.entry(id);
+        let entry = scope.id_entry(id);
         let refuse = |miss: SubjectMiss| refused_in(inputs.formats(), &miss.words());
         let source = match scope.queries_holding_own(&entry, id).map_err(refuse)? {
             Some(Finds::One(query)) => SubjectSource::Query(query),
@@ -6534,12 +6551,12 @@ enum KeptAnswer {
 
 impl KeptAnswers {
     /// Whether the scope has resolved the handle `key`.
-    pub(super) fn contains(&self, key: &ScopeHandle) -> bool {
+    pub(super) fn contains(&self, key: &[u8]) -> bool {
         self.answers.contains_key(key)
     }
 
     /// Whether the `-subject` Bioseqs answered the handle `key`.
-    pub(super) fn of_subjects(&self, key: &ScopeHandle) -> bool {
+    pub(super) fn of_subjects(&self, key: &[u8]) -> bool {
         matches!(self.answers.get(key), Some(KeptAnswer::Subjects(_)))
     }
 
@@ -6549,7 +6566,7 @@ impl KeptAnswers {
     }
 
     /// The position of the query Bioseq that the handle `key` is bound to, if to one.
-    pub(super) fn query(&self, key: &ScopeHandle) -> Option<usize> {
+    pub(super) fn query(&self, key: &[u8]) -> Option<usize> {
         match self.answers.get(key)? {
             KeptAnswer::Query(at) => Some(*at),
             KeptAnswer::Subjects(_) => None,
@@ -6559,7 +6576,7 @@ impl KeptAnswers {
     /// The `-subject` Bioseq (position) that the handle `key` is bound to, if to one: the first
     /// added of an [`SubjectMiss::UntitledTie`]; none of several that NCBI picks by memory
     /// addresses.
-    pub(super) fn subject(&self, key: &ScopeHandle) -> Option<usize> {
+    pub(super) fn subject(&self, key: &[u8]) -> Option<usize> {
         match self.answers.get(key)? {
             KeptAnswer::Subjects(
                 Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. }),
@@ -7200,7 +7217,7 @@ impl SubjectScope {
         matches!(answer, Ok(None))
     }
 
-    /// What the scope gives a reader for `id` (its entry `entry`, [`Self::entry`]) after the object's lookups
+    /// What the scope gives a reader for `id` (its entry `entry`, [`Self::id_entry`]) after the object's lookups
     /// ([`Self::replay`]): the answer kept for its handle, else the lookup among the Bioseqs
     /// found before, then by the data source ([`Self::unresolved`]), with the handles' unpacked
     /// accessions `blockers`
@@ -7227,7 +7244,7 @@ impl SubjectScope {
     }
 
     /// The entry of `id` in the object's table, which its readers take ([`Handles::read`]).
-    fn entry(&self, id: &ParsedSeqId) -> IdEntry {
+    fn id_entry(&self, id: &ParsedSeqId) -> IdEntry {
         self.ids.read(id)
     }
 
@@ -7341,7 +7358,7 @@ impl SubjectScope {
         }
         if !plan.locations {
             answers = (locations.iter())
-                .map(|id| self.lookup(held, &self.entry(id), id, self.blockers()))
+                .map(|id| self.lookup(held, &self.id_entry(id), id, self.blockers()))
                 .collect();
         }
         Ok(answers)
@@ -7650,7 +7667,7 @@ fn subject_header_texts(
         let Some(id) = subjects[at].best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        let entry = scope.entry(id);
+        let entry = scope.id_entry(id);
         let refuse = |miss: SubjectMiss| refused(&miss.words());
         // A run of query locations (`query_of`): the answer that the locations' replay kept for
         // the header.

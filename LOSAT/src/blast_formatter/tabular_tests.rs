@@ -601,7 +601,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         assert_eq!(place(&entries[1]), Some(subjects[1].place()), "{order:?}");
         let scope = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
         assert_eq!(
-            scope.subjects_holding(&scope.entry(pir), pir),
+            scope.subjects_holding(&scope.id_entry(pir), pir),
             Ok(Some(Finds::One(1))),
             "{order:?}"
         );
@@ -670,7 +670,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     assert_eq!(place(&entries[1]), Some(subjects[0].place()));
     let rows = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
     assert_eq!(
-        rows.subjects_holding(&rows.entry(pir), pir),
+        rows.subjects_holding(&rows.id_entry(pir), pir),
         Ok(Some(Finds::One(0)))
     );
     assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
@@ -691,7 +691,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     assert_eq!(place(&entries[0]), Some(subjects[1].place()));
     let rows = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
     assert_eq!(
-        rows.subjects_holding(&rows.entry(pir), pir),
+        rows.subjects_holding(&rows.id_entry(pir), pir),
         Ok(Some(Finds::One(1)))
     );
     assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
@@ -785,7 +785,8 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             queries: &[],
             queries_hold: None,
         };
-        let kept_at = |id: &ParsedSeqId| scope.lookup(held, &scope.entry(id), id, scope.blockers());
+        let kept_at =
+            |id: &ParsedSeqId| scope.lookup(held, &scope.id_entry(id), id, scope.blockers());
         assert_eq!(
             kept_at(align_ids.seq_id(0).unwrap()),
             Ok(Some(Finds::One(1)))
@@ -848,7 +849,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 queries_hold: None,
             };
             let kept_at =
-                |id: &ParsedSeqId| scope.lookup(held, &scope.entry(id), id, scope.blockers());
+                |id: &ParsedSeqId| scope.lookup(held, &scope.id_entry(id), id, scope.blockers());
             assert_eq!(kept_at(row_ids[0]), Ok(Some(Finds::One(1))), "{first}");
             assert_eq!(
                 kept_at(row_ids[1]),
@@ -916,11 +917,11 @@ fn subject_scope_keeps_a_resolved_handle() {
     let best = subjects[1].best_id().unwrap();
     assert_eq!(scope.find(held, best), one(0));
     assert_eq!(
-        scope.lookup(held, &scope.entry(prf), prf, scope.blockers()),
+        scope.lookup(held, &scope.id_entry(prf), prf, scope.blockers()),
         one(0)
     );
     assert_eq!(
-        scope.lookup(held, &scope.entry(ref9), ref9, scope.blockers()),
+        scope.lookup(held, &scope.id_entry(ref9), ref9, scope.blockers()),
         one(1)
     );
 }
@@ -1690,7 +1691,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     assert_eq!(gated.find_after_queries(queried, s2), Err(Finds::One(0)));
     assert_eq!(gated.find_after_queries(queried, s1), Ok(one(0)));
     assert_eq!(
-        gated.lookup(held, &gated.entry(s2), s2, NameBlockers::Unknown),
+        gated.lookup(held, &gated.id_entry(s2), s2, NameBlockers::Unknown),
         one(1)
     );
 }
@@ -1748,16 +1749,19 @@ fn a_later_untitled_holder_is_refused_where_its_title_is_made() {
         first: 0,
         untitled: vec![1],
     });
-    assert_eq!(scope.subjects_holding(&scope.entry(&shared), &shared), tie);
+    assert_eq!(
+        scope.subjects_holding(&scope.id_entry(&shared), &shared),
+        tie
+    );
     assert_eq!(made(1, Some(1)), as_made);
     assert_eq!(
-        scope.row_subjects_holding(&scope.entry(&own_two), &own_two),
+        scope.row_subjects_holding(&scope.id_entry(&own_two), &own_two),
         Ok(Some(Finds::One(1)))
     );
     assert_eq!(made(1, Some(1)), as_made);
     // A row's lookup takes the first added and notes the later one.
     assert_eq!(
-        scope.row_subjects_holding(&scope.entry(&shared), &shared),
+        scope.row_subjects_holding(&scope.id_entry(&shared), &shared),
         Ok(Some(Finds::One(0)))
     );
     assert_eq!(made(1, Some(1)), Some(UNTITLED_TIE_TITLE));

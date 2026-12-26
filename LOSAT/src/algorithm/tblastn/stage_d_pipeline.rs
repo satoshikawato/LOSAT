@@ -1153,8 +1153,9 @@ pub(super) fn set_up_batch(
 /// NCBI's engine error of a query batch's setup (`BLAST_GapAlignSetUp`, c++/src/algo/blast/core/blast_setup.c:888-1000):
 /// NCBI 2.17.0 tblastn writes the start of the outfmt 0 report (and the reports of the batches
 /// before), then `BLAST engine error: <text>`, exit status 3. `tblastn_app::batch_failure` fails
-/// the batch with it, as a read of the database that fails. The text is one of the constants, or
-/// the score block's error of an unknown matrix (`unknown_matrix`).
+/// the batch with it, as a read of the database that fails. The text is
+/// `NO_VALID_KARLIN_BLOCK`'s, `stats::setup::subject_length_error`'s, or the score block's error of an
+/// unknown matrix (`unknown_matrix`).
 #[derive(Debug)]
 pub(crate) struct SetupEngineError(pub(crate) std::borrow::Cow<'static, str>);
 

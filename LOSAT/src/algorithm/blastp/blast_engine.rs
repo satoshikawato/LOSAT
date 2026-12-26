@@ -10352,6 +10352,7 @@ fn phi_setup_error(
     let first_searched = query_batches
         .iter()
         .find(|batch| !batch.searched.is_empty());
+    // Not reached for the first batch, whose error `split_steps::first_batch_setup` reports.
     if first_searched.is_none_or(|first| first.searched.start == batch.searched.start) {
         return preliminary_search_error(
             args,
@@ -13493,7 +13494,8 @@ fn search_call<'a>(
     }
 
     // The setup of the first searched batch before the call's search, in NCBI's order
-    // (`split_steps::first_batch_setup`: a split batch's steps, the read of OID 0, the checks).
+    // (`split_steps::first_batch_setup`: a split batch's steps, PHI-BLAST's, the read of OID 0, the
+    // checks).
     let first_error = |name: &[u8], text: &str| setup_error(outputs, query_chunk, name, text);
     let (reads, extent) = split_steps::first_batch_setup(
         &call_in,

@@ -190,6 +190,9 @@ fn build<K: XCell>(
     let mut dh = vec![0u32; N + 1];
     let mut touched = Vec::<u16>::new();
     let mut inspected = 0u64;
+    // Time endpoint deduplication on a subset, with a paired empty clock interval.
+    // Audit only. All ordinary measurements use the untimed path.
+    let (mut mark_ns, mut empty_ns, mut mark_n) = (0u128, 0u128, 0u64);
     let mut heads = vec![0u64; N + 1];
     let mut nodes = vec![(0u32, 0u16, 0u16)];
     for (a, sites) in loc.iter().enumerate() {
@@ -232,8 +235,14 @@ fn build<K: XCell>(
                             let i = (z - 1) as usize;
                             let j = sites[i] as usize;
                             z = links[i];
+                            let tick = (measure && (pairs & 127) == 23).then(Instant::now);
                             mark(t, j, ra);
                             mark(t, j + d, rb as usize);
+                            if let Some(timer) = tick {
+                                mark_ns += timer.elapsed().as_nanos();
+                                empty_ns += Instant::now().elapsed().as_nanos();
+                                mark_n += 1;
+                            }
                             if measure {
                                 pairs += 1;
                             }
@@ -318,8 +327,14 @@ fn build<K: XCell>(
                     let (link, ra, rb) = nodes[id as usize];
                     id = link;
                     let q = ah[ra as usize].q() as usize;
+                    let tick = (measure && (pairs & 127) == 23).then(Instant::now);
                     mark(t, j, ra as usize);
                     mark(t, j + d, rb as usize);
+                    if let Some(timer) = tick {
+                        mark_ns += timer.elapsed().as_nanos();
+                        empty_ns += Instant::now().elapsed().as_nanos();
+                        mark_n += 1;
+                    }
                     if measure {
                         pairs += 1;
                     }
@@ -366,7 +381,7 @@ fn build<K: XCell>(
         }
     }
     if measure {
-        eprintln!("PAIR_A built=1 hits={hits} posts={posts} inspected={inspected} probes={probes} pairs={pairs} near={near} bitmap_max={} prep_ns={prep_ns} fill_ns={fill_ns} probe_ns={probe_ns} halo_sample_ns={near_ns}",total*8);
+        eprintln!("PAIR_A built=1 hits={hits} posts={posts} inspected={inspected} probes={probes} pairs={pairs} near={near} bitmap_max={} prep_ns={prep_ns} fill_ns={fill_ns} probe_ns={probe_ns} halo_sample_ns={near_ns} mark_n={mark_n} mark_sample_ns={mark_ns} empty_sample_ns={empty_ns}",total*8);
     }
     true
 }
@@ -424,6 +439,7 @@ pub(crate) fn scan<K: XCell, F: FnMut(i32, i32, i32, i32, &mut DiagStruct)>(
             }
             let start = measure.then(Instant::now);
             let (mut kept, mut calls) = (0u64, 0u64);
+            let (mut decode_ns, mut diag_ns, mut diag_n, mut empty) = (0u128, 0u128, 0u64, 0u128);
             for j in base..base + len {
                 let k = key(t.words[j] as usize);
                 if l.pv[k >> PV_ARRAY_BTS] & (1u32 << (k & PV_ARRAY_MASK)) == 0 {
@@ -433,6 +449,7 @@ pub(crate) fn scan<K: XCell, F: FnMut(i32, i32, i32, i32, &mut DiagStruct)>(
                 for lane in 0..hits.len().div_ceil(64) {
                     let mut b = t.bits[t.ptr[j] as usize + lane];
                     while b != 0 {
+                        let tick = (measure && (kept & 127) == 31).then(Instant::now);
                         let rank = lane * 64 + b.trailing_zeros() as usize;
                         b &= b - 1;
                         let q = hits[rank].q();
@@ -441,7 +458,17 @@ pub(crate) fn scan<K: XCell, F: FnMut(i32, i32, i32, i32, &mut DiagStruct)>(
                         if measure {
                             kept += 1;
                         }
-                        if let Some((last, d)) = x_test_hit(e, x, off, window, word) {
+                        if let Some(timer) = tick {
+                            decode_ns += timer.elapsed().as_nanos();
+                        }
+                        let before = tick.map(|_| Instant::now());
+                        let pair = x_test_hit(e, x, off, window, word);
+                        if let Some(timer) = before {
+                            diag_ns += timer.elapsed().as_nanos();
+                            empty += Instant::now().elapsed().as_nanos();
+                            diag_n += 1;
+                        }
+                        if let Some((last, d)) = pair {
                             if measure {
                                 calls += 1;
                             }
@@ -452,7 +479,7 @@ pub(crate) fn scan<K: XCell, F: FnMut(i32, i32, i32, i32, &mut DiagStruct)>(
             }
             if let Some(timer) = start {
                 eprintln!(
-                    "PAIR_A subjects=1 kept={kept} calls={calls} replay_ns={}",
+                    "PAIR_A subjects=1 kept={kept} calls={calls} diag_n={diag_n} decode_sample_ns={decode_ns} diag_sample_ns={diag_ns} blank_sample_ns={empty} replay_ns={}",
                     timer.elapsed().as_nanos()
                 );
             }

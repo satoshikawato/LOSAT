@@ -19,7 +19,7 @@ pub(crate) fn config() -> Config {
         mode: match std::env::var("LOSAT_PAIR").as_deref() {
             Ok("b" | "ab") => 16,
             Ok("b2" | "ab2") => 32,
-            Ok("b3" | "ab3") => 3,
+            Ok("b3" | "ab3" | "ab4" | "ab5") => 3,
             _ => 0,
         },
         audit: std::env::var("LOSAT_PAIR_AUDIT").as_deref() == Ok("1"),

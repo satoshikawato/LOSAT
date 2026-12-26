@@ -2641,8 +2641,18 @@ impl OwnedHsp {
     /// report gets no Bioseq or length of its rows (the `catch` of `GetBioseqLength`).
     fn caught(align: &ReadAlign<'_>) -> Result<Self> {
         let scores = align.scores().map_err(read_stop)?;
-        Ok(OwnedHsp {
+        Ok(OwnedHsp::unaligned(HspScores {
             score: scores.int_score().map_err(read_stop)?,
+            bit_score: scores.bit_score,
+            evalue: scores.evalue,
+            alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+        }))
+    }
+
+    /// The HSP of `scores` alone, without rows.
+    fn unaligned(scores: HspScores) -> Self {
+        OwnedHsp {
+            score: scores.score,
             bit_score: scores.bit_score,
             evalue: scores.evalue,
             query_from: 0,
@@ -2658,9 +2668,9 @@ impl OwnedHsp {
             query_first: 0,
             query_step: 1,
             blastn: false,
-            alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+            alignment_identities: scores.alignment_identities,
             caught: true,
-        })
+        }
     }
 
     /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`.

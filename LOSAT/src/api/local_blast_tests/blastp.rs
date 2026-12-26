@@ -2267,14 +2267,24 @@ fn in_taxdb_child(test: &str, taxdb: &str) -> bool {
 }
 
 /// psiblast of `tm_psi_q1.faa` on tm_psi with one and with two rounds, with and without the PSSM
-/// file of `-out_pssm`: each format's receiver holds the taxonomy text `text` as often as its run
-/// alone writes it, and the lines beside the receivers are every format's. The runs alone of
-/// outfmt 8, 6 and 0 with two rounds write it once each (NCBI BLAST+ 2.17.0; review R-2426 of
-/// 2026-12-26, M2): outfmt 8's at the loads of round 1's PSSM, the others' at round 1's prefetch.
+/// file of `-out_pssm`, and with `-save_pssm_after_last_round`: each format's receiver holds the
+/// taxonomy text `text` as often as its run alone writes it, and the lines beside the receivers are
+/// every format's. NCBI BLAST+ 2.17.0 writes it once in each run of outfmt 6 and 0, at round 1's
+/// prefetch, and of outfmt 8 and 9 at the loads of round 1's PSSM: never where one round makes
+/// none, without `-save_pssm_after_last_round` (`psiblast_app.cpp:304`), whatever `-out_pssm` says.
 fn assert_pssm_texts_as_alone(text: &str) {
     let file = TempFasta(temp_path("pssm_texts.pssm"));
     let path = file.0.display().to_string();
-    for (rounds, saves) in [("1", false), ("2", false), ("1", true), ("2", true)] {
+    let saved: &[&str] = &["-out_pssm", &path];
+    let saved_last: &[&str] = &["-out_pssm", &path, "-save_pssm_after_last_round"];
+    for (rounds, saves, makes_pssm) in [
+        ("1", &[][..], false),
+        ("2", &[], true),
+        ("1", saved, false),
+        ("2", saved, true),
+        ("1", saved_last, true),
+        ("2", saved_last, true),
+    ] {
         let mut argv = vec![
             "losat",
             "psiblast",
@@ -2285,16 +2295,14 @@ fn assert_pssm_texts_as_alone(text: &str) {
             "-num_iterations",
             rounds,
         ];
-        if saves {
-            argv.extend_from_slice(&["-out_pssm", &path]);
-        }
+        argv.extend_from_slice(saves);
         for formats in [["8", "6"], ["8", "0"], ["6", "8"], ["6", "0"], ["8", "9"]] {
             let (refused, later) = assert_receivers_as_alone(&argv, &formats);
-            let what = format!("{rounds} rounds, -out_pssm {saves}, outfmt {formats:?}");
+            let what = format!("{rounds} rounds, {saves:?}, outfmt {formats:?}");
             assert_eq!(refused, [None, None], "{what}");
             for (outfmt, receiver) in formats.iter().zip(&later) {
                 // Outfmt 8 and 9 read the subjects for a PSSM only.
-                let reads = !matches!(*outfmt, "8" | "9") || rounds == "2" || saves;
+                let reads = !matches!(*outfmt, "8" | "9") || makes_pssm;
                 assert_eq!(
                     String::from_utf8_lossy(receiver).matches(text).count(),
                     usize::from(reads),
@@ -2380,9 +2388,11 @@ fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
 // `Failed to retrieve sequence` of a next PSSM's read is a line of the runs that make that PSSM:
-// on `db.ldo.ps.q1late.it2` outfmt 8's run writes it and outfmt 6's, 0's and 5's do not. Each
-// format's receiver holds its own, whichever format is the call's first, also where that one fails
-// alone at the second query's prefetch (LOSAT Web's search of formats other than the argv's own).
+// on `db.ldo.ps.q1late.it2` NCBI BLAST+ 2.17.0 writes it once with outfmt 8, 9 and 5, whose runs
+// reach the second query's PSSM, and not with outfmt 6 and 0, whose runs stop at that query's
+// prefetch (exit status 2). Each format's receiver holds its own, whichever format is the call's
+// first. No call begins with outfmt 6 or 0 here: the stop of the first format's own prefetch ends
+// the call, also where that format may fail alone (`report_prep`'s `prefetch_stop`).
 #[test]
 fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     let test = "a_formats_receiver_holds_the_read_warnings_of_its_own_pssm";
@@ -2404,16 +2414,16 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     ];
     let warning = "Failed to retrieve sequence lcl|Query_1";
     for formats in [
-        &["6", "8"][..],
+        &["8", "6"][..],
         &["8", "6", "9"],
-        &["6", "8", "9"],
-        &["0", "9", "6"],
+        &["9", "0", "6", "5"],
         &["5", "8"],
+        &["5", "0", "8"],
     ] {
         let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
         let (refused, later) = assert_marked_receivers_as_alone(&argv, &marked);
         for ((outfmt, refused), receiver) in formats.iter().zip(&refused).zip(&later) {
-            let reads = matches!(*outfmt, "8" | "9");
+            let reads = matches!(*outfmt, "8" | "9" | "5");
             assert_eq!(refused.is_none(), reads, "{formats:?}: outfmt {outfmt}");
             assert_eq!(
                 String::from_utf8_lossy(receiver).matches(warning).count(),

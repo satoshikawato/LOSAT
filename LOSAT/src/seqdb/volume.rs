@@ -1717,7 +1717,7 @@ impl Volume {
     // accession guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's
     // header reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a
     // cache of the main thread): LOSAT does not count those reads and refuses such an id. NCBI
-    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its
+    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, 2057), and its
     // decoder writes an error for each byte it reads as '#' in a line it then removes too (probe b1
     // of line RG D1b-2): refused as the bytes of a kept line are where they are read.
     /// Which definition lines of the sequence `oid` (volume-relative), decoded as `set`, the reads
@@ -2678,6 +2678,16 @@ pub struct AmbiguityRun {
     pub ncbi4na: u8,
 }
 
+impl AmbiguityRun {
+    /// Whether `runs` hold the NCBI4na code 0, the only one whose IUPAC letter is the gap
+    /// character `-` (`NCBI4NA_TO_IUPAC`): the letters read through runs hold no `-` otherwise.
+    /// The one test of it, for a database's stored runs (`NucleotideAmbiguity::holds_gap_code`)
+    /// and a packed subject's (`PackedNucleotide::holds_gap_code_in`).
+    pub fn hold_gap_code(runs: &[Self]) -> bool {
+        runs.iter().any(|run| run.ncbi4na & 0xF == 0)
+    }
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/data_loaders/blastdb/bdbloader.hpp:67
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The bases of a slice of NCBI's data loader (`kSequenceSliceSize`; fixed slices, its default),
@@ -2797,7 +2807,7 @@ impl NucleotideAmbiguity {
     /// character `-` (`NCBI4NA_TO_IUPAC`): the letters that the readers give of the sequence
     /// hold no `-` otherwise.
     pub fn holds_gap_code(&self) -> bool {
-        self.runs.iter().any(|run| run.ncbi4na & 0xF == 0)
+        AmbiguityRun::hold_gap_code(&self.runs)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
@@ -3881,6 +3891,34 @@ impl SequenceBlock {
         ranges: &[(usize, usize)],
         slices: bool,
     ) -> Result<Vec<u8>, SeqDbError> {
+        self.x_nucleotide_blastna_ranges_in(i, ranges, slices, None)
+    }
+
+    /// `x_nucleotide_blastna_ranges` with the runs of the whole sequence (`whole_runs`: those of
+    /// `nucleotide_stored_reach` without a reach) where they do not descend (`na8_runs_descend`
+    /// false), for a reader that has them already (the traceback of BLASTN, EXPERIMENT
+    /// LOSAT_X_BNTBRANGE): the same bytes. Where `slices` the runs read up to the last range's end
+    /// are the first of them, the one that crosses that end cut there; the later ones start at or
+    /// past it, where `x_overlay_runs_in_ranges` stops, and the crossing one writes the same bases
+    /// of the ranges, which end there or before. Without `slices` the runs are the same.
+    pub fn x_nucleotide_blastna_ranges_of(
+        &self,
+        i: usize,
+        ranges: &[(usize, usize)],
+        slices: bool,
+        whole_runs: &[AmbiguityRun],
+    ) -> Result<Vec<u8>, SeqDbError> {
+        debug_assert!(!na8_runs_descend(whole_runs));
+        self.x_nucleotide_blastna_ranges_in(i, ranges, slices, Some(whole_runs))
+    }
+
+    fn x_nucleotide_blastna_ranges_in(
+        &self,
+        i: usize,
+        ranges: &[(usize, usize)],
+        slices: bool,
+        whole_runs: Option<&[AmbiguityRun]>,
+    ) -> Result<Vec<u8>, SeqDbError> {
         debug_assert!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         let packed = self.nucleotide_packed(i);
         let base_length = self.nucleotide_len(i)?;
@@ -3909,11 +3947,18 @@ impl SequenceBlock {
                 false => base_length,
             };
             let ranges: Vec<(usize, usize)> = ranges.filter(|r| r.0 < r.1).collect();
-            let runs = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
+            let decoded;
+            let runs = match whole_runs {
+                Some(runs) => runs,
+                None => {
+                    decoded = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
+                    &decoded[..]
+                }
+            };
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &ranges, seq, slices);
+                x_blastna_by_byte(packed, runs, &ranges, seq, slices);
             } else {
-                x_blastna_by_base_ranges(packed, &runs, &ranges, seq, slices);
+                x_blastna_by_base_ranges(packed, runs, &ranges, seq, slices);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;

@@ -235,6 +235,74 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A database title that only a sequence without a Seq-align has (all its hits score 0 in the
+/// traceback, PR #2201, review 24 N7) is read where NCBI makes the batch's Seq-aligns, before the
+/// stop: one post, then the stop, also in the programs that cut the lists after the traceback
+/// (NCBI 2.17.0, frozen on 2026-12-26). A query of `head`, then of `ldp`'s letters, on
+/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`.
+#[test]
+fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
+    const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
+    const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "RKKEKREREKRRKKEKKKQ");
+    let dir = temp_dir("score0");
+    let rpsdb = fixtures().join("dlz/dg");
+    let rounds = ["-num_iterations", "2"];
+    let domains = ["-rpsdb", rpsdb.to_str().unwrap()];
+    for (program, (head, x1), extra) in [
+        ("blastp", G, &[][..]),
+        ("psiblast", G, &[]),
+        ("psiblast", G, &rounds),
+        ("deltablast", K, &domains),
+    ] {
+        let (query, input, db) = (dir.join("z.faa"), dir.join("s.faa"), dir.join("s"));
+        let ldp = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
+        std::fs::write(&query, format!(">Q1\n{head}{ldp}\n")).unwrap();
+        std::fs::write(
+            &input,
+            format!(">x0 f\nGG\n>x1 zeroQZQZP\n{x1}\n>x2 f\nGG\n"),
+        )
+        .unwrap();
+        let made = losat()
+            .args(["makeblastdb", "-dbtype", "prot", "-in"])
+            .arg(&input)
+            .arg("-out")
+            .arg(&db)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let headers = dir.join("s.phr");
+        let mut bytes = std::fs::read(&headers).unwrap();
+        let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
+        bytes[at + 1] = 0xe9;
+        std::fs::write(&headers, bytes).unwrap();
+        let multidb = fixtures().join("multidb");
+        let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
+        for outfmt in ["6", "0"] {
+            let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
+            let output = losat()
+                .args([program, "-query"])
+                .arg(&query)
+                .args(["-db", &list, "-num_threads", "1", "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .unwrap();
+            let mut want =
+                format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
+            want.extend_from_slice(b"Bad char [0xE9] in string at byte 20\nx1 zeroQ\xe9QZP\n");
+            want.extend_from_slice(STOP);
+            let cell = format!("{program} {extra:?} -outfmt {outfmt}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&want),
+                "{cell}"
+            );
+            assert_eq!(output.stderr, want, "{cell}");
+            assert_eq!(output.status.code(), Some(2), "{cell}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A path under `tests/db_search/tchar/`.
 fn tchar(name: &str) -> PathBuf {
     fixtures().join("tchar").join(name)

@@ -4795,10 +4795,12 @@ impl ListedTitles<'_> {
     /// Seq-aligns of the batch of the queries `batch` (final hit lists `hit_lists`): where it is its
     /// stop (`ErrorAfterBatchReports`), with the reads of those Seq-aligns, whose title posts NCBI
     /// writes before the stop error (`ErrorAfterBatchReports::of_seq_aligns`). `traceback`: the
-    /// ranks of the traceback hit lists of an app that prunes its lists after the traceback
-    /// (psiblast, deltablast, rpsblast), of which LOSAT does not model the Seq-aligns that NCBI
-    /// makes before the stop: LOSAT's refusal of the first with a title that posts, as where its
-    /// reports read it (`shared::TitleReads::Reports`).
+    /// call's title reads before the cut (`traceback_titles`; empty where no title posts) of an app
+    /// that prunes its lists after the traceback (psiblast, deltablast, rpsblast), whose Seq-aligns
+    /// NCBI makes of those lists: LOSAT's refusal of the first with a title that posts, as where
+    /// its reports read it (`shared::TitleReads::Reports`), else the reads of the titles that a
+    /// subject without a Seq-align alone has. A deltablast batch of several queries has the reads
+    /// of the failing call's query alone.
     #[cold]
     #[inline(never)]
     pub(super) fn prefetch_failure(
@@ -4806,7 +4808,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         error: anyhow::Error,
         (hit_lists, batch): (&[Option<BlastpHitList>], std::ops::Range<usize>),
-        traceback: Option<&[usize]>,
+        traceback: Option<&[TracebackTitles]>,
     ) -> anyhow::Error {
         let Some(traceback) = traceback else {
             return ErrorAfterBatchReports::of_seq_aligns(
@@ -4814,15 +4816,19 @@ impl ListedTitles<'_> {
                 self.seq_align_reads(hit_lists, batch),
             );
         };
+        let queries = traceback.get(batch).unwrap_or_default().iter();
         if error.is::<ErrorAfterBatchReports>() {
-            if let Some(refusal) = traceback.iter().find_map(|&rank| {
-                self.check_rank_title(database, rank, shared::TitleReads::Reports)
+            if let Some(refusal) = queries.clone().find_map(|titles| {
+                self.check_rank_title(database, titles.replaced?, shared::TitleReads::Reports)
                     .err()
             }) {
                 return refusal;
             }
         }
-        error
+        ErrorAfterBatchReports::of_seq_aligns(
+            error,
+            queries.flat_map(|titles| titles.reads.iter().copied()),
+        )
     }
 
     /// NCBI's posts of the titles that each batch of `batches` (the queries of each, with the

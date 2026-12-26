@@ -1988,7 +1988,7 @@ pub(super) fn prefetch_reported_subjects(
                                             database,
                                             error,
                                             (hit_lists, batch.searched.clone()),
-                                            Some(&traceback),
+                                            Some(prep.traceback_titles),
                                         )
                                     })?
                             }

@@ -255,8 +255,8 @@ pub(super) struct ChunkStart<'s> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-256 (the chunk of
 /// `s_GetNextSubjectChunk`) and c++/src/algo/blast/core/aa_ungapped.c:614 (`Blast_ExtendWordExit`,
 /// c++/src/algo/blast/core/blast_extend.c:162-185); for the one-hit word finder
-/// (`s_BlastAaWordFinder_OneHit`), :762-766 (the scan range, whose `while` is not entered for a
-/// subject shorter than a word) and :807 (its `Blast_ExtendWordExit`).
+/// (`s_BlastAaWordFinder_OneHit`), aa_ungapped.c:762-766 (the scan range, whose `while` is not
+/// entered for a subject shorter than a word) and :807 (its `Blast_ExtendWordExit`).
 pub(super) fn begin_chunk_scan<'s>(
     cx: &WordFinderCx<'_>,
     frame: &FrameCx<'s>,

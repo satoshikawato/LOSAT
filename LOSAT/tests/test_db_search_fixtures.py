@@ -290,6 +290,8 @@ class LosatWordsTests(unittest.TestCase):
               b"CDate_std::GetYear(): Attempt to get unassigned member NCBI-General::Date-std.year",
               b'T0 "a.cpp", line 12: Error: ', b'T10 "', b'", line 3: ', b"Critical: ", b"NCBI C++ Exception:\n    ",
               b"(CSeqIdException::eFormat) ", b"(CInvalidChoiceSelection::eFail) CSeq_id::f() - ", b"(CObject", b"Exception::eX) ",
+              b' T10 "b.cpp", line 3: Critical: (CDbIndex_Exception::eX) f() - ', b"(CDbIndex_Exception::eX) ",
+              b"(CBlast4Exception::eX) ",
               b"ncbi::objects::operator() - ", b'<program type="local">\n<name>blastn</name>\n', b"2.17.0</version>",
               b"41] in string at line 7\nA", b"FF] in string at byte 9 ", b"A", b"::", b":", b": ", b" ", b"\n", b"\t", b'"', b">",
               b"0", b"9", b"MKTCC", b"_x"]
@@ -315,12 +317,16 @@ class LosatWordsTests(unittest.TestCase):
 
     def test_hash_forms_reads_each_output_as_alone(self):
         outputs = [b"", b"# BLASTP (" + losat_wording.LOSAT_VERSION + b")\n", b"a\n12\n", b"\n",
-                   b"BLASTP " + losat_wording.NCBI_VERSION + b"\n"]
+                   b"BLASTP " + losat_wording.NCBI_VERSION + b"\n",
+                   b"terminate called after throwing an instance of 'std::__ios_failure'\n  what():  other"]
         stream = b"".join(b"%d\n" % len(output) + output for output in outputs)
         command = [sys.executable, "-I", str(TESTS / "losat_wording.py"), "hash-forms", "-"]
         run = subprocess.run(command, input=stream, capture_output=True, timeout=300)
         self.assertEqual((run.returncode, run.stderr), (0, b""))
-        self.assertEqual(run.stdout.decode().splitlines(), [losat_wording.ncbi_words_sha256(output) for output in outputs])
+        # NCBI's words of two lines (the last output's) are written on one.
+        self.assertIn("\n", losat_wording.ncbi_words_sha256(outputs[-1]))
+        self.assertEqual(run.stdout.decode().splitlines(),
+                         [losat_wording.ncbi_words_sha256(output).replace("\n", "\\n") for output in outputs])
         # An output cut short is no output of its own.
         self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
 

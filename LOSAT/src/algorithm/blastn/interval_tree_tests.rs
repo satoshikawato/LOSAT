@@ -11,6 +11,50 @@ fn grid_follows_the_initial_hsps() {
     assert_eq!(x_grid_cells(usize::MAX), X_GRID_MAX_CELLS_FOR_HSPS);
 }
 
+// No NCBI counterpart: the grid limit of a blastn query group task's tree (`x_group_grid_cells`):
+// never finer than the batch tree's grid, and that grid once the task's hits need its cells.
+#[test]
+fn a_group_tasks_grid_is_the_batch_trees_once_its_hits_need_it() {
+    assert_eq!(x_group_grid_cells(0), X_GRID_CELLS_PER_HSP);
+    assert_eq!(x_group_grid_cells(10), 10 * X_GRID_CELLS_PER_HSP);
+    assert_eq!(
+        x_group_grid_cells(X_MAX_CELLS / X_GRID_CELLS_PER_HSP),
+        X_MAX_CELLS
+    );
+    assert_eq!(x_group_grid_cells(usize::MAX), X_MAX_CELLS);
+    for hits in [0, 1, 63, 64, 65, 1_000, 1 << 20, usize::MAX] {
+        assert_eq!(
+            x_grid_cells(hits),
+            x_group_grid_cells(hits).min(X_GRID_MAX_CELLS_FOR_HSPS)
+        );
+    }
+    // The batch's ranges (concatenated queries + 1, subject + 1): many cDNAs on a genome, many
+    // reads on a chromosome, small batches.
+    let mut task = BlastIntervalTree::new(0, 1, 0, 1);
+    for (q_max, s_max) in [
+        (62_000_001, 3_000_001),
+        (1_000_001, 100_000_001),
+        (5_001, 9_001),
+        (301, 401),
+    ] {
+        let batch = BlastIntervalTree::new(0, q_max, 0, s_max);
+        let batch_cells = batch.x.nq * batch.x.ns;
+        for hits in [1usize, 10, 100, 700, 1_000, 1_024, 5_000] {
+            let cells = x_group_grid_cells(hits);
+            task.reset_with_bounds_cells(0, q_max, 0, s_max, cells);
+            assert!(task.x.shift >= batch.x.shift, "{q_max} {s_max} {hits}");
+            assert!(task.x.nq * task.x.ns <= cells, "{q_max} {s_max} {hits}");
+            if cells >= batch_cells {
+                assert_eq!(
+                    (task.x.shift, task.x.nq, task.x.ns),
+                    (batch.x.shift, batch.x.nq, batch.x.ns),
+                    "{q_max} {s_max} {hits}"
+                );
+            }
+        }
+    }
+}
+
 fn make_tree_hsp(
     query_offset: i32,
     query_end: i32,

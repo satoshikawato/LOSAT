@@ -22,7 +22,7 @@ use super::local_blast::{
 use super::parts::Parts;
 use super::run::{
     check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, HspRecord,
-    QueryRounds, QueryStats, RunEnd,
+    QueryMessage, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
@@ -34,6 +34,7 @@ use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, Sco
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
+use crate::report::query_warnings::SearchMessage;
 use crate::report::PairwiseHit;
 
 /// The results of one query batch of a search (`run_batches`).
@@ -49,6 +50,9 @@ pub struct Batch {
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query of `query_indices`, as in `Outcome::rounds`.
     pub rounds: Vec<QueryRounds>,
+    /// The search messages of the batch's queries, as in `Outcome::query_messages`; `q_idx` counts
+    /// in the inputs. `Batch::messages_of` gives those of one query.
+    pub query_messages: Vec<QueryMessage>,
     /// What the command line writes to its standard error for this batch: the warnings of its
     /// queries, and with the first batch those of the run.
     pub diagnostics: Vec<u8>,
@@ -58,9 +62,9 @@ impl Batch {
     /// The batch `range` in which the run ended without a post and with exit status 0
     /// (`run::RunEnd::WithoutPost`: NCBI's end at a header record that ends before its read
     /// enters the set's elements): no HSPs, the statistics and rounds of queries that were not
-    /// searched, and what the command line writes to its standard error for the batch,
-    /// `diagnostics`.
-    fn ended(range: Range<usize>, diagnostics: Vec<u8>) -> Self {
+    /// searched, the search messages handed over before that end (`query_messages`), and what the
+    /// command line writes to its standard error for the batch, `diagnostics`.
+    fn ended(range: Range<usize>, query_messages: Vec<QueryMessage>, diagnostics: Vec<u8>) -> Self {
         let queries = range.len();
         Batch {
             query_indices: range,
@@ -73,6 +77,7 @@ impl Batch {
                 };
                 queries
             ],
+            query_messages,
             diagnostics,
         }
     }
@@ -91,6 +96,11 @@ impl Batch {
                     self.rounds.get(offset),
                 )
             })
+    }
+
+    /// The search messages of a query of this batch, as `Outcome::messages_of`.
+    pub fn messages_of(&self, query: &QueryHits<'_>) -> &[QueryMessage] {
+        view::messages_of(&self.query_messages, query)
     }
 }
 
@@ -156,6 +166,10 @@ impl FormatObserver for BatchObserver {
         self.parts.query_stats(q_idx, stats);
     }
 
+    fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        self.parts.search_messages(q_idx, messages);
+    }
+
     fn queries_begin(&mut self) {
         self.queries_begin = Some(self.diagnostics.load(Ordering::SeqCst));
     }
@@ -187,6 +201,14 @@ impl FormatObserver for BatchObserver {
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.parts.phi_occurrences(occurrences);
     }
+}
+
+/// The messages of a batch whose first query record is `first` of the inputs, counted in the inputs.
+fn in_the_inputs(mut messages: Vec<QueryMessage>, first: usize) -> Vec<QueryMessage> {
+    for message in &mut messages {
+        message.q_idx += first;
+    }
+    messages
 }
 
 /// The search of one query batch at a time (`run_batches`). Each `next` searches one batch; a
@@ -241,7 +263,7 @@ pub struct Batches<'a> {
 /// line (by default 10,000 letters for BLASTP, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
 /// and for BLASTN a size that follows the extensions of the batch before), so the records of the
 /// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
-/// statistics and diagnostics, except that a later call does not see the queries of the calls
+/// statistics, search messages and diagnostics, except that a later call does not see the queries of the calls
 /// before, so it refuses a `-subject` record found as one of them (`-parse_deflines`, line RG-XT
 /// item X7-6).
 ///
@@ -689,7 +711,9 @@ impl Batches<'_> {
             bytes.splice(0..0, std::mem::take(&mut self.start_messages));
         }
         if result.map_err(|error| self.log.failed(&error))? == RunEnd::WithoutPost {
-            return Ok((Batch::ended(range, bytes), true));
+            let messages = observer.parts.query_messages(ordinals.as_deref());
+            let messages = in_the_inputs(messages, range.start);
+            return Ok((Batch::ended(range, messages, bytes), true));
         }
         let finished = observer
             .parts
@@ -708,6 +732,7 @@ impl Batches<'_> {
         for hsp in &mut hsps {
             hsp.q_idx += range.start;
         }
+        let query_messages = in_the_inputs(finished.query_messages, range.start);
         self.hsps_before += hsps.len();
         if let Some(extensions) = observer.extensions {
             self.sizes.searched(extensions);
@@ -718,6 +743,7 @@ impl Batches<'_> {
                 hsps,
                 query_stats: finished.query_stats,
                 rounds: finished.rounds,
+                query_messages,
                 diagnostics: bytes,
             },
             false,
@@ -763,6 +789,7 @@ impl Iterator for Batches<'_> {
                 hsps: Vec::new(),
                 query_stats: Vec::new(),
                 rounds: Vec::new(),
+                query_messages: Vec::new(),
                 diagnostics: std::mem::take(&mut self.start_messages),
             }));
         }

@@ -8,7 +8,7 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:361-386
 #![warn(missing_docs, unused)]
 
-use super::run::{HspRecord, Outcome, QueryRounds, QueryStats};
+use super::run::{HspRecord, Outcome, QueryMessage, QueryRounds, QueryStats};
 
 /// The results of one query of a search: of all its rounds, or of one (`QueryHits::rounds`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +46,19 @@ fn hsps_of_query(hsps: &[HspRecord], q_idx: usize) -> &[HspRecord] {
     let start = hsps.partition_point(|hsp| hsp.q_idx < q_idx);
     let end = start + hsps[start..].partition_point(|hsp| hsp.q_idx == q_idx);
     &hsps[start..end]
+}
+
+/// The messages of the query of `query` in `messages`, which are by query and round: of its round,
+/// or of all rounds.
+pub(super) fn messages_of<'m>(
+    messages: &'m [QueryMessage],
+    query: &QueryHits<'_>,
+) -> &'m [QueryMessage] {
+    let (first, last) = query.round.map_or((0, u32::MAX), |round| (round, round));
+    let start = messages.partition_point(|m| (m.q_idx, m.round) < (query.q_idx, first));
+    let end =
+        start + messages[start..].partition_point(|m| (m.q_idx, m.round) <= (query.q_idx, last));
+    &messages[start..end]
 }
 
 /// The results of query `q_idx` in a hit list, with its statistics and its rounds.
@@ -124,5 +137,13 @@ impl Outcome {
             stats.as_ref(),
             self.rounds.get(q_idx),
         ))
+    }
+
+    /// The search messages of a query of this outcome (`Outcome::query_messages`): of all its
+    /// rounds, or of the round that `query` shows (`QueryHits::rounds`). Empty for a query without
+    /// messages. The query is found by `QueryHits::q_idx` and `QueryHits::round`, so the view of
+    /// another search gives the messages that this one has at that place.
+    pub fn messages_of(&self, query: &QueryHits<'_>) -> &[QueryMessage] {
+        messages_of(&self.query_messages, query)
     }
 }

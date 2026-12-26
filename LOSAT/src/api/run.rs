@@ -36,6 +36,7 @@ use crate::blastinput::seq_range::{
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
+use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 use crate::report::PairwiseHit;
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
@@ -268,6 +269,28 @@ pub struct QueryRounds {
     pub converged: bool,
 }
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:212-249
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+/// A message that the search keeps with one query's result (NCBI's `TQueryMessages`): why the
+/// query could not be searched, or what the search changed for it.
+///
+/// The command line writes the messages of a query as one warning, `Warning: [PROGRAM] ID TITLE: `
+/// and each text with a space after it, and outfmt 5 and 13 to 16 show the same texts for the query.
+/// A structured report writes no such warning; the messages are here all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct QueryMessage {
+    /// 0-based index of the query record in the inputs, as `HspRecord::q_idx`.
+    pub q_idx: usize,
+    /// psiblast's round whose result has the message, as `HspRecord::round`: a query has its
+    /// messages again in each round. 1 in a search without rounds.
+    pub round: u32,
+    /// The severity of the message.
+    pub severity: MessageSeverity,
+    /// The text of the message, in the words of LOSAT's warning, without the query's id.
+    pub text: String,
+}
+
 /// What `run_collect` gathers from a search.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -285,6 +308,16 @@ pub struct Outcome {
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
     pub rounds: Vec<QueryRounds>,
+    /// The search messages of the queries, by `QueryMessage::q_idx` and `QueryMessage::round`, those
+    /// of one query and round in the order of its warning (`Outcome::messages_of` gives them); from
+    /// the search that `hsps` come from, whichever formats were asked for. A warning that belongs to
+    /// no query (of the reader, an option or the database) is in `diagnostics` only.
+    ///
+    /// They tell a query that could not be searched from one searched without a hit: the first has
+    /// a message. Two cases have none, as NCBI has none for them, and no `query_stats` either: a
+    /// translated query without a valid frame (all `N`) in a query batch that has a query to search,
+    /// and a query whose `-query_loc` interval starts past its end.
+    pub query_messages: Vec<QueryMessage>,
     /// What the command line writes to its standard error for the search: the warnings of the
     /// reader and of the search, each once. Empty for a search without warnings.
     pub diagnostics: Vec<u8>,
@@ -462,6 +495,10 @@ impl FormatObserver for RangeRecorder {
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         self.parts.query_stats(q_idx, stats);
+    }
+
+    fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        self.parts.search_messages(q_idx, messages);
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
@@ -1910,18 +1947,18 @@ pub(super) fn records(
 }
 
 /// Runs the search and gathers the report of each requested `-outfmt` value, the HSP records,
-/// the statistics of each query and the diagnostics.
+/// the statistics and the search messages of each query and the diagnostics.
 ///
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
-/// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
-/// are those of the first search (that of the first format above 4 where `-num_descriptions` or
+/// (rpsblast's 11) with other formats, may search twice. The HSP records, the statistics
+/// and the search messages are those of the first search (that of the first format above 4 where `-num_descriptions` or
 /// `-num_alignments` is given and the call has one, else the first requested format's), with their
 /// rows and sections in the reports of that search; the reports of another search give them no
 /// span. A search whose outfmt 5 and formats of one query batch's scope read a later batch's
 /// repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the records of the
-/// latter formats, whose rows they mark, with the statistics of that search. The diagnostics are
+/// latter formats, whose rows they mark, with the statistics and the messages of that search. The diagnostics are
 /// the first search's: the command line's standard error for its first format (the first format
 /// above 4 where `-num_descriptions` or `-num_alignments` is given and the call has one, the first
 /// requested format otherwise), which holds the warnings the command line writes once for the
@@ -1964,6 +2001,7 @@ pub fn run_collect(
                 };
                 inputs.query_count()
             ],
+            query_messages: Vec::new(),
             diagnostics,
         });
     }
@@ -2144,6 +2182,7 @@ pub fn run_collect(
         hsps,
         query_stats: finished.query_stats,
         rounds: finished.rounds,
+        query_messages: finished.query_messages,
         diagnostics,
     })
 }

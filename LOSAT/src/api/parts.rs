@@ -13,10 +13,11 @@ use std::sync::Arc;
 use super::input::Inputs;
 use super::local_blast::{FoundSubject, ReportedSubject};
 use super::program::Program;
-use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
+use super::run::{query_ordinal, records, HspRecord, QueryMessage, QueryRounds, QueryStats};
 use crate::blastinput::seq_range::SequenceRange;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::query_warnings::SearchMessage;
 use crate::report::PairwiseHit;
 
 /// One search call's part of the results.
@@ -60,7 +61,11 @@ pub(super) struct Parts {
     /// The searched queries whose rounds converged.
     converged: Vec<usize>,
     /// The query of a PSSM search (`FormatObserver::pssm_query`), which the inputs do not hold.
-    pssm_query: Option<FastaRecord>,
+    /// Boxed: a search's parts move by value.
+    pssm_query: Option<Box<FastaRecord>>,
+    /// The search messages of the queries, in the order of the events: `q_idx` counts the
+    /// searched queries until the search ends (`query_messages`).
+    messages: Vec<QueryMessage>,
 }
 
 /// The records of a search's parts (`Parts::finish`).
@@ -74,6 +79,8 @@ pub(super) struct Finished {
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
     pub(super) rounds: Vec<QueryRounds>,
+    /// The search messages, by query record of the inputs and round (`Parts::query_messages`).
+    pub(super) query_messages: Vec<QueryMessage>,
 }
 
 impl Parts {
@@ -84,6 +91,7 @@ impl Parts {
             rounds: false,
             converged: Vec::new(),
             pssm_query: None,
+            messages: Vec::new(),
         }
     }
 
@@ -112,6 +120,32 @@ impl Parts {
         part.query_stats[q_idx] = QueryStats::of_context(stats);
     }
 
+    /// `FormatObserver::search_messages`.
+    pub(super) fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        let part = self.parts.last().expect("a search has a part");
+        let (q_idx, round) = (part.query + q_idx, part.round);
+        self.messages
+            .extend(messages.into_iter().map(|message| QueryMessage {
+                q_idx,
+                round,
+                severity: message.severity,
+                text: message.text,
+            }));
+    }
+
+    /// The search messages received so far, by query record of the inputs (`ordinals`, as
+    /// `finish`'s) and round, those of one query and round in the order of its warning. Also those
+    /// of a search that ended before its results.
+    pub(super) fn query_messages(&mut self, ordinals: Option<&[usize]>) -> Vec<QueryMessage> {
+        let mut messages = std::mem::take(&mut self.messages);
+        for message in &mut messages {
+            message.q_idx = query_ordinal(ordinals, message.q_idx);
+        }
+        // Stable: NCBI's order within a query stays.
+        messages.sort_by_key(|message| (message.q_idx, message.round));
+        messages
+    }
+
     /// `FormatObserver::database_subjects`.
     pub(super) fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
         self.parts
@@ -135,7 +169,7 @@ impl Parts {
 
     /// `FormatObserver::pssm_query`.
     pub(super) fn pssm_query(&mut self, query: &FastaRecord) {
-        self.pssm_query = Some(query.clone());
+        self.pssm_query = Some(Box::new(query.clone()));
     }
 
     /// `FormatObserver::phi_occurrences`.
@@ -155,7 +189,7 @@ impl Parts {
     /// hits that reported no query.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish(
-        self,
+        mut self,
         program: Program,
         inputs: Inputs<'_>,
         hits: &[Arc<Vec<PairwiseHit>>],
@@ -170,9 +204,10 @@ impl Parts {
                 self.parts.len()
             ));
         }
+        let query_messages = self.query_messages(ordinals);
         let inputs = match (&self.pssm_query, inputs.query_file) {
             (Some(query), Some(_)) => Inputs {
-                query: std::slice::from_ref(query),
+                query: std::slice::from_ref(&**query),
                 ..inputs
             },
             (None, Some(_)) if hits.iter().any(|list| !list.is_empty()) => {
@@ -243,6 +278,7 @@ impl Parts {
             lengths,
             query_stats,
             rounds,
+            query_messages,
         })
     }
 }

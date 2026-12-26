@@ -70,6 +70,10 @@
 //! - An E-value is a value of the whole search, not of the pair: the same pair has another
 //!   E-value among other subjects. [`QueryStats`] holds what fixed it, and `-dbsize` or
 //!   `-searchsp` fix it across searches.
+//! - The search messages of each query (a query of no letters or of `N` only, an `O` replaced by
+//!   `X`) are [`Outcome::query_messages`] and [`Batch::query_messages`], one value per message
+//!   ([`QueryMessage`]), in the words of the query's warning in the diagnostics:
+//!   [`Outcome::messages_of`] tells a query that could not be searched from one without a hit.
 //! - A search writes nothing to the process's standard output or error and never ends the
 //!   process; the command line's warnings come back as `Outcome::diagnostics`, its errors as
 //!   [`Error`], whose message is made from the command line's text for the same failure by the
@@ -173,7 +177,8 @@
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
 //! - The search: [`run_collect`], [`run`](run()), [`run_to_file`], [`run_batches`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
-//!   [`QueryStats`], [`QueryRounds`], [`Strand`], [`QueryHits`], [`SubjectHits`]
+//!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
+//!   [`QueryHits`], [`SubjectHits`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_blast_formatter`]
@@ -199,6 +204,7 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
+pub use crate::report::query_warnings::MessageSeverity;
 pub use batches::{run_batches, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
@@ -211,7 +217,8 @@ pub use input::{
 pub use program::Program;
 pub(crate) use run::{report_counts_of, search_cuts};
 pub use run::{
-    run, run_collect, run_to_file, HspRecord, Outcome, QueryRounds, QueryStats, Report, Strand,
+    run, run_collect, run_to_file, HspRecord, Outcome, QueryMessage, QueryRounds, QueryStats,
+    Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
 pub use strategy::Strategy;

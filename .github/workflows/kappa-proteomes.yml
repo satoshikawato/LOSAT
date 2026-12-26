@@ -1,4 +1,4 @@
-name: Kappa exact log and single-context builds
+name: Kappa protein validation
 on:
   push:
     branches: ['codex/kappa-proteomes-bc779711']
@@ -11,13 +11,9 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  release:
+  internal:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [trial, diag]
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -29,27 +25,89 @@ jobs:
             LOSAT/build
             scripts/kprof
       - run: |
-          set -eu
           mkdir -p out
-          git apply --check scripts/kprof/trial.patch
-          git apply scripts/kprof/trial.patch
-          opts=()
-          if [[ "${{ matrix.kind }}" == diag ]]; then
-            git apply scripts/kprof/probe.patch
-            opts+=(--features diagnostics)
-          fi
           rustup toolchain install 1.92.0 --profile minimal --no-self-update
           rustc +1.92.0 -Vv | tee out/rust
-          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat "${opts[@]}"
-          cp LOSAT/target/release/losat out/${{ matrix.kind }}
-          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/${{ matrix.kind }}.sha256
-          sha256sum out/${{ matrix.kind }}
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat --features diagnostics
+          cp LOSAT/target/release/losat out/base_diag
+          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/base_diag.sha256
+          sha256sum out/base_diag
       - uses: actions/upload-artifact@v4
         with:
-          name: k-${{ matrix.kind }}
+          name: internal-reference
           path: out
-      - if: matrix.kind == 'trial'
+  compare:
+    needs: internal
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        group: [close-blastp, far-blastp, AP027131, AP027078, refine, close-blastp-fast, far-blastp-fast, short, small, real, main, serial]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            scripts/kprof
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51939564953
+          github-token: ${{ github.token }}
+          name: baseline
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51940584826
+          github-token: ${{ github.token }}
+          name: k-trial
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51940584826
+          github-token: ${{ github.token }}
+          name: k-diag
+          path: bin
+      - uses: actions/download-artifact@v4
+        if: matrix.group == 'refine'
+        with:
+          run-id: 51940096404
+          github-token: ${{ github.token }}
+          name: pilot
+          path: pilot1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Run searches
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
-          echo 'mod glibc_fma_libm;' > LOSAT/src/utils/k_test.rs
-          rustc +1.92.0 --edition=2021 -Awarnings -O --test LOSAT/src/utils/k_test.rs -o unit
-          ./unit logarithms_preserve_bits
+          set -euo pipefail
+          mkdir -p out
+          if [[ "$GROUP" == refine ]]; then cp pilot1/trial bin/pilot; fi
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          case "$GROUP" in
+            main|real|short)
+              for file in general_bench.py dead_bench.py tile_inputs.py; do
+                curl -fsSL --retry 3 "https://raw.githubusercontent.com/satoshikawato/LOSAT/e1e1e4e8014e98844135e0ecf9e9420329d10ba5/scripts/$file" -o "scripts/$file"
+              done
+              sha256sum -c scripts/kprof/controls.sha256
+              ;;
+            close-*|far-*|small|serial)
+              python3 scripts/kprof/proteomes.py --download --out inputs --fasta LOSAT/tests/fasta
+              cp inputs/*.csv inputs/sources.json out
+              ;;
+          esac
+          bash scripts/kprof/panel.sh "${GROUP%%-*}" "${GROUP#*-}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-${{ matrix.group }}
+          path: out

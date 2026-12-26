@@ -11,13 +11,13 @@ type Key=(&'static str,&'static str,bool);
 struct Totals {
     counts:[u64;32],
     routes:BTreeMap<Key,(u64,u64)>,
-    hits:u64, calls:u64
+    hits:u64, calls:u64, raw:u64
 }
 static TOTAL:Mutex<Option<Totals>>=Mutex::new(None);
 #[derive(Default)]
 struct Local {
     key:Option<Key>, other:u64,
-    counts:[u64;32], hits:u64,calls:u64,
+    counts:[u64;32], hits:u64,calls:u64,raw:u64,
     seen:Vec<u64>, epoch:u64,
 }
 thread_local! {static LOCAL:RefCell<Local>=RefCell::new(Local::default());}
@@ -41,7 +41,7 @@ pub(crate) fn finish(){
         let t=g.get_or_insert_with(Totals::default);
         let r=t.routes.entry(a.key.take().unwrap_or(("other","range",false))).or_default();
         r.0+=1;r.1+=a.other+a.counts[0..5].iter().sum::<u64>();
-        t.hits=mix(t.hits,a.hits);t.calls=mix(t.calls,a.calls);
+        t.raw=mix(t.raw,a.raw);a.raw=0;t.hits=mix(t.hits,a.hits);t.calls=mix(t.calls,a.calls);
         for (n,c) in t.counts.iter_mut().zip(a.counts.iter_mut()){*n+=*c;*c=0;}
         a.other=0;a.hits=0;a.calls=0;
     });
@@ -54,7 +54,7 @@ pub(crate) fn flush(){
     for ((mode,r,sent),(subjects,hits)) in t.routes{
         eprintln!("[ROUTE] mode={mode} reason={r} sent={sent} subjects={subjects} hits={hits}");
     }
-    eprintln!("[DEAD] counts={:?} hit_order={:016x} call_order={:016x}",t.counts,t.hits,t.calls);
+    eprintln!("[DEAD] counts={:?} hit_order={:016x} call_order={:016x} raw_order={:016x}",t.counts,t.hits,t.calls,t.raw);
 }
 pub(crate) fn call(q:i32,s:i32,last:i32,diff:i32){
     LOCAL.with(|p|{let mut a=p.borrow_mut();a.counts[30]+=1;
@@ -81,6 +81,7 @@ pub(in super::super) fn inspect<H:XHit>(hits:&[H],s:i32,table:&XDiagTable<'_>,t:
             let mut c=0;let mut all=true;let mut far=true;
             for (i,hit) in group.iter().enumerate(){
                 let q=hit.q();
+                a.raw=mix(a.raw,((q as u64)<<32) | s as u32 as u64);
                 let coord=table.coord(q,s);
                 let last=a.seen[coord];
                 if last==a.epoch{
@@ -103,6 +104,18 @@ pub(in super::super) fn inspect<H:XHit>(hits:&[H],s:i32,table:&XDiagTable<'_>,t:
             if group.len()<8 {a.counts[18]+=1;a.counts[19]+=group.len() as u64;}
             if all && group.len()<8 {a.counts[20]+=1;}
             if all && !far {a.counts[24]+=1;}
+        }
+    });
+}
+
+// Match the ordered (query, subject) stream independently of ring contents.
+// Clearing an expired flag on a new local generation is semantically inert.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-552
+pub(in super::super) fn compact_stream<H:XHit>(hits:&[H],s:i32){
+    LOCAL.with(|p|{
+        let a=&mut *p.borrow_mut();
+        for hit in hits {
+            a.raw=mix(a.raw,((hit.q() as u64)<<32) | s as u32 as u64);
         }
     });
 }

@@ -148,6 +148,8 @@ def settings(mode):
     if mode.endswith(("10","20")):
         opts.update(LOSAT_X_BPQBLOCK=mode[-2:]+"000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1")
         mode = mode[:-2]
+    if mode == "reference":
+        return dict(LOSAT_X_BPDIAG="0", LOSAT_X_BPHITBF="0")
     if mode in PATHS:
         opts["LOSAT_X_DEADLINE"] = mode
     elif mode not in ("dev", "off", "ctl"):

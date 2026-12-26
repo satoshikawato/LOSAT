@@ -14,13 +14,44 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
+  diagnostics:
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: [diag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.binary == 'base' && '88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7' || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          git rev-parse HEAD
+          rustc -Vv
+          opts=()
+          if [[ '${{ matrix.binary }}' == diag ]]; then opts=(--features deadmetrics); fi
+          cargo build "${opts[@]}" --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.binary }}
+          sha256sum ${{ matrix.binary }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.binary }}
+          path: ${{ matrix.binary }}
+          retention-days: 7
   compare:
+    needs: [diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
-        case: [tune, main, large, real, compat, trace]
+        case: [compat, reference, off, d, e]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,7 +63,7 @@ jobs:
             scripts
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51927272188
+          run-id: 51927720801
           github-token: ${{ github.token }}
           name: cli-trial
           path: bin
@@ -44,8 +75,6 @@ jobs:
           path: bin
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51927272188
-          github-token: ${{ github.token }}
           name: cli-diag
           path: bin
       - run: |
@@ -64,12 +93,9 @@ jobs:
             tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/{makeblastdb,segmasker,blastdbcmd}
             export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
             export PATH="$NCBI_BIN:$PATH"
-            DEAD_TEN=1 python3 -u scripts/dead_compat.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results"
-          elif [[ '${{ matrix.case }}' == trace ]]; then
-            TRACE_THREADS=4 python3 -u scripts/dead_trace.py main ctl10 d10
-            TRACE_THREADS=4 TRACE_BIN=trial python3 -u scripts/dead_trace.py main d10
+            DEAD_WIDTH=1 DEAD_COMPAT_MODES='d e' python3 -u scripts/dead_compat.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results"
           else
-            python3 -u scripts/dead_bench.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results" '${{ matrix.case }}' --best d --modes dev d ctl20 d20 ctl10 d10
+            python3 -u scripts/dead_trace.py main '${{ matrix.case }}'
           fi
       - uses: actions/upload-artifact@v4
         if: always()

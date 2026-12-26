@@ -206,6 +206,31 @@ def check(name, data, fmt="6", nt=1, flags=(), env=None, stdout=False, empty=Fal
           "issues", len(issues), flush=True)
 
 
+def width_suite():
+    q = [aa(100) for _ in range(401)]
+    # In addition to order tests, observe actual table widths before and after
+    # query splitting. Keep the small input with a 32-bit lookup as a control.
+    for span in (65534,65535,65536):
+        a=aa(span)
+        for label,seqs in [('single',[a]),('group',[a[:32000],a[32001:]])]:
+            name=f"span-{span}-{label}"
+            data=prepare(name,seqs,[a[:150],a[-120:],a[9000:9240]])
+            check(name,data,EXTRA,env={"CHUNK_SIZE":"250000","BATCH_SIZE":"100000"},diag=True)
+    seqs=[aa(100) for _ in range(401)]
+    data=prepare("wide",seqs,[seqs[i] for i in (0,1,101,398,400)])
+    check("wide",data,EXTRA,env={"LOSAT_X_BPLK16":"0"},diag=True)
+    # Short, just in range, out of range, short again. The order on one
+    # thread is important, so exercise both directions on the same table.
+    a=aa(32627)+q[2]
+    b=q[3]+aa(32628)
+    m=[q[0],a,b,q[1],q[4],aa(65830)+q[5],q[6],q[7]]
+    data=prepare("width-switch",q[:250],m)
+    for nt in (1,4):
+        check(f"width-switch-{nt}",data,EXTRA,nt,diag=True)
+    data=prepare("width-reverse",q[:250],m[::-1])
+    check("width-reverse",data,EXTRA,diag=True)
+
+
 def suite():
     q = [aa(100) for _ in range(401)]
     q[199] = q[200] = q[399] = q[0]
@@ -277,7 +302,10 @@ if __name__ == "__main__":
         log("start", seed=SEED, versions=versions, modes=MATRIX, python=sys.version)
         if any(x.split()[1] != "2.17.0+" for x in versions.values()) or NCBI_VERSION != b"2.17.0+":
             raise SystemExit(f"Check BLAST+ versions: {versions!r}, {NCBI_VERSION!r}")
-        suite()
+        if os.getenv('DEAD_WIDTH'):
+            width_suite()
+        else:
+            suite()
         summary = dict(totals=dict(totals), issues=issues, modes=MATRIX, versions=versions)
         (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         log("summary", **summary)

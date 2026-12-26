@@ -67,6 +67,8 @@ pub(super) unsafe fn run<K: XCell, F>(
     let mut buffer = X_DEFER_BUFFER.take();
     let mut counts = XDiagCounts::default();
     x_scan_cells_bf(lookup, subject, n, |s, hits| {
+        #[cfg(feature = "deadmetrics")]
+        super::stats::compact_stream(hits, s);
         // SAFETY: runtime dispatch checked the CPU, the lookup provides distinct
         // query offsets and padded u16 tails, and begin reserved the entire subject.
         let found = unsafe {

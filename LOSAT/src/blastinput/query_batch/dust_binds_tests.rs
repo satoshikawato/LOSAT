@@ -168,11 +168,11 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
                 "{first} {second} {span:?}"
             );
             // The reports take the first query for a sequence of either id, and a masked one
-            // that is no repeat for its own.
+            // that is no repeat for its own, where DUST was asked (one version).
             let bound = if repeats {
                 Some(0)
             } else {
-                dusted[1].then_some(1)
+                (dusted[1] && !second.ends_with(".2|")).then_some(1)
             };
             assert_eq!(scopes.dust_bound((1, 1), &id(second)), bound, "{second}");
         }

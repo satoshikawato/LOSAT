@@ -8003,6 +8003,7 @@ fn blastp_query_scopes(
             .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
                 outputs.formats.iter().map(|format| format.outfmt),
                 false,
+                database.is_none(),
             ))
             // Not psiblast's or deltablast's rounds, nor a library call of one batch of a run.
             .with_record_finds(
@@ -13053,6 +13054,16 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
+    let shown = hit_lists.iter().enumerate().map(|(query, hit_list)| {
+        let lists = hit_list.iter().flat_map(|hit_list| {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            &hit_list.hsplist_array[..count]
+        });
+        (scopes.first() + query, lists.map(|hsp_list| hsp_list.oid))
+    });
+    if let Some(refusal) = finds.unfollowed(shown, !can_show, args.app.name()) {
+        return Err(refusal);
+    }
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     // The finds that the reports told, each with the end of its batch's input records.
     let mut told = Vec::new();

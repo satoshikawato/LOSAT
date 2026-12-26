@@ -2265,6 +2265,7 @@ fn tblastn_query_scopes(
             .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
                 outputs.formats.iter().map(|format| format.outfmt),
                 true,
+                !has_database,
             ))
             .with_batch_starts(
                 has_database

@@ -9440,7 +9440,11 @@ fn blastn_query_scopes(
             .with_batch_starts(!subject_records)
             .with_id_types(formats.iter().any(|format| match format {
                 BlastnOutputFormat::CustomTabular(spec) => spec.writes_id_types(),
-                format => *format == BlastnOutputFormat::Archive,
+                BlastnOutputFormat::Archive => true,
+                BlastnOutputFormat::Seqalign(_)
+                | BlastnOutputFormat::Xml
+                | BlastnOutputFormat::Xml2(_) => subject_records,
+                _ => false,
             }))
             .with_record_finds(
                 subject_records
@@ -10007,6 +10011,17 @@ fn check_batch_subject_finds(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<()> {
+    let shown = batch_hit_lists.iter().enumerate().map(|(query, hit_list)| {
+        let lists = hit_list.iter().flat_map(|hit_list| {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            &hit_list.hsplist_array[..count]
+        });
+        let records = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
+        (start + query, records)
+    });
+    if let Some(refusal) = finds.unfollowed(shown, ranged, program) {
+        return Err(refusal);
+    }
     let searched = batch_records.searched();
     // The found queries' letters where a report or the caller's hit records read them, none
     // else (as `check_batch_found_queries`).

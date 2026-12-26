@@ -597,14 +597,14 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     }
 }
 
-// A database sequence whose Seq-align id matches the first batch's query by its name alone and the
-// next batch's query, which has its accession, by that (line RG-XT item pp-names-distinct-bioseq,
+// A database sequence whose Seq-align id matches the first batch's query by its accession and the
+// next batch's query, which has a name alone, by that (line RG-XT item pp-names-distinct-bioseq,
 // ws run 23; row `db.ppn.bp.besidelate.db.b1.f5`): the run's scope (outfmt 5) keeps what the first
-// batch's report found, the query of the name, also at the second batch, whose own query the scope
+// batch's report found, the query of the accession, also at the second batch, whose own query the scope
 // of that batch alone (the other formats) finds. So outfmt 5's find is one of a query outside the
 // reporting batch, and the formats of a call note theirs apart.
 #[test]
-fn a_seq_align_id_of_the_reporting_batchs_query_and_an_earlier_ones_name() {
+fn a_seq_align_id_of_the_reporting_batchs_name_and_an_earlier_ones_accession() {
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
         eprintln!("{}", search.program);
         let others: [&str; 2] = match search.program {
@@ -614,8 +614,8 @@ fn a_seq_align_id_of_the_reporting_batchs_query_and_an_earlier_ones_name() {
         search.judged_with(
             "sp|Q9ZZZ1|QZ1_HUMAN",
             &[
-                ("sp||QZ1_HUMAN name", true, true),
-                ("sp|Q9ZZZ1|QZ2_HUMAN accession", true, false),
+                ("sp|Q9ZZZ1|QZ2_HUMAN accession", true, true),
+                ("sp||QZ1_HUMAN name", true, false),
             ],
             &["-parse_deflines"],
             |argv| {

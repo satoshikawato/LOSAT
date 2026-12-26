@@ -870,10 +870,9 @@ fn write_run(
             .after_calls(after_calls)
             .with_query_range(query_range)
             .with_strand(strand)
-            .with_id_types(
-                (choices.iter())
-                    .any(|choice| crate::blastinput::query_batch::id_types_written(choice, true)),
-            )
+            .with_id_types((choices.iter()).any(|choice| {
+                crate::blastinput::query_batch::id_types_written(choice, true, database.is_none())
+            }))
             .with_batch_starts(batch_starts)
             .with_batch_keys(batch_keys)
         })

@@ -3141,7 +3141,8 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     assert!(ranged.record_finds_to_expect([id], &best).is_empty());
     let run = read(None, expected.clone(), true);
     assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
-    assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
+    assert_eq!(run.record_shown(id, false), None);
+    assert_eq!(run.record_shown(id, true), Some(0));
     let told = run.record_find_to_keep(id, 0).expect("told again");
     assert_eq!(told, expected[0]);
     assert!(!run.record_find_untold(id, &[(told.clone(), 1)], &best));

@@ -1033,7 +1033,7 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
 // psiblast reads one query a batch, and the report of the first tells how NCBI reads the second
 // (rows `db.ppn.ps.dbnameoff.db.*f5`: as the first query, which its scope found for the database
 // sequence `gb|KCW91010.1|`). The records are one search's: the second query's HSPs, the first's
-// again, count on in the queries, the HSPs and the statistics.
+// letters again, count on in the queries, the HSPs and the statistics.
 #[test]
 fn psiblast_outfmt_5_of_a_query_read_as_an_earlier_one_gives_one_list_of_records() {
     let search = validate(Program::Psiblast, &["-parse_deflines", "-evalue", "1e-10"]).unwrap();
@@ -1059,13 +1059,14 @@ fn psiblast_outfmt_5_of_a_query_read_as_an_earlier_one_gives_one_list_of_records
         };
         hsps.map(read).collect::<Vec<_>>()
     };
-    assert!(of_query(0).len() > 1, "{:?}", outcome.hsps);
-    assert_eq!(of_query(0), of_query(1));
+    // The second query's interval is shorter: it ends within the first query's first HSP.
+    let (first, second) = (of_query(0), of_query(1));
+    assert_eq!((first.len(), second.len()), (2, 1), "{:?}", outcome.hsps);
+    assert_eq!((&first[0].0, first[0].1), (&second[0].0, second[0].1));
     let indices: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.index).collect();
     assert_eq!(indices, (0..outcome.hsps.len()).collect::<Vec<_>>());
     assert_eq!(outcome.query_stats.len(), 2);
-    assert!(outcome.query_stats[0].is_some());
-    assert_eq!(outcome.query_stats[0], outcome.query_stats[1]);
+    assert!(outcome.query_stats.iter().all(Option::is_some));
 }
 
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own

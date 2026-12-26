@@ -393,6 +393,7 @@ export LOSAT_X_BNPVONCE=1
 export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
+export LOSAT_X_BNSCANTILE=1
 export LOSAT_X_BNSEEDLISTS=1
 export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
@@ -499,6 +500,7 @@ export LOSAT_X_PAIRPARN1=1
 export LOSAT_X_PAIRPARNA=1
 export LOSAT_X_PAIRWISEPAR=1
 export LOSAT_X_PSIARCH=1
+export LOSAT_X_PSSMCELL=1
 export LOSAT_X_QGROUPPAR=1
 export LOSAT_X_QPREPPAR=1
 export LOSAT_X_QSTREAM=1
@@ -1234,6 +1236,25 @@ Same values, faster computation:
   (megablast's 4^12 cells, 4 MiB of bits) keeps the presence vector in front. Evidence (ws, one core of node 0, eight rounds, against the
   previous `dev` in the same run): ABRicate's ncbi DB x its assembly x0.950, Sakai draft 200 contigs x the same DB x0.973,
   ECTyper x0.979, Easyfig ex2a x0.996; megablast instructions x1.00000; the same reports, the same memory.
+  While `LOSAT_X_BNSCANTILE` is on, the serial scan takes neither of its forms (that switch's scan tests the head's bits
+  of any size), so it acts in the strip scan of `LOSAT_X_PAIRPAR` (`x_pair_seed`) only, and in the serial scan with
+  `LOSAT_X_BNSCANTILE=0`.
+- `LOSAT_X_BNSCANTILE=1` (BLASTN, the serial scan of a contiguous table laid out as packed CSR (`LOSAT_X_BNCSRPACK`),
+  any size of its head: lut 9-11 and megablast's 4^12 cells, speed; in the strict set from the pull request that added
+  it, 2026-12-25 (ldb-scantile); `=0` runs the scans of `LOSAT_X_BNPVONCE`) tests each word in the head's presence bits
+  with one branch per tile of 64 words (`two_stage_scan::x_scan_tiled`). The words of a scan range are known before its
+  scan, so a tile is a counted loop of its own instead of the scanner with a closure: it reads each word and takes its bit
+  into the tile's mask (`XTileReads::bits`; four steps are whole bytes, so four byte offsets and four factors, made once per
+  range, place every word of it), and the words of the set bits then go to the head's ring out of line in the scan's order
+  (`XTileHits::hand_on`, which computes their positions and reads their letters again; `XRing::push`, the word ranked
+  there once, as before). Cause removed: each step
+  branched on a bit read from 4 MiB of bits at random (megablast's head), a read that misses the cache, and the branch is
+  unpredictable where about half the steps find a filled cell, so each misprediction threw away the reads of the words
+  after it and the scan waited for the reads one by one (the two loads of the bits stood for 22 % of the cycles of a
+  megablast search of a large database). The loop computes no position and tests no range end per word, so a table
+  with few filled cells, whose branch predicts well, does not pay for the form either. The presence vector is not read in this
+  form: its bit is set for every non-empty cell, so it keeps no other word. The words, their order, runs and every value
+  are the same. The strip scan of `LOSAT_X_PAIRPAR` keeps its loop. Evidence: the tables of the pull request that added it.
 - BNRANKONCE (merged into `LOSAT_X_BNCSR` with #2294; no variable: a run ignores `LOSAT_X_BNRANKONCE`, and
   `LOSAT_X_BNCSR=0`, the chains, is the other side) (BLASTN, the serial scan and the strip scan of a contiguous table
   laid out as CSR, either head (`LOSAT_X_BNCSR`, `LOSAT_X_MBCSR`, `LOSAT_X_BNCSRPACK`), speed; in the strict set from
@@ -3065,16 +3086,29 @@ Rebuilding less:
   (`extend_one_hit_impl` / `extend_two_hit_impl`). The unit tests of `x_ungapped_fast.rs` compare the walks
   with the reference functions on random inputs, boundaries, ties, very long walks and sentinels in words.
 - `LOSAT_X_BPUNGAPSENT=1` (BLASTP, speed; in the strict set from the pull request that added it, 2026-10-23;
-  `=0` turns it off) the two-hit ungapped extension of blastp's fused seed loop for word size 3
+  `=0` turns it off) the two-hit ungapped extension of blastp's fused seed loops
   (`blastp/x_ungapped_sent.rs`, exactness argument in its header): a closure of its own, with the extension
-  inlined, takes the candidates of the table of single letters. The checks `x_ungapped_fast.rs` makes on every
-  call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, codes
-  below 32 and a sentinel at each end for a subject. The walks have no bound test: the query block is copied
-  with a sentinel added at each end (2 bytes more than the block), the subject buffer has its own, and a step
+  inlined, takes the candidates of every lookup table (the table of single letters of either width, and,
+  since #2081, the compressed tables of blastp-fast and `-word_size` 5 to 7) for
+  every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
+  `two_hit_of::<3>`, the others with it read at run time, `two_hit`). The checks `x_ungapped_fast.rs` makes on every
+  call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
+  sentinel at each end for a subject (whose codes are NCBIstdaa's, below 28, from where it is made: the FASTA
+  encoder writes no other, and the check of a database block, `database::prepare_search_block`, refuses a block
+  with another byte). The walks have no
+  bound test: the query block is copied with a sentinel added at each end (2 bytes more than the block), the
+  subject buffer has its own, and a step
   on a sentinel (-128 in the byte table) stops the walk at the step where the reference's bound stops it, with
-  the same best, length and stop. The word loop is unrolled for three letters and the walks take two steps a
-  loop. A block with another word size (blastp-fast, `-word_size`), an X-drop outside 1..=127 or a code
-  >= 32, and a subject with a code >= 32, run the plain closure (`extend_two_hit_blosum62`); so does `-window_size 0` (no fused loop). BLASTX has its
+  the same best, length and stop. The word loop is the reference's loop of the word size and the walks take
+  two steps a loop. A block with an X-drop outside 1..=127 (an `-xdrop_ungap` whose raw X-drop exceeds 127:
+  about 58 bits with BLOSUM62, about 42 with BLOSUM45), a code >= 32 or more letters than its matrix's bound
+  (`i32::MAX / 16` with BLOSUM62, `i32::MAX / 32` with another matrix), a block of another matrix whose word
+  is longer than the matrix's table takes (`127 / M` letters for its largest score `M`, the check of
+  `x_ungapped_fast::two_hit_of`; every matrix LOSAT reads takes 7) run the matrix's closure without the
+  sentinel walks (`extend_two_hit_blosum62` with BLOSUM62, `extend_two_hit_table` with another matrix): those
+  are the bounds where the sentinel stop is exact. So do the scans of ranges (`-lcase_masking` subjects with
+  lower case, masked databases). A negative window (search strategies) and `-window_size 0` run the one-hit
+  extension, not the two-hit closures. BLASTX has its
   own switch, `LOSAT_X_BXUNGAPSENT`; its reference extension is `extend_two_hit_blosum62`, or with another
   matrix (item SC6b of line NP) `extend_two_hit` with that matrix.
   Measured 2026-10-23 on the workstation (node 1, CPU 40 for one thread and CPUs 40-47 for eight, their HT siblings
@@ -3664,6 +3698,37 @@ Rebuilding less:
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one
   pinned CPU, median of 21).
+- `LOSAT_X_PSSMCELL=1` (the PSSM lookup table: psiblast's searches with a PSSM (the rounds after the first, `-in_pssm`,
+  `-in_msa`) and `-phi_pattern` (its empty table), deltablast, tblastn `-in_pssm`, and makeprofiledb's `.loo`; speed and
+  memory; in the strict set from the pull request that added it, 2026-12-25; always on; `=0` builds dev's table):
+  `ThinBackbone` (`algorithm/pssm_search/lookup.rs`) keeps the hits of each word index in the final table's 16-byte
+  cells (`XCellHits`, NCBI's large backbone `AaLookupBackboneCell`): the first `AA_HITS_PER_CELL` (3) in the cell's
+  entries as they come; the fourth moves them and itself to the word's chain in `blocks`, one array of blocks appended
+  as chains need them, and the word's later hits go to the next free slot of the chain's last block. Block `j` of a
+  chain (from 0) has 16 slots for `j` = 0 and 1, doubled every second block up to 128 (512 bytes, the bound of a chain's
+  free slots); every block but the first starts with 2 slots holding the start of the chain's previous block. During the
+  build the cell of a chain holds, in its cursor, the slot of the chain's next hit, in its third entry the low 32 bits
+  of the end of the chain's last block (a block is shorter than 2^32 slots, so equal low halves mean the block is full)
+  and, in its count, 4 plus the last block's `j`: a hit costs one compare on the count and one on the slot before its
+  store. A block keeps its place in the arena and a chain is never copied as it grows: no `realloc` per chain, which
+  cost about a quarter of makeprofiledb `-threshold -5` with `=0` (callgrind, `grow_one` and the allocator). `finalize`
+  keeps the cells as the table's backbone (no second backbone) and moves the chains into the overflow array in index
+  order, the order of `BlastAaLookupFinalize`'s loop (blast_aalookup.c:327-360), so every count, entry, cursor, overflow
+  offset, presence bit and the longest chain are those of the chains. With `=0`
+  (`WordHits::Chains`) the build keeps one `Vec<i32>` per word index (28,540 headers of 24 bytes = 669 KiB at word size
+  3, one heap block per word with a hit) and `finalize` copies them into a new 446 KiB backbone, as NCBI's thin backbone
+  does. The form takes every input: no rule picks a side. Both sides share the recursion that finds the words
+  (`add_pssm_word_hits_core`), which hands the index of the letters chosen so far down its levels instead of computing
+  the whole word's index for every hit. Tests: the unit tests of `algorithm/pssm_search/lookup_tests.rs` compare both
+  builders cell by cell on random PSSMs (thresholds, seeds, an empty PSSM, a makeprofiledb-sized build of many profiles
+  with long chains) and the cells against a chain-per-word model; `LOSAT/tests/pssm_cell_build.rs` runs psiblast
+  (`-num_iterations 2`, `-phi_pattern`), deltablast, tblastn `-in_pssm` and makeprofiledb by default and with `=0`
+  (stdout, stderr, exit code and written files equal) and reads `LOSAT_X_STATS`: `[X_STATS] PSSMCELL tables=N chains=M`
+  (the tables built from their cells, and their words of more than three hits; no line with `=0`). The line covers
+  psiblast, deltablast, tblastn `-in_pssm` and `-phi_pattern`: makeprofiledb exits before the run's end reports and
+  never prints it; its `.loo` goes through the same `ThinBackbone::new` (`makeprofiledb/rps_files.rs`) and is shown by
+  the unit test `pssm_cells_and_chains_give_equal_makeprofiledb_tables` and by the integration test's byte comparison of
+  the written files. Gain: the P4 table of the pull request.
 - `LOSAT_X_PAIRWISEPAR=1` (BLASTN, TBLASTX, BLASTP, speed; in the strict set from the pull request that added it,
   2026-10-19, on by default; acts only with two or more threads on a pool (native, or Wasm with threads)) the pairwise
   report (outfmt 0) of BLASTN (every task, `-subject` and `-db`), TBLASTX and BLASTP is formatted on the search's pool
@@ -5240,8 +5305,9 @@ Scheduling (each value computed by one thread with the original function; order 
   threshold pinned in a diagnostic run, s27 w21). The table's form is chosen once per table (`Csr::x_packed`):
   `Csr::run` and `Ring` are the code of a head of one element per cell, used by every discontiguous table and by a
   contiguous one with the switch off, and the contiguous scans (`scan_strip_csr`, generic over
-  `x_dc_csr::XHead`, and the reference scan's `x_scan_csr!` in `scan_two_stage_lookup`, a macro expanded once per
-  head form) compile each form's scan on its own (the
+  `x_dc_csr::XHead`, the reference scan's `x_scan_csr!` in `scan_two_stage_lookup`, a macro expanded once per
+  head form, and that scan's `x_scan_tiled` for a packed head, `LOSAT_X_BNSCANTILE`) compile each form's scan on its
+  own (the
   dc-megablast and `=0` scans have dev's instructions). The packed ring (`XRingPacked`) drops a word of an empty cell
   (its run is empty, so the emit would read nothing) and prefetches the rank's two offsets; the one-word answers of
   the lookup (`for_each_hit`, `count_hits`, `contains_hit`) read either form (`Csr::x_run_any`). The build counts each

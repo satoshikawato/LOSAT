@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write,
-its reader's rule on comment lines and its writer's rule on the manifest files that another run wrote (no LOSAT
-binary is run).
+its reader's rule on comment lines, its writer's rule on the manifest files that another run wrote and the form of
+the frozen bytes on Windows (no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -272,6 +272,91 @@ class ManifestWriteTests(unittest.TestCase):
         # The second freeze's row stays as it wrote it; the first wrote nothing.
         self.assertEqual(self.hashes(), {"db.wm.bp.a.6": "a", "db.wm.bp.b.6": "b", "db.wm.ps.6": "a"})
         self.assertEqual(self.written, ["blastp.tsv"])
+
+
+class WindowsFormTests(unittest.TestCase):
+    """`check` on Windows: the frozen Linux bytes in the form that NCBI's code writes there, and the rows that it
+    leaves out. Run on every platform (`WINDOWS` is only read by `check_row`)."""
+
+    @staticmethod
+    def row(**cells) -> dict[str, str]:
+        return {**dict.fromkeys(db_search_fixtures.COLUMNS, ""), "row_id": "db.wt.bp.6", "program": "blastp",
+                "kind": "ncbi", "db": "tests/db_search/paja", "query": "tests/fasta/psiblast/tk.faa", "outfmt": "6",
+                **cells}
+
+    def test_the_paths_of_messages_get_the_separators_of_windows(self):
+        for linux, windows in (
+                (rb"protein database [d/nosuch] in search path [{cwd}::]. Please verify",
+                 rb"protein database [d\nosuch] in search path [{cwd};;]. Please verify"),
+                (rb"RPS-BLAST database file: tests/db_search/delta/prof_rps.wcounts",
+                 rb"RPS-BLAST database file: tests\db_search\delta\prof_rps.wcounts"),
+                (rb"RPS-BLAST auxiliary file: {cwd}/tests/dbs.aux", rb"RPS-BLAST auxiliary file: {cwd}\tests\dbs.aux"),
+                (rb"Error: File ({db_dir}/v/rps_mini.psq) not found.",
+                 rb"Error: File ({db_dir}\v\rps_mini.psq) not found."),
+                # NCBI writes the name as the argument gives it, or the path of the volume it found.
+                (b"tests/d/given contains no frequency ratios\nwhen searching against tests/d/given.",
+                 b"tests/d/given contains no frequency ratios\nwhen searching against tests/d/given."),
+                (b"tests/d/found contains no frequency ratios\nwhen searching against tests/d/found.",
+                 b"tests\\d\\found contains no frequency ratios\nwhen searching against tests\\d\\found."),
+                (b"{db_dir}/v.01 contains no frequency ratios\nwhen searching against {db_dir}/v.01.",
+                 b"{db_dir}\\v.01 contains no frequency ratios\nwhen searching against {db_dir}\\v.01."),
+                # The rest of a report is no path.
+                (b"Identities = 3/4 (75%)\nhttps://a.example/b::c", b"Identities = 3/4 (75%)\nhttps://a.example/b::c")):
+            with self.subTest(linux):
+                self.assertEqual(db_search_fixtures.windows_text(linux, {}, ["-rpsdb", "tests/d/given"]), windows)
+
+    def test_an_absolute_list_path_of_an_alias_file_is_joined_to_a_directory(self):
+        def joined(name: str) -> bytes:
+            paths = db_search_fixtures.alias_list_paths(self.row(db=f"tests/db_search/{name}"), None)
+            return db_search_fixtures.windows_text(b"must exist: '/losat-idlist-fixture-missing/none.txt', "
+                                                   b"'/losat-oidlist-fixture-missing/none.msk', '/'", paths, [])
+        base = str(db_search_fixtures.ENGINE / "tests" / "db_search").replace("/", "\\").encode()
+        # OIDLIST: the first volume's directory; the others: the alias file's.
+        self.assertIn(b"'" + base + rb"\taxfilter\/losat-oidlist-fixture-missing/none.msk'", joined("oidlist/p_miss"))
+        self.assertTrue(joined("oidlist/p_dir").endswith(b", '" + base + rb"\taxfilter\/'"))
+        self.assertIn(b"'" + base + rb"\idlist\/losat-idlist-fixture-missing/none.txt'", joined("idlist/n_sqml"))
+        self.assertEqual(db_search_fixtures.alias_list_paths(self.row(), None), {})
+        self.assertEqual(db_search_fixtures.alias_list_paths(self.row(db="subject:tests/fasta/psiblast/tk.faa"), None),
+                         {})
+
+    def test_the_paths_of_an_argv_are_the_same_text_on_every_platform(self):
+        row = self.row(extra_args="cwd=tests/db_search/html/rc_dir", db="tests/db_search/paja")
+        relpath = db_search_fixtures.os.path.relpath
+        with mock.patch.object(db_search_fixtures.os.path, "relpath",
+                               lambda *paths: relpath(*paths).replace("/", "\\")), \
+                mock.patch.object(db_search_fixtures.os, "sep", "\\"):
+            self.assertEqual(db_search_fixtures.rebased(row["db"], row), "../../paja")
+
+    def test_dev_null_is_given_by_the_name_of_the_platform(self):
+        row = self.row(extra_args="-out_pssm /dev/null")
+        with mock.patch.object(db_search_fixtures.os, "devnull", "nul"):
+            argv = db_search_fixtures.search_argv(row)
+        self.assertEqual(argv[argv.index("-out_pssm") + 1], "nul")
+
+    def test_a_directory_of_an_exact_length(self):
+        length = len(str(Path(tempfile.gettempdir()).resolve())) + 30
+        directory = db_search_fixtures.temp_dir_of_length("wt_", length)
+        self.addCleanup(directory.rmdir)
+        self.assertEqual(len(str(directory)), length)
+
+    def test_the_rows_that_windows_cannot_run(self):
+        self.assertFalse(db_search_fixtures.windows_cannot(self.row()))
+        self.assertTrue(db_search_fixtures.windows_cannot(self.row(query="pssm:tests/fixtures/pssm")))
+        with tempfile.TemporaryDirectory(prefix="db_search_wt_") as name:
+            root = Path(name)
+            (root / "tests" / "of_file").mkdir(parents=True)
+            (root / "tests" / "of_file" / ".ncbirc").write_text("")
+            (root / "tests" / "of_dir" / ".ncbirc").mkdir(parents=True)
+            (root / "db.wt.bp.6.err").write_bytes(
+                b"Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
+                b"NCBI C++ Exception:\n")
+            with mock.patch.object(db_search_fixtures, "ENGINE", root), \
+                    mock.patch.object(db_search_fixtures, "FROZEN", root):
+                self.assertFalse(db_search_fixtures.windows_cannot(self.row(extra_args="cwd=tests/of_file")))
+                self.assertTrue(db_search_fixtures.windows_cannot(self.row(extra_args="cwd=tests/of_dir")))
+                self.assertTrue(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
+                (root / "db.wt.bp.6.err").write_bytes(b"Error: (110.4) [blastp] Error reading the registry\n")
+                self.assertFalse(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
 
 
 if __name__ == "__main__":

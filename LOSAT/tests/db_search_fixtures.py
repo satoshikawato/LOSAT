@@ -153,7 +153,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `losat_file_write_failure`; RGCUT-1). `check --library` skips the device rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
-  outside Linux they are `device-skip`.
+  outside Linux they are `device-skip`. That status is also the one of a row that asks for what Windows cannot do,
+  on Windows (`windows_cannot`): a directory opened as a file, or `.ncbirc` as the registry of NCBI's application.
+  Every other row is compared on Windows with NCBI's bytes in the form that its code writes there (`windows_text`).
 - a `ncbi` row whose `covers` cell has `ncbi-copies: PATH [NAME=VALUE ...]` (up to a ` | ` or the end; a "copy row",
   `copies_cell`): the expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place
   of the row's query file. In PATH each query that ends a query batch of LOSAT's run (`query_batches`) is followed by
@@ -376,6 +378,9 @@ ENV_NAMES = ("BLASTDB", "BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "ARCHI
 PATH_ENV_NAMES = ("BLASTDB", "NCBI")
 # The token of a row's run directory (`run_dir`): lower case, so that it is not an environment variable.
 CWD_TOKEN = "cwd="
+# Whether this is Windows, where `check` compares with the frozen Linux bytes in Windows' form (`windows_text`) and
+# leaves out what Windows cannot do (`windows_cannot`).
+WINDOWS = sys.platform == "win32"
 
 
 # The text of each manifest file (by path) as this process's last `read_manifest` read it; `write_manifest` writes
@@ -430,7 +435,7 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
         for path in program_files(program):
             comments[path.name] = []
             header: list[str] = []
-            READ_TEXTS[path] = path.read_text()
+            READ_TEXTS[path] = path.read_text(encoding="utf-8")
             for number, line in enumerate(READ_TEXTS[path].split("\n"), 1):
                 if line.startswith("#") and header:
                     raise SystemExit(f"{path.name}:{number}: a comment line after the header line (comment lines go "
@@ -500,14 +505,14 @@ def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -
         # Freezes of one checkout write one after another, so that none writes between another's comparison and
         # its write; closing the descriptor releases the lock.
         fcntl.flock(directory, fcntl.LOCK_EX)
-        moved = [path for path, _ in changed if (path.read_text() if path.exists() else None) != READ_TEXTS.get(path)]
+        moved = [path for path, _ in changed if (path.read_text(encoding="utf-8") if path.exists() else None) != READ_TEXTS.get(path)]
         if moved:
             raise SystemExit(", ".join(f"{MANIFEST.name}/{path.name}" for path in moved) + ": written after this "
                              "freeze read the manifest (by another freeze of rows of the same file in this checkout, "
                              "or by hand); this freeze wrote no manifest file, only the frozen files of its rows: "
                              "freeze them again when that write is done")
         for path, text in changed:
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
     finally:
         os.close(directory)
 
@@ -557,12 +562,12 @@ def row_cwd(row: dict[str, str]) -> Path:
 
 def rebased(path: str, row: dict[str, str]) -> str:
     """`path` (relative to LOSAT/, as the row's cells name it) as the programs of `row` get it: relative to DIR of
-    its `cwd=DIR` token (`os.path.relpath`, the same text on every machine), or as it is (no token, an empty or an
-    absolute path)."""
+    its `cwd=DIR` token (`os.path.relpath`, written with `/` on every machine, as NCBI writes the text it is given
+    into its reports), or as it is (no token, an empty or an absolute path)."""
     directory = run_dir(row)
     if directory is None or not path or os.path.isabs(path):
         return path
-    return os.path.relpath(ENGINE / path, ENGINE / directory)
+    return os.path.relpath(ENGINE / path, ENGINE / directory).replace(os.sep, "/")
 
 
 def process_settings(row: dict[str, str]) -> bool:
@@ -599,14 +604,16 @@ def db_dir_len() -> int:
 
 
 def temp_dir_of_length(prefix: str, length: int) -> Path:
-    """A fresh directory under the temporary directory (links resolved; `/tmp` or `/var/tmp` when that
-    path is too long) whose path is exactly `length` characters: the name's prefix is lengthened. The
+    """A fresh directory under the temporary directory (links resolved; `/tmp` or `/var/tmp`, on Windows the root of
+    its drive, when that path is too long) whose path is exactly `length` characters: the name's prefix is lengthened. The
     wraps of an ASN.1 message that holds the path (NCBI's RPS errors in an archive) depend on its
     length, so a frozen `{db_dir}` stands for one."""
     random_part = 8  # `tempfile.mkdtemp` appends eight random characters.
     parents = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve(), Path("/var/tmp").resolve()]
+    if WINDOWS:
+        parents.append(Path(parents[0].anchor))
     for parent in parents:
-        pad = length - len(str(parent)) - len(os.sep) - len(prefix) - random_part
+        pad = length - len(os.path.join(parent, prefix)) - random_part
         if pad >= 0 and parent.is_dir():
             target = Path(tempfile.mkdtemp(prefix=prefix + "p" * pad, dir=parent))
             if len(str(target)) != length:
@@ -721,8 +728,9 @@ def run_search(command: list[str], row: dict[str, str], **kw) -> subprocess.Comp
 
 def search_argv(row: dict[str, str]) -> list[str]:
     """The arguments after the program name (the same for NCBI and LOSAT), the paths of a `cwd=` row relative to
-    its run directory (`rebased`)."""
-    extra = [token for token in extra_tokens(row) if not is_env_token(token) and not is_cwd_token(token)]
+    its run directory (`rebased`), and `/dev/null` by its name on this platform (`NUL` on Windows)."""
+    extra = [os.devnull if token == "/dev/null" else token for token in extra_tokens(row)
+             if not is_env_token(token) and not is_cwd_token(token)]
     def rebase(path: str) -> str:
         return rebased(path, row)
     query = stdin_query_argv(row) if query_stdin(row) else xinclude.query_argv(rebase(row["query"]), ENGINE)
@@ -972,6 +980,77 @@ def losat_file_write_failure(row: dict[str, str]) -> bool:
     return any(part.strip() == "losat-file-write-failure" for part in row["covers"].split(" | ")[1:])
 
 
+# The paths of NCBI's messages that its code writes with the separator of the platform: a file under the run directory
+# or the database's directory, the file of an RPS-BLAST message, and the name of a database that is not found.
+_PLATFORM_PATH = re.compile(rb"(\{cwd\}|\{db_dir\}|RPS-BLAST (?:database|auxiliary) file: |database \[)([\w./-]*)")
+# The database of NCBI's message about a missing .freq: `rps_dbname`, given by the run's argument or a volume's path.
+_NO_FREQ_DB = re.compile(rb"(?<![\w./}-])[\w./-]+(?=\s+contains no frequency ratios)|(?<=searching against )[\w./-]+")
+_SEARCH_PATH = re.compile(rb"search path \[[^\]\n]*\]")
+
+
+# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:270-281
+# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+# NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:598-602
+def windows_text(text: bytes, list_paths: dict[bytes, bytes], argv: list[str]) -> bytes:
+    """`text`, NCBI's bytes frozen on Linux with the tokens `{cwd}` and `{db_dir}`, as NCBI's code writes it on
+    Windows: the paths of `_PLATFORM_PATH` with `\\` (`SeqDB_ConvertOSPath`), the directories of a search path
+    separated by `;` (`s_GetPathSplitter`), and the quoted paths `list_paths` (`alias_list_paths`). The rules of
+    `tests/ncbi_windows_paths.rs`. The database of `_NO_FREQ_DB` keeps its `/` when it is an argument of the run
+    (`argv`), which NCBI writes as it is given, and not when it is the path of a volume that NCBI found."""
+    given = {argument.encode() for argument in argv}
+    text = _NO_FREQ_DB.sub(lambda found: found[0] if found[0].rstrip(b".") in given
+                           else found[0].replace(b"/", b"\\"), text)
+    text = _PLATFORM_PATH.sub(lambda found: found[1] + found[2].replace(b"/", b"\\"), text)
+    text = _SEARCH_PATH.sub(lambda found: found[0].replace(b":", b";"), text)
+    for linux, windows in list_paths.items():
+        text = text.replace(linux, windows)
+    return text
+
+
+# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1963-2090
+def alias_list_paths(row: dict[str, str], db_dir: Path | None) -> dict[bytes, bytes]:
+    """The quoted path of each list file that an alias file of `row`'s database names with a leading `/`, as NCBI
+    writes it on Linux (`'/x/y'`), with its text on Windows, where such a path is not absolute
+    (`SeqDB_CombinePath`): the alias file's directory (for an `OIDLIST`, which NCBI does not find there, the first
+    volume's) joined with `\\` to the value as the file has it. `db_dir` is the directory of an RPS row's files."""
+    if (rps := rps_cell(row["db"])) is not None:
+        names = [db_dir / rps[3]] if rps[3] is not None else []
+    elif row["db"].startswith("subject:"):
+        names = []
+    else:
+        names = [ENGINE / name for name in row["db"].split(" ") if name]
+    paths = {}
+    for file in (Path(f"{name}{extension}") for name in names for extension in (".pal", ".nal")):
+        if not file.is_file():
+            continue
+        keys = dict(line.split(maxsplit=1) for line in file.read_text(encoding="utf-8").splitlines()
+                    if len(line.split(maxsplit=1)) == 2)
+        for key in ("OIDLIST", "GILIST", "TILIST", "SEQIDLIST", "TAXIDLIST"):
+            if keys.get(key, "").startswith("/"):
+                value = keys[key].strip()
+                volume = file.parent / keys["DBLIST"].split()[0] if key == "OIDLIST" else file
+                directory = os.path.dirname(os.path.normpath(volume)).replace("/", "\\")
+                paths[f"'{value}'".encode()] = f"'{directory}\\{value}'".encode()
+    return paths
+
+
+# What NCBI's application registry writes when it cannot read `.ncbirc`.
+NCBI_REGISTRY_POST = b"(110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
+
+
+def windows_cannot(row: dict[str, str]) -> bool:
+    """Whether NCBI's frozen run of `row` did what Windows cannot do: it opened a directory as a file (a run directory
+    whose `.ncbirc` is a directory, a `pssm:` query that is one), or its application's registry read `.ncbirc`
+    (`NCBI_REGISTRY_POST` in its standard error; on Windows that registry's file is `ncbi.ini`, and only the
+    formatter reads `.ncbirc`)."""
+    if (row_cwd(row) / ".ncbirc").is_dir():
+        return True
+    if row["query"].startswith("pssm:") and (ENGINE / row["query"].removeprefix("pssm:")).is_dir():
+        return True
+    return bool(row["stderr_sha256"]) and row["kind"] == "ncbi" \
+        and NCBI_REGISTRY_POST in (FROZEN / f"{frozen_id(row)}.err").read_bytes()
+
+
 def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int, bytes, bytes, str | None]:
     """The exit status, stdout and stderr that LOSAT's run of `row` must have, from NCBI's (`rc`, and `out` and
     `err` in LOSAT's words), and a problem of the row: a failed write where NCBI's run ends with exit status 0 ends
@@ -1121,7 +1200,7 @@ def copies_cell(row: dict[str, str]) -> tuple[str, dict[str, str]] | None:
 def fasta_records(path: Path) -> list[tuple[str, str]]:
     """The records of a FASTA file: each defline without its `>`, and its residues without white space."""
     records: list[tuple[str, str]] = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith(">"):
             records.append((line[1:], ""))
         elif line.strip():
@@ -2051,6 +2130,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # The failing devices (/dev/full, RLIMIT_FSIZE with SIGXFSZ ignored) are Linux's.
     if device_mode(row) and not sys.platform.startswith("linux"):
         return "device-skip", ""
+    if WINDOWS and windows_cannot(row):
+        return "device-skip", ""
     if (files or pssm) and query_stdin(row):
         raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
     # NCBI 2.17.0 and LOSAT run min(N, online CPUs) threads; a row whose NCBI bytes depend on that count has no
@@ -2062,13 +2143,17 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     command = [str(losat), row["program"], *search_argv(row), "-num_threads", str(threads)]
     # An RPS row runs with BLASTDB the inflated database (`inflate_rps`), its files rows as any other.
     db_dir = inflate_rps(row["db"], rps_dir_token(row)) if rps_cell(row["db"]) is not None else None
+    # Read before the run: the RPS row's directory is removed after it.
+    list_paths = alias_list_paths(row, db_dir) if WINDOWS else {}
 
     def in_losat_words(ncbi: bytes) -> bytes:
         """NCBI's frozen bytes (standard output or error) in LOSAT's words (AGENTS.md rule 8,
         `losat_wording.losat_output_bytes`: standard error's posts of a binary archive's stream move with the
         archive's longer `ident`). A row that keeps the database's directory as `{db_dir}` is mapped with this
         run's directory in the token's place, as NCBI's run wrote it: the mapping re-wraps an ASN.1 text string
-        by its length."""
+        by its length. On Windows the bytes are first put in Windows' form (`windows_text`)."""
+        if WINDOWS:
+            ncbi = windows_text(ncbi, list_paths, argv)
         words = losat_wording.losat_output_bytes
         if db_dir is not None and rps_dir_token(row):
             path = str(db_dir).encode()
@@ -2219,7 +2304,7 @@ def check(args: argparse.Namespace) -> int:
     text = "".join(line + "\n" for line in lines)
     sys.stdout.write(text)
     if args.out:
-        args.out.write_text(text)
+        args.out.write_text(text, encoding="utf-8")
     # `threads_skipped`: the rows that have no expectation at this run's thread count (`threads-skip`), so that a
     # run on fewer online CPUs than a freeze's N shows what it did not compare.
     print(f"# rows={len(lines)} differing={bad} threads={args.threads} threads_skipped={skipped}")
@@ -2256,4 +2341,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # A detail shows a run's text, which the locale's encoding of a redirected output may not have (Windows).
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

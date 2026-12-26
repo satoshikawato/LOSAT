@@ -30,7 +30,7 @@ use super::{
     ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
     x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
     LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource,
+    SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -754,9 +754,15 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
+                let mut scratch = XQuerySlots::default();
                 self.search_subjects::<UNGAPPED>(Some(&kept), None, &mut |_, hits, _| {
                     if let Some(hits) = hits {
-                        update_hitlists_with_subject_hits(&mut hit_lists, hits, hitlist_size);
+                        update_hitlists_with_subject_hits(
+                            &mut hit_lists,
+                            hits,
+                            hitlist_size,
+                            &mut scratch,
+                        );
                     }
                 });
                 Ok(hit_lists)
@@ -862,8 +868,14 @@ impl SubjectPasses<'_> {
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
+                let mut scratch = XQuerySlots::default();
                 for hits in found {
-                    update_hitlists_with_subject_hits(&mut hit_lists, hits, hitlist_size);
+                    update_hitlists_with_subject_hits(
+                        &mut hit_lists,
+                        hits,
+                        hitlist_size,
+                        &mut scratch,
+                    );
                 }
                 Ok(hit_lists)
             }

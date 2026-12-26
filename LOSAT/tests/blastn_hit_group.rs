@@ -1,13 +1,17 @@
-//! A subject's HSPs put in the collector's lists per query (`LOSAT_X_BNHITGROUP`,
-//! `src/algorithm/blastn/blast_engine/run.rs` `PrelimHitCollector::x_add_grouped`) on whole searches.
+//! A subject's HSPs put in lists for its queries alone (`LOSAT_X_BNHITGROUP`,
+//! `src/algorithm/blastn/blast_engine/run.rs`: the collector's `PrelimHitCollector::x_add_grouped`
+//! and the final hit lists' `x_update_grouped`) on whole searches.
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1632-1708
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
-//! It changes how the lists of one subject are made, not what they hold (the lib test
-//! `grouped_hit_lists_equal_the_lists_per_query`), so the property under test is that the report
-//! does not depend on it: the default run and `LOSAT_X_BNHITGROUP=0` give the same bytes and print
-//! nothing on standard error, with subjects read from FASTA (`-subject`) and from a database
-//! (`-db`), at 1 and 4 threads, for blastn-short and megablast, with several queries per subject.
+//! It changes how the lists of one subject are made, not what they hold (the lib tests
+//! `grouped_hit_lists_equal_the_lists_per_query` and
+//! `hit_lists_of_a_subject_s_queries_equal_the_lists_per_query`), so the property under test is
+//! that the report does not depend on it: the default run and `LOSAT_X_BNHITGROUP=0` give the same
+//! bytes and print nothing on standard error, with subjects read from FASTA (`-subject`) and from a
+//! database (`-db`), at 1 and 4 threads, for blastn-short and megablast, with several queries per
+//! subject.
 //! That those bytes equal NCBI's is the business of the fixture suites.
 //!
 //! The queries are 300 reads of 40 to 52 letters every 27 letters of the first 8,100 letters of

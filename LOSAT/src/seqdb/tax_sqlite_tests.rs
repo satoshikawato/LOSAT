@@ -2456,9 +2456,9 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
 }
 
 /// Without the column `taxid` or `parent` NCBI's query fails when it is prepared, `taxid` named
-/// first (src/resolve.c, the result columns before the join); an index of NCBI's form on a table
-/// whose `taxid` is not the rowid gives the table plan, whose children are the same rows' taxids,
-/// but at a root page of 0 or below the rowid plan stays.
+/// first (src/resolve.c, the result columns before the join); an index of NCBI's form is read alone
+/// also where `taxid` is not the rowid (SQLite 3.26.0's `EXPLAIN QUERY PLAN`: COVERING INDEX), and
+/// at a root page of 0 or below the rowid plan stays.
 #[test]
 fn the_plan_follows_the_columns_of_the_table() {
     let table = |sql| ("TaxidInfo", 2, sql);
@@ -2474,7 +2474,10 @@ fn the_plan_follows_the_columns_of_the_table() {
         Ok(Plan::NoColumn(NO_SUCH_TAXID))
     );
     let not_rowid = table("CREATE TABLE TaxidInfo (taxid INT PRIMARY KEY, parent INTEGER)");
-    assert_eq!(plan_of(&[not_rowid, ncbi(3)]), Ok(Plan::Table(2)));
+    assert_eq!(
+        plan_of(&[not_rowid, ncbi(3)]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
     assert_eq!(
         plan_of(&[not_rowid, ncbi(0)]),
         Ok(Plan::Index { index: 0, table: 2 })
@@ -2569,7 +2572,7 @@ fn a_table_made_as_select_or_of_too_many_columns_fails_the_schema_load() {
             ),
             ncbi
         ]),
-        Ok(Plan::Table(2))
+        Ok(Plan::Index { index: 3, table: 2 })
     );
     // another table made AS SELECT is not read here (`PD-LOSAT-NCBI-DEFECTS #2321`)
     assert_eq!(
@@ -2910,6 +2913,13 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
     let taxid = "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(taxid)";
     let (ti, pi) = ("taxid INTEGER", "parent INTEGER");
     let zero = Plan::Index { index: 0, table: 2 };
+    let key = Plan::Key {
+        root: 2,
+        form: KeyForm {
+            desc: false,
+            many: false,
+        },
+    };
     for (columns, places, by_taxid, at_zero) in [
         (
             format!("{ti} PRIMARY KEY, {pi}"),
@@ -2956,8 +2966,8 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         (
             format!("{ti}, {pi}, PRIMARY KEY(parent)"),
             (1, 0),
-            Plan::Table(2),
-            &Plan::Table(2),
+            key.clone(),
+            &key,
         ),
     ] {
         let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
@@ -2969,8 +2979,11 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         assert_eq!(found, (Col::At(places.0), Col::At(places.1)), "{table}");
         let table = ("TaxidInfo", 2, table.as_str());
         assert_eq!(
-            plan_of(&[table, index(3, ncbi)]),
-            Ok(Plan::Table(2)),
+            plan_of(&[table, index(3, ncbi)]).as_ref(),
+            Ok(match by_taxid {
+                Plan::Key { .. } => &key,
+                _ => &Plan::Index { index: 3, table: 2 },
+            }),
             "{table:?}"
         );
         assert_eq!(

@@ -1568,18 +1568,64 @@ impl Sought for i64 {
     }
 }
 
-/// A key that is no integer (a `taxid` of a table where it is not the rowid): the first column is
-/// read whole.
+// SQLite 3.26.0: src/vdbeaux.c:4142-4345 (sqlite3VdbeRecordCompareWithSkip), :4421-4500
+// (vdbeRecordCompareString: the seek of a text takes the first byte for the header size and the
+// varint after it for the serial type)
+/// A key that may be no integer (a `taxid` of a table where it is not the rowid).
 impl Sought for SeekKey {
     fn seek_order<R: ReadAt + ?Sized>(
         &self,
         db: &TaxonomySqlite<'_, R>,
         pl: &Payload,
-        _: &Key,
+        key: &Key,
     ) -> Result<Option<Ordering>, ReadError> {
-        let mut row = db.row(pl.clone())?;
-        let (value, _) = db.full_value(&mut row, Col::At(0), None, 0)?;
-        Ok(Some(value.map_or(Ordering::Less, |v| self.order_of(&v))))
+        match self {
+            SeekKey::Int(x) => Ok(key.seek_order(*x)),
+            SeekKey::Text(_) => {
+                let (t, _) = varint32_padded(&key.head[1..]);
+                self.bytes_order(db, pl, t, u64::from(key.head[0]))
+            }
+            _ => self.end_order(db, pl, key),
+        }
+    }
+
+    fn end_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        let (hsize, n) = varint32_padded(&key.head);
+        let hsize = u64::from(hsize);
+        match self {
+            SeekKey::Int(x) => Ok(key.record_order(*x)),
+            _ if hsize > pl.size => Ok(None),
+            SeekKey::Real(x) => {
+                let first = key.value(key.head[n], hsize);
+                Ok(Some(first.cmp_real(f64::from_bits(*x))))
+            }
+            _ => self.bytes_order(db, pl, varint32_padded(&key.head[n..]).0, hsize),
+        }
+    }
+}
+
+/// A key sought in a primary key of `parent` alone.
+struct RowKey<'a>(&'a SeekKey, KeyForm);
+
+impl Sought for RowKey<'_> {
+    fn seek_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        let RowKey(x, form) = self;
+        let order = if form.many {
+            x.end_order(db, pl, key)?
+        } else {
+            x.seek_order(db, pl, key)?
+        };
+        Ok(order.map(|o| if form.desc { o.reverse() } else { o }))
     }
 
     fn end_order<R: ReadAt + ?Sized>(
@@ -1593,31 +1639,41 @@ impl Sought for SeekKey {
 }
 
 impl SeekKey {
-    // SQLite 3.26.0: src/vdbeaux.c:4180-4260 (sqlite3VdbeRecordCompareWithSkip: numbers by value,
-    // before texts, before blobs, each of these by its bytes)
-    /// The order of `v` against the key.
-    fn order_of(&self, v: &Value) -> Ordering {
-        let class = |text: bool, blob: bool| u8::from(text) + 2 * u8::from(blob);
-        let of_key = class(
-            matches!(self, SeekKey::Text(_)),
-            matches!(self, SeekKey::Blob(_)),
-        );
-        let of_v = class(matches!(v, Value::Text(_)), matches!(v, Value::Blob(_)));
-        match (v, self) {
-            (Value::Text(v), SeekKey::Text(k)) | (Value::Blob(v), SeekKey::Blob(k)) => {
-                v.as_slice().cmp(k)
-            }
-            (Value::Int(v), SeekKey::Int(k)) => v.cmp(k),
-            (Value::Real(v), SeekKey::Int(k)) => First::Real(*v).cmp_int(*k),
-            (Value::Int(v), SeekKey::Real(k)) => {
-                First::Real(f64::from_bits(*k)).cmp_int(*v).reverse()
-            }
-            // no NaN: it reads as NULL
-            (Value::Real(v), SeekKey::Real(k)) => v
-                .partial_cmp(&f64::from_bits(*k))
-                .unwrap_or(Ordering::Equal),
-            _ => of_v.cmp(&of_key),
+    /// The order against a text or a blob of the first column of the record `pl`, of serial type `t`
+    /// at offset `at`: numbers before texts, before blobs, each of these by its bytes; `None` for
+    /// one that ends past the record.
+    fn bytes_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        t: u32,
+        at: u64,
+    ) -> Result<Option<Ordering>, ReadError> {
+        let (text, want) = match self {
+            SeekKey::Text(v) => (true, v),
+            SeekKey::Blob(v) => (false, v),
+            _ => return Ok(None),
+        };
+        if t < 12 || (t % 2 == 1) != text {
+            let above = text && t >= 12;
+            return Ok(Some(if above {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }));
         }
+        let len = u64::from(t - 12) / 2;
+        if at + len > pl.size {
+            return Ok(None);
+        }
+        let mut v = Vec::new();
+        if pl.size <= pl.local {
+            v.resize(len as usize, 0);
+            copy_at(&mut v, &pl.page, pl.start as u64 + at);
+        } else {
+            db.read_payload(&mut pl.clone(), at, len, &mut |b| v.extend_from_slice(b))?;
+        }
+        Ok(Some(v.as_slice().cmp(want)))
     }
 }
 
@@ -2053,6 +2109,22 @@ fn def_collations(def: &[u8], key: bool) -> Vec<Option<Vec<u8>>> {
         }
     }
     out
+}
+
+/// Whether the first term of the list of the constraint `PRIMARY KEY` in `def` is `DESC`, its last
+/// word.
+fn first_term_desc(def: &[u8]) -> bool {
+    let (mut depth, mut desc) = (0u32, false);
+    for (tk, from, to) in def_tokens(def) {
+        match tk {
+            Tk::Punct(b'(') => depth += 1,
+            Tk::Punct(b',' | b')') if depth == 1 => break,
+            Tk::Punct(b')') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        desc = depth == 1 && tk == Tk::Word && def[from..to].eq_ignore_ascii_case(b"desc");
+    }
+    desc
 }
 
 /// A statement that SQLite's parser stack does not hold ("parser stack overflow").
@@ -2541,6 +2613,8 @@ struct CreateWords {
     /// by place ([`def_collations`]).
     pk_colls: Vec<Option<Vec<u8>>>,
     own_colls: Vec<Option<Vec<u8>>>,
+    /// The first of those terms is `DESC` ([`first_term_desc`]).
+    pk_desc: bool,
     /// The estimate of the size of each column, by place ([`column_size`]).
     sizes: Vec<u32>,
     /// The table is made `WITHOUT ROWID`.
@@ -2722,11 +2796,21 @@ struct Layout {
 
 // SQLite 3.26.0: src/where.c:2843-2844 (whereLoopAddBtree: the primary key of such a table is one
 // of its indexes) and :271-286 (the collation of the term, as of an index: [`Schema::plan`])
+/// How the seek of a primary key of `parent` alone compares ([`KeyHead::Parent`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct KeyForm {
+    /// The key is `DESC`.
+    desc: bool,
+    /// The records have more than 13 columns, which SQLite's seek compares as its end test does
+    /// (src/vdbeaux.c:4501-4535, sqlite3VdbeFindCompare).
+    many: bool,
+}
+
 /// The primary key of a table `TaxidInfo` made `WITHOUT ROWID`, as the query can seek it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum KeyHead {
     /// `parent` alone, under `BINARY`: the key holds one row at most of a parent.
-    Parent,
+    Parent(KeyForm),
     /// `parent`, under `BINARY`, and then others.
     ParentAnd,
     /// Another column first, or `parent` under another collation: not sought by the parent.
@@ -3527,6 +3611,7 @@ impl CreateWords {
             names: Vec::new(),
             pk_terms: Vec::new(),
             pk_colls: Vec::new(),
+            pk_desc: false,
             own_colls: Vec::new(),
             sizes: Vec::new(),
             without_rowid: false,
@@ -3604,7 +3689,13 @@ impl CreateWords {
             && colls[0] == Coll::Binary;
         layout.key = Some(match key.len() {
             _ if colls.contains(&Coll::Other) => KeyHead::Foreign,
-            1 if by_parent => KeyHead::Parent,
+            1 if by_parent => KeyHead::Parent(KeyForm {
+                desc: match self.cols.pk {
+                    Pk::Column { desc, .. } => desc,
+                    _ => self.pk_desc,
+                },
+                many: self.cols.n > 13,
+            }),
             _ if by_parent => KeyHead::ParentAnd,
             _ => KeyHead::Other,
         });
@@ -4292,6 +4383,7 @@ impl CreateWords {
             }
         } else if self.pk_colls.is_empty() && !self.pk_terms.is_empty() {
             self.pk_colls = def_collations(&self.def, true);
+            self.pk_desc = first_term_desc(&self.def);
         }
         self.def.clear();
     }
@@ -4984,7 +5076,7 @@ impl Schema {
                 let mut indexes = self.indexes.iter().rev();
                 let index = indexes.find(|ix| seeks(ix) && (ix.ncbi || ix.root <= 0));
                 match (index, layout.key) {
-                    (_, Some(KeyHead::Parent)) => Plan::Table(table),
+                    (_, Some(KeyHead::Parent(form))) => Plan::Key { root: table, form },
                     (Some(ix), _)
                         if ix.root <= 0
                             || (layout.parent != Col::Rowid && layout.wide.is_none()) =>
@@ -5102,6 +5194,9 @@ enum Plan {
     /// each taxid: [`Plan::Table`], but for a text in a numeric column `parent` that reads as a
     /// number, which equals that number here.
     Scan(i32),
+    /// The primary key `parent` alone of a table made `WITHOUT ROWID` ([`KeyHead::Parent`]) at this
+    /// root page, sought by each taxid: one row at most.
+    Key { root: i32, form: KeyForm },
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
     /// `TaxidInfo` is a view (of the main or the temporary schema), which this reader does not
@@ -5291,6 +5386,16 @@ impl Header {
 }
 
 impl First {
+    /// Order against the real `x`, a NaN of the record equal.
+    fn cmp_real(&self, x: f64) -> Ordering {
+        match self {
+            First::Null => Ordering::Less,
+            First::Int(i) => First::Real(x).cmp_int(*i).reverse(),
+            First::Real(r) => r.partial_cmp(&x).unwrap_or(Ordering::Equal),
+            First::Above => Ordering::Greater,
+        }
+    }
+
     /// Order against the integer `x`: exact for a double (no rounding of x).
     fn cmp_int(&self, x: i64) -> Ordering {
         match self {
@@ -6453,12 +6558,14 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // OP_IdxGT: a first column that does not decode compares as 0, which ends the scan). For each
     // entry the query then reads the taxid and the first column; the equality is not tested again.
     /// Gives `entry` the payload and the key of each index entry of parent `x`, in index order, in
-    /// the index whose root page is `index_root` (2 or more: `open_named`, `descendants`).
+    /// the index whose root page is `index_root` (2 or more: `open_named`, `descendants`); `one`:
+    /// the first alone.
     #[inline(always)]
     fn scan(
         &self,
         index_root: u32,
         x: &impl Sought,
+        one: bool,
         mut entry: impl FnMut(Payload, &Key) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         let mut cur = Cursor {
@@ -6530,7 +6637,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             first = false;
             entry(pl, &key)?;
-            if !self.next(&mut cur)? {
+            if one || !self.next(&mut cur)? {
                 break;
             }
         }
@@ -6542,7 +6649,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// Appends the rowids of the index entries of parent `x` to `out` ([`Self::scan`]).
     #[inline(never)]
     fn rowid_children(&self, root: u32, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
-        self.scan(root, &x, |pl, key| {
+        self.scan(root, &x, false, |pl, key| {
             let rowid = key.rowid()?;
             let mut header = Header::start(&key.head, key.size, self.on_page(&pl))?;
             if header.needs(0) {
@@ -6555,26 +6662,30 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
 
     // SQLite 3.26.0: src/where.c:5273-5317 (sqlite3WhereEnd: the query's reads of `T.taxid` and
     // `T.parent` become reads of the index's columns, with the table's defaults and
-    // OP_RealAffinity)
-    /// Appends the `taxid`, the second column, of the index entries of parent `x` to `out`, where
-    /// `taxid` is not the table's rowid ([`Self::scan`]).
+    // OP_RealAffinity), src/wherecode.c:1766-1767 (WHERE_ONEROW: no next entry)
+    /// Appends the taxid of the entries of parent `x` ([`Self::scan`]) to `out`: of an index of
+    /// NCBI's form (`key` `None`) its second column, where `taxid` is not the table's rowid; of
+    /// the primary key `parent` alone (`key` its form) the column of the one row.
     fn column_children(
         &self,
         root: u32,
+        key: Option<KeyForm>,
         x: &SeekKey,
         out: &mut Vec<Child>,
     ) -> Result<(), ReadError> {
+        let place = key.map_or(Col::At(1), |_| self.layout.taxid);
         let entry = |pl: Payload, _: &Key| {
             let mut row = self.row(pl)?;
             let default = self.key_cols.taxid_default.as_ref();
-            let (taxid, _) = self.full_value(&mut row, Col::At(1), default, 0)?;
+            let (taxid, _) = self.full_value(&mut row, place, default, 0)?;
             self.column(&mut row, 0, &mut |_| {})?;
             out.push(self.taxid_child(taxid));
             Ok(())
         };
-        match x {
-            SeekKey::Int(x) => self.scan(root, x, entry),
-            x => self.scan(root, x, entry),
+        match (x, key) {
+            (SeekKey::Int(x), None) => self.scan(root, x, false, entry),
+            (x, None) => self.scan(root, x, false, entry),
+            (x, Some(form)) => self.scan(root, &RowKey(x, form), true, entry),
         }
     }
 
@@ -6932,10 +7043,19 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     self.breadth_first(taxid, |cur, kids| self.rowid_children(root, cur, kids))
                 }
                 Ok(root @ 1..) => self.key_walk(taxid, |key, _, kids: &mut Vec<Child>| {
-                    self.column_children(root, key, kids)
+                    self.column_children(root, None, key, kids)
                 }),
                 _ => self.rowid_plan(table, x),
             },
+            Plan::Key { root, form } => {
+                let root = u32::try_from(root)
+                    .ok()
+                    .filter(|&r| r > 1 && u64::from(r) <= self.page_count);
+                let root = root.ok_or_else(|| corrupt("root page of the table"))?;
+                self.key_walk(taxid, |key, _, kids: &mut Vec<Child>| {
+                    self.column_children(root, Some(form), key, kids)
+                })
+            }
             Plan::Table(table) | Plan::Scan(table) => {
                 let index = self.table_plan(table, matches!(self.plan, Plan::Scan(_)))?;
                 if self.layout.key == Some(KeyHead::Foreign) && index.never_ends(taxid) {

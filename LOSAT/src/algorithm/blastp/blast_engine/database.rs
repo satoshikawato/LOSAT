@@ -4929,8 +4929,8 @@ impl ListedTitles<'_> {
     /// (`HitLoads::reaches_batch`).
     /// `delta_loads`: a call of deltablast's round 1, whose batch's loads come after the reads of
     /// all of its calls, adds its subjects there (`DeltaResult::title_loads`).
-    /// `run_reads`: what the run reads of each subject by rank, with the walk of the call's reports
-    /// that answers it, for the loads that LOSAT does not model (`shared::narrow_title_loads`);
+    /// `run_reads`: what the run reads of each subject by rank, by the walk of the call's reports,
+    /// for the loads that LOSAT does not model (`shared::narrow_title_loads`);
     /// `None` for an app whose loads after its reports the walk does not hold (psiblast,
     /// deltablast, rpsblast).
     pub(super) fn title_posts<'b>(
@@ -5006,9 +5006,9 @@ impl ListedTitles<'_> {
                 (title_reads, subjects.listed()),
                 self.program,
             )?;
-            // Before the next batch's reads. A batch without an alignment read no header, so the
-            // loads still pending are not its own: they may be those of the call before (of the
-            // block before), which this call's walk does not hold.
+            // Before the next batch's reads. A batch that lists no subject loads none, so loads
+            // still pending are not its own: they may be those of the call before (of the block
+            // before), which this call's walk does not hold.
             if let (Some(reads), false) = (&mut run_reads, subjects.listed().is_empty()) {
                 let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
                 shared::narrow_title_loads(

@@ -4,7 +4,8 @@
 //! batch's prefetch does not load it (blast_app_util.cpp:673-678). A title with a byte outside
 //! ' ' to '~' posts `803.7` at each read. The counts are NCBI's, frozen on ws on 2026-12-26 from
 //! databases made with its `makeblastdb`. LOSAT refuses a later batch that reads such a title where
-//! its header record may have left its slot of the volume's cache of 256 records or not.
+//! its header record may have left its slot of the volume's cache of 256 records or not. The last
+//! two tests are of a title that no load of its batch reads, after a subject whose lookup throws.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,36 +56,64 @@ fn subjects(
         .collect()
 }
 
+/// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title
+/// becomes `Q\xE9QZ` in the header file.
+fn make_db(
+    dir: &Path,
+    nucleotide: bool,
+    options: &[&str],
+    subjects: &[(String, impl AsRef<str>)],
+) -> PathBuf {
+    let mut fasta = String::new();
+    for (title, letters) in subjects {
+        fasta.push_str(&format!(">{title}\n{}\n", letters.as_ref()));
+    }
+    let (input, db) = (dir.join("s.fa"), dir.join("s"));
+    std::fs::write(&input, fasta).unwrap();
+    let made = losat("makeblastdb")
+        .args(["-dbtype", if nucleotide { "nucl" } else { "prot" }])
+        .args(options)
+        .arg("-in")
+        .arg(&input)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
+    let mut bytes = std::fs::read(&headers).unwrap();
+    let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
+    bytes[at + 1] = 0xe9;
+    std::fs::write(&headers, bytes).unwrap();
+    db
+}
+
+/// NCBI's post, by `program`, of the title `title`, whose byte 0xE9 (`?`) is at `byte`.
+fn title_post(program: &str, byte: usize, title: &str) -> Vec<u8> {
+    let (before, after) = title.split_once('?').unwrap();
+    let mut post = format!(
+        "Error: (803.7) [{program}] Blast-def-line-set.E.title\n\
+         Bad char [0xE9] in string at byte {byte}\n{before}"
+    )
+    .into_bytes();
+    post.push(0xe9);
+    post.extend_from_slice(after.as_bytes());
+    post.push(b'\n');
+    post
+}
+
 impl Case {
     fn write(&self, dir: &Path) -> (PathBuf, PathBuf) {
         let nucleotide = !matches!(
             self.program,
             "blastp" | "psiblast" | "deltablast" | "blastx"
         );
-        let mut fasta = String::new();
-        for (title, letters) in &self.subjects {
-            fasta.push_str(&format!(">{title}\n{letters}\n"));
-        }
-        let (input, db, query) = (dir.join("s.fa"), dir.join("s"), dir.join("q.fa"));
-        std::fs::write(&input, fasta).unwrap();
-        let made = losat("makeblastdb")
-            .args(["-dbtype", if nucleotide { "nucl" } else { "prot" }])
-            .args(["-blastdb_version", "4", "-in"])
-            .arg(&input)
-            .arg("-out")
-            .arg(&db)
-            .output()
-            .unwrap();
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
-        let mut bytes = std::fs::read(&headers).unwrap();
-        let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
+        let db = make_db(dir, nucleotide, &["-blastdb_version", "4"], &self.subjects);
+        let query = dir.join("q.fa");
         let mut text = String::new();
         for (i, letters) in self.queries.iter().enumerate() {
             text.push_str(&format!(">Q{}\n{letters}\n", i + 1));
@@ -125,16 +154,7 @@ impl Case {
             .args(["-outfmt", self.outfmt])
             .output()
             .unwrap();
-        let (before, after) = title.split_once('?').unwrap();
-        let mut post = format!(
-            "Error: (803.7) [{}] Blast-def-line-set.E.title\n\
-             Bad char [0xE9] in string at byte {byte}\n{before}",
-            self.program
-        )
-        .into_bytes();
-        post.push(0xe9);
-        post.extend_from_slice(after.as_bytes());
-        post.push(b'\n');
+        let post = title_post(self.program, byte, title);
         let mut want = Vec::new();
         if self.program == "psiblast" {
             want.extend_from_slice(
@@ -485,5 +505,140 @@ fn delta_batches(environment: &'static [(&'static str, &'static str)], queries: 
         environment,
         subjects,
         queries: queries.iter().map(|query| query.to_string()).collect(),
+    }
+}
+
+/// The letters of the second record of `file` (under `tests/db_search/`).
+fn second_record(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search")
+        .join(file);
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut records = text.lines().skip_while(|line| !line.starts_with('>'));
+    records.next();
+    records
+        .skip_while(|line| !line.starts_with('>'))
+        .skip(1)
+        .take_while(|line| !line.starts_with('>'))
+        .collect()
+}
+
+/// `program` in a format that goes on after a subject whose lookup throws (outfmt 15), with two
+/// equal queries, a batch each, that no prefetch loads. Each aligns `multidb/pa`'s (`na`'s) alpha
+/// globin first, whose lookup throws in the list with a database without an accession table, so its
+/// report is left out and loads neither x1, whose title posts, nor x257 of its slot, which it
+/// aligns next (x1 first). The database of x0 to x257 is made with `options`.
+fn after_a_throw(
+    name: &str,
+    program: &str,
+    options: &[&str],
+    environment: &[(&str, &str)],
+) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("losat-throw-title-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let nucleotide = matches!(program, "blastn" | "tblastx");
+    let letters = if program == "blastp" { "faa" } else { "fna" };
+    let globin = second_record(&format!("multidb/mix2_q.{letters}"));
+    let both = second_record(&format!("tchar/tc_qslotu.{letters}"));
+    let query = dir.join("q.fa");
+    let text = format!(">q1\n{globin}{both}\n>q2\n{globin}{both}\n");
+    std::fs::write(&query, text).unwrap();
+    // The 80 residues of each half, x257's without the last ten: it aligns after x1.
+    let (stored, unit) = if nucleotide { ("fna", 3) } else { ("faa", 1) };
+    let stored = second_record(&format!("tchar/tc_qslotu.{stored}"));
+    let (x1, x257) = stored.split_at(80 * unit);
+    let subjects: Vec<(String, &str)> = (0..258)
+        .map(|i| match i {
+            1 => (format!("x1 {POSTS}"), x1),
+            257 => (format!("x257 {CLEAN}"), &x257[..70 * unit]),
+            _ => (format!("x{i} f"), "GG"),
+        })
+        .collect();
+    let db = make_db(&dir, nucleotide, options, &subjects);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let throws = if nucleotide {
+        ["multidb/na", "multidb/nnp"]
+    } else {
+        ["multidb/pa", "ids/noacc_v5"]
+    };
+    let list = throws
+        .iter()
+        .map(|name| fixtures.join(name))
+        .chain([db])
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut command = losat(program);
+    if program == "tblastx" {
+        command.args(["-max_hsps", "1"]);
+    }
+    let output = command
+        .env("BATCH_SIZE", "1")
+        .env("PRE_FETCH_SEQS_LIMIT", "0")
+        .envs(environment.iter().copied())
+        .arg("-query")
+        .arg(&query)
+        .args(["-db", &list, "-evalue", "1e-10", "-num_threads", "1"])
+        .args(["-outfmt", "15"])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    output
+}
+
+// No load reads x1 or x257, so the second batch's Seq-aligns read x1's title from the file again:
+// one post a batch, NCBI's counts (its 2.17.0 on 2026-12-27, on the databases of its makeblastdb),
+// and its document without a report. BLASTP in one search of both batches and in one of each.
+#[test]
+fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
+    let blocks: &[(&str, &str)] = &[("LOSAT_X_BPQBLOCK", "1")];
+    for (name, program, environment) in [
+        ("blastp", "blastp", &[][..]),
+        ("blastp_block", "blastp", blocks),
+        ("blastx", "blastx", &[]),
+        ("blastn", "blastn", &[]),
+    ] {
+        let output = after_a_throw(name, program, &[], environment);
+        // The post, then the exception that leaves the batch's report out, in LOSAT's words.
+        let mut want = title_post(program, 20, "x1 postQ?QZP");
+        let throw = "DB contains no accession info.";
+        want.extend_from_slice(format!("Error: [{program}] {throw}: {throw}\n\n").as_bytes());
+        let want = want.repeat(2);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&want),
+            "{name}"
+        );
+        assert_eq!(output.stderr, want, "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\n\"BlastOutput2\": [\n,\n]\n}\n",
+            "{name}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{name}");
+    }
+}
+
+// LOSAT refuses the second read of x1's title where a load that it does not model may read a header
+// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, and in
+// TBLASTX, which reads every batch's titles before it writes the document (NCBI: 2 posts in each).
+#[test]
+fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
+    for (name, program, options, sequence) in [
+        ("parsed_blastp", "blastp", &["-parse_seqids"][..], 16),
+        ("parsed_blastx", "blastx", &["-parse_seqids"], 16),
+        ("parsed_blastn", "blastn", &["-parse_seqids"], 18),
+        ("tblastx", "tblastx", &[], 18),
+    ] {
+        let output = after_a_throw(name, program, options, &[]);
+        let refusal = NOT_MODELLED
+            .replace("sequence 1 ", &format!("sequence {sequence} "))
+            .replace("BLASTN", &program.to_uppercase());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.ends_with(&format!("Error: {refusal}\n")),
+            "{name}: {stderr}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{name}");
     }
 }

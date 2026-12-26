@@ -356,6 +356,8 @@ impl PartState {
                 x_last: Vec::new(),
                 #[cfg(debug_assertions)]
                 x_last_fresh: true,
+                spec: None,
+                handed_over: None,
             },
             hits: Vec::new(),
             out: PartOut {

@@ -42,10 +42,13 @@
 //! - the owner hands the blocks' results over in ordinal order, and a block's results in the
 //!   order of its sequences (blast_engine.c:1553-1554), so the hit lists receive the one-thread
 //!   order's updates. No floating-point operation changes order;
-//! - the result of a sequence does not depend on what the thread's scratch searched before it
-//!   (the rounds' `map_init` already hands a scratch runs of blocks that change from one execution
-//!   to the next); here a thread makes one scratch (`new_scratch`) when it claims its first block
-//!   and keeps it for the blocks it claims after, in increasing order;
+//! - a thread makes one scratch (`new_scratch`, `ScratchUse::Worker`) when it claims its first
+//!   block and keeps it for the blocks it claims after, in increasing order, so what its scratch
+//!   searched before a sequence changes from one execution to the next (as with the rounds'
+//!   `map_init`). The one-hit diagonal hash carries the chains of earlier sequences into a
+//!   sequence's decisions: a worker searches without them, and the merge checks each sequence
+//!   against NCBI's one-thread table in ordinal order and searches it again on that table when
+//!   its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in `subject_passes.rs`);
 //! - a block that fails stops the hand-over: the first error in ordinal order is returned after
 //!   the results of every block before it are merged (as a round returns the first error of the
 //!   round after merging the blocks before it), and blocks that are not claimed yet are not
@@ -82,8 +85,8 @@ use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
 use super::{
-    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, XWaitingBytes, XWorker,
-    BLOCK_BYTES,
+    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, ScratchUse, XWaitingBytes,
+    XWorker, BLOCK_BYTES,
 };
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
@@ -175,7 +178,7 @@ fn stream_blocks<T, R, I, K, M>(
 ) -> Result<()>
 where
     R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
@@ -214,7 +217,7 @@ pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
 ) -> Result<()>
 where
     R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
@@ -244,7 +247,7 @@ fn search_window<T, R, I, K, M>(
 ) -> Result<bool>
 where
     R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
@@ -329,7 +332,7 @@ where
             window,
             true,
             bound,
-            &|| XWorker::new(new_scratch()),
+            &|| XWorker::new(new_scratch(ScratchUse::Worker)),
             &search_block,
             &mut hand_over,
         )

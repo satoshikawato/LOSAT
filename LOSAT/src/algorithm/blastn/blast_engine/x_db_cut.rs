@@ -27,11 +27,14 @@
 //!   blocks follow each other in ordinal order, so every sequence is searched once, in the order of
 //!   its ordinal id, as in NCBI's loop with one thread (blast_engine.c:1407-1426, cited above
 //!   `search_blocks`);
-//! - the result of a sequence does not depend on what the worker's scratch searched before it: the
-//!   rounds of 1 MiB blocks at two threads or more already rely on it (`map_init` hands a scratch a
-//!   run of consecutive blocks of the round, a run that changes from one execution to the next),
-//!   as the parallel `-subject` path does. The cut gives a scratch the same kind of history, a new
-//!   scratch and then consecutive sequences in ordinal order, from other first sequences;
+//! - a worker's scratch searches a run of consecutive sequences in ordinal order from a first
+//!   sequence that changes from one execution to the next, with blocks of 1 MiB too (`map_init`
+//!   hands a scratch a run of consecutive blocks of the round); the cut gives it the same kind of
+//!   history from other first sequences. The one-hit diagonal hash carries the chains of earlier
+//!   sequences into a sequence's decisions: a worker searches without them, and the merge checks
+//!   each sequence against NCBI's one-thread table in ordinal order and searches it again on that
+//!   table when its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in
+//!   `subject_passes.rs`);
 //! - the round's results are merged in ordinal order (blast_engine.c:1553-1554; the sequences that
 //!   keep nothing change no hit list), so the hit lists receive the one-thread order's updates. No
 //!   floating-point operation changes order: each sequence's kernel and each update are the
@@ -82,7 +85,7 @@ use crate::utils::threading::SearchPool;
 
 use super::{
     block_subject, search_blocks_of, search_read_error, BlastnDatabase, BlastnSubjectRef,
-    BLOCK_BYTES,
+    ScratchUse, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -197,9 +200,9 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
 /// (`x_db_cut_block_bytes`) and, on failure, the error of the one-thread order.
 ///
 /// The output is that of the blocks of `BLOCK_BYTES` (the one-thread order's) for any cut: the cut
-/// only moves where blocks end, a sequence's result does not depend on what the worker's scratch
-/// searched before it, and the round's results are merged in ordinal order (module header). No
-/// floating-point operation changes order.
+/// only moves where blocks end, the merge in ordinal order makes each sequence's decisions those
+/// of the one-thread loop whatever the worker's scratch searched before it, and the results are
+/// merged in ordinal order (module header). No floating-point operation changes order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -212,7 +215,7 @@ pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
 ) -> Result<()>
 where
     R: Send + super::XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {

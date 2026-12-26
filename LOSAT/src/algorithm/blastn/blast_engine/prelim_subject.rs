@@ -48,7 +48,10 @@ use std::sync::atomic::AtomicU64;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use super::{x_few_subj, MAX_DBSEQ_LEN};
+use super::{
+    diag_spec::{self, HandOver, OrdinalCheck},
+    x_few_subj, MAX_DBSEQ_LEN,
+};
 
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
@@ -645,7 +648,9 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             hit_len_array.clear();
         }
 
-        if s_len < batch.effective_word_size {
+        // No NCBI counterpart: the second scan of a sequence passes a chunk whose decisions are
+        // known, as one shorter than a word (`diag_spec.rs`; one test per chunk otherwise).
+        if s_len < batch.effective_word_size || diag_hash.skips_scan() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
             advance_diag_table_offset(
                 &mut subject_scratch.diag_table_offset,
@@ -850,16 +855,22 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // batch; then the diagonal table's offset moves on after the chunk, also after a chunk
     // without an initial hit (`Blast_ExtendWordExit` runs inside the word finder, before
     // NCBI's `continue`).
-    let chunk_prelim_hits = chunk_hsp_list::<UNGAPPED>(
-        batch,
-        subject,
-        chunk,
-        s_seq_packed,
-        gap_scratch,
-        subject_scratch,
-        reuse_prelim_hits,
-        batch.good_init_extends,
-    );
+    // No NCBI counterpart: the second scan of a sequence keeps no hit (`diag_spec.rs`).
+    let chunk_prelim_hits = if subject_scratch.diag_hash.is_verify() {
+        subject_scratch.ungapped_hits.clear();
+        Vec::new()
+    } else {
+        chunk_hsp_list::<UNGAPPED>(
+            batch,
+            subject,
+            chunk,
+            s_seq_packed,
+            gap_scratch,
+            subject_scratch,
+            reuse_prelim_hits,
+            batch.good_init_extends,
+        )
+    };
     // Suppress unused variable warnings when not in debug mode
     let _ = (
         dbg_total_s_positions,
@@ -942,6 +953,10 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             Vec::new()
         };
     }
+    // No NCBI counterpart: a table searched without the one-thread history keeps what the chunk
+    // adds to `good_init_extends` below, which a search of the sequence again takes back
+    // (`diag_spec.rs`); one test on every other table.
+    subject_scratch.diag_hash.note_saved(ungapped_hits.len());
     if UNGAPPED {
         return prelim_hsp_list::ungapped_hsp_list(
             ungapped_hits,
@@ -1006,6 +1021,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
             prelim_hits,
         },
+        &mut subject_scratch.diag_hash,
     )
 }
 
@@ -1220,7 +1236,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
     // A single subject can contain independent chunks. Pool availability
     // is separate from the outer subject traversal's number of jobs.
-    if requested_parallel {
+    // No NCBI counterpart: the second scan of a sequence follows one table through its chunks, on
+    // this thread (`diag_spec.rs`).
+    if requested_parallel && !subject_scratch.diag_hash.is_verify() {
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1358,40 +1376,64 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         subject_scratch.prelim_hits = hits;
                     }
                 } else {
+                    // A worker searches its chunks on a one-hit diagonal hash without the history
+                    // of the one-thread table, and the merge in chunk order makes each chunk's
+                    // decisions that table's (`diag_spec.rs`). The diagonal array and two-hit
+                    // tables give the same hits whatever came before, two-hit tables except where
+                    // stored soft masks are out of order (`diag_spec.rs`).
+                    let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                     let new_scratches = || {
-                        (
-                            GapAlignScratch::new(),
-                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
-                            SubjectScratch::new(offset_array_size, window_size),
-                        )
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
+                        let mut subject_scratch =
+                            SubjectScratch::new(offset_array_size, window_size);
+                        if unordered_hash {
+                            subject_scratch.diag_hash.begin_spec();
+                        }
+                        (GapAlignScratch::new(), subject_scratch)
                     };
-                    let search_chunk =
-                        |state: &mut (GapAlignScratch, SubjectScratch), chunk: &SubjectChunk| {
-                            let (gap_scratch, subject_scratch) = state;
-                            let hits = prelim_chunk_hits::<UNGAPPED>(
-                                scan,
-                                subject,
-                                chunk,
-                                soft_ranges,
-                                gap_scratch,
-                                subject_scratch,
-                                false,
-                            );
-                            (chunk.offset, chunk.overlap, hits)
-                        };
-                    let mut chunk_results: Vec<(usize, usize, Vec<PrelimHit>)> =
+                    // The one-thread table after the chunks merged so far, as chain lengths; none
+                    // when this subject's own table has no history either.
+                    let mut check = (unordered_hash && !subject_scratch.diag_hash.is_spec())
+                        .then(|| OrdinalCheck::of_table(&subject_scratch.diag_hash));
+                    let batch_start = check.as_ref();
+                    // `first`: the batch's first chunk, which is searched on the one-thread table
+                    // when it is known (`diag_spec.rs`).
+                    let search_chunk = |state: &mut (GapAlignScratch, SubjectScratch),
+                                        chunk: &SubjectChunk,
+                                        first: bool| {
+                        let (gap_scratch, subject_scratch) = state;
+                        let known = batch_start.filter(|_| first);
+                        if let Some(start) = known {
+                            start.begin_again(&mut subject_scratch.diag_hash);
+                        }
+                        let hits = prelim_chunk_hits::<UNGAPPED>(
+                            scan,
+                            subject,
+                            chunk,
+                            soft_ranges,
+                            gap_scratch,
+                            subject_scratch,
+                            false,
+                        );
+                        (hits, subject_scratch.diag_hash.hand_over(known.is_some()))
+                    };
+                    let mut chunk_results: Vec<(Vec<PrelimHit>, HandOver)> =
                         Vec::with_capacity(chunk_batch.len());
                     if HARD {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500
                         // Each job's chunks one after another with one scratch, as the subject's
                         // own loop searches them.
-                        let mut job_results: Vec<Vec<(usize, usize, Vec<PrelimHit>)>> =
+                        let mut job_results: Vec<Vec<(Vec<PrelimHit>, HandOver)>> =
                             Vec::with_capacity(jobs);
                         batch_jobs(&chunk_batch, &job_ends)
                             .par_iter()
-                            .map_init(new_scratches, |state, job| {
+                            .enumerate()
+                            .map_init(new_scratches, |state, (job_index, job)| {
                                 job.iter()
-                                    .map(|chunk| search_chunk(state, chunk))
+                                    .enumerate()
+                                    .map(|(index, chunk)| {
+                                        search_chunk(state, chunk, job_index == 0 && index == 0)
+                                    })
                                     .collect::<Vec<_>>()
                             })
                             .collect_into_vec(&mut job_results);
@@ -1399,10 +1441,47 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     } else {
                         chunk_batch
                             .par_iter()
-                            .map_init(new_scratches, search_chunk)
+                            .enumerate()
+                            .map_init(new_scratches, |state, (index, chunk)| {
+                                search_chunk(state, chunk, index == 0)
+                            })
                             .collect_into_vec(&mut chunk_results);
                     }
-                    for (offset, overlap, hits) in chunk_results {
+                    // By now every subject before this one may have been handed over: then its
+                    // table takes the history over, and these chunks are checked here. Else the
+                    // owner of the subjects' hand-over checks them with the subject's others.
+                    if unordered_hash && check.is_none() {
+                        check = subject_scratch.diag_hash.take_over(subject.s_idx);
+                    }
+                    for (chunk, (mut hits, found)) in chunk_batch.iter().zip(chunk_results) {
+                        let (offset, overlap) = (chunk.offset, chunk.overlap);
+                        match check.as_mut() {
+                            None => subject_scratch.diag_hash.append_spec_chunks(found),
+                            Some(check) => {
+                                if let Err(ends) = check.accepts(found) {
+                                    let Ok(again) = check.search_again(
+                                        ends,
+                                        &mut *subject_scratch,
+                                        |scratch| &mut scratch.diag_hash,
+                                        |counts| diag_spec::take_back(counts, batch),
+                                        |scratch| {
+                                            Ok::<_, std::convert::Infallible>(prelim_chunk_hits::<
+                                                UNGAPPED,
+                                            >(
+                                                scan,
+                                                subject,
+                                                chunk,
+                                                soft_ranges,
+                                                gap_scratch,
+                                                scratch,
+                                                false,
+                                            ))
+                                        },
+                                    );
+                                    hits = again.unwrap_or(hits);
+                                }
+                            }
+                        }
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565
                         // An empty list is neither merged nor followed by the best-hit filter.
                         if hits.is_empty() {
@@ -1423,6 +1502,10 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         if subject_besthit {
                             prelim_subject_best_hit(&mut combined_prelim_hits, query_lengths);
                         }
+                    }
+                    // The next batch and the next subject go on from the one-thread table.
+                    if let Some(check) = check {
+                        check.begin_again(&mut subject_scratch.diag_hash);
                     }
                 }
 

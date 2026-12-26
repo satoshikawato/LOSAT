@@ -317,6 +317,14 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                         diag_hash.retrieve(diag as i32)
                     }
                     .unwrap_or((0, 0, false));
+                    // No NCBI counterpart: on a table searched without the one-thread history the
+                    // hit is noted for the check in ordinal order (`diag_spec.rs`; one test when
+                    // off).
+                    let level = diag_hash.decided(
+                        diag as i32,
+                        (kmer_start + diag_offset as usize) as i32,
+                        level,
+                    );
                     (level, hit_saved)
                 } else {
                     (0, false)
@@ -613,6 +621,9 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
             timing
                 .scan_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // No NCBI counterpart: a search of the chunk again takes the count back
+            // (`diag_spec.rs`).
+            diag_hash.note_scan();
         }
     }
 }

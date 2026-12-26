@@ -276,7 +276,14 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     let dbg_ungapped_ext_calls = &mut *state.dbg_ungapped_ext_calls;
     let dbg_ungapped_low = &mut *state.dbg_ungapped_low;
     let dbg_gapped_attempted = &mut *state.dbg_gapped_attempted;
-    let hitsfound = *offset_pairs_len;
+    // No NCBI counterpart: the second scan of a sequence looks at the pairs of some buckets only
+    // (`diag_spec.rs`; one test per batch of pairs on every other table).
+    let in_question = diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len]);
+    let (offset_pairs, hitsfound) = in_question
+        .as_ref()
+        .map_or((offset_pairs, *offset_pairs_len), |(pairs, n)| {
+            (pairs.as_slice(), *n)
+        });
     // The batch's pairs (NCBI's `num_hits` first entries of `offset_pairs`): the loop's index and
     // the prefetch's (below `hitsfound`) need no bound check per pair, and the buffer's length is
     // not a value of the loop.
@@ -470,6 +477,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
+            // No NCBI counterpart: on a table searched without the one-thread history the hit is
+            // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
+            let level = diag_hash.decided(
+                diag as i32,
+                (s_ext_start + diag_offset as usize) as i32,
+                level,
+            );
             (level, hit_saved)
         } else {
             (0, false)
@@ -899,6 +913,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             );
         }
         // Gapped extension deferred to batch processing phase
+    }
+    if let Some((buffer, _)) = in_question {
+        diag_hash.keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }

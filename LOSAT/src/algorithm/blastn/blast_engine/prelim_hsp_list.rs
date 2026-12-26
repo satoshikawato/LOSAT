@@ -30,8 +30,9 @@ use super::{
     blastn_trace, context_query, extend_gapped_heuristic_with_scratch,
     purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits, sort_prelim_hits_by_score,
     x_bn_sort_in_place, x_number_hits, x_qgroup_par, x_sort_chunk_hits, x_sort_ungapped_hits,
-    BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit,
-    QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
+    BlastIntervalTree, DiagHashTable, FastaRecord, GapAlignScratch, GreedyAlignScratch,
+    IndexMethod, PrelimHit, QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch,
+    COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use std::sync::atomic::AtomicU64;
@@ -834,6 +835,7 @@ pub(super) fn gapped_hsp_list(
     drive: &GappedDrive<'_>,
     ungapped_hits: &mut [UngappedHit],
     state: GappedListState<'_>,
+    diag_hash: &mut DiagHashTable,
 ) -> Vec<PrelimHit> {
     let &GappedPrelim {
         batch,
@@ -993,6 +995,8 @@ pub(super) fn gapped_hsp_list(
             dbg_gapped_calls as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
+        // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
+        diag_hash.note_gapped(dbg_gapped_calls as u64);
     }
     if verbose {
         verbose_gapped_line(

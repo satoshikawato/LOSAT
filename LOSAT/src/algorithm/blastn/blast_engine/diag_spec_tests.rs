@@ -1,0 +1,531 @@
+//! Tests of the search without the one-thread history (`diag_spec.rs`): against NCBI's table as
+//! the one-thread search keeps it (`DiagHashTable` with the cells of every earlier chunk).
+use super::super::{advance_diag_table_offset, diag_hash_insert_window, DiagHashTable};
+use super::*;
+
+/// One hit as the scan hands it to the table: its diagonal, its subject offset (chunk
+/// coordinates), the end its extension reaches, and whether its word is masked (no insert).
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    diag: i32,
+    s_off: i32,
+    end: i32,
+    masked: bool,
+}
+
+/// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
+/// word 28) on `h`: `true` when the hit is not rejected.
+fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
+    let w = diag_hash_insert_window(0, 0, 28);
+    assert_eq!(w, -27);
+    let s_off_pos = hit.s_off + h.offset;
+    let last_hit = h.retrieve(hit.diag).map_or(0, |c| c.0);
+    let last_hit = h.decided(hit.diag, s_off_pos, last_hit);
+    if s_off_pos < last_hit {
+        return false;
+    }
+    if !hit.masked {
+        h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
+    }
+    true
+}
+
+fn hit(diag: i32, s_off: i32, end: i32) -> Hit {
+    Hit {
+        diag,
+        s_off,
+        end,
+        masked: false,
+    }
+}
+
+/// NCBI's one-thread chain lengths of `h`.
+fn lengths_of(h: &DiagHashTable) -> Vec<u32> {
+    let mut l = ChainLengths::new(h.window);
+    l.take_table(h);
+    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.chain_len(b)).collect()
+}
+
+fn lengths(l: &ChainLengths) -> Vec<u32> {
+    (0..DIAGHASH_NUM_BUCKETS).map(|b| l.chain_len(b)).collect()
+}
+
+/// The chunk of three diagonals in one bucket where the chain's order decides: X ends at 1010, A
+/// (diagonal e) at 1000, C at 984 takes the cell of A or of X, then D on e at 972 (inside A's
+/// extension) and E on X's diagonal at 980 (inside X's).
+fn order_case(b: i32) -> Vec<Hit> {
+    let (x, e, c) = (b + 512 * 5, b + 512 * 6, b + 512 * 7);
+    vec![
+        hit(x, 100, 1010),
+        hit(e, 900, 1000),
+        hit(c, 984, 1100),
+        hit(e, 972, 1000),
+        hit(x, 980, 1010),
+    ]
+}
+
+/// NCBI's table after an earlier chunk of 3,000 letters left `cells` cells in the chain of bucket
+/// `b`, with the offset moved on as between chunks.
+fn table_after(b: i32, cells: i32) -> DiagHashTable {
+    let mut h = DiagHashTable::new(0);
+    for k in 0..cells {
+        assert!(one_hit(&mut h, hit(b + 512 * k, 100 + 10 * k, 2000)));
+    }
+    let mut dto = 0i32;
+    advance_diag_table_offset(&mut dto, 0, 3000, false, &mut [], &mut [], &mut h);
+    h
+}
+
+/// A chunk: its length and its hits in the order of the scan.
+type Chunk = (i32, Vec<Hit>);
+
+/// The search of a sequence on `h`: every chunk's decisions, and its end. In the second scan a
+/// chunk may be passed over, and only the lookup hits in question are handed to the table, as
+/// `prelim_chunk_hits` and `extend_offset_pairs` do; the others are rejected there. `passed_over`
+/// counts those chunks.
+fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> Vec<Vec<bool>> {
+    let mut dto = 0i32;
+    let mut decisions = Vec::new();
+    for (len, hits) in chunks {
+        if h.skips_scan() {
+            *passed_over += 1;
+        } else if h.is_verify() {
+            // (An offset below 0 wraps; the pair's diagonal is the hit's again.)
+            let pair = |hit: &Hit| OffsetPair {
+                q_off: (hit.s_off - hit.diag) as isize as usize,
+                s_off: hit.s_off as usize,
+                s_range: 0,
+            };
+            let pairs: Vec<OffsetPair> = hits.iter().map(pair).collect();
+            let (asked, n) = h.pairs_in_question(&pairs).expect("a second scan");
+            let followed = |h: &mut DiagHashTable, hit: &Hit| {
+                h.pairs_in_question(&[pair(hit)])
+                    .is_some_and(|(_, n)| n == 1)
+            };
+            let looked_at: Vec<&Hit> = hits.iter().filter(|hit| followed(h, hit)).collect();
+            assert_eq!(n, looked_at.len());
+            for (got, hit) in asked[..n].iter().zip(looked_at) {
+                let want = pair(hit);
+                assert_eq!((got.q_off, got.s_off), (want.q_off, want.s_off));
+            }
+            h.keep_buffer(asked);
+            for &hit in hits {
+                let looked_at = followed(h, &hit);
+                assert!(!one_hit(h, hit) || looked_at, "a hit outside is rejected");
+            }
+        } else {
+            assert!(h.pairs_in_question(&[]).is_none(), "every pair is searched");
+            decisions.push(hits.iter().map(|&hit| one_hit(h, hit)).collect());
+        }
+        let len = *len as usize;
+        advance_diag_table_offset(&mut dto, 0, len, false, &mut [], &mut [], h);
+    }
+    decisions
+}
+
+/// How a sequence was settled at its hand-over: every reach was at most its length, the second scan
+/// found the one-thread decisions, or it did not and the sequence was searched again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settled {
+    Passed,
+    SecondScan,
+    Again,
+}
+
+/// The hand-over of `chunks`, for which a worker made the decisions `got` and NCBI's table `want`
+/// (`ncbi` is that table after them): what stands are NCBI's decisions, with its lengths and offset
+/// after them, and the counters keep one search. A sequence is searched again only when its first
+/// search made another decision.
+fn settle(
+    check: &mut OrdinalCheck,
+    found: HandOver,
+    chunks: &[Chunk],
+    (got, want): (&[Vec<bool>], &[Vec<bool>]),
+    ncbi: &DiagHashTable,
+    passed_over: &mut usize,
+) -> Settled {
+    let first_search = match &found {
+        HandOver::Chunks(ends) => chunk_counts(ends),
+        HandOver::After(_) => ChunkCounts::default(),
+    };
+    let mut table = DiagHashTable::new(0);
+    let taken_back = std::cell::RefCell::new(Vec::new());
+    let settled = match check.accepts(found) {
+        Ok(()) => Settled::Passed,
+        Err(ends) => {
+            let Ok(again) = check.search_again(
+                ends,
+                &mut table,
+                |table| table,
+                |counts| taken_back.borrow_mut().push(counts),
+                |table| Ok::<_, std::convert::Infallible>(search(table, chunks, passed_over)),
+            );
+            match again {
+                None => Settled::SecondScan,
+                Some(again) => {
+                    assert_eq!(again, want, "searched again: decisions");
+                    Settled::Again
+                }
+            }
+        }
+    };
+    assert_eq!(got == want, settled != Settled::Again, "{settled:?}");
+    let taken_back = taken_back.into_inner();
+    match settled {
+        Settled::Passed => assert!(taken_back.is_empty()),
+        Settled::SecondScan => {
+            assert_eq!(taken_back.len(), 1);
+            assert!(taken_back[0].extended <= first_search.extended);
+        }
+        Settled::Again => assert_eq!(taken_back[1..], [first_search]),
+    }
+    assert_eq!(lengths(&check.lengths), lengths_of(ncbi), "{settled:?}");
+    assert_eq!(check.lengths.offset, ncbi.offset, "{settled:?}");
+    settled
+}
+
+/// `hits` as a chunk of 8,000 letters on tables with 0 to 4 old cells in bucket `b`: the bucket's
+/// record of the first search (cells made, reach), and how each count settles it.
+fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
+    let chunks = [(8000, hits.to_vec())];
+    let mut record = (0, 0);
+    let settled = (0..5)
+        .map(|cells| {
+            let mut worker = DiagHashTable::new(0);
+            worker.begin_spec();
+            let got = search(&mut worker, &chunks, &mut 0);
+            let found = worker.hand_over(false);
+            let HandOver::Chunks(ends) = &found else {
+                panic!("a table without the history hands over chunks");
+            };
+            let [history] = &ends[0].history.buckets[..] else {
+                panic!("one bucket");
+            };
+            assert_eq!(history.bucket as usize, bucket_of(b));
+            record = (history.made, history.reach);
+            let mut ncbi = table_after(b, cells);
+            let mut check = OrdinalCheck::new(0);
+            check.lengths = ChainLengths::of_table(&ncbi);
+            assert_eq!(check.lengths.chain_len(bucket_of(b)), cells as u32);
+            let want = search(&mut ncbi, &chunks, &mut 0);
+            settle(&mut check, found, &chunks, (&got, &want), &ncbi, &mut 0)
+        })
+        .collect();
+    (record, settled)
+}
+
+/// The chain's order decides the last two hits of `order_case`: with fewer old cells than its reach
+/// it is searched again. Without those two hits the order decides nothing, and the second scan
+/// finds that out.
+#[test]
+fn chain_order_case_checked_against_every_history() {
+    use Settled::{Again, Passed, SecondScan};
+    let b = 7;
+    let mut hits = order_case(b);
+    let mut spec = DiagHashTable::new(0);
+    spec.begin_spec();
+    // In the order the cells were made, C takes X's cell: D is rejected, E is not.
+    let got = search(&mut spec, &[(8000, hits.clone())], &mut 0);
+    assert_eq!(got, [[true, true, true, false, true]]);
+    let (record, settled) = against_old_cells(b, &hits);
+    assert_eq!(record, (2, 2));
+    assert_eq!(settled, [Again, Again, Passed, Passed, Passed]);
+    hits.truncate(3);
+    let (record, settled) = against_old_cells(b, &hits);
+    assert_eq!(record, (2, 2));
+    assert_eq!(settled, [SecondScan, SecondScan, Passed, Passed, Passed]);
+}
+
+/// The runs of a bucket (module doc, item 5): a run whose reach is at most the cells made before it
+/// does not count, one that reaches further does, and a hit before a closed run's end gives the
+/// largest reach, which only the second scan can settle.
+#[test]
+fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
+    use Settled::{Again, Passed, SecondScan};
+    let b = 7;
+    let at = |hits: Vec<Hit>, start: i32| -> Vec<Hit> {
+        let moved = |h: Hit| hit(h.diag, h.s_off + start, h.end + start);
+        hits.into_iter().map(moved).collect()
+    };
+    // The same run three times: the later ones find the cells of the first.
+    let repeated = [0, 2000, 4000]
+        .map(|start| at(order_case(b), start))
+        .concat();
+    let (record, settled) = against_old_cells(b, &repeated);
+    assert_eq!(record, (2, 2));
+    assert_eq!(settled, [Again, Again, Passed, Passed, Passed]);
+    // A later run on more diagonals than the first made cells, which the order does not decide.
+    let wide: Vec<Hit> = (0..4)
+        .map(|k| hit(b + 512 * (10 + k), 100 + k, 1000 + k))
+        .chain([hit(b + 512 * 20, 1001, 1100)])
+        .collect();
+    let two = [order_case(b), at(wide, 2000)].concat();
+    let (record, settled) = against_old_cells(b, &two);
+    assert_eq!(record, (4, 4));
+    assert_eq!(settled, [Again, Again, SecondScan, SecondScan, Passed]);
+    // A scan that steps back into the first run after it was closed (no cell is writable there, so
+    // the hit makes a third one).
+    let mut back = repeated;
+    back.push(hit(b + 512 * 6, 980, 1000));
+    let (record, settled) = against_old_cells(b, &back);
+    assert_eq!(record, (3, u32::MAX));
+    assert_eq!(settled, [Again, Again, SecondScan, SecondScan, SecondScan]);
+}
+
+/// A second scan that meets other chunks than the first search handed over does not stand.
+#[test]
+fn second_scan_of_other_chunks_is_refused() {
+    let mut hits = order_case(7);
+    hits.truncate(3);
+    let chunk = |len: i32| (len, hits.clone());
+    let mut worker = DiagHashTable::new(0);
+    for (scanned, stands) in [
+        (vec![chunk(3000), chunk(2000)], true),
+        (vec![chunk(3000)], false),
+        (vec![chunk(3000), chunk(2001)], false),
+        (vec![chunk(3000), chunk(2000), chunk(2000)], false),
+    ] {
+        worker.begin_spec();
+        search(&mut worker, &[chunk(3000), chunk(2000)], &mut 0);
+        let HandOver::Chunks(ends) = worker.hand_over(false) else {
+            panic!("a table without the history hands over chunks");
+        };
+        let mut table = DiagHashTable::new(0);
+        table.begin_verify(ChainLengths::new(0), ends);
+        search(&mut table, &scanned, &mut 0);
+        let (after, counts) = table.end_verify();
+        assert_eq!(after.is_some(), stands);
+        // The first chunk is followed; the bucket has its cells then, and the second is not.
+        assert_eq!(counts.extended, 3);
+    }
+}
+
+/// A xorshift64* stream for the chunks below.
+struct Rng(u64);
+
+impl Rng {
+    fn step(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: u64) -> i32 {
+        (self.step() % n) as i32
+    }
+}
+
+/// A chunk's hits as a scan hands them over: in subject order, each word starting up to 8 letters
+/// left of its scan position (a left mini-extension), on few diagonals of two buckets, so that
+/// chains hold several stale cells. With `steps_back` the scan returns once to an earlier place, as
+/// over soft masks stored out of order.
+fn chunk_hits(rng: &mut Rng, len: i32, mut steps_back: bool) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut pos = 0;
+    // Every extension ends inside the chunk (at most 23 + 150 + 67 letters past `pos`).
+    while pos < len - 300 {
+        pos += rng.below(24);
+        if steps_back && pos > len / 2 {
+            pos -= 400;
+            steps_back = false;
+        }
+        if rng.below(16) == 0 {
+            // Past every level: the buckets' runs end.
+            pos += 150;
+        }
+        let s_off = (pos - rng.below(9)).max(0);
+        let b = if rng.below(2) == 0 { 3 } else { 7 };
+        let diag = b + 512 * rng.below(6);
+        hits.push(Hit {
+            diag,
+            s_off,
+            end: s_off + 28 + rng.below(40),
+            masked: rng.below(10) == 0,
+        });
+    }
+    hits
+}
+
+// Passes over sequences of one to three chunks: the first sequence of a pass is searched on the
+// one-thread table, the others without the history on a worker's table, and all are handed over in
+// ordinal order. Every decision that stands, and the lengths and the offset after each sequence, are
+// those of NCBI's one table (`settle`).
+#[test]
+fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut passed, mut second_scans, mut again) = (0, 0, 0);
+    let (mut resets, mut passed_over, mut later_differences) = (0, 0, 0);
+    let (mut stepped_stand, mut stepped_again, mut long_second_scans) = (0, 0, 0);
+    let mut worker = DiagHashTable::new(0);
+    for _pass in 0..20 {
+        let mut ncbi = DiagHashTable::new(0);
+        let mut check = OrdinalCheck::new(0);
+        worker.begin_spec();
+        for sequence in 0..40 {
+            // The sequences after every 10th meet an emptied table (a larger offset leaves the old
+            // cells dead), whose short chains let the order decide.
+            if sequence % 10 == 5 {
+                ncbi.offset = i32::MAX / 4 - 5_000;
+                check.lengths.offset = ncbi.offset;
+            }
+            let chunks: Vec<Chunk> = (0..1 + rng.below(3))
+                .map(|_| {
+                    let len = 1000 + rng.below(3000);
+                    let steps_back = rng.below(8) == 0;
+                    (len, chunk_hits(&mut rng, len, steps_back))
+                })
+                .collect();
+            let before = ncbi.offset;
+            let want = search(&mut ncbi, &chunks, &mut 0);
+            resets += usize::from(ncbi.offset < before);
+            let known = sequence == 0 && worker.begin_first();
+            assert_eq!(known, sequence == 0);
+            let got = search(&mut worker, &chunks, &mut 0);
+            let found = worker.hand_over(known);
+            assert!(worker.spec.is_some(), "the next sequence has no history");
+            let stepped = match &found {
+                HandOver::After(_) => {
+                    assert!(known);
+                    assert_eq!(got, want, "the first sequence: decisions");
+                    false
+                }
+                HandOver::Chunks(ends) => {
+                    assert!(!known);
+                    assert_eq!(ends.len(), chunks.len(), "one end per chunk");
+                    let made = chunks.iter().zip(&got).flat_map(|((_, hits), got)| {
+                        let kept = |(hit, kept): &(&Hit, &bool)| **kept && !hit.masked;
+                        hits.iter().zip(got).filter(kept)
+                    });
+                    let expected = ChunkCounts {
+                        extended: made.count() as u64,
+                        ..ChunkCounts::default()
+                    };
+                    assert_eq!(chunk_counts(ends), expected, "the worker's extensions");
+                    let mut buckets = ends.iter().flat_map(|end| &end.history.buckets);
+                    buckets.any(|b| b.reach == u32::MAX)
+                }
+            };
+            let decisions = (&got[..], &want[..]);
+            match settle(
+                &mut check,
+                found,
+                &chunks,
+                decisions,
+                &ncbi,
+                &mut passed_over,
+            ) {
+                Settled::Passed => {
+                    passed += usize::from(!known);
+                    assert!(!stepped, "no length passes a scan that stepped back");
+                }
+                Settled::SecondScan => {
+                    second_scans += 1;
+                    stepped_stand += usize::from(stepped);
+                    long_second_scans += usize::from(chunks.len() > 1);
+                }
+                Settled::Again => {
+                    again += 1;
+                    stepped_again += usize::from(stepped);
+                    later_differences += usize::from(got[0] == want[0]);
+                }
+            }
+        }
+    }
+    eprintln!(
+        "passed {passed}, second scan {second_scans} ({long_second_scans} of several chunks, \
+         {stepped_stand} stepped back, {passed_over} chunks passed over), searched again {again} \
+         ({later_differences} at a later chunk, {stepped_again} stepped back), emptied {resets}"
+    );
+    for reached in [
+        passed,
+        second_scans,
+        long_second_scans,
+        stepped_stand,
+        passed_over,
+        again,
+        later_differences,
+        stepped_again,
+        resets,
+    ] {
+        assert!(reached > 0);
+    }
+}
+
+// A worker's long sequences, whose chunks other tables searched (`collect_subject_prelim`): when
+// every sequence before one has been handed over, its merge takes the history over and settles each
+// chunk by itself; else its chunks wait for its hand-over. Both give NCBI's decisions, lengths and
+// offset.
+#[test]
+fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let handed_over = Arc::new(HandedOver::new(0));
+    let mut ncbi = DiagHashTable::new(0);
+    let (mut worker, mut chunk_table) = (DiagHashTable::new(0), DiagHashTable::new(0));
+    worker.begin_worker(&handed_over);
+    chunk_table.begin_spec();
+    assert!(chunk_table.take_over(0).is_none(), "no worker's table");
+    let (mut taken, mut waited, mut again, mut stand_after_again) = (0, 0, 0, 0);
+    for ordinal in 0..300 {
+        if ordinal % 10 == 5 {
+            ncbi.offset = i32::MAX / 4 - 5_000;
+            handed_over.check().lengths.offset = ncbi.offset;
+        }
+        let chunks: Vec<Chunk> = (0..3)
+            .map(|_| {
+                let len = 1000 + rng.below(3000);
+                (len, chunk_hits(&mut rng, len, false))
+            })
+            .collect();
+        let got = search(&mut chunk_table, &chunks, &mut 0);
+        let found = chunk_table.hand_over(false);
+        assert!(
+            worker.take_over(ordinal + 1).is_none(),
+            "a sequence before it is still to be handed over"
+        );
+        if rng.below(3) == 0 {
+            waited += 1;
+            worker.append_spec_chunks(found);
+            assert!(worker.take_over(ordinal).is_none(), "its chunks wait");
+            let want = search(&mut ncbi, &chunks, &mut 0);
+            let found = worker.hand_over(false);
+            assert!(matches!(&found, HandOver::Chunks(ends) if ends.len() == 3));
+            let decisions = (&got[..], &want[..]);
+            let check = &mut *handed_over.check();
+            settle(check, found, &chunks, decisions, &ncbi, &mut 0);
+        } else {
+            taken += 1;
+            let mut check = worker.take_over(ordinal).expect("it is the next sequence");
+            let HandOver::Chunks(ends) = found else {
+                panic!("a table without the history hands over chunks");
+            };
+            let mut searched_again = false;
+            for ((chunk, got), end) in chunks.chunks(1).zip(got.chunks(1)).zip(ends) {
+                let want = search(&mut ncbi, chunk, &mut 0);
+                let found = HandOver::Chunks(vec![end]);
+                match settle(&mut check, found, chunk, (got, &want), &ncbi, &mut 0) {
+                    Settled::Again => {
+                        again += 1;
+                        searched_again = true;
+                    }
+                    _ => stand_after_again += usize::from(searched_again),
+                }
+            }
+            check.begin_again(&mut worker);
+            let found = worker.hand_over(false);
+            assert!(matches!(&found, HandOver::After(_)));
+            assert!(worker.is_spec(), "the next sequence has no history");
+            assert!(handed_over.check().accepts(found).is_ok());
+        }
+        assert_eq!(lengths(&handed_over.check().lengths), lengths_of(&ncbi));
+        assert_eq!(handed_over.check().lengths.offset, ncbi.offset);
+        handed_over.done(ordinal);
+    }
+    eprintln!(
+        "took over {taken}, waited {waited}, chunks searched again {again}, \
+         chunks after one that stand {stand_after_again}"
+    );
+    for reached in [taken, waited, again, stand_after_again] {
+        assert!(reached > 0);
+    }
+}

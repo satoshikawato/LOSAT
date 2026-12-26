@@ -1017,6 +1017,13 @@ fn fold_t<const PT: bool, const TRACK: bool>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
+            // No NCBI counterpart: on a table searched without the one-thread history the hit is
+            // noted for the check in ordinal order (`diag_spec.rs`; one test when off).
+            let level = diag_hash.decided(
+                diag as i32,
+                (s_ext_start + diag_offset as usize) as i32,
+                level,
+            );
             (level, hit_saved)
         };
         let s_off_pos = s_ext_start + diag_offset as usize;
@@ -1712,6 +1719,8 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         x_last: h.x_last.clone(),
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
+        spec: None,
+        handed_over: None,
     }
 }
 

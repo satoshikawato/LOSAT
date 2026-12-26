@@ -26,7 +26,7 @@ fn the_cut_searches_every_sequence_once_and_merges_in_ordinal_order() {
             pool,
             true,
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &|calls: &mut u32, ordinal: u32, _subject: BlastnSubjectRef<'_>| {
                 *calls += 1;
                 searched.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

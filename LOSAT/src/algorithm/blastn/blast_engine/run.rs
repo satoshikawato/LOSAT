@@ -857,26 +857,31 @@ fn advance_diag_table_offset(
         } else {
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
-    } else if diag_hash.offset >= i32::MAX / 4 {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-        diag_hash.occupancy = 1;
-        diag_hash.offset = diag_hash.window;
-        diag_hash.backbone.fill(0);
-        // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.max_level.fill(i32::MIN);
-        // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-        #[cfg(debug_assertions)]
-        {
-            diag_hash.x_last_fresh = true;
-        }
     } else {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-        diag_hash.offset = diag_hash
-            .offset
-            .saturating_add(subject_len as i32 + diag_hash.window);
+        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+        // its check needs (`diag_spec.rs`); one test on every other table.
+        diag_hash.spec_chunk_end(subject_len);
+        if diag_hash.offset >= i32::MAX / 4 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+            diag_hash.occupancy = 1;
+            diag_hash.offset = diag_hash.window;
+            diag_hash.backbone.fill(0);
+            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.max_level.fill(i32::MIN);
+            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+            #[cfg(debug_assertions)]
+            {
+                diag_hash.x_last_fresh = true;
+            }
+        } else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+            diag_hash.offset = diag_hash
+                .offset
+                .saturating_add(subject_len as i32 + diag_hash.window);
+        }
     }
 }
 
@@ -916,6 +921,13 @@ struct DiagHashTable {
     // has); the memo's reads and upkeep assert it.
     #[cfg(debug_assertions)]
     x_last_fresh: bool,
+    // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
+    // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
+    // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
+    spec: Option<Box<diag_spec::Spec>>,
+    // No NCBI counterpart: a worker's table, what the hand-over in ordinal order shares with it
+    // (`diag_spec.rs`, `take_over`). `None` on every other table.
+    handed_over: Option<std::sync::Arc<diag_spec::HandedOver>>,
 }
 
 impl DiagHashTable {
@@ -937,6 +949,8 @@ impl DiagHashTable {
             x_last: x_diag_lv::new_last(window),
             #[cfg(debug_assertions)]
             x_last_fresh: true,
+            spec: None,
+            handed_over: None,
         }
     }
 
@@ -1038,6 +1052,11 @@ impl DiagHashTable {
                 }
             }
         }
+        // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
+        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test.
+        if self.spec.is_some() {
+            return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
+        }
         let mut index = self.backbone[bucket];
         while index != 0 {
             let cell = &mut self.chain[index as usize];
@@ -1082,6 +1101,12 @@ impl DiagHashTable {
 // child module, so that it uses the private table of this file).
 #[path = "x_diag_lv.rs"]
 mod x_diag_lv;
+
+// No NCBI counterpart: the one-hit diagonal hash of a chunk searched without the one-thread
+// table's history, and the check in ordinal order that gives NCBI's one-thread decisions (a child
+// module, so that it uses the private table of this file).
+#[path = "diag_spec.rs"]
+mod diag_spec;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {

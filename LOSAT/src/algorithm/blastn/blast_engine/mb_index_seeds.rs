@@ -747,7 +747,7 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     // NCBI's indexed word finder does not count the hits it saves (no
     // `Blast_UngappedStatsUpdate`).
     let uncounted = AtomicU64::new(0);
-    chunk_hsp_list::<UNGAPPED>(
+    let hits = chunk_hsp_list::<UNGAPPED>(
         scan.batch,
         subject,
         chunk,
@@ -756,7 +756,11 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
         subject_scratch,
         reuse_prelim_hits,
         &uncounted,
-    )
+    );
+    // No NCBI counterpart: on a worker's table the hits above are not in the counts of the next
+    // chunk that the worker scans, which a search again takes back (`diag_spec.rs`).
+    subject_scratch.diag_hash.drop_counts();
+    hits
 }
 
 #[cfg(test)]

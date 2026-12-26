@@ -47,6 +47,7 @@ def run(case,parsed,surface,version=4,diag=False):
             arms=[(k,'cli',n) for k,n in [('A','base'),('A','32000'),('C','base'),('C','20000'),('C','32000'),('D','wide'),('D','base'),('D','adapt')]]
         if diag:
             arms=[(sys.argv[2],m,n) for m,n in [('cli','base'),('run','base'),('collect','base'),('batches','base'),('cli','20000'),('cli','32000'),('cli','0'),('cli','wide'),('cli','adapt')]]
+        if diag and surface=="main": arms=[(sys.argv[2],m,"base") for m in ("cli","run")]
         out=root/"out"
         err=root/"err"
         stdout=Path('child.stdout')
@@ -105,10 +106,14 @@ if __name__=="__main__":
     print("CPUs",len(cpus))
     assert len(cpus)==4
     if sys.argv[1]=="diag":
+        CASES["fast"]=(150000,1100,(140,))
+        CASES["compare"]=(150000,4096,(30,))
         for c in ["compare","high","fast","proteinSmall","tiny"]:
             CASES['proteinSmall']=(200000,1000,(240,))
             for parsed in [0,1]:
                 run(c,parsed,"diag",4,True)
+        for c in ["many","both","protein"]:
+            for parsed in [0,1]: run(c,parsed,"main",4,True)
     else:
         for entry in sys.argv[1].split("+"):
             c,p,m,*vs=entry.split("-")

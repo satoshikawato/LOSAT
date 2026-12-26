@@ -41,7 +41,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
 
 ## What LOSAT refuses
 
-Not yet supported: `rpsblast` in the Rust library, `pylosat` and LOSAT Web (command line only). Also refuses `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, queries over 5,000,000 letters, empty or inconsistent `.rps`/`.loo` files, an inconsistent `.aux` or volumes differing in matrix/gap costs, and `-subject` (unknown option). Missing `.aux`, `.loo`, or `.rps` files and an `.aux` file without a matrix name (empty, or its first word begins with a NUL byte) return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
+Not yet supported: `rpsblast` in the Rust library, `pylosat` and LOSAT Web (command line only). Also refuses `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, queries over 5,000,000 letters, empty or inconsistent `.rps`/`.loo` files, an inconsistent `.aux` or volumes differing in matrix/gap costs, and `-subject` (unknown option). Missing or unreadable `.aux`, `.loo`, or `.rps` files and an `.aux` file without a matrix name (empty, or its first word begins with a NUL byte) return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
 
 ## Examples
 

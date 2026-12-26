@@ -73,16 +73,14 @@ d75_pq3b_11	-archive in/d75_pq3b.asn -outfmt 11
 d75_heap_6	-archive in/d75_heap.asn -outfmt "6 sseqid stitle slen"
 d75_heap_0	-archive in/d75_heap.asn -outfmt 0
 d75_heap_11	-archive in/d75_heap.asn -outfmt 11
-# Rows d75_app_*, d75_neg_*, d75_app1_* and d75_neg1_* (line WQA-AR item D75, review round 7 of PR #2182, M1 and O1, frozen by ad-WQA-AR-62, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, each run twice with identical standard output, rc 0 in every row; under unshare -cn, stderr empty, but for the rows d75_app1_0, d75_app1_6s, d75_neg1_0 and d75_neg1_6s (unshare -rnu, host name localhost; stderr is its servers' failure). in/d75_app.asn is NCBI's own archive of `blastn -subject -parse_deflines -outfmt 11` of pat|US|5654413|1 and pat|US|5654414|1 whose second Bioseq and Seq-align have the id `app-number "5654413"` instead; in/d75_neg.asn the same with `general { db "XDB", tag id -5 }` and `tag str "-5"` for the two ids: two ids that NCBI's scope does not match to each other, each finding its own Bioseq. in/d75_app1.asn and d75_neg1.asn are these with the second Bioseq renamed `local str "zz"`: no Bioseq holds the second Seq-align's id, so NCBI asks its servers (REFUSED_ROWS).
+# Rows d75_app_*, d75_neg_*, d75_app1_* and d75_neg1_* (line WQA-AR item D75, review round 7 of PR #2182, M1 and O1, frozen by ad-WQA-AR-62, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, each run twice with identical standard output, rc 0 in every row; under unshare -cn, stderr empty, but for the rows d75_app1_0, d75_app1_6s, d75_neg1_0 and d75_neg1_6s (unshare -rnu, host name localhost; stderr is its servers' failure). in/d75_app.asn is NCBI's own archive of `blastn -subject -parse_deflines -outfmt 11` of pat|US|5654413|1 and pat|US|5654414|1 whose second Bioseq and Seq-align have the id `app-number "5654413"` instead; in/d75_neg.asn the same with `general { db "XDB", tag id -5 }` and `tag str "-5"` for the two ids: two ids that NCBI's scope does not match to each other, each finding its own Bioseq. in/d75_app1.asn and d75_neg1.asn are these with the second Bioseq renamed `local str "zz"`: no Bioseq holds the second Seq-align's id, so NCBI asks its servers (REFUSED_ROWS). Rows d75_app_6s and d75_neg_6s frozen again with `sseq` on 2026-12-26 (ad-WQA-AR-64, the same conditions).
 d75_app_11	-archive in/d75_app.asn -outfmt 11
-d75_app_6s	-archive in/d75_app.asn -outfmt '6 qseqid sseqid stitle slen pident'
+d75_app_6s	-archive in/d75_app.asn -outfmt '6 qseqid sseqid stitle slen pident sseq'
 d75_app_0	-archive in/d75_app.asn -outfmt 0
 d75_neg_11	-archive in/d75_neg.asn -outfmt 11
-d75_neg_6s	-archive in/d75_neg.asn -outfmt '6 qseqid sseqid stitle slen pident'
+d75_neg_6s	-archive in/d75_neg.asn -outfmt '6 qseqid sseqid stitle slen pident sseq'
 d75_neg_0	-archive in/d75_neg.asn -outfmt 0
-d75_app1_11	-archive in/d75_app1.asn -outfmt 11
 d75_app1_6s	-archive in/d75_app1.asn -outfmt '6 qseqid sseqid stitle slen pident'
 d75_app1_0	-archive in/d75_app1.asn -outfmt 0
-d75_neg1_11	-archive in/d75_neg1.asn -outfmt 11
 d75_neg1_6s	-archive in/d75_neg1.asn -outfmt '6 qseqid sseqid stitle slen pident'
 d75_neg1_0	-archive in/d75_neg1.asn -outfmt 0

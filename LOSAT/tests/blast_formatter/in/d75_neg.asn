@@ -35,7 +35,10 @@ FC7E7BB5154DA1'H
       subject sequences {
         {
           id {
-            general { db "XDB", tag id -5 }
+            general {
+              db "XDB",
+              tag id -5
+            }
           },
           descr {
             user {
@@ -60,7 +63,10 @@ FC7E7BB5154DA1'H
         },
         {
           id {
-            general { db "XDB", tag str "-5" }
+            general {
+              db "XDB",
+              tag str "-5"
+            }
           },
           descr {
             user {
@@ -144,7 +150,10 @@ FC7E7BB5154DA1'H
           numseg 1,
           ids {
             local str "q1",
-            general { db "XDB", tag id -5 }
+            general {
+              db "XDB",
+              tag id -5
+            }
           },
           starts {
             0,
@@ -193,7 +202,10 @@ FC7E7BB5154DA1'H
           numseg 1,
           ids {
             local str "q1",
-            general { db "XDB", tag str "-5" }
+            general {
+              db "XDB",
+              tag str "-5"
+            }
           },
           starts {
             0,

@@ -1156,8 +1156,8 @@ fn subject_finds(
 /// `tag id -5` and `str "-5"`) is passed over, and `None` where no other is left. The answer
 /// depends on `index`, `subjects` and the id's handle alone, so it is made once for each handle
 /// and kept in `made` for the other lookups of the id (review 4 of PR #2182, M-A: the places of
-/// one id that many `-subject` copies hold); the walk stops at the first holder that gives `Several` and takes the least holder, in
-/// any order of `own_holders`.
+/// one id that many `-subject` copies hold); the walk stops at the first holder that gives
+/// `Several` and takes the least holder, in any order of `own_holders`.
 fn subject_holding_own_handle(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
@@ -3924,7 +3924,7 @@ fn database_sequence(
 /// Bioseqs hold, NCBI's scope finds no sequence and makes no server call; for another, it asks
 /// NCBI's servers. The one test of this for every Seq-id that the scope looks up (subjects,
 /// query locations, rows' query ids).
-fn asks_no_server(id: &ParsedSeqId) -> bool {
+pub(super) fn asks_no_server(id: &ParsedSeqId) -> bool {
     match id {
         ParsedSeqId::Local(_) => true,
         ParsedSeqId::General(tag) => tag.db.eq_ignore_ascii_case(b"SRA"),

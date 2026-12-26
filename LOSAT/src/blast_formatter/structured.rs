@@ -27,8 +27,8 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of, BioseqKey,
-    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
+    asks_no_server, object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of,
+    BioseqKey, LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
     ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -1050,7 +1050,7 @@ impl Document {
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
         // each one's place among them.
-        let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut unscoped: Vec<(Vec<u8>, i32)> = Vec::new();
         let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
             rustc_hash::FxHashMap::default();
         let formats = inputs.formats();
@@ -1128,7 +1128,9 @@ impl Document {
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let next = unscoped.len();
                         let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
-                            unscoped.push(fasta_id.clone());
+                            // `GetLength`: no length, or the 0 of a server's answer that does not come.
+                            let length = if asks_no_server(sid) { -1 } else { 0 };
+                            unscoped.push((fasta_id.clone(), length));
                             next
                         });
                         HitSubject::Unscoped(at)
@@ -1227,10 +1229,10 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
         // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
-        // id, `kInvalidSeqPos` as NCBI's `int`.
-        for fasta_id in unscoped {
+        // id: `kInvalidSeqPos` as NCBI's `int` where NCBI asks no server, else its offline 0.
+        for (fasta_id, length) in unscoped {
             subject_names.push(SubjectNames::of_unloaded(fasta_id));
-            subject_lengths.push(-1);
+            subject_lengths.push(length);
         }
 
         // Prepare query identities (and save stale queries for any following Error object, D3).

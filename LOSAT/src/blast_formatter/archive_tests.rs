@@ -1901,3 +1901,23 @@ fn the_classes_after_a_pssm_s_object_follow_the_options_and_the_results() {
         );
     }
 }
+
+/// `len` of the hits of an id that no `-subject` Bioseq holds: 0 for a patent, which NCBI asks its
+/// servers for, -1 for an `SRA` id, which it does not (NCBI BLAST+ 2.17.0 without a network).
+#[test]
+fn the_length_of_an_unheld_id_is_0_where_ncbi_asks_its_servers() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    for (name, format, lengths) in [
+        ("d75_app1", "15", ["\"len\": 400,", "\"len\": 0,"]),
+        ("d75_app1", "16", ["<len>400</len>", "<len>0</len>"]),
+        ("6h_bn", "15", ["", "\"len\": -1,"]),
+    ] {
+        let archive = std::fs::read(format!("{dir}{name}.asn")).unwrap();
+        let (status, out, err) = run_on(&archive, &["-outfmt", format]);
+        assert_eq!((status, err.as_str()), (0, ""), "{name} {format}");
+        let text = String::from_utf8(out).unwrap();
+        for length in lengths {
+            assert!(text.contains(length), "{name} {format}: {length}");
+        }
+    }
+}

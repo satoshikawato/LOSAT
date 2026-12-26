@@ -1275,10 +1275,9 @@ impl ScopeIndex {
     /// without, another release, `gb|` and `emb|` of an accession that does not pack), a local or
     /// general tag of a number (`id 123` and `str "123"`) and a patent (its `number` and its
     /// `app-number`). There one Bioseq of the key, with no other that a text id's weak keys find,
-    /// is the one NCBI finds by the handle or weakly, but for a patent, a general tag below 0 or a
-    /// tag string of a number outside int, whose forms NCBI does not link (`own_key_joins_unlinked`); `Several`
-    /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
-    /// Bioseqs' ids (the one that holds the id's own handle, or none).
+    /// is the one NCBI finds by the handle or weakly, but for a patent or a general tag
+    /// below 0, whose forms NCBI does not link (`own_key_joins_unlinked`); `Several` there and
+    /// where the keys hold more, which [`AddedHandles::finds`] tells apart by the Bioseqs' ids (the one that holds the id's own handle, or none).
     /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
     /// lookup, leave open (`weak_keys_with`).
     fn finds_first_added_own(
@@ -1415,8 +1414,9 @@ fn other_form(id: &ParsedSeqId) -> Option<(Option<&[u8]>, i32, bool)> {
 
 /// Whether an own key of `id` ([`OwnKeys`]) can also hold an id of another handle that NCBI's
 /// `FindMatch` does not add to `id`'s: a patent (its `number` and its `app-number`), and a tag of
-/// a number without an [`other_form`] (a general tag below 0, a number outside int). NCBI's scope
-/// finds such an id only in a Bioseq that holds its own handle.
+/// a number without an [`other_form`] (a general tag below 0; also true for a number outside int,
+/// whose key holds that string alone). NCBI's scope finds such an id only in a Bioseq that holds
+/// its own handle.
 pub(crate) fn own_key_joins_unlinked(id: &ParsedSeqId) -> bool {
     match id {
         ParsedSeqId::Patent(_) => true,

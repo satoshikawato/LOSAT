@@ -931,8 +931,10 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// which no run alone reaches, and BLASTP (`resolve_seen_queries`) released the call's search
 /// strategy requests, which the run alone, ended by the refusal, does not write. In BLASTN the way
 /// to that failure's messages ends such a call too (`ReportOutputs::end_if_all_failed_before`),
-/// with the refusal but without the batch's reader messages, which the run alone writes: an invalid
-/// residue in the queries, which the reader posts, tells that end from the check's own. In TBLASTN
+/// with the refusal but without the batch's reader messages where the run did not write them before
+/// the search (`ostream::before_wait`: outfmt 15 and 16, whose prolog comes with the report), which
+/// the run alone writes: an invalid residue in the queries, which the reader posts, tells that end
+/// from the check's own in outfmt 16, so BLASTN's call is made of that format too. In TBLASTN
 /// the run alone does not write those messages either, so nothing that it writes tells its two ends
 /// apart: this test does not see there which of them ended the call.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
@@ -980,14 +982,20 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     };
     let other = queries("found_other_ids", ["lcl|z1 q1", "lcl|z2 q2"]);
     let other = argv(&other);
-    let past = search_refusing(&other.each_ref().map(String::as_str), &[("0", false)])
-        .0
-        .expect_err("the run past the check fails");
-    let _ = std::fs::remove_file(&strategy);
-    assert!(
-        past.contains("oid headers do not contain target gi/seq_id"),
-        "{program}: the run past the found check: {past}"
-    );
+    let formats: &[&str] = match program {
+        "blastn" => &["0", "16"],
+        _ => &["0"],
+    };
+    for &outfmt in formats {
+        let past = search_refusing(&other.each_ref().map(String::as_str), &[(outfmt, false)])
+            .0
+            .expect_err("the run past the check fails");
+        let _ = std::fs::remove_file(&strategy);
+        assert!(
+            past.contains("oid headers do not contain target gi/seq_id"),
+            "{program} {outfmt}: the run past the found check: {past}"
+        );
+    }
     let ids = [
         format!("gb|{accession}.2| q1"),
         format!("tpg|{accession}.3| q2"),
@@ -995,11 +1003,13 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let found = queries("found_all_failed", [&ids[0], &ids[1]]);
     let argv = argv(&found);
     let argv = argv.each_ref().map(String::as_str);
-    let refusal = assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
-    assert!(
-        refusal.contains("can match weakly to the id of a query read with -parse_deflines"),
-        "{program}: the run alone ends at the found check: {refusal}"
-    );
+    for &outfmt in formats {
+        let refusal = assert_failed_alone_as_alone(&argv, outfmt, &[strategy.as_path()]);
+        assert!(
+            refusal.contains("can match weakly to the id of a query read with -parse_deflines"),
+            "{program} {outfmt}: the run alone ends at the found check: {refusal}"
+        );
+    }
 }
 
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query

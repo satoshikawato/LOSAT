@@ -4265,6 +4265,13 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `qnn_twotrees.fna`, `qpp_twotrees.faa`: `>ref|AAQ00004.1| ref` and `>gb|AAQ00004.1| gb` (`KCW91004`; random letters, the
   second record the shorter), then `rep`: two sequences of one accession and version for NCBI, which LOSAT reads as one and
   a repeat of it; it refuses the reports that show the second (rows `db.qlo.{bn,bp}.sub.trees.f0.reject`).
+- `qnn_twonames.fna`, `qpp_twonames.faa`: `>gb|AAQ00004.1|NMX first` and `>gb|AAQ00004.1| second` (`KCW91004`; random
+  letters, the second record the shorter), then `rep`: as `qnn_twotrees.fna`, but NCBI shows the first for the display ID, and
+  LOSAT would show the second query's own report as the first's (rows `db.qlo.{bn,bp,ps}.sub.names.f0.reject`; a table looks
+  no display ID up, row `db.qlo.bn.sub.names.f6`). `qnn_twonames_late.fna`: `rep`, `gb|AAQ00004.1| first`, then
+  `gb|AAQ00004.1|NMX second` with bases 101-300 of the record, in query batches of one: no report after the first batch
+  shows the record, and the second query's own hit is lost in the first's letters (rows
+  `db.qlo.bn.sub.names.late.{f0,f6}.reject`).
 - `qnn_pirown_late.fna`: the records of `qnn_pirown.fna` with `pir||KCPIR7 other` first (199 bases, 180 of them the
   record's): in query batches of one, SAM's second record is the repeat's, with the first query's length in NCBI's
   (row `db.qlo.bn.sub.sam.pirlate.f17.reject`).

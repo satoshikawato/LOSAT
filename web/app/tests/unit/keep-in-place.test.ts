@@ -975,7 +975,7 @@ describe('a key that does nothing by itself, after the pointer’s last act', ()
   function plotUnderPointer(laid: number, scrollY: number, move: object = {}) {
     win.scrollY = scrollY;
     const at = { laid };
-    const { canvas } = plot({
+    const { canvas, focusable } = plot({
       get at() {
         return at.laid - win.scrollY;
       },
@@ -984,7 +984,7 @@ describe('a key that does nothing by itself, after the pointer’s last act', ()
       },
     });
     act('pointermove', { clientX: 300, clientY: 400, pointerType: 'mouse', ...move });
-    return { at, canvas };
+    return { at, canvas, focusable };
   }
   /** Something `top` px from the page's top, 30 px high. */
   const laidAt = (top: number) => element(() => ({ top: top - win.scrollY, bottom: top + 30 - win.scrollY }));
@@ -1018,6 +1018,37 @@ describe('a key that does nothing by itself, after the pointer’s last act', ()
         }
       });
     }
+  }
+
+  for (const [where, focus, keys] of [
+    ['a modifier with the focus on a control', () => laidAt(5000), ['Shift']],
+    ['a modifier with the focus on nothing', () => body, ['Shift']],
+    ['a key that is no modifier with the focus on nothing', () => body, ['Control', 'c']],
+  ] as const) {
+    it(`leaves the plot kept also after a line for which the browser itself scrolled the page (its scroll anchoring): ${where}`, async () => {
+      page.activeElement = focus();
+      const { at, canvas } = plotUnderPointer(160, 90);
+      keys.forEach(key);
+      // As Vue updates the page, after the store's change.
+      await keepInPlace(NOWHERE, () => void Promise.resolve().then(() => ((at.laid += 22), (win.scrollY += 22))));
+      expect([topOf(canvas), win.scrollY]).toEqual([170, 112]);
+      expect(await lineComes(at)).toBe(22);
+    });
+  }
+
+  for (const [where, focused] of [
+    ['with the focus in it', true],
+    ['with the focus on nothing', false],
+  ] as const) {
+    it(`leaves the plot kept, ${where}, after a modifier and a line that no keeping covers, for which the browser scrolled the page`, async () => {
+      const { at, focusable } = plotUnderPointer(160, 90);
+      page.activeElement = focused ? focusable : body;
+      act('pointermove', { clientX: 300, clientY: 401, pointerType: 'mouse' });
+      key('Shift');
+      at.laid += 22;
+      win.scrollY += 22;
+      expect(await lineComes(at)).toBe(22);
+    });
   }
 
   it('leaves the plot kept before the caller’s place, which is not measured, as without the key', async () => {

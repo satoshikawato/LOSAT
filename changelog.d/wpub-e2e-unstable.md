@@ -5,5 +5,6 @@
   focus is on the plot or a table, the page now keeps its place on the screen as the message, the subject's heading, its
   alignments or the lines of a download above it change, and the message does not become shorter. A line of a
   download that goes with the page at its top can still move them, and so can the notice of a new version of LOSAT Web,
-  and, until the pointer moves, what comes or goes above them after a key that acts elsewhere (a Tab, Enter on a button)
-  or scrolls the page, or after a jump to an alignment.
+  and, until the pointer moves, what comes or goes above them after a key other than Shift, Ctrl and the like that is
+  pressed with the focus on a control elsewhere (Enter on a button), after a Tab, after a key that scrolls the page, or
+  after a jump to an alignment.

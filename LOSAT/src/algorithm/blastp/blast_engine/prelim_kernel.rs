@@ -311,7 +311,11 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
+                    #[cfg(feature="deadmetrics")]
+                    blastp::x_seed_fused::x_deadline::stats::call(query_offset, subject_offset, last_hit, diff);
                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                        #[cfg(feature="deadmetrics")]
+                        blastp::x_seed_fused::x_deadline::stats::event(0,0);
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -346,6 +350,8 @@ impl BlastpPrelimKernel<'_> {
                             ungapped_hit.ungapped_data.score,
                         );
                     }
+                    #[cfg(feature="deadmetrics")]
+                    blastp::x_seed_fused::x_deadline::stats::event(1 + (ungapped_hit.right_extend as usize) + 2 * ((ungapped_hit.ungapped_data.score >= cutoff) as usize), ungapped_hit.s_last_off);
                     if ungapped_hit.right_extend {
                         diag_entry.set_flag(1);
                         diag_entry.set_last_hit(
@@ -481,7 +487,11 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
+                    #[cfg(feature="deadmetrics")]
+                    blastp::x_seed_fused::x_deadline::stats::call(query_offset, subject_offset, last_hit, diff);
                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                        #[cfg(feature="deadmetrics")]
+                        blastp::x_seed_fused::x_deadline::stats::event(0,0);
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -522,6 +532,8 @@ impl BlastpPrelimKernel<'_> {
                             ungapped_hit.ungapped_data.score,
                         );
                     }
+                    #[cfg(feature="deadmetrics")]
+                    blastp::x_seed_fused::x_deadline::stats::event(1 + (ungapped_hit.right_extend as usize) + 2 * ((ungapped_hit.ungapped_data.score >= cutoff) as usize), ungapped_hit.s_last_off);
                     if ungapped_hit.right_extend {
                         diag_entry.set_flag(1);
                         diag_entry.set_last_hit(
@@ -713,6 +725,14 @@ impl BlastpPrelimKernel<'_> {
                 }
                 _ => None,
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+            let dead_reason = if chunk || tables.is_some() || x_soft.is_some() || args.db_mask_resolved.is_some() { "mask-or-chunk" }
+                else if args.db.is_none() || args.ungapped || args.threshold != 11.0 { "task" }
+                else { "eligible" };
+            #[cfg(feature="deadmetrics")]
+            if tables.is_some() || x_soft.is_some() {
+                blastp::x_seed_fused::x_deadline::stats::route("range", "mask-or-chunk", false, 0);
+            }
             if let Some(tables) = tables.as_deref_mut() {
                 x_soft_subject::x_scan_two_hit_ranges(
                     lookup,
@@ -743,8 +763,8 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate,
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
+                blastp::x_seed_fused::x_deadline::scan(
+                    dead_reason, true, aa_lookup,
                     subject_sequence,
                     subject.aa_len,
                     &mut scratch.diag_array,
@@ -755,8 +775,8 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate_sent!(sent_query, sent_subject),
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
+                blastp::x_seed_fused::x_deadline::scan(
+                    dead_reason, true, aa_lookup,
                     subject_sequence,
                     subject.aa_len,
                     &mut scratch.diag_array,
@@ -768,8 +788,8 @@ impl BlastpPrelimKernel<'_> {
                 );
             } else {
                 match &lookup {
-                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-                        aa_lookup,
+                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
+                        dead_reason, false, aa_lookup,
                         subject_sequence,
                         subject.aa_len,
                         &mut scratch.diag_array,
@@ -780,8 +800,8 @@ impl BlastpPrelimKernel<'_> {
                         x_candidate,
                     ),
                     // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
-                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-                        aa_lookup,
+                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
+                        dead_reason, false, aa_lookup,
                         subject_sequence,
                         subject.aa_len,
                         &mut scratch.diag_array,
@@ -853,6 +873,8 @@ impl BlastpPrelimKernel<'_> {
             x_one_hit_scan!(x_one_hit, blastp_for_each_offset_pair);
         }
 
+        #[cfg(feature="deadmetrics")]
+        if args.window_size != 0 && (tables.is_some() || x_soft.is_some()) { blastp::x_seed_fused::x_deadline::stats::finish(); }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:168-173
         match tables {
             Some(tables) => tables.finish_chunk(subject.aa_len as i32, window),

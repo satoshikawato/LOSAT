@@ -13385,6 +13385,8 @@ fn search_call<'a>(
     // of it, during the block before it (`blast_engine/x_lookup_ahead.rs`); else encoded by
     // `query_frames_of` and built by `call_lookup` (`blast_engine/call_setup.rs`).
     let mut x_prebuilt = x_ahead.take_prebuilt(query_records);
+    #[cfg(feature="deadmetrics")]
+    let dead_prebuilt=x_prebuilt.is_some();
     let query_frames_held = call_setup::query_frames_of(&call_in, &mut x_prebuilt);
     let query_frames: &[Vec<QueryFrame>] = &query_frames_held;
     if let Some(timing) = timing.as_ref() {
@@ -13689,6 +13691,16 @@ fn search_call<'a>(
         ))]
         blastp_num_threads,
     };
+    // No NCBI counterpart: diagnostic metadata of the LOSAT table being searched.
+    #[cfg(feature="deadmetrics")]
+    if database.is_some() && x_blocks.is_none() && reads && contexts.iter().any(|ctx| ctx.is_valid) {
+        let (bits,span,bytes)=match &lookup {
+            BlastpRuntimeLookup::Aa16(t) => (16,t.query_length,std::mem::size_of_val(&t.backbone[..])+2*t.overflow.len()+4*t.pv.len()),
+            BlastpRuntimeLookup::Aa(t) => (32,t.query_length,std::mem::size_of_val(&t.backbone[..])+4*t.overflow.len()+4*t.pv.len()),
+            _ => (0,0,0),
+        };
+        eprintln!("[TABLE] q={} span={span} bits={bits} lut_bytes={bytes} diag={} prebuilt={dead_prebuilt} next={} threshold={} window={} word={}",query_ids.len(),diag_mask+1,x_ahead.x_starts_next(),args.threshold,window,word_size);
+    }
     let prelim_run::PrelimOutcome {
         rps_gapped_k,
         rps_multi_volume,
@@ -13740,6 +13752,8 @@ fn search_call<'a>(
         filter.finish(&mut x_compact_hit_lists);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
+    #[cfg(feature="deadmetrics")]
+    super::x_seed_fused::x_deadline::stats::flush();
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {

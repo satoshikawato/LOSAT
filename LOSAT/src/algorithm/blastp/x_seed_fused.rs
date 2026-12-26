@@ -1732,6 +1732,8 @@ unsafe fn x_scan_cells_avx2_defer_masked<const BRANCH_FREE: bool, K: XCell, F>(
     let mut buffer = X_DEFER_BUFFER.take();
     x_scan_cells_with::<BRANCH_FREE, _, _>(lookup, subject, subject_length, |s, hits| {
         // SAFETY: the CPU has AVX2 (this function's contract).
+        #[cfg(feature="deadmetrics")]
+        x_deadline::stats::inspect(hits,s,table,test,false);
         let candidates =
             unsafe { x_cell_avx2_defer_masked(hits, s, table, test, candidate, &mut buffer) };
         counts.add_cell(hits.len(), candidates);
@@ -4424,3 +4426,7 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
 #[cfg(test)]
 #[path = "x_seed_fused_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+#[path = "x_deadline.rs"]
+pub(crate) mod x_deadline;

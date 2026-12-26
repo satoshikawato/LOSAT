@@ -79,8 +79,10 @@
 //! last, `BatchStage::x_last_tables` in `run.rs`) the round runs without its advice of the regions
 //! the fill writes below half (`x_mb_lookup_once::Kept::Later`): a later build of no fewer cells
 //! makes the table resident whole by its zeroing, and an advised region would stay at 4 KiB pages
-//! there, where without the advice khugepaged may merge it. Its writes are zeros over zeros, so the
-//! arrays are the same either way.
+//! there, which is slower. In those regions it touches only the pages of the first chunk's words,
+//! and only where that chunk is dense enough (`x_mb_lookup_once::later_pages`, `prefault_gate`),
+//! because a touched page there can map its whole 2 MiB region as a huge page, and the later tables
+//! may all be smaller. Its writes are zeros over zeros, so the arrays are the same either way.
 //!
 //! Where. Only the batch loop of `run_in_pool` keeps a table, for the batches it searches (and the
 //! query chunks of a split batch). Until 2026-10-28 it kept none while the query-batch slots of

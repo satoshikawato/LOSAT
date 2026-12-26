@@ -2027,11 +2027,12 @@ pub(super) struct PrefaultRule {
 /// first chunk: below 8 no region was complete in any case measured (the round touched nothing),
 /// and the marks and the round's own allocations are skipped there. LOSAT_X_MBLUTPREFAULT's round
 /// (`x_mb_lookup_once.rs`) takes these regions (`region_shift`, `each_region`), the ones at the
-/// table's ends too, on marks taken until each holds half of the table's pages in it, and touches
-/// every marked page after advising off huge pages the regions marked below half (`select_advice`).
-/// In a fresh table that LOSAT_X_MBLUTKEEP may give a later build of the batch loop
-/// (`x_mb_lookup_once::Kept::Later`) it advises none and touches in those regions the first chunk's
-/// marks, where that chunk has `PREFAULT_MIN_WORDS_PER_PAGE` positions per page (`later_pages`).
+/// table's ends too, on marks taken until half of the table's pages in each are marked or no chunk
+/// is left, and touches every marked page after advising off huge pages the regions marked below
+/// half (`select_advice`). In a fresh table that LOSAT_X_MBLUTKEEP may give a later build of the
+/// batch loop (`x_mb_lookup_once::Kept::Later`) it advises none and touches in those regions the
+/// first chunk's marks, where that chunk has `PREFAULT_MIN_WORDS_PER_PAGE` positions per page
+/// (`later_pages`).
 pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,
@@ -2084,9 +2085,9 @@ unsafe fn select_pages(faults: &Faults, parts: usize, bases: [usize; 3], region_
 
 /// No NCBI counterpart (scheduling only): the regions of `2^region_shift` pages (by address: the
 /// page number of an address, shifted) that hold a page of an array of `pages` pages whose first
-/// page is the address's page `base`: calls `each(p0, p1, inside)`, in rising order, for the array's pages
-/// `p0 .. p1` of each, with `inside` when all the region's pages are pages of the array (the
-/// region at either end of the array may reach beyond it, into pages that may be another
+/// page is the address's page `base`: calls `each(p0, p1, inside)`, in rising order, for the
+/// array's pages `p0 .. p1` of each, with `inside` when all the region's pages are pages of the
+/// array (the region at either end of the array may reach beyond it, into pages that may be another
 /// allocation's). (`select_pages`, and LOSAT_X_MBLUTPREFAULT's round in `x_mb_lookup_once.rs`,
 /// which also takes the regions at the ends.)
 pub(super) fn each_region(

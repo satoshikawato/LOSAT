@@ -2019,6 +2019,66 @@ fn makeblastdb_and_makeprofiledb_output_alias_and_group_alias_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1328-1404,1511-1545
+// makeprofiledb opens the profiles of its `-in` list in order, up to the first that ends the run
+// (line WQA D54): a `-logfile` that names one of them is refused, one that names a later file, or
+// a profile of a run that stops before the first, is the run's log.
+#[test]
+fn makeprofiledb_reads_the_profiles_of_its_list_up_to_its_first_stop() {
+    let dir = fresh_dir("d54-profiles");
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    for name in ["a.smp", "b.smp", "c.smp"] {
+        std::fs::copy(fixtures.join("pc.smp"), dir.join(name)).unwrap();
+    }
+    std::fs::write(dir.join("text.smp"), b"no profile\n").unwrap();
+    let list = dir.join("l.lst");
+    let line = |list: &std::path::Path, extra: &[&str]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-in".into(), list.into()];
+        words.extend(["-out".into(), dir.join("mp").into_os_string()]);
+        words.extend(extra.iter().map(OsString::from));
+        words
+    };
+    let missing_map = dir.join("missing.map");
+    let rps: &[&str] = &["-dbtype", "rps"];
+    // The names of the list, the options, and the files that the run opens and does not open.
+    #[rustfmt::skip]
+    let rows: [(&[&str], &[&str], &[&str], &[&str]); 8] = [
+        (&["a.smp", "b.smp"], rps, &["a.smp", "b.smp"], &["c.smp"]),
+        (&["a.smp", "text.smp", "c.smp"], rps, &["a.smp", "text.smp"], &["c.smp"]),
+        // A name that is not there: the log is made there, and read.
+        (&["a.smp", "new.smp", "c.smp"], rps, &["a.smp", "new.smp"], &["c.smp"]),
+        // The first pass of `-dbtype delta` comes before the count of the volumes.
+        (&["a.smp"], &["-dbtype", "delta", "-max_smp_vol", "0"], &["a.smp"], &[]),
+        (&["a.smp"], &["-dbtype", "rps", "-max_smp_vol", "0"], &[], &["a.smp"]),
+        (&["a.smp"], &["-dbtype", "cobalt"], &[], &["a.smp"]),
+        (&["a.smp"], &["-dbtype", "rps", "-dryrun"], &[], &["a.smp"]),
+        (&["a.smp"], &["-taxid_map", missing_map.to_str().unwrap()], &[], &["a.smp"]),
+    ];
+    for (names, extra, read, unread) in rows {
+        let paths: Vec<String> = names
+            .iter()
+            .map(|name| dir.join(name).to_str().unwrap().to_string())
+            .collect();
+        std::fs::write(&list, paths.join(" \t")).unwrap();
+        let words = line(&list, extra);
+        assert!(refused("makeprofiledb", &words, &list), "{names:?}");
+        for (files, refuses) in [(read, true), (unread, false)] {
+            for file in files {
+                assert_eq!(
+                    refused("makeprofiledb", &words, &dir.join(file)),
+                    refuses,
+                    "{file} of {names:?} {extra:?}"
+                );
+            }
+        }
+    }
+    // The names of a list on the standard input are the run's alone.
+    let words = line(std::path::Path::new("-"), rps);
+    assert!(!refused("makeprofiledb", &words, &dir.join("a.smp")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // NCBI 2.17.0 `makeprofiledb -in l.lst -dbtype rps -out 'my db'` (strace): `DeleteBlastDb`
 // resolves the name split at the space, looks for `my.pal` and `my.pin` in the current directory
 // and stops there (rc 0). A volume that a nested alias file names is looked for in the current

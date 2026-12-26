@@ -3,7 +3,7 @@
 //! `-dbtype delta`.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
@@ -39,9 +39,17 @@ use super::rps_files::{self, ProfileData, RpsError, RpsVolume, VolumeParams};
 /// Output database type built by makeprofiledb (`op_mode`).
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:187-193
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpMode {
+pub(super) enum OpMode {
     Rps,
     Delta,
+}
+
+/// The type of `-dbtype` that is built (`rps` for one that [`refusal`] refuses).
+pub(super) fn op_mode(args: &Args) -> OpMode {
+    match args.value("dbtype") {
+        Some("delta") => OpMode::Delta,
+        _ => OpMode::Rps,
+    }
 }
 
 /// The limit of each file of a volume's database (`SetMaxFileSize` of 4,000,000,000 bytes).
@@ -50,7 +58,7 @@ const MAX_FILE_SIZE: u64 = 4_000_000_000;
 /// What makeprofiledb's `Run` reports, by the clause of its handler that catches it.
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1879-1904
 #[derive(Debug)]
-enum RunError {
+pub(super) enum RunError {
     /// `CInputException`: "INPUT ERROR: " and the message, `BLAST_INPUT_ERROR` (1).
     Input(Vec<u8>),
     /// `CSeqDBException`: "ERROR: ", `BLAST_DATABASE_ERROR` (2).
@@ -355,10 +363,7 @@ fn init<'a>(
         .bytes("out")
         .map_or_else(|| in_bytes.to_vec(), std::borrow::Cow::into_owned);
     let max_smp_files_per_vol = args.integer("max_smp_vol").expect("a default");
-    let op_mode = match args.value("dbtype") {
-        Some("delta") => OpMode::Delta,
-        _ => OpMode::Rps,
-    };
+    let op_mode = op_mode(args);
     let create_index_file = args.boolean("index").expect("a default");
     let matrix = args.value("matrix").expect("a default").to_string();
     let (default_gap_open, default_gap_extend) =
@@ -550,7 +555,7 @@ pub(super) fn dry_run(
 
 /// LOSAT's refusals of a command line that NCBI's makeprofiledb reads: database types other than
 /// `rps` and `delta` (`-dbtype cobalt`).
-fn refusal(args: &Args) -> Option<String> {
+pub(super) fn refusal(args: &Args) -> Option<String> {
     match args.value("dbtype") {
         Some("rps" | "delta") | None => None,
         Some(dbtype) => Some(unsupported(&format!(
@@ -683,7 +688,7 @@ fn delete_makeprofile_db(
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600
 /// `x_GetSMPFilenames`: the names of the list, split at spaces, tabs and carriage returns.
-fn smp_filenames(list: &[u8]) -> Result<Vec<&[u8]>, RunError> {
+pub(super) fn smp_filenames(list: &[u8]) -> Result<Vec<&[u8]>, RunError> {
     let names: Vec<&[u8]> = list
         .split(|&c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
         .filter(|name| !name.is_empty())
@@ -696,6 +701,25 @@ fn smp_filenames(list: &[u8]) -> Result<Vec<&[u8]>, RunError> {
     Ok(names)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1336
+/// `m_NumOfVols` for `num_smps` profiles and a `-max_smp_vol` of `max`; `None` where NCBI's
+/// makeprofiledb divides by zero (by `max`, or by the count itself). A negative count makes no
+/// volume.
+pub(super) fn volume_count(num_smps: i32, max: i32) -> Option<i32> {
+    let count = num_smps.checked_div(max)? + 1;
+    (count != 0).then_some(count)
+}
+
+/// The scaling factor of a volume for `-scale`, its ceiling as an `int`.
+pub(super) fn scale_factor(pssm_scale_factor: f64) -> Result<i32, RunError> {
+    rps_files::int4_of(pssm_scale_factor.ceil()).ok_or_else(|| {
+        RunError::Refused(format!(
+            "-scale {pssm_scale_factor} (NCBI's conversion of its ceiling to a 32-bit integer has \
+             no defined result)"
+        ))
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1511-1568
 /// `x_CreateDeltaList`: reads each profile in `smps`, validates scoremat and delta fields, logs
 /// exclusions to `m_LogFile`, and returns the surviving filenames.
@@ -706,10 +730,7 @@ fn create_delta_list<'a>(
 ) -> Result<Vec<&'a [u8]>, RunError> {
     let mut delta_list = Vec::with_capacity(smps.len());
     for &filename in smps {
-        let path = path_from_bytes(filename);
-        if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err(RunError::Input([filename, b" does not exists"].concat()));
-        }
+        let path = profile_path(filename)?;
         let (pssm_w_parameters, _) = read_profile(&path, filename, params, diag)?;
         check_input_scoremat(&pssm_w_parameters, filename)?;
         let seq_size = query_length(&pssm_w_parameters);
@@ -771,18 +792,11 @@ fn x_run(
     let num_smps = i32::try_from(smps.len())
         .map_err(|_| RunError::Refused("a list of 2^31 profiles or more".to_string()))?;
     let max = params.max_smp_files_per_vol;
-    let undefined = || {
+    let num_of_vols = volume_count(num_smps, max).ok_or_else(|| {
         RunError::Refused(format!(
             "-max_smp_vol {max} for {num_smps} profiles (NCBI's makeprofiledb divides by zero)"
         ))
-    };
-    if max == 0 {
-        return Err(undefined());
-    }
-    let num_of_vols = num_smps / max + 1;
-    if num_of_vols == 0 {
-        return Err(undefined());
-    }
+    })?;
     let num_seqs = num_smps / num_of_vols;
     let mut residue_seqs = num_smps % num_of_vols;
     if num_of_vols == 1 {
@@ -898,26 +912,47 @@ fn read_error_to_run_error(
     }
 }
 
-/// A profile file read: the reader's posts written, its errors as makeprofiledb's handler
-/// reports them.
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1381-1395
-// The read of `pssm` from `in_stream` in ASN.1 text (`MSerial_AsnText`) or binary
-// (`MSerial_AsnBinary` when `-binary` is set): a `CSerialException`'s message (`line N: ...` or
-// `byte N: ...`), the frame of the root object for an input that ends in it (`CEofException`),
-// the message of the newest exception of the reader's stack; a `std::exception` is the handler's
-// unknown one.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1374-1379,1519-1524
+/// The path of the profile `filename`, which must be a file (`CFile::Exists`).
+pub(super) fn profile_path(filename: &[u8]) -> Result<PathBuf, RunError> {
+    let path = path_from_bytes(filename);
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        Ok(path)
+    } else {
+        Err(RunError::Input([filename, b" does not exists"].concat()))
+    }
+}
+
+/// A profile file read ([`parse_profile`]), the reader's posts written.
 fn read_profile(
     path: &Path,
     filename: &[u8],
     params: &mut Params<'_>,
     diag: &mut Diag,
 ) -> Result<(PssmWithParameters, Vec<Post>), RunError> {
+    let (result, posts) = parse_profile(path, filename, params.binary);
+    post_asn_posts(&mut params.stdout, diag, &posts)?;
+    Ok((result?, posts))
+}
+
+/// The profile of the file `path`, the profile `filename` of the list, and the reader's posts; its
+/// errors as makeprofiledb's handler reports them.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1381-1395
+// The read of `pssm` from `in_stream` in ASN.1 text (`MSerial_AsnText`) or binary
+// (`MSerial_AsnBinary` when `-binary` is set): a `CSerialException`'s message (`line N: ...` or
+// `byte N: ...`), the frame of the root object for an input that ends in it (`CEofException`),
+// the message of the newest exception of the reader's stack; a `std::exception` is the handler's
+// unknown one.
+pub(super) fn parse_profile(
+    path: &Path,
+    filename: &[u8],
+    binary: bool,
+) -> (Result<PssmWithParameters, RunError>, Vec<Post>) {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1386-1395
     // The file is read through a `CNcbiIfstream` whose open is not checked: a file that does not
     // open (no permission) reads as an empty stream, whose reader stops at once.
     let bytes = std::fs::read(path).unwrap_or_default();
-    let read = crate::blastinput::pssm_text::read_profile(&bytes, params.binary);
-    post_asn_posts(&mut params.stdout, diag, &read.posts)?;
+    let read = crate::blastinput::pssm_text::read_profile(&bytes, binary);
     use crate::blastinput::pssm_text::PssmReadError;
     let refuse = |what: String| {
         format!(
@@ -925,13 +960,11 @@ fn read_profile(
             String::from_utf8_lossy(filename)
         )
     };
-    match read.result {
-        Ok(pssm) => Ok((pssm, read.posts)),
-        Err(PssmReadError::Ncbi(error)) => {
-            Err(read_error_to_run_error(error, "PssmWithParameters", refuse))
-        }
-        Err(PssmReadError::Refused(what)) => Err(RunError::Refused(refuse(what))),
-    }
+    let result = read.result.map_err(|error| match error {
+        PssmReadError::Ncbi(error) => read_error_to_run_error(error, "PssmWithParameters", refuse),
+        PssmReadError::Refused(what) => RunError::Refused(refuse(what)),
+    });
+    (result, read.posts)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:464-466
@@ -978,13 +1011,7 @@ fn make_vol(
         gap_open: params.gap_open,
         gap_extend: params.gap_extend,
         matrix: params.matrix.as_bytes().to_vec(),
-        scale_factor: rps_files::int4_of(params.pssm_scale_factor.ceil()).ok_or_else(|| {
-            RunError::Refused(format!(
-                "-scale {} (NCBI's conversion of its ceiling to a 32-bit integer has no defined \
-                 result)",
-                params.pssm_scale_factor
-            ))
-        })?,
+        scale_factor: scale_factor(params.pssm_scale_factor)?,
     };
     // The platform whose makeprofiledb the volume's files follow: the line ends of `.aux` and
     // the files of the database's writer.
@@ -1127,10 +1154,7 @@ fn add_profiles(
     smps: &[&[u8]],
 ) -> Result<(), RunError> {
     for (profile_index, &filename) in smps.iter().enumerate() {
-        let path = path_from_bytes(filename);
-        if !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
-            return Err(RunError::Input([filename, b" does not exists"].concat()));
-        }
+        let path = profile_path(filename)?;
         let (mut pssm_w_parameters, posts) = read_profile(&path, filename, params, diag)?;
         let sm = check_input_scoremat(&pssm_w_parameters, filename)?;
         // `seq_size`, the `int` of `GetQueryLength()`: negative past `INT_MAX` (`query_length`).

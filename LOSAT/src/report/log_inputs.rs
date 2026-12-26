@@ -26,6 +26,7 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
 };
+use crate::makeprofiledb::ProfileList;
 use crate::ncbi_app::args::{
     program_reading, scan_argv_kinds, string_to_int8, Args, Kind, Reading,
 };
@@ -77,6 +78,9 @@ pub(crate) struct RunInputs {
     entry: Option<OsString>,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
+    /// The profiles of makeprofiledb's `-in` list (`None`: the run opens none, or reads the list
+    /// once, [`ListFile::ReadOnce`], so that the check does not know its names).
+    profiles: Option<ProfileList>,
     /// Output database paths (`(db_base, seqtype)`) whose files `DeleteBlastDb` (`makeblastdb`,
     /// `makeprofiledb`) looks for or reads: the directory's group alias file, the alias file,
     /// the index file and what an existing alias file names. makeblastdb's is the absolute name
@@ -172,6 +176,7 @@ impl RunInputs {
             entry_batch: None,
             entry: None,
             new_alias: None,
+            profiles: None,
             output_dbs: Vec::new(),
             walk: None,
             reading: None,
@@ -452,6 +457,12 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         }
         if program == "blastdb_aliastool" {
             inputs.new_alias = NewAlias::of(words, inputs.dbtype);
+        }
+        // `-dryrun` ends makeprofiledb after its `Init`, which reads the list and none of its
+        // profiles.
+        if program == "makeprofiledb" && !dryrun {
+            let list = list_file_bytes(args.bytes("in").as_deref());
+            inputs.profiles = list.ok().and_then(|list| ProfileList::of(args, &list));
         }
         if program == "blastdbcmd" {
             inputs.entry_batch = args.os_value("entry_batch").map(OsStr::to_os_string);
@@ -1519,9 +1530,10 @@ impl NewAlias {
     }
 }
 
-/// Why the `-logfile` check does not read the names of a `-dblist_file` ([`list_file_bytes`]).
+/// Why the `-logfile` check does not read the names of a `-dblist_file` or of makeprofiledb's
+/// `-in` ([`list_file_bytes`]).
 enum ListFile {
-    /// The run does not open it: it stops before it writes the alias file.
+    /// The run does not open it: it stops before it writes the alias file or opens a profile.
     Fails,
     /// The run reads it once (the standard input `-`, a pipe, a device): a second reading would
     /// not find what the run reads, or would take it from the run.
@@ -1532,8 +1544,8 @@ enum ListFile {
 // `AsInputFile` opens the list when the names are read, after the alias file's GI list is
 // checked; `getline` ends at the stream's first failure (on Linux a folder opens and reads
 // nothing; elsewhere it does not open).
-/// The bytes of the list file `value` of `-dblist_file` as the run reads them
-/// (`ncbi_app::files::open_input_file`, the bytes before a read fails): those of a regular file
+/// The bytes of the list file `value` of `-dblist_file`, or of makeprofiledb's `-in`, as the run
+/// reads them (`ncbi_app::files::open_input_file`, the bytes before a read fails): those of a regular file
 /// or of a folder, which a second reading finds as the run does.
 fn list_file_bytes(value: Option<&[u8]>) -> Result<Vec<u8>, ListFile> {
     let value = value.unwrap_or_default();
@@ -1573,7 +1585,7 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in
-/// `inputs`: its files, the files of its databases, the taxonomy files that the run looks for
+/// `inputs`: its files, the profiles of its list, the files of its databases, the taxonomy files that the run looks for
 /// along the search path (`seqdb::taxdb::read_paths`, line WQA D35) and its MegaBLAST index. The
 /// walk of the run's directory that this makes (`RunInputs::walk`) goes to `walked`.
 fn matches_any_input(
@@ -1587,6 +1599,13 @@ fn matches_any_input(
         if inputs.files.iter().any(|input| candidate.same_file(input)) {
             return true;
         }
+    }
+    if inputs
+        .profiles
+        .as_ref()
+        .is_some_and(|profiles| profiles.opens(|path| matches_candidate(candidates, path)))
+    {
+        return true;
     }
     if inputs.databases.is_empty()
         && inputs.named_databases.is_empty()

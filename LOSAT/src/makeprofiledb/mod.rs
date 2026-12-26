@@ -5,10 +5,12 @@
 //! protein BLAST database of their queries (`crate::writedb`), and for `-dbtype delta` the
 //! weighted residue frequencies (`.wcounts`) and effective observations (`.obsr`). Its command
 //! line is NCBI's (`ncbi_app`); the work of its `Run` is in `work`, the files of a volume in
-//! `rps_files` and `delta`, the checks and the statistics of a profile in `profile`.
+//! `rps_files` and `delta`, the checks and the statistics of a profile in `profile`, the profiles that
+//! a run opens, for the check of its `-logfile`, in `read_set`.
 
 mod delta;
 mod profile;
+mod read_set;
 mod rps_files;
 mod work;
 
@@ -16,6 +18,8 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::ncbi_app::Tool;
+
+pub(crate) use read_set::ProfileList;
 
 /// makeprofiledb's name in LOSAT's refusals (`<what> is not supported by LOSAT's
 /// MAKEPROFILEDB`, `crate::seqmasks_io::run::unsupported`).

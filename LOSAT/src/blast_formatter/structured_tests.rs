@@ -213,8 +213,8 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2087
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
 /// Line RG-F3 item WKF-L3, WKFL3-17k4 (rows `wkfl3_L1RsP_*` and `wkfl3_L2Rsgs_*`, NCBI BLAST+
-/// 2.17.0 rc 0, twice): an XML2/JSON object's query Bioseq [`lcl|"5"`, `gb|AB000021.1|`] that an
-/// earlier lookup bound to an earlier object's Bioseq [`gb|AB000021.1|`, `lcl|"5"`] asks its own
+/// 2.17.0 rc 0, twice): an XML2/JSON object's query Bioseq \[`lcl|"5"`, `gb|AB000021.1|`\] that an
+/// earlier lookup bound to an earlier object's Bioseq \[`gb|AB000021.1|`, `lcl|"5"`\] asks its own
 /// request Bioseq's ids (the query vector's first id, the results' best id), not the bound
 /// Bioseq's; its best id matches no query's first id, and its result, which joins the held
 /// `-subject` report of the same query id, is not refused: each result that does not join starts
@@ -274,7 +274,7 @@ fn a_bound_own_query_asks_its_own_ids_and_a_joining_result_is_not_refused() {
 /// Line RG-F3 item WKF-L3, WKFL3-17k6 (NCBI BLAST+ 2.17.0 rc 0, twice): a query data source of
 /// XML2/JSON's one scope answers a single lookup from the Bioseqs that an earlier lookup touched
 /// there, and only where none of those has the id from all of its Bioseqs, which the prefetch
-/// reads whatever was touched. Object 2 is [`lcl|"5"`]; `whole_finds` is each answer without the
+/// reads whatever was touched. Object 2 is \[`lcl|"5"`\]; `whole_finds` is each answer without the
 /// rule.
 #[test]
 fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {

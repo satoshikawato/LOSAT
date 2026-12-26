@@ -70,6 +70,7 @@ use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::compact::CompactValue;
+use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
@@ -81,7 +82,8 @@ use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, MatchIndex, Sic};
 use crate::seqid::mask_handle::UnpackedAccessions;
 use crate::seqid::relation::{
-    index_keys, weak_keys, AddedHandles, Finds, HandleRanks, NameBlockers, OwnKeys, ScopeIndex,
+    asks_name_blockers, index_keys, weak_keys, AddedHandles, Finds, HandleRanks, NameBlockers,
+    OwnKeys, ScopeIndex,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -528,8 +530,9 @@ struct DocHead {
 
 impl DocHead {
     /// The scope inputs of an object of the document (a search object's, or the Error object's
-    /// whose flush makes held `Hit`s, `made_at_error`): the run's `run` with the document's.
-    fn object_inputs<'h>(&'h self, run: RunInputs<'h>) -> ObjectInputs<'h> {
+    /// whose flush makes held `Hit`s, `made_at_error`): the run's `run` with the document's, and
+    /// whether the object's own queries are a `seq-loc-list` (`ObjectInputs::seq_loc_list`).
+    fn object_inputs<'h>(&'h self, run: RunInputs<'h>, seq_loc_list: bool) -> ObjectInputs<'h> {
         ObjectInputs {
             settings: run.settings,
             options: run.options,
@@ -543,6 +546,8 @@ impl DocHead {
             loaders: run.loaders,
             iteration: run.iteration,
             subject_index: run.subject_index,
+            seq_ids: run.seq_ids,
+            seq_loc_list,
         }
     }
 
@@ -679,8 +684,8 @@ pub(super) struct ObjectArgs<'a> {
 
 /// What formatting an object into the open `Document` reads of the run, a search object's and an
 /// Error object's alike (`DocHead::object_inputs`): the settings, the first search object's
-/// options, its database, the taxonomy database, the loaders, the iteration and outfmt 7's
-/// subject index.
+/// options, its database, the taxonomy database, the loaders, the iteration, outfmt 7's
+/// subject index and what the reader saw of the object's Seq-ids.
 #[derive(Clone, Copy)]
 pub(super) struct RunInputs<'a> {
     pub(super) settings: &'a ApplicationSettings,
@@ -694,6 +699,8 @@ pub(super) struct RunInputs<'a> {
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
     pub(super) subject_index: &'a std::cell::Cell<u32>,
+    /// What the reader saw of the object's Seq-ids (`tabular::ObjectInputs::seq_ids`).
+    pub(super) seq_ids: SeqIdsRead,
 }
 
 /// Publication reference string by BLAST task (`s_GetBlastPublication`).
@@ -1086,12 +1093,15 @@ impl Document {
         if let Some(obj1) = &self.obj1_queries {
             args.run.loaders.keep_first_ranks(obj1, &subject_bioseqs);
         }
-        let inputs = self.head.object_inputs(args.run);
+        let inputs = self
+            .head
+            .object_inputs(args.run, matches!(request_queries, Queries::SeqLocList(_)));
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's.
-        let located = matches!(request_queries, Queries::SeqLocList(_));
+        // query Bioseqs are the request's. With them, whether an own query can have located ids,
+        // which alone `load_names` walks: a `seq-loc-list`'s, or object 1's that a later object's
+        // query Bioseqs are (`QueryEntry::kept`).
         // The object's lookups in NCBI's order (`SubjectScope::replay`): of a run of query
         // locations in `object_queries`, of query Bioseqs in `ScopeBioseqs::replay_subjects`.
         // Both read the object's scope: of an XML2/JSON object 2..N, the document's one scope
@@ -1173,7 +1183,7 @@ impl Document {
             self.bindings.kept().filter(|_| is_xml2),
         );
         let believe = self.head.believe;
-        let (queries, rest): (Vec<QueryEntry<'_>>, _) = if located {
+        let (queries, rest, locations): (Vec<QueryEntry<'_>>, _, bool) = if inputs.seq_loc_list {
             let ids = request_queries.seq_locs().map(seq_loc_id);
             held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
             held_sets = held_values.sets();
@@ -1185,9 +1195,8 @@ impl Document {
             // objects' query Bioseqs, which the lookups of the replay ask first (`query_bioseqs`).
             let bioseqs = rest.iter().any(|entry| entry.location().is_none());
             let rest_scope = bioseqs.then(|| {
-                ScopeBioseqs::with_query_ids(&rest, &subject_bioseqs, inputs.loaders, |at| {
-                    rest[at].seq_ids()
-                })
+                // Asked for its query data source alone: no database load.
+                ScopeBioseqs::new(&rest, &subject_bioseqs, inputs.loaders, false)
             });
             let located = object_queries(
                 &inputs,
@@ -1200,7 +1209,7 @@ impl Document {
                 }),
             )?;
             drop(rest_scope);
-            (located, rest)
+            (located, rest, true)
         } else {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
@@ -1291,7 +1300,7 @@ impl Document {
                 held_values.entries(&self.held_iters, &earlier, &subject_bioseqs, believe);
             rest.extend(earlier.entries(&entries, &rest, believe));
             rest.extend(unshown);
-            (entries, rest)
+            (entries, rest, obj1_entries.is_some())
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
@@ -1306,11 +1315,28 @@ impl Document {
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`OwnQueries::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
+        // The queries after the object's own are the held reports' and the earlier objects', whose
+        // Seq-aligns the fact of this object's Seq-ids does not tell (`held_load_names`).
+        let load_names = super::tabular::load_names(
+            inputs.database.is_some(),
+            if locations || own_queries < queries.len() {
+                queries.as_slice()
+            } else {
+                &[]
+            },
+            sets,
+            alignments,
+            inputs.seq_ids,
+        ) || held_load_names(inputs.database.is_some(), &self.held_iters);
         let (mut scope, asked, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
-                    ids[at]
-                }),
+                ScopeBioseqs::with_query_ids(
+                    &queries,
+                    &subject_bioseqs,
+                    inputs.loaders,
+                    load_names,
+                    |at| ids[at],
+                ),
                 ids,
                 shown,
             ),
@@ -1320,6 +1346,7 @@ impl Document {
                     &queries,
                     &subject_bioseqs,
                     inputs.loaders,
+                    load_names,
                     |at| {
                         if at >= own_queries {
                             return queries[at].seq_ids();
@@ -1474,7 +1501,7 @@ impl Document {
             )?);
         }
         for (q, set) in sets.iter().enumerate() {
-            if located {
+            if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
@@ -1912,7 +1939,7 @@ impl Document {
             });
             self.held_iters = kept.collect();
         }
-        if is_xml2 && located && self.obj1_queries.is_none() {
+        if is_xml2 && inputs.seq_loc_list && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
             let located = queries
@@ -2343,8 +2370,8 @@ impl ScopeBindings {
 
     /// The bindings that the prefetch's bulk lookup makes of the handles that it asks (`ids`,
     /// `PrefetchRead::firsts`) and that the query data sources of objects 2..N find: each to the
-    /// first data source's Bioseq ([`SourceFinds::first`]), of those that the scope binds
-    /// nothing for yet (`unbound`), which it touches ([`ScopeSources::prefetch_finds`]).
+    /// first data source's Bioseq (also where a single lookup conflicts), of those that the scope
+    /// binds nothing for yet (`unbound`), which it touches ([`ScopeSources::prefetch_finds`]).
     fn prefetch_binds<'i>(
         &self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
@@ -2675,7 +2702,7 @@ impl<'a> OwnQueries<'a> {
     /// object 1's), whose report shows what the scope finds for that first id; the entry's own
     /// for any other query. Line RG-F3 item WKF-L3, rows `wkfl3_L2Rsgs_*` of WKFL3-17k4 (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 3's query `lcl|"5"`, bound to object 2's Bioseq
-    /// [`gb|AB000021.1|`, `lcl|"5"`], shows that Bioseq's `AB000021.1` and title.
+    /// \[`gb|AB000021.1|`, `lcl|"5"`\], shows that Bioseq's `AB000021.1` and title.
     fn seq_ids<'q>(&self, q: usize, entry: &'q QueryEntry<'_>) -> QueryIds<'q>
     where
         'a: 'q,
@@ -3349,8 +3376,8 @@ impl<'v> ScopeSources<'v> {
     /// that the scope bound a handle to, `x_IsBetter`, else the first added), and only where none
     /// of those has the id, of the whole data source (`whole_finds`); none where it finds none or
     /// several alike. Line RG-F3 item WKF-L3, WKFL3-17k5 and 17k6, rows `wkfl3_L2Esgp_*`,
-    /// `wkfl3_p*` and `wkfl3_q*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3 = [`gb|AB000021.1|`],
-    /// [`lcl|"5"`, `gb|AB000021.1|`] shows its second query for `gb|AB000021.1|` once a lookup
+    /// `wkfl3_p*` and `wkfl3_q*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3 = \[`gb|AB000021.1|`\],
+    /// \[`lcl|"5"`, `gb|AB000021.1|`\] shows its second query for `gb|AB000021.1|` once a lookup
     /// of `lcl|"5"` touched it, its first otherwise.
     fn source_finds(
         &self,
@@ -3773,6 +3800,13 @@ fn held_lookups<'h>(held: &'h [HeldReport<'_>]) -> (Vec<&'h ParsedSeqId>, Vec<us
     (ids, at)
 }
 
+/// `tabular::load_names` of the Seq-ids of the held reports `held` ([`held_lookups`]), whose
+/// objects' readers saw them, not this object's: whether one of them can take a load of the
+/// database (`database`: one is read) by a name alone.
+fn held_load_names(database: bool, held: &[HeldReport<'_>]) -> bool {
+    database && held_lookups(held).0.into_iter().any(asks_name_blockers)
+}
+
 /// The groups of the result sets of a flushing object and of the reports kept past their
 /// objects that it groups ([`HeldValues`]), of which `make_held` makes held reports' `Hit`s.
 struct HeldGroups<'g, 'r> {
@@ -3852,11 +3886,12 @@ fn made_at_error<'q>(
         .unwrap_or_default();
     let mut queries = values.entries(&reports, earlier, &subject_bioseqs, head.believe);
     queries.extend(earlier.entries(&[], &queries, head.believe));
-    let inputs = head.object_inputs(run);
-    let mut scope =
-        ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
-            queries[at].seq_ids()
-        });
+    // An Error object has no queries and no Seq-aligns of its own.
+    let inputs = head.object_inputs(run, false);
+    let database = inputs.database.is_some();
+    let load_names = super::tabular::load_names(database, &queries, &[], &[], inputs.seq_ids)
+        || held_load_names(database, &reports);
+    let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders, load_names);
     let aligns = object_aligns((&[], &[]), &sets, None, head.hitlist, kept.kept());
     let query_scope = QueryScope::new(sources, scope_ids, &kept.queries, None);
     let (held_ids, _) = held_lookups(&reports);

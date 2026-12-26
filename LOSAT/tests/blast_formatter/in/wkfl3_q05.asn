@@ -541,9 +541,9 @@ Blast4-archive ::= {
           seq {
             id {
               genbank {
- accession "AB000021",
- version 1
- }
+                accession "AB000021",
+                version 1
+              }
             },
             descr {
               user {
@@ -568,10 +568,10 @@ Blast4-archive ::= {
           seq {
             id {
               local str "5",
-genbank {
- accession "AB000021",
- version 1
- }
+              genbank {
+                accession "AB000021",
+                version 1
+              }
             },
             descr {
               user {
@@ -596,13 +596,13 @@ genbank {
           seq {
             id {
               genbank {
- accession "AB000099",
- version 1
- },
-genbank {
- accession "AB000021",
- version 1
- }
+                accession "AB000099",
+                version 1
+              },
+              genbank {
+                accession "AB000021",
+                version 1
+              }
             },
             descr {
               user {
@@ -823,15 +823,18 @@ BC26594FDC88'H
           numseg 1,
           ids {
             genbank {
- accession "AB000021",
- version 1
- },
+              accession "AB000021",
+              version 1
+            },
             genbank {
- accession "AB000099",
- version 1
- }
+              accession "AB000099",
+              version 1
+            }
           },
-          starts { 0, 0 },
+          starts {
+            0,
+            0
+          },
           lens {
             120
           },
@@ -875,9 +878,9 @@ BC26594FDC88'H
           numseg 1,
           ids {
             genbank {
- accession "AB000021",
- version 1
- },
+              accession "AB000021",
+              version 1
+            },
             genbank {
               accession "AB000001",
               version 1
@@ -930,9 +933,9 @@ BC26594FDC88'H
           numseg 1,
           ids {
             genbank {
- accession "AB000099",
- version 1
- },
+              accession "AB000099",
+              version 1
+            },
             genbank {
               accession "AB000001",
               version 1

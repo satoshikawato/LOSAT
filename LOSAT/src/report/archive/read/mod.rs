@@ -33,7 +33,9 @@ use std::io::Read;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_input::{Input, R};
-use crate::report::serial::asn_types::read::{Built, Classes, ObjectStream, TypedReader};
+use crate::report::serial::asn_types::read::{
+    Built, Classes, ObjectStream, SeqIdsRead, TypedReader,
+};
 use crate::report::serial::asn_types::stream::{BinaryStream, TextStream, XmlStream};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
@@ -120,6 +122,9 @@ pub(crate) struct Archive {
 pub(crate) struct Search {
     pub(crate) request: Request,
     pub(crate) results: Results,
+    /// What the reader saw of the object's Seq-ids (`ObjectStream::seq_ids_read`): of its request
+    /// and its results, the Seq-aligns' ids among them.
+    pub(crate) seq_ids: SeqIdsRead,
 }
 
 /// The underlying object stream of an archive, by its encoding (`CRemoteBlast::x_Init`,
@@ -221,8 +226,9 @@ fn next_from<I: Input, C: Classes>(
     }
     let (value, posts) = objects.read_object(named::BLAST4_ARCHIVE);
     let null_element = objects.null_element_read();
+    let seq_ids = objects.seq_ids_read();
     Some((
-        value.map(|value| Archive::from_value(value, null_element)),
+        value.map(|value| Archive::from_value(value, null_element, seq_ids)),
         posts,
     ))
 }
@@ -366,9 +372,10 @@ impl Archive {
     /// (`Stop::NullElement`): the messages before any is posted, the search after the checks of
     /// its body and `ident`, the results after the request. The messages and the results are
     /// walked for such an element only when the reader kept one in the object (`null_element`,
-    /// `ObjectStream::null_element_read`).
+    /// `ObjectStream::null_element_read`). The search keeps what the reader saw of the object's
+    /// Seq-ids (`seq_ids`, `ObjectStream::seq_ids_read`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
-    pub(crate) fn from_value(mut value: Value, null_element: bool) -> Archive {
+    pub(crate) fn from_value(mut value: Value, null_element: bool, seq_ids: SeqIdsRead) -> Archive {
         use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
         let messages = value
             .member(MESSAGES.index())
@@ -393,6 +400,7 @@ impl Archive {
             request => Ok(request.map(|request| Search {
                 request,
                 results: Results::from_value(results),
+                seq_ids,
             })),
         });
         Archive { messages, search }

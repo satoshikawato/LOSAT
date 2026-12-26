@@ -15039,8 +15039,13 @@ fn kept_bioseq(
     }
 }
 
-/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`.
-fn loader_keeps(set: &crate::seqid::DeflineSet, loader_id: &crate::seqid::ParsedSeqId) -> bool {
+/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`; also
+/// blast_formatter's test of the database sequence that its lookup of an archive's Seq-id gives
+/// (`blast_formatter::tabular::database_sequence_of`).
+pub(crate) fn loader_keeps(
+    set: &crate::seqid::DeflineSet,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
     holds_loader_id(set.ids(), loader_id)
 }
 

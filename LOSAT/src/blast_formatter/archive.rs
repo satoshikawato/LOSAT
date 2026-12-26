@@ -58,7 +58,7 @@ use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::asn_types::read::{Built, ClassSet};
+use crate::report::serial::asn_types::read::{Built, ClassSet, SeqIdsRead};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
 use crate::report::serial::asn_types::table::member;
@@ -1030,6 +1030,8 @@ impl<'r, 'o> Run<'r, 'o> {
             loaders: &self.loaders,
             iteration: Self::iteration(self.psi_step, search_options.program),
             subject_index: &self.subject_index,
+            // An Error object has no Seq-aligns of its own that a lookup walks.
+            seq_ids: (search.as_ref()).map_or(SeqIdsRead::ANY, |search| search.seq_ids),
         };
         // An Error object: its flush of a held XML2/JSON report reads the run's inputs too, and
         // builds the classes of the definition lines where a read of a held hit's subject does
@@ -1331,6 +1333,7 @@ impl<'r, 'o> Run<'r, 'o> {
                     loaders: &self.loaders,
                     iteration,
                     subject_index: &self.subject_index,
+                    seq_ids: search.seq_ids,
                 },
             };
             let outcome = doc.object(&obj_args, obj1, last, &mut self.output, diag);
@@ -1356,6 +1359,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 loaders: &self.loaders,
                 iteration,
                 subject_index: &self.subject_index,
+                seq_ids: search.seq_ids,
+                seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's

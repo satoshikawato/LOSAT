@@ -64,7 +64,9 @@ jobs:
             tests)
               rustc -Vv
               cargo test --manifest-path LOSAT/Cargo.toml --locked --lib left_walk -- --nocapture
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_ungapped_sent -- --nocapture ;;
+              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_ungapped_sent -- --nocapture
+              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_seed_fused
+              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib blastx::x_seed_diag ;;
             *)
               rustc -Vv
               grep -rnE 'is_x86_feature_detected!\("avx512|target_feature\(enable = "avx512' LOSAT/src | head -100 || :
@@ -88,12 +90,12 @@ jobs:
 
   run:
     needs: compile
-    if: always() && !cancelled()
+    if: success()
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        panel: ['pilot 4 pilot', 'pilot 4 auditV1', 'real 4 auditV1', 'main 4 auditV1', 'main 4 pilot', 'AP027078 4 auditV1', 'AP027078 4 pilot', 'real 4 pilot']
+        panel: ['main1', 'main2', 'main3', 'main4', 'main5', 'AP027078', 'AP027131', 'real', 'biased', 'auditO', 'auditS', 'auditV1', 'auditV2', 'maincheck', 'db', 'one', 'many', 'q2', 'd2', 'both', 'short0', 'short1', 'short2', 'ramdev', 'ramO', 'ramS', 'ramV1', 'ramV2']
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -120,7 +122,7 @@ jobs:
           export PATH="$PWD/bin:$PATH"
           sha256sum bin/*
           lscpu
-          python3 -u lab/run.py ${{ matrix.panel }}
+          bash lab/panel.sh "${{ matrix.panel }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

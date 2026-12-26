@@ -1,56 +1,125 @@
 diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
-index 40526a9..64373b0 100644
+index 40526a9..9af38ed 100644
 --- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
 +++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
-@@ -462,6 +462,47 @@ impl BlastpPrelimKernel<'_> {
+@@ -462,6 +462,96 @@ impl BlastpPrelimKernel<'_> {
          // with the block's byte table (BLOSUM62's, or another matrix's: item SC2c). The macro's
          // closure is a type of its own, so the loops of the closure above keep their own
          // instances.
 +
 +        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
 +        use blastp::x_ungapped_sent::left;
-+        let left_cfg=left::config();
-+        let mut left_log=left::Audit::default();
-+        macro_rules! left_scan{
++        let left_cfg = left::config();
++        let mut left_log = left::Audit::default();
++        left_log.phase = s_idx;
++        macro_rules! left_scan {
 +            ($sq:expr,$ss:expr,$table:expr) => {{
-+                let mut done=false;
-+                #[cfg(target_arch="x86_64")]
-+                if left_cfg.mode!=0 && window==40 && word_size==3 && !args.ungapped {
-+                    let ctx=|a:i32,diff:i32|{
-+                        let (idx,base)=x_context_table.get_with_start(a).unwrap_or_else(||{
-+                            let k=blastp_context_idx_for_query_offset_with_bounds(contexts.as_slice(),context_lookup_bounds,a);
-+                            (k,contexts[k].frame_base)
++                let mut done = false;
++                #[cfg(target_arch = "x86_64")]
++                if left_cfg.mode != 0 && window == 40 && word_size == 3 && !args.ungapped {
++                    let ctx = |a: i32, diff: i32| {
++                        let (idx, base) = x_context_table.get_with_start(a).unwrap_or_else(|| {
++                            let k = blastp_context_idx_for_query_offset_with_bounds(
++                                contexts.as_slice(),
++                                context_lookup_bounds,
++                                a,
++                            );
++                            (k, contexts[k].frame_base)
 +                        });
-+                        if (a.wrapping_sub(diff) as u32)<base as u32{None}
-+                        else{Some((x_dropoff_per_context[idx],word_cutoff_scores[idx]))}
++                        if (a.wrapping_sub(diff) as u32) < base as u32 {
++                            None
++                        } else {
++                            Some((x_dropoff_per_context[idx], word_cutoff_scores[idx]))
++                        }
 +                    };
 +                    macro_rules! perform {
 +                        ($check:literal) => {
-+                            blastp::x_seed_fused::x_left_cells($table,subject_sequence,subject.aa_len,
-+                                &mut scratch.diag_array,diag_mask,subject_diag_offset,window,word_size,
-+                                $check && s_idx%251==0,
-+                                |hits,b,diag,gaps|{
-+                                    left::cell::<$check>(left_cfg,$sq,$ss,hits,b,diag,diag_mask,subject_diag_offset,gaps,&mut left_log,ctx,
-+                                       |q,s,h|{let u=&h.ungapped_data;
-+                                        blastp_save_init_hsp(&mut init_hsps,u.q_start,u.s_start,q,s,u.length,u.score);
-+                                    });
-+                                })
++                            blastp::x_seed_fused::x_left_cells(
++                                $table,
++                                subject_sequence,
++                                subject.aa_len,
++                                &mut scratch.diag_array,
++                                diag_mask,
++                                subject_diag_offset,
++                                window,
++                                word_size,
++                                $check && s_idx % 251 == 0,
++                                |hits, b, diag, gaps| {
++                                    left::cell::<$check>(
++                                        left_cfg,
++                                        $sq,
++                                        $ss,
++                                        hits,
++                                        b,
++                                        diag,
++                                        diag_mask,
++                                        subject_diag_offset,
++                                        gaps,
++                                        &mut left_log,
++                                        ctx,
++                                        |q, s, h| {
++                                            let u = &h.ungapped_data;
++                                            blastp_save_init_hsp(
++                                                &mut init_hsps,
++                                                u.q_start,
++                                                u.s_start,
++                                                q,
++                                                s,
++                                                u.length,
++                                                u.score,
++                                            );
++                                        },
++                                    );
++                                },
++                            )
 +                        };
 +                    }
-+                    done=if left_cfg.audit{perform!(true)}else{perform!(false)};
-+                    left_log.active=done;
++                    done = if left_cfg.audit {
++                        perform!(true)
++                    } else {
++                        perform!(false)
++                    };
++                    left_log.active = done;
 +                }
-+                if !done{
-+                    blastp::x_seed_fused::x_scan_two_hit($table,subject_sequence,subject.aa_len,
-+                        &mut scratch.diag_array,diag_mask,subject_diag_offset,window,word_size,
-+                        x_candidate_sent!($sq,$ss));
++                if !done {
++                    blastp::x_seed_fused::x_scan_two_hit(
++                        $table,
++                        subject_sequence,
++                        subject.aa_len,
++                        &mut scratch.diag_array,
++                        diag_mask,
++                        subject_diag_offset,
++                        window,
++                        word_size,
++                        x_candidate_sent!($sq, $ss),
++                    );
 +                }
 +            }};
 +        }
          macro_rules! x_candidate_sent {
              ($sent_query:expr, $sent_subject:expr) => {
                  |query_offset: i32,
-@@ -530,6 +571,10 @@ impl BlastpPrelimKernel<'_> {
+@@ -496,7 +586,9 @@ impl BlastpPrelimKernel<'_> {
+                     // (`x_ungapped_sent::two_hit`)
+                     // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` (or `new_of`)
+                     // checked.
+-                    let extended = unsafe {
++                    let extended = if left_cfg.audit && (left_log.events.wrapping_add(s_idx as u64) & 31)==0 {
++                        left::probe($sent_query,$sent_subject,query_offset,subject_offset,last_hit,x_drop,&mut left_log)
++                    } else {unsafe {
+                         blastp::x_ungapped_sent::two_hit(
+                             $sent_query,
+                             $sent_subject,
+@@ -505,7 +597,7 @@ impl BlastpPrelimKernel<'_> {
+                             q_right_off,
+                             x_drop,
+                         )
+-                    };
++                    }};
+                     let Some(ungapped_hit) = extended else {
+                         return;
+                     };
+@@ -530,6 +622,10 @@ impl BlastpPrelimKernel<'_> {
                      } else {
                          diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                      }
@@ -61,7 +130,7 @@ index 40526a9..64373b0 100644
                  }
              };
          }
-@@ -743,29 +788,9 @@ impl BlastpPrelimKernel<'_> {
+@@ -743,29 +839,9 @@ impl BlastpPrelimKernel<'_> {
                      x_candidate,
                  );
              } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
@@ -76,7 +145,7 @@ index 40526a9..64373b0 100644
 -                    word_size,
 -                    x_candidate_sent!(sent_query, sent_subject),
 -                );
-+                left_scan!(sent_query,sent_subject,aa_lookup);
++                left_scan!(sent_query, sent_subject, aa_lookup);
              } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
 -                blastp::x_seed_fused::x_scan_two_hit(
 -                    aa_lookup,
@@ -89,239 +158,517 @@ index 40526a9..64373b0 100644
 -                    word_size,
 -                    x_candidate_sent!(sent_query, sent_subject),
 -                );
-+                left_scan!(sent_query,sent_subject,aa_lookup);
++                left_scan!(sent_query, sent_subject, aa_lookup);
              } else {
                  match &lookup {
                      BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-@@ -878,6 +903,7 @@ impl BlastpPrelimKernel<'_> {
+@@ -878,6 +954,11 @@ impl BlastpPrelimKernel<'_> {
          // lists in `subject_result`, with the subject's letters and word cutoffs made above. An
          // ungapped search (`-ungapped`) takes `ungapped_subject` instead: its HSPs are the ungapped
          // hits (decision D2 of task O4b: the one place where the mode enters the kernel).
-+        let left_initial=if left_cfg.audit{left::digest(format!("{:?}",init_hsps).as_bytes())}else{0};
++        let left_initial = if left_cfg.audit {
++            left::digest(format!("{:?}", init_hsps).as_bytes())
++        } else {
++            0
++        };
          let scanned = ScannedSubject {
              subject,
              subject_sequence,
-@@ -896,6 +922,13 @@ impl BlastpPrelimKernel<'_> {
+@@ -896,6 +977,20 @@ impl BlastpPrelimKernel<'_> {
                      .store(true, std::sync::atomic::Ordering::Relaxed);
              }
          }
-+        if left_cfg.audit{
-+            let mut late=0u64;
-+            for (qi,list) in &subject_result.x_compact_hsp_lists{
-+                late=late.wrapping_mul(1099511628211)^left::digest(format!("{} {:?}",qi,list.hsps).as_bytes());
++        if left_cfg.audit {
++            let mut late = 0u64;
++            for (qi, list) in &subject_result.x_compact_hsp_lists {
++                late = late.wrapping_mul(1099511628211)
++                    ^ left::digest(format!("{} {:?}", qi, list.hsps).as_bytes());
 +            }
-+            left_log.emit(args.first_query_ordinal as u64+self.x_trace_query_base as u64,s_idx,chunk,left_initial,late);
++            left_log.emit(
++                args.first_query_ordinal as u64 + self.x_trace_query_base as u64,
++                s_idx,
++                chunk,
++                left_initial,
++                late,
++            );
 +        }
      }
  
      /// [`Self::search_subject_in`] for a negative `-window_size` (a hand-edited search strategy: the
 diff --git a/LOSAT/src/algorithm/blastp/left.rs b/LOSAT/src/algorithm/blastp/left.rs
 new file mode 100644
-index 0000000..b63d37f
+index 0000000..a10516e
 --- /dev/null
 +++ b/LOSAT/src/algorithm/blastp/left.rs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,462 @@
 +//! Experimental BLASTP-only scheduling. The reference result is committed
 +//! in the input order before returning to the diagonal scanner.
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:512-606,804-921,1089-1158
-+use super::{best_of,left_walk::{self,Answer,Lane},two_hit,walk,XSentQuery,XSentSubject,OnceLock,BlastpTwoHitUngappedResult as Hit,BlastpUngappedData};
++use super::{
++    best_of,
++    left_walk::{self, Answer, Lane},
++    two_hit, walk, BlastpTwoHitUngappedResult as Hit, BlastpUngappedData, OnceLock, XSentQuery,
++    XSentSubject,
++};
 +use crate::algorithm::common::diag_entry::DiagStruct;
 +use std::time::Instant;
 +
-+#[derive(Clone,Copy,Default)]
-+pub(crate) struct Config {pub mode:u8,pub audit:bool}
-+pub(crate) fn config()->Config{
-+    static C:OnceLock<Config>=OnceLock::new();
-+    *C.get_or_init(||Config{mode:match std::env::var("LOSAT_X_LEFT").as_deref(){Ok("S")=>1,Ok("V1")=>2,_=>0},audit:std::env::var("LOSAT_X_LEFT_AUDIT").as_deref()==Ok("1")})
++#[derive(Clone, Copy, Default)]
++pub(crate) struct Config {
++    pub mode: u8,
++    pub audit: bool,
++}
++pub(crate) fn config() -> Config {
++    static C: OnceLock<Config> = OnceLock::new();
++    *C.get_or_init(|| Config {
++        mode: match std::env::var("LOSAT_X_LEFT").as_deref() {
++            Ok("S") => 1,
++            Ok("V1") => 2,
++            Ok("V2") => 3,
++            _ => 0,
++        },
++        audit: std::env::var("LOSAT_X_LEFT_AUDIT").as_deref() == Ok("1"),
++    })
 +}
 +#[derive(Default)]
-+pub(crate) struct Audit{
-+    events:u64,hash:u64,result:u64,reads:[u64;2],zeros:[u64;2],right:u64,saved:u64,
-+    widths:[u64;9],cells:[u64;17],gap:[u64;9],ll:[u64;11],rl:[u64;11],
-+    vector:u64,issued:u64,used:u64,tail:u64,pre:u64,nonempty:u64,
-+    ns:[u64;7],sampled:u64,measured:u64,skipped:u64,eq:[u64;3],
-+    pub active:bool,
++pub(crate) struct Audit {
++    pub events: u64,
++    hash: u64,
++    result: u64,
++    reads: [u64; 2],
++    zeros: [u64; 2],
++    right: u64,
++    saved: u64,
++    widths: [u64; 9],
++    cells: [u64; 17],
++    gap: [u64; 9],
++    ll: [u64; 11],
++    rl: [u64; 11],
++    vector: u64,
++    issued: u64,
++    used: u64,
++    tail: u64,
++    pre: u64,
++    nonempty: u64,
++    ns: [u64; 7],
++    sampled: u64,
++    measured: u64,
++    skipped: u64,
++    eq: [u64; 3],
++    pub active: bool,
++    pub phase: usize,
 +}
-+fn mix(v:u64,n:u64)->u64{v.wrapping_mul(1099511628211)^n}
-+pub(crate) fn digest(bytes:&[u8])->u64{bytes.iter().fold(0u64,|v,b|mix(v,*b as u64))}
-+fn bucket(i:i32)->usize{match i{0=>0,1..=3=>1,4..=7=>2,8..=11=>3,12..=15=>4,16..=23=>5,24..=31=>6,32..=47=>7,48..=63=>8,64..=127=>9,_=>10}}
-+impl Audit{
-+    // No NCBI counterpart. These hashes include every event in scan order.
-+    pub fn record(&mut self,q:i32,s:i32,last:i32,x:i32,cut:i32,h:&Hit,d:&DiagStruct,offset:i32){
-+        self.events+=1;
-+        for n in [q,s,last,x,cut]{self.hash=mix(self.hash,n as u32 as u64)}
-+        let b=&h.ungapped_data;
-+        for n in [b.q_start,b.s_start,b.length,b.score,h.right_extend as i32,h.s_last_off,(b.score>=cut) as i32,d.flag() as i32,d.last_hit().wrapping_sub(offset)]{
-+            self.result=mix(self.result,n as u32 as u64)
-+        }
-+        self.saved+=(b.score>=cut) as u64;
-+        if (-1..=1).contains(&(b.score-cut)){self.eq[(1+b.score-cut) as usize]+=1}
-+        self.right+=h.right_extend as u64;
++fn mix(v: u64, n: u64) -> u64 {
++    v.wrapping_mul(1099511628211) ^ n
++}
++pub(crate) fn digest(bytes: &[u8]) -> u64 {
++    bytes.iter().fold(0u64, |v, b| mix(v, *b as u64))
++}
++fn bucket(i: i32) -> usize {
++    match i {
++        0 => 0,
++        1..=3 => 1,
++        4..=7 => 2,
++        8..=11 => 3,
++        12..=15 => 4,
++        16..=23 => 5,
++        24..=31 => 6,
++        32..=47 => 7,
++        48..=63 => 8,
++        64..=127 => 9,
++        _ => 10,
 +    }
-+    pub fn emit(&self,base:u64,oid:usize,chunk:bool,init:u64,late:u64){
-+        eprintln!("LEFT qbase={} oid={} chunk={} events={} hash={} result={} init={} late={} active={} pre={} right={} saved={} reads={:?} zeros={:?} widths={:?} cells={:?} gap={:?} ll={:?} rl={:?} vector={} issued={} used={} tail={} nonempty={} ns={:?} sampled={} measured={} skipped={} nearcut={:?}",
-+        base,oid,chunk as u8,self.events,self.hash,self.result,init,late,self.active as u8,self.pre,self.right,self.saved,self.reads,self.zeros,self.widths,self.cells,self.gap,self.ll,self.rl,self.vector,self.issued,self.used,self.tail,self.nonempty,self.ns,self.sampled,self.measured,self.skipped,self.eq);
++}
++impl Audit {
++    // No NCBI counterpart. These hashes include every event in scan order.
++    pub fn record(
++        &mut self,
++        q: i32,
++        s: i32,
++        last: i32,
++        x: i32,
++        cut: i32,
++        h: &Hit,
++        d: &DiagStruct,
++        offset: i32,
++    ) {
++        self.events += 1;
++        for n in [q, s, last, x, cut] {
++            self.hash = mix(self.hash, n as u32 as u64)
++        }
++        let b = &h.ungapped_data;
++        for n in [
++            b.q_start,
++            b.s_start,
++            b.length,
++            b.score,
++            h.right_extend as i32,
++            h.s_last_off,
++            (b.score >= cut) as i32,
++            d.flag() as i32,
++            d.last_hit().wrapping_sub(offset),
++        ] {
++            self.result = mix(self.result, n as u32 as u64)
++        }
++        self.saved += (b.score >= cut) as u64;
++        if (-1..=1).contains(&(b.score - cut)) {
++            self.eq[(1 + b.score - cut) as usize] += 1
++        }
++        self.right += h.right_extend as u64;
++    }
++    pub fn emit(&self, base: u64, oid: usize, chunk: bool, init: u64, late: u64) {
++        eprintln!("LEFT qbase={} oid={} chunk={} events={} hash={} result={} init={} late={} active={} pre={} right={} saved={} reads={:?} zeros={:?} widths={:?} cells={:?} gap={:?} ll={:?} rl={:?} vector={} issued={} used={} tail={} nonempty={} ns={:?} sampled={} measured={} skipped={} nearcut={:?} workerbytes={} auditbytes={}",
++        base,oid,chunk as u8,self.events,self.hash,self.result,init,late,self.active as u8,self.pre,self.right,self.saved,self.reads,self.zeros,self.widths,self.cells,self.gap,self.ll,self.rl,self.vector,self.issued,self.used,self.tail,self.nonempty,self.ns,self.sampled,self.measured,self.skipped,self.eq,std::mem::size_of::<Batch>()+std::mem::size_of::<[Answer;8]>(),std::mem::size_of::<Audit>());
 +    }
 +}
 +
-+#[derive(Clone,Copy,Default)]
-+struct Item {q:i32,last:i32,cut:i32,idx:usize}
++#[derive(Clone, Copy, Default)]
++struct Item {
++    q: i32,
++    last: i32,
++    cut: i32,
++    idx: usize,
++}
 +#[derive(Default)]
-+struct Batch {items:[Item;8], lanes:[Lane;8]}
++struct Batch {
++    items: [Item; 8],
++    lanes: [Lane; 8],
++}
 +
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1122
 +#[inline(always)]
-+fn turn(q:&XSentQuery,s:XSentSubject<'_>,a:i32,b:i32,x:i32)->Lane{
-+    let mut v=0;
-+    let mut best=0;
-+    for i in 1..=3{
-+        let k=q.padded[a as usize+i] as usize|s.aa_seq[b as usize+i] as usize;
-+        v+=q.keys[k];
-+        best=best.max(v);
++fn turn(q: &XSentQuery, s: XSentSubject<'_>, a: i32, b: i32, x: i32) -> Lane {
++    let mut v = 0;
++    let mut best = 0;
++    for i in 1..=3 {
++        let k = q.padded[a as usize + i] as usize | s.aa_seq[b as usize + i] as usize;
++        v += q.keys[k];
++        best = best.max(v);
 +    }
-+    let d=best_of(best).1 as i32;
-+    Lane{q:a+d,s:b+d,x}
++    let d = best_of(best).1 as i32;
++    Lane {
++        q: a + d,
++        s: b + d,
++        x,
++    }
 +}
 +
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-863,1137-1158
 +#[inline(always)]
-+fn finish(q:&XSentQuery,s:XSentSubject<'_>,p:Lane,a:Answer,last:i32)->(Hit,i32){
-+    let right=a.len>=p.s-(last+3);
-+    let (best,len,end)=if right {
++fn finish(q: &XSentQuery, s: XSentSubject<'_>, p: Lane, a: Answer, last: i32) -> (Hit, i32) {
++    let right = a.len >= p.s - (last + 3);
++    let (best, len, end) = if right {
 +        // SAFETY: word and X were checked. p is at most the residue count;
 +        // adding one in the padded array can only reach the final sentinel.
-+        unsafe{walk::<true,u16>(q.keys.as_ptr(),q.padded.as_ptr().add(p.q as usize+1),
-+             s.aa_seq.as_ptr().add(p.s as usize+1),p.x,a.score)}
-+    }else{(0,0,0)};
-+    (Hit{ungapped_data:BlastpUngappedData{q_start:p.q-a.len,s_start:p.s-a.len,
-+        length:a.len+len as i32,score:a.score.max(best)},right_extend:right,s_last_off:p.s+end as i32},
-+        if right {end as i32+1}else{0})
++        unsafe {
++            walk::<true, u16>(
++                q.keys.as_ptr(),
++                q.padded.as_ptr().add(p.q as usize + 1),
++                s.aa_seq.as_ptr().add(p.s as usize + 1),
++                p.x,
++                a.score,
++            )
++        }
++    } else {
++        (0, 0, 0)
++    };
++    (
++        Hit {
++            ungapped_data: BlastpUngappedData {
++                q_start: p.q - a.len,
++                s_start: p.s - a.len,
++                length: a.len + len as i32,
++                score: a.score.max(best),
++            },
++            right_extend: right,
++            s_last_off: p.s + end as i32,
++        },
++        if right { end as i32 + 1 } else { 0 },
++    )
 +}
 +
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-606,886-921,1089-1158
 +// Verification uses the original complete function, plus independent prefix
 +// arithmetic and the existing scalar walk to also compare its stopping point.
-+fn verify(q:&XSentQuery,s:XSentSubject<'_>,b:i32,t:Item,p:Lane,a:Answer,h:&Hit,d:&DiagStruct,offset:i32){
-+    let (mut v,mut best,mut n)=(0,0,0);
-+    for i in 1..=3{
-+        let idx=q.padded[(t.q+i) as usize] as usize|s.aa_seq[(b+i) as usize] as usize;
-+        v+=((q.keys[idx]+1)>>32) as i32;
-+        if v>best{best=v;n=i}
++fn verify(
++    q: &XSentQuery,
++    s: XSentSubject<'_>,
++    b: i32,
++    t: Item,
++    p: Lane,
++    a: Answer,
++    h: &Hit,
++    d: &DiagStruct,
++    offset: i32,
++) {
++    let (mut v, mut best, mut n) = (0, 0, 0);
++    for i in 1..=3 {
++        let idx = q.padded[(t.q + i) as usize] as usize | s.aa_seq[(b + i) as usize] as usize;
++        v += ((q.keys[idx] + 1) >> 32) as i32;
++        if v > best {
++            best = v;
++            n = i
++        }
 +    }
-+    assert_eq!((p.q,p.s),(t.q+n,b+n));
-+    let mut lanes=[Lane::default();8];lanes[0]=p;
++    assert_eq!((p.q, p.s), (t.q + n, b + n));
++    let mut lanes = [Lane::default(); 8];
++    lanes[0] = p;
 +    // SAFETY: same validated X and offsets as below.
-+    let exact=unsafe{left_walk::run::<false>(q,s,&lanes,1)}[0];
-+    assert_eq!(exact,a);
-+    let r=unsafe{two_hit(q,s,t.last+3,b as usize,t.q as usize,p.x)}.unwrap();
-+    let view=|h:&Hit|{let u=&h.ungapped_data;(u.q_start,u.s_start,u.length,u.score,h.s_last_off,h.right_extend,u.score>=t.cut)};
-+    assert_eq!(view(&r),view(h));
-+    let mut exp=DiagStruct::default();
++    let exact = unsafe { left_walk::run::<false>(q, s, &lanes, 1) }[0];
++    assert_eq!(exact, a);
++    let r = unsafe { two_hit(q, s, t.last + 3, b as usize, t.q as usize, p.x) }.unwrap();
++    let view = |h: &Hit| {
++        let u = &h.ungapped_data;
++        (
++            u.q_start,
++            u.s_start,
++            u.length,
++            u.score,
++            h.s_last_off,
++            h.right_extend,
++            u.score >= t.cut,
++        )
++    };
++    assert_eq!(view(&r), view(h));
++    let mut exp = DiagStruct::default();
 +    exp.set_flag(r.right_extend as u32);
-+    exp.set_last_hit(if r.right_extend{r.s_last_off-2+offset}else{b+offset});
-+    assert_eq!(d.raw_bits(),exp.raw_bits());
++    exp.set_last_hit(if r.right_extend {
++        r.s_last_off - 2 + offset
++    } else {
++        b + offset
++    });
++    assert_eq!(d.raw_bits(), exp.raw_bits());
 +}
 +
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
 +// No pending entry survives a callback. Only integer indices are staged.
 +#[allow(clippy::too_many_arguments)]
 +#[inline(never)]
-+pub(crate) fn cell<const CHECK:bool>(
-+    cfg:Config, q:&XSentQuery,s:XSentSubject<'_>, hits:&[i32],b:i32,diag:&mut[DiagStruct],mask:i32,offset:i32,
-+    gaps:&[u64;9],audit:&mut Audit,ctx:impl Fn(i32,i32)->Option<(i32,i32)>,mut save:impl FnMut(i32,i32,&Hit)
-+){
-+    if CHECK{
-+        audit.pre+=hits.len() as u64;
-+        for (dst,src) in audit.gap.iter_mut().zip(gaps){*dst+=*src}
-+        if !hits.is_empty(){audit.nonempty+=1}
++pub(crate) fn cell<const CHECK: bool>(
++    cfg: Config,
++    q: &XSentQuery,
++    s: XSentSubject<'_>,
++    hits: &[i32],
++    b: i32,
++    diag: &mut [DiagStruct],
++    mask: i32,
++    offset: i32,
++    gaps: &[u64; 9],
++    audit: &mut Audit,
++    ctx: impl Fn(i32, i32) -> Option<(i32, i32)>,
++    mut save: impl FnMut(i32, i32, &Hit),
++) {
++    if CHECK {
++        audit.pre += hits.len() as u64;
++        for (dst, src) in audit.gap.iter_mut().zip(gaps) {
++            *dst += *src
++        }
++        if !hits.is_empty() {
++            audit.nonempty += 1
++        }
 +    }
-+    if hits.is_empty(){if CHECK{audit.cells[0]+=1}return}
-+    let timed=CHECK && audit.nonempty%32==1;
-+    let mut i=0;
-+    let mut valid=0usize;
-+    let mut batch=Batch::default();
-+    while i<hits.len(){
-+        let tic=timed.then(Instant::now);
-+        let mut n=0;
-+        while i<hits.len() && n<8{
-+            let a=hits[i];i+=1;
-+            let idx=(a.wrapping_sub(b)&mask) as usize;
-+            let last=diag[idx].last_hit().wrapping_sub(offset);
-+            let Some((x,cut))=ctx(a,b.wrapping_sub(last)) else {diag[idx].set_last_hit(b+offset);continue};
-+            if a as usize+3>q.padded.len()-2 || b as usize+3>s.aa_seq.len()-2{
-+                if CHECK{audit.skipped+=1}
++    if hits.is_empty() {
++        if CHECK {
++            audit.cells[0] += 1
++        }
++        return;
++    }
++    let timed = CHECK && (b as usize).wrapping_add(audit.phase) % 32 == 0;
++    let mut i = 0;
++    let mut valid = 0usize;
++    let mut batch = Batch::default();
++    while i < hits.len() {
++        let tic = timed.then(Instant::now);
++        let mut n = 0;
++        while i < hits.len() && n < 8 {
++            let a = hits[i];
++            i += 1;
++            let idx = (a.wrapping_sub(b) & mask) as usize;
++            let last = diag[idx].last_hit().wrapping_sub(offset);
++            let Some((x, cut)) = ctx(a, b.wrapping_sub(last)) else {
++                diag[idx].set_last_hit(b + offset);
++                continue;
++            };
++            if a as usize + 3 > q.padded.len() - 2 || b as usize + 3 > s.aa_seq.len() - 2 {
++                if CHECK {
++                    audit.skipped += 1
++                }
 +                continue;
 +            }
 +            debug_assert!((1..=127).contains(&x));
-+            batch.items[n]=Item{q:a,last,cut,idx};
-+            batch.lanes[n]=turn(q,s,a,b,x);
-+            n+=1;
++            batch.items[n] = Item {
++                q: a,
++                last,
++                cut,
++                idx,
++            };
++            batch.lanes[n] = turn(q, s, a, b, x);
++            n += 1;
 +        }
-+        if n==0{break}
-+        valid+=n;
-+        let vec=cfg.mode==2;
-+        let start=timed.then(Instant::now);
++        if n == 0 {
++            break;
++        }
++        valid += n;
++        // V2 varies just the partial-batch decision; in particular it does
++        // not score a future residue to guess how long a lane will last.
++        let vec = cfg.mode == 2 || (cfg.mode == 3 && n == 8);
++        let start = timed.then(Instant::now);
 +        // SAFETY: x_left_cells is entered only on AVX2. The 3-letter word
 +        // fits and X is a checked context X. Each turn is within that word.
-+        let ans=unsafe{if vec{left_walk::run::<true>(q,s,&batch.lanes,n)}else{left_walk::run::<false>(q,s,&batch.lanes,n)}};
-+        if let Some(now)=start{
++        let ans = unsafe {
++            if vec {
++                left_walk::run::<true>(q, s, &batch.lanes, n)
++            } else {
++                left_walk::run::<false>(q, s, &batch.lanes, n)
++            }
++        };
++        if let Some(now) = start {
 +            std::hint::black_box(&ans);
-+            audit.ns[1]+=now.elapsed().as_nanos() as u64;
-+            audit.ns[0]+=now.duration_since(tic.unwrap()).as_nanos() as u64;
-+            audit.measured+=1;audit.sampled+=n as u64;
-+            let empty=Instant::now();
++            audit.ns[1] += now.elapsed().as_nanos() as u64;
++            audit.ns[0] += now.duration_since(tic.unwrap()).as_nanos() as u64;
++            audit.measured += 1;
++            audit.sampled += n as u64;
++            let empty = Instant::now();
 +            std::hint::black_box(&batch);
-+            audit.ns[2]+=empty.elapsed().as_nanos() as u64;
++            audit.ns[2] += empty.elapsed().as_nanos() as u64;
 +        }
-+        if CHECK{
-+            audit.widths[n]+=1;
-+            if vec{
-+                audit.vector+=n as u64;
-+                audit.issued+=8*ans[..n].iter().map(|a|a.steps as u64).max().unwrap();
-+                audit.used+=ans[..n].iter().map(|a|a.steps as u64).sum::<u64>();
-+            }else{audit.tail+=n as u64}
++        if CHECK {
++            audit.widths[n] += 1;
++            if vec {
++                audit.vector += n as u64;
++                audit.issued += 8 * ans[..n].iter().map(|a| a.steps as u64).max().unwrap();
++                audit.used += ans[..n].iter().map(|a| a.steps as u64).sum::<u64>();
++            } else {
++                audit.tail += n as u64
++            }
 +        }
-+        for j in 0..n{
-+            let t=batch.items[j];let p=batch.lanes[j];let a=ans[j];
-+            let right=timed.then(Instant::now);
-+            let (h,r)=finish(q,s,p,a,t.last);
-+            if let Some(now)=right{std::hint::black_box(&h);audit.ns[3]+=now.elapsed().as_nanos() as u64}
-+            let write=timed.then(Instant::now);
-+            if h.ungapped_data.score>=t.cut{save(t.q,b,&h);}
-+            let d=&mut diag[t.idx];
-+            if h.right_extend{d.set_flag(1);d.set_last_hit(h.s_last_off-2+offset)}else{d.set_last_hit(b+offset)}
-+            if let Some(now)=write{std::hint::black_box(d.raw_bits());audit.ns[4]+=now.elapsed().as_nanos() as u64}
-+            if CHECK{
-+                verify(q,s,b,t,p,a,&h,d,offset);
-+                audit.record(t.q,b,t.last,p.x,t.cut,&h,d,offset);
-+                audit.ll[bucket(a.steps)]+=1;audit.rl[bucket(r)]+=1;
-+                audit.reads[0]+=a.steps as u64;audit.reads[1]+=r as u64;
-+                if a.steps>0{
-+                    let z=(p.q+1-a.steps) as usize;
-+                    audit.zeros[0]+=(q.padded[z]==0 || s.aa_seq[(p.s+1-a.steps) as usize]==0) as u64;
++        for j in 0..n {
++            let t = batch.items[j];
++            let p = batch.lanes[j];
++            let a = ans[j];
++            let right = timed.then(Instant::now);
++            let (h, r) = finish(q, s, p, a, t.last);
++            if let Some(now) = right {
++                std::hint::black_box(&h);
++                audit.ns[3] += now.elapsed().as_nanos() as u64
++            }
++            let write = timed.then(Instant::now);
++            if h.ungapped_data.score >= t.cut {
++                save(t.q, b, &h);
++            }
++            let d = &mut diag[t.idx];
++            if h.right_extend {
++                d.set_flag(1);
++                d.set_last_hit(h.s_last_off - 2 + offset)
++            } else {
++                d.set_last_hit(b + offset)
++            }
++            if let Some(now) = write {
++                std::hint::black_box(d.raw_bits());
++                audit.ns[4] += now.elapsed().as_nanos() as u64
++            }
++            if CHECK {
++                verify(q, s, b, t, p, a, &h, d, offset);
++                audit.record(t.q, b, t.last, p.x, t.cut, &h, d, offset);
++                audit.ll[bucket(a.steps)] += 1;
++                audit.rl[bucket(r)] += 1;
++                audit.reads[0] += a.steps as u64;
++                audit.reads[1] += r as u64;
++                if a.steps > 0 {
++                    let z = (p.q + 1 - a.steps) as usize;
++                    audit.zeros[0] +=
++                        (q.padded[z] == 0 || s.aa_seq[(p.s + 1 - a.steps) as usize] == 0) as u64;
 +                }
-+                if r>0{audit.zeros[1]+=(q.padded[(p.q+r) as usize]==0 || s.aa_seq[(p.s+r) as usize]==0) as u64}
-+                if timed{
-+                    let st=Instant::now();
-+                    let mut sum=0i64;
-+                    for k in 0..a.steps{
-+                        let idx=q.padded[(p.q-k) as usize] as usize|s.aa_seq[(p.s-k) as usize] as usize;
-+                        sum=sum.wrapping_add(q.keys[idx]);
++                if r > 0 {
++                    audit.zeros[1] += (q.padded[(p.q + r) as usize] == 0
++                        || s.aa_seq[(p.s + r) as usize] == 0)
++                        as u64
++                }
++                if timed {
++                    let st = Instant::now();
++                    let mut sum = 0i64;
++                    for k in 0..a.steps {
++                        let idx = q.padded[(p.q - k) as usize] as usize
++                            | s.aa_seq[(p.s - k) as usize] as usize;
++                        sum = sum.wrapping_add(q.keys[idx]);
 +                    }
-+                    std::hint::black_box(sum);audit.ns[5]+=st.elapsed().as_nanos() as u64;
-+                    let blank=Instant::now();std::hint::black_box(p);audit.ns[6]+=blank.elapsed().as_nanos() as u64;
++                    std::hint::black_box(sum);
++                    audit.ns[5] += st.elapsed().as_nanos() as u64;
++                    let blank = Instant::now();
++                    std::hint::black_box(p);
++                    audit.ns[6] += blank.elapsed().as_nanos() as u64;
 +                }
 +            }
 +        }
 +    }
-+    if CHECK{audit.cells[valid.min(16)]+=1}
++    if CHECK {
++        audit.cells[valid.min(16)] += 1
++    }
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1158
++// One sampled call replaces exactly one existing call. Measure the same
++// pointer walk with a neighboring empty interval and retain the exact answer.
++#[inline(never)]
++pub(crate) fn probe(
++    q: &XSentQuery,
++    s: XSentSubject<'_>,
++    a: i32,
++    b: i32,
++    last: i32,
++    x: i32,
++    audit: &mut Audit,
++) -> Option<Hit> {
++    if a as usize + 3 > q.padded.len() - 2 || b as usize + 3 > s.aa_seq.len() - 2 {
++        return None;
++    }
++    let p = turn(q, s, a, b, x);
++    let empty = Instant::now();
++    std::hint::black_box((p.q, p.s, x));
++    let clock = empty.elapsed().as_nanos() as u64;
++    let start = Instant::now();
++    let result = if p.q > 0 && p.s > 0 {
++        // SAFETY: padded offsets point at the preceding residues and can
++        // only decrement as far as the leading sentinel. X was checked.
++        let (score, len, stop) = unsafe {
++            walk::<false, u16>(
++                q.keys.as_ptr(),
++                q.padded.as_ptr().add(p.q as usize),
++                s.aa_seq.as_ptr().add(p.s as usize),
++                x,
++                0,
++            )
++        };
++        Answer {
++            score,
++            len: len as i32,
++            steps: stop as i32 + 1,
++        }
++    } else {
++        Answer::default()
++    };
++    std::hint::black_box(result);
++    let ns = start.elapsed().as_nanos() as u64;
++    // Avoid counting a descheduled thread as a long extension.
++    if ns < 10000 && clock < 10000 {
++        audit.ns[1] += ns;
++        audit.ns[2] += clock;
++        audit.measured += 1;
++        audit.sampled += 1;
++    } else {
++        audit.skipped += 1
++    }
++    let (out, _) = finish(q, s, p, result, last);
++    let expected = unsafe { two_hit(q, s, last + 3, b as usize, a as usize, x) }.unwrap();
++    assert_eq!(expected, out);
++    Some(out)
 +}
 diff --git a/LOSAT/src/algorithm/blastp/walk.rs b/LOSAT/src/algorithm/blastp/walk.rs
 new file mode 100644
-index 0000000..2f49f62
+index 0000000..3418d28
 --- /dev/null
 +++ b/LOSAT/src/algorithm/blastp/walk.rs
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,137 @@
 +//! Independent left walks from the three-letter prefix turn. A read at index
 +//! zero counts as a step for diagnostics, as in the existing sentinel walk.
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921
@@ -395,12 +742,7 @@ index 0000000..2f49f62
 +#[cfg(target_arch = "x86_64")]
 +#[target_feature(enable = "avx2")]
 +#[inline]
-+unsafe fn vector(
-+    q: &XSentQuery,
-+    s: XSentSubject<'_>,
-+    lane: &[Lane; 8],
-+    n: usize,
-+) -> [Answer; 8] {
++unsafe fn vector(q: &XSentQuery, s: XSentSubject<'_>, lane: &[Lane; 8], n: usize) -> [Answer; 8] {
 +    use std::arch::x86_64::*;
 +    let zero = _mm256_setzero_si256();
 +    let two = _mm256_set1_epi32(2);
@@ -427,13 +769,9 @@ index 0000000..2f49f62
 +        // The query dword covers u16[qi..=qi+1] up to the trailing pad.
 +        // Subject bytes start at max(si-2,0) and end at max(si+1,3),
 +        // at most the final pad. All three gathers suppress inactive loads.
-+        let row = _mm256_mask_i32gather_epi32::<2>(
-+            zero, q.padded.as_ptr().cast(), qi, live,
-+        );
++        let row = _mm256_mask_i32gather_epi32::<2>(zero, q.padded.as_ptr().cast(), qi, live);
 +        let base = _mm256_max_epi32(zero, _mm256_sub_epi32(si, two));
-+        let word = _mm256_mask_i32gather_epi32::<1>(
-+            zero, s.aa_seq.as_ptr().cast(), base, live,
-+        );
++        let word = _mm256_mask_i32gather_epi32::<1>(zero, s.aa_seq.as_ptr().cast(), base, live);
 +        let shift = _mm256_slli_epi32::<3>(_mm256_min_epi32(si, two));
 +        let col = _mm256_srlv_epi32(word, shift);
 +        let index = _mm256_or_si256(
@@ -470,13 +808,13 @@ index 0000000..2f49f62
 +mod tests;
 diff --git a/LOSAT/src/algorithm/blastp/walk_tests.rs b/LOSAT/src/algorithm/blastp/walk_tests.rs
 new file mode 100644
-index 0000000..6658bf0
+index 0000000..a2756c3
 --- /dev/null
 +++ b/LOSAT/src/algorithm/blastp/walk_tests.rs
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,247 @@
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921
-+use super::*;
 +use super::super::{blosum62_keys, padded_rows, KeyTable};
++use super::*;
 +use std::sync::OnceLock;
 +
 +fn query(a: &[u8]) -> XSentQuery {
@@ -523,7 +861,11 @@ index 0000000..6658bf0
 +    let s = XSentSubject::new(buffer).unwrap();
 +    for group in lanes.chunks(8) {
 +        let n = group.len();
-+        let mut input = [Lane { q: i32::MAX, s: 1, x: 1 }; 8];
++        let mut input = [Lane {
++            q: i32::MAX,
++            s: 1,
++            x: 1,
++        }; 8];
 +        input[..n].copy_from_slice(group);
 +        let mut expected = [Answer::default(); 8];
 +        for i in 0..n {
@@ -571,11 +913,28 @@ index 0000000..6658bf0
 +    let s = XSentSubject::new(&b).unwrap();
 +    let lanes = [2, 3, 4, 127, 2, 3, 4, 127].map(|x| Lane { q: 6, s: 6, x });
 +    check(&q, &b, &lanes);
-+    assert_eq!(reference(&q, s, lanes[1]), Answer { score: 4, len: 1, steps: 3 });
-+    assert_eq!(reference(&q, s, lanes[2]), Answer { score: 13, len: 6, steps: 7 });
++    assert_eq!(
++        reference(&q, s, lanes[1]),
++        Answer {
++            score: 4,
++            len: 1,
++            steps: 3
++        }
++    );
++    assert_eq!(
++        reference(&q, s, lanes[2]),
++        Answer {
++            score: 13,
++            len: 6,
++            steps: 7
++        }
++    );
 +    let b = subject(&[1, 1, 1, 1, 1, 20]);
 +    check(&q, &b, &lanes);
-+    assert_eq!(reference(&q, XSentSubject::new(&b).unwrap(), lanes[2]).score, 17);
++    assert_eq!(
++        reference(&q, XSentSubject::new(&b).unwrap(), lanes[2]).score,
++        17
++    );
 +    let stop = [Lane { q: 6, s: 6, x: 3 }; 8];
 +    check(&q, &b, &stop);
 +}
@@ -623,8 +982,85 @@ index 0000000..6658bf0
 +        check(&q, &s, &lanes);
 +    }
 +}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:512-606
++// Check ordered writes to the real ring at a cell boundary, including a
++// wrap, overlap, suppression and the equality case of the save threshold.
++#[test]
++#[cfg(target_arch = "x86_64")]
++fn ring_and_cutoff() {
++    use super::super::{left, two_hit};
++    use crate::algorithm::common::diag_entry::{x_test_hit, DiagStruct};
++    if !std::is_x86_feature_detected!("avx2") {
++        return;
++    }
++    let q = query(&[1; 200]);
++    let mut letters = vec![1; 170];
++    letters[56..70].fill(20);
++    let pad = subject(&letters);
++    let s = XSentSubject::new(&pad).unwrap();
++    let offset = 40;
++    let mask = 255;
++    for mode in [1, 2, 3] {
++        for delta in [-1, 0, 1] {
++            let mut expected = [DiagStruct::default(); 256];
++            let mut actual = expected;
++            let mut stats = left::Audit::default();
++            let mut saves = Vec::new();
++            let mut exact = Vec::new();
++            for b in [
++                0i32, 2, 3, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56,
++                57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 78, 79, 80, 81,
++                119, 120, 121,
++            ] {
++                let mut hits = vec![];
++                let mut cuts = [0; 200];
++                for a in b.saturating_sub(5).max(0)..=b + 10 {
++                    let coord = ((a - b) & mask) as usize;
++                    let p = x_test_hit(&mut expected[coord], b, offset, 40, 3);
++                    assert_eq!(p, x_test_hit(&mut actual[coord], b, offset, 40, 3));
++                    if let Some((last, _)) = p {
++                        hits.push(a);
++                        let h =
++                            unsafe { two_hit(&q, s, last + 3, b as usize, a as usize, 7) }.unwrap();
++                        let cut = h.ungapped_data.score + delta;
++                        cuts[a as usize] = cut;
++                        if h.ungapped_data.score >= cut {
++                            exact.push((a, b, h))
++                        }
++                        let d = &mut expected[coord];
++                        d.set_flag(h.right_extend as u32);
++                        d.set_last_hit(if h.right_extend {
++                            h.s_last_off - 2 + offset
++                        } else {
++                            b + offset
++                        });
++                    }
++                }
++                left::cell::<true>(
++                    left::Config { mode, audit: true },
++                    &q,
++                    s,
++                    &hits,
++                    b,
++                    &mut actual,
++                    mask,
++                    offset,
++                    &[0; 9],
++                    &mut stats,
++                    |a, _| Some((7, cuts[a as usize])),
++                    |a, b, h| saves.push((a, b, *h)),
++                );
++                assert_eq!(actual, expected);
++                assert_eq!(saves, exact);
++            }
++            assert!(stats.events > 0);
++            assert_eq!(saves.is_empty(), delta > 0);
++        }
++    }
++}
 diff --git a/LOSAT/src/algorithm/blastp/x_seed_fused.rs b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
-index 1b2bab8..f81c3c0 100644
+index 1b2bab8..e3eee32 100644
 --- a/LOSAT/src/algorithm/blastp/x_seed_fused.rs
 +++ b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
 @@ -2474,17 +2474,13 @@ const X_PACK_LANES: [[u8; X_DIAG_LANES]; 256] = {
@@ -669,7 +1105,7 @@ index 1b2bab8..f81c3c0 100644
 +where
 +    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 +{
-+    let packed = x_cell_avx2_defer_pack(hits,s,table,test,buffer);
++    let packed = x_cell_avx2_defer_pack(hits, s, table, test, buffer);
 +    let batches = hits.chunks_exact(X_DIAG_LANES);
      for &query_offset in buffer.iter() {
          let entry = table.entry(query_offset, s);
@@ -716,11 +1152,11 @@ index 1b2bab8..f81c3c0 100644
 +where
 +    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 +{
-+    let packed = x_cell_avx2_defer_masked_pack(hits,s,table,test,buffer);
++    let packed = x_cell_avx2_defer_masked_pack(hits, s, table, test, buffer);
      for &query_offset in buffer.iter() {
          let entry = table.entry(query_offset, s);
          // The batch stored a candidate's old value back, and no other batch of the cell touches
-@@ -4424,3 +4455,52 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
+@@ -4424,3 +4455,90 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
  #[cfg(test)]
  #[path = "x_seed_fused_tests.rs"]
  mod tests;
@@ -728,53 +1164,91 @@ index 1b2bab8..f81c3c0 100644
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
 +// Each hit in one cell has its own query coordinate in the ring. All calls
 +// finish before ANY test of the next cell. The slices and entries never escape.
-+#[cfg(target_arch="x86_64")]
++#[cfg(target_arch = "x86_64")]
 +#[inline(never)]
-+pub(crate) fn x_left_cells<K:XCell,F>(
-+    lookup:&BlastAaLookupTable<K>, subject:&[u8], len:usize, diag:&mut [DiagStruct],
-+    mask:i32, offset:i32, window:i32, word:i32, sample:bool, mut run:F,
-+) -> bool where F:FnMut(&[i32],i32,&mut[DiagStruct],&[u64;9]){
-+    if !x_avx2_available(){return false;}
-+    let mode=x_bp_table_mode(x_diag_mode(),lookup);
-+    if !matches!(mode,XDiagMode::Avx2DeferMasked|XDiagMode::Avx2Defer){return false;}
-+    let table=&mut XDiagTable::new(diag,mask);
-+    let test=XDiagTest{diag_offset:offset,window,word_size:word,prefetch:X_PREFETCH_DISTANCE};
-+    let mut counts=XDiagCounts::default();
-+    let mut buf=X_DEFER_BUFFER.take();
++pub(crate) fn x_left_cells<K: XCell, F>(
++    lookup: &BlastAaLookupTable<K>,
++    subject: &[u8],
++    len: usize,
++    diag: &mut [DiagStruct],
++    mask: i32,
++    offset: i32,
++    window: i32,
++    word: i32,
++    sample: bool,
++    mut run: F,
++) -> bool
++where
++    F: FnMut(&[i32], i32, &mut [DiagStruct], &[u64; 9]),
++{
++    if !x_avx2_available() {
++        return false;
++    }
++    let mode = x_bp_table_mode(x_diag_mode(), lookup);
++    if !matches!(mode, XDiagMode::Avx2DeferMasked | XDiagMode::Avx2Defer) {
++        return false;
++    }
++    let table = &mut XDiagTable::new(diag, mask);
++    let test = XDiagTest {
++        diag_offset: offset,
++        window,
++        word_size: word,
++        prefetch: X_PREFETCH_DISTANCE,
++    };
++    let mut counts = XDiagCounts::default();
++    let mut buf = X_DEFER_BUFFER.take();
 +    // No NCBI counterpart. Only sampled audit subjects allocate last-seen offsets.
-+    let mut seen=if sample {vec![-1i32;mask as usize+1]}else{Vec::new()};
-+    x_scan_cells_with::<true,_,_>(lookup,subject,len,|s,hits|{
-+        let mut gap=[0u64;9];
++    let mut seen = if sample {
++        vec![-1i32; mask as usize + 1]
++    } else {
++        Vec::new()
++    };
++    x_scan_cells_with::<true, _, _>(lookup, subject, len, |s, hits| {
++        let mut gap = [0u64; 9];
 +        if sample {
 +            for hit in hits {
-+                let slot=&mut seen[table.coord(hit.q(),s)];
-+                if *slot>=0 {
-+                    let d=s-*slot;
-+                    gap[match d{0=>0,1=>1,2=>2,3=>3,4..=7=>4,8..=15=>5,16..=39=>6,40=>7,_=>8}]+=1;
++                let slot = &mut seen[table.coord(hit.q(), s)];
++                if *slot >= 0 {
++                    let d = s - *slot;
++                    gap[match d {
++                        0 => 0,
++                        1 => 1,
++                        2 => 2,
++                        3 => 3,
++                        4..=7 => 4,
++                        8..=15 => 5,
++                        16..=39 => 6,
++                        40 => 7,
++                        _ => 8,
++                    }] += 1;
 +                }
-+                *slot=s;
++                *slot = s;
 +            }
 +        }
 +        // SAFETY: AVX2 was tested above. The same cell and deferred storage
 +        // are used by the existing masked and scalar-tail implementations.
-+        if mode==XDiagMode::Avx2DeferMasked{
-+            unsafe {x_cell_avx2_defer_masked_pack(hits,s,table,test,&mut buf);}
-+        }else{
-+            unsafe {x_cell_avx2_defer_pack(hits,s,table,test,&mut buf);}
-+            let tail=hits.chunks_exact(X_DIAG_LANES).remainder();
-+            if !tail.is_empty(){
-+                x_test_batch_scalar(tail,s,table,test,&mut |q,_,_,_,_|buf.push(q));
++        if mode == XDiagMode::Avx2DeferMasked {
++            unsafe {
++                x_cell_avx2_defer_masked_pack(hits, s, table, test, &mut buf);
++            }
++        } else {
++            unsafe {
++                x_cell_avx2_defer_pack(hits, s, table, test, &mut buf);
++            }
++            let tail = hits.chunks_exact(X_DIAG_LANES).remainder();
++            if !tail.is_empty() {
++                x_test_batch_scalar(tail, s, table, test, &mut |q, _, _, _, _| buf.push(q));
 +            }
 +        }
-+        counts.add_cell(hits.len(),buf.len() as u32);
-+        run(&buf,s,table.entries,&gap);
++        counts.add_cell(hits.len(), buf.len() as u32);
++        run(&buf, s, table.entries, &gap);
 +    });
 +    X_DEFER_BUFFER.set(buf);
 +    counts.add_to_totals();
 +    true
 +}
 diff --git a/LOSAT/src/algorithm/blastp/x_ungapped_sent.rs b/LOSAT/src/algorithm/blastp/x_ungapped_sent.rs
-index 7734e2c..8af982f 100644
+index 7734e2c..817b4f6 100644
 --- a/LOSAT/src/algorithm/blastp/x_ungapped_sent.rs
 +++ b/LOSAT/src/algorithm/blastp/x_ungapped_sent.rs
 @@ -423,3 +423,9 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
@@ -783,7 +1257,7 @@ index 7734e2c..8af982f 100644
  mod tests;
 +
 +// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1158
-+#[path = "walk.rs"]
-+pub(crate) mod left_walk;
 +#[path = "left.rs"]
 +pub(crate) mod left;
++#[path = "walk.rs"]
++pub(crate) mod left_walk;

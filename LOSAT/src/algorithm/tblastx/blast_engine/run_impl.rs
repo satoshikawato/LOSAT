@@ -6048,6 +6048,24 @@ impl BatchReports<'_> {
         warnings: &[Posts],
         epilog: bool,
     ) -> Result<()> {
+        self.write_reports(outputs, done, warnings, epilog, false)
+    }
+
+    /// [`BatchReports::write`], and with `run_end_only` only where NCBI's run ends in these
+    /// reports (a report's load that throws, `HitLoads::prefetches` of the query after them):
+    /// otherwise nothing is written (`write_before_refusal`).
+    fn write_reports(
+        &self,
+        outputs: &mut ReportOutputs<'_>,
+        done: SearchedBatches,
+        warnings: &[Posts],
+        epilog: bool,
+        run_end_only: bool,
+    ) -> Result<()> {
+        // No load of a `-subject` record ends the run.
+        if run_end_only && matches!(self.subjects, ShownSubjects::Fasta { .. }) {
+            return Ok(());
+        }
         // Diagnostic (LOSAT_TIMING): the report for the common line (utils/xtiming.rs); written
         // after the batches are searched. No NCBI counterpart.
         let t_output = crate::utils::xtiming::clock();
@@ -6180,6 +6198,10 @@ impl BatchReports<'_> {
                     seen.numbered_from(first),
                     before,
                 )?;
+                // The run passes every report: nothing is written where only its end is.
+                if run_end_only && reported_subjects.loads.prefetches(reported.len()) {
+                    return Ok(());
+                }
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.
                 query_reads = crate::report::query_warnings::reads_by_rank(
@@ -6375,26 +6397,33 @@ impl BatchReports<'_> {
     /// already; the held writes write them now, `write_batches`), so that the refusal comes after
     /// them in both, as NCBI's error of a later batch (drop-in survey DECISIONS 44, the Owner's
     /// 2026-11-03 (b), extended to TBLASTX, Owner-delegated, by line RG series D's D-SO-5; the form
-    /// the Owner chose for TBLASTX's X2c refusal, Q-X2c). Nothing of the refused batch, and nothing
-    /// in a search whose reports are one call after the loop (`report_stream::Writes::Whole`),
-    /// whose refusals come before its first byte.
+    /// the Owner chose for TBLASTX's X2c refusal, Q-X2c). Nothing of the refused batch, and in a
+    /// search whose reports are one call after the loop (`report_stream::Writes::Whole`), whose
+    /// refusals come before its first byte, nothing but where NCBI's run ends in the reports of
+    /// the batches before: a report's load that throws ends NCBI's application before it reads
+    /// the refused batch, so those reports are written up to that load, which ends the run with
+    /// NCBI's error (`write_reports`; line RG-XT item X7-2h-U12, K-X).
     fn write_before_refusal(
         &self,
         outputs: &mut ReportOutputs<'_>,
         done: SearchedBatches,
         warnings: &[Posts],
     ) -> Result<()> {
-        if self.writes.get() == report_stream::Writes::Held
-            && self.queries_written.get() == 0
-            && !done.searched.is_empty()
-        {
-            self.write_batches(outputs, done, warnings, false)?;
-            // Not the refusal after formats that have all failed alone in those reports
-            // (`ReportOutputs::end_if_all_failed`).
-            outputs.end_if_all_failed()
-        } else {
-            Ok(())
+        if self.queries_written.get() > 0 || done.searched.is_empty() {
+            return Ok(());
         }
+        match self.writes.get() {
+            report_stream::Writes::Held => self.write_batches(outputs, done, warnings, false)?,
+            report_stream::Writes::Whole => {
+                self.write_reports(outputs, done, warnings, false, true)?
+            }
+            report_stream::Writes::Each => return Ok(()),
+        }
+        // Not the refusal after formats that have all failed alone in those reports
+        // (`ReportOutputs::end_if_all_failed`): in the one call too, where the load that ends
+        // NCBI's run in them failed each format alone (`FormatRefusal::check`), whose run alone
+        // ended there (line RG-XT item X7-2h-U12, review RVU12C N9).
+        outputs.end_if_all_failed()
     }
 
     /// Writes the reports of the batches searched (`done`, numbered from the first query not yet

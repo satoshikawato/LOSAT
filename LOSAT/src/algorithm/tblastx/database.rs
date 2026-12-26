@@ -1566,6 +1566,21 @@ pub(crate) fn reported_subjects(
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
+    // What NCBI's run reads of each rank (`shared::RunReads`, the one form of the programs' checks
+    // of their reported subjects; line RG-XT item X7-2h-U12, review RVU12A F2), made once where a
+    // rank asks and a subject may be read by no load: every subject is loaded otherwise.
+    let mut run_reads = shared::RunReads::new(
+        &loads,
+        &prefetch,
+        spans,
+        |rank: usize| ordinals[rank] as usize,
+        ordinals.len(),
+    );
+    let reports = || {
+        ordered
+            .iter()
+            .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
+    };
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1577,16 +1592,12 @@ pub(crate) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
-                    &database.db,
-                    ordinal,
-                    stored.replaced_bytes,
-                    shown.titles,
-                    database.program,
-                )?;
-                if shown.pairwise {
-                    stored.check_shown_source(|| database.db.oid(ordinal), database.program)?;
-                }
+                // As NCBI's run reads the subject (`StoredTitle::check_reported`, the one check of
+                // TBLASTN's; the twins of TBLASTN's K-N and of U10G's KNOWN 1): nothing of a
+                // subject that only the batches after the report whose load ended the run report,
+                // the Seq-aligns' title read alone where no load reads it.
+                let read = || run_reads.of(rank, reports);
+                stored.check_reported(&database.db, ordinal, (shown, read), database.program)?;
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
             }
@@ -1621,21 +1632,28 @@ pub(crate) fn reported_subjects(
                         (stores.is_some(), shown.holder_tables),
                     )?;
                 }
-                shared::check_reported_parsed(
-                    &database.db,
-                    written.record,
-                    reads.shown(shown, ordinal),
-                    written.load,
-                    false,
-                    taxdb,
-                    (
-                        written.ordinal,
-                        lookups,
-                        loads.prefetched_batches(ordinal as usize),
-                    ),
-                    written.seen_by_scope(seen_by_scope),
-                    database.program,
-                )?;
+                // As NCBI's run reads the subject (`shared::RankReads`; as TBLASTN's, review
+                // RV_U10 F1, F2, and U10G's KNOWN 1, row `db.runend.tx.src.0`): nothing of one that
+                // no batch the run reaches reports, and of one that only its batch's Seq-aligns
+                // read, the title they read alone.
+                let batch_shown = reads.shown(shown, ordinal);
+                if let Some(parsed_shown) = run_reads.of(rank, reports).shown(batch_shown) {
+                    shared::check_reported_parsed(
+                        &database.db,
+                        written.record,
+                        parsed_shown,
+                        written.load,
+                        false,
+                        taxdb,
+                        (
+                            written.ordinal,
+                            lookups,
+                            loads.prefetched_batches(ordinal as usize),
+                        ),
+                        written.seen_by_scope(seen_by_scope),
+                        database.program,
+                    )?;
+                }
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }

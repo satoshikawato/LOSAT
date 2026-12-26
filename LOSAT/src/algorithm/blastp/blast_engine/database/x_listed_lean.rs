@@ -73,7 +73,8 @@ impl ListedSubjects {
         let mut reads = TitleWalk::new(&database.db, batch_starts, ranks);
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
-        for (query, hit_list) in hit_lists.iter().enumerate() {
+        // LOSAT's refusal of a read ends the reads, held with its batch (`ParsedSubjects::hold`).
+        'reads: for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
@@ -85,7 +86,13 @@ impl ListedSubjects {
                 if !reads.first_read((rank, ordinal), (query, place), &hsp_list.hsps) {
                     continue;
                 }
-                let stored = parsed.read(database, &headers, rank, ordinal, query, ranks)?;
+                let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        parsed.hold(error, headers.batch_start(query))?;
+                        break 'reads;
+                    }
+                };
                 titles[rank] = Arc::from(stored.title);
                 replaced_title_bytes[rank] = stored.replaced_bytes;
                 crate::algorithm::common::database::keep_source(
@@ -103,6 +110,7 @@ impl ListedSubjects {
             replaced_title_bytes,
             sources,
             parsed: parsed.by_rank,
+            title_refusal: parsed.refused,
             program: database.program,
             utf8: headers.first_utf8(),
             seen: Default::default(),

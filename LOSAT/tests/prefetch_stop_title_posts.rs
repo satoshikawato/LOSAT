@@ -585,7 +585,7 @@ fn tblastn_drops_the_parsed_title_refusals_of_the_queries_after_a_load_that_ends
 /// U10I with it); LOSAT refused w1's title as a load would read it. The list makes
 /// `SeqDb::filters_header_sets` hold, under which LOSAT refuses a title that a batch's Seq-aligns
 /// read (`common::database::check_reported_title`): so the cell tells a subject that the run never
-/// reads (`tblastn::database::RankReads::Never`) from one that its batch's Seq-aligns alone read
+/// reads (`common::database::RankReads::Never`) from one that its batch's Seq-aligns alone read
 /// (line RG-XT unit U10G, run 4 mutation never_off, which survived the cell without the flag).
 #[test]
 fn tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run() {

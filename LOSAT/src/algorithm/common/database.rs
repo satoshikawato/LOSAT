@@ -5848,7 +5848,8 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// two a query needs:
 /// - where the sort puts the hits in another order, any two may become neighbours: with no two
 ///   matching ids (`any_joined_in_reports`) neither check can refuse, else both run;
-/// - a sort whose report shows no hit's joins (outfmt 1 to 4 without descriptions) needs neither;
+/// - a sort whose report shows no hit's joins (outfmt 1 to 4 without descriptions) needs no check
+///   of its own: the search's order is checked as without a sort;
 /// - `-sorthsps` alone keeps the order of the hits, but a hit that shows two subjects may then
 ///   begin or end with the other one's HSP, which can match the hit beside it: the sorted check
 ///   runs where two neighbours of the search's order have matching ids;

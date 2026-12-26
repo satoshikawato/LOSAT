@@ -2703,13 +2703,9 @@ impl<'r> QueryLookups<'r> {
                 .iter()
                 .flat_map(move |&from| self.ids(scope, subjects, from))
         };
-        match scope.with_blockers(|blockers| loaded_find(held, registered, id, blockers)) {
-            LoadedFind::Found => Ok(true),
-            LoadedFind::NotFound => Ok(false),
-            LoadedFind::Unsure => Err(Cow::Owned(format!(
-                "a query id and a loaded sequence {UNSURE_FIND}"
-            ))),
-        }
+        loaded_match(scope, held, registered, id, || {
+            Cow::Owned(format!("a query id and a loaded sequence {UNSURE_FIND}"))
+        })
     }
 
     /// The ids of a loaded sequence.
@@ -2992,8 +2988,8 @@ impl<'r> QueryLookups<'r> {
     /// The loaded sequence that NCBI's scope of a report without the prefetch gives for `id`, a
     /// further Seq-align subject id of a hit: the answer that it keeps for the id's handle, else
     /// of the sequences loaded so far (`loaded_sequence`; without a database `found_bioseq`).
-    /// `None` where none matches it, for a query Bioseq's id, whose data source comes first, and
-    /// for an id whose own keys join handles that NCBI does not match (`own_key_joins_unlinked`).
+    /// `None` where none matches it, and for an id whose own keys join handles that NCBI does not
+    /// match (`own_key_joins_unlinked`).
     fn loaded_subject(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -3001,7 +2997,7 @@ impl<'r> QueryLookups<'r> {
         id: &ParsedSeqId,
         database: bool,
     ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
-        if own_key_joins_unlinked(id) || scope.queries_holding(id).is_some() {
+        if own_key_joins_unlinked(id) {
             return Ok(None);
         }
         self.load_subjects(scope, subjects);
@@ -3057,12 +3053,43 @@ fn found_bioseq(
     let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
     loaded_choice(ids(), |held| {
         let held = std::slice::from_ref(held);
-        match scope.with_blockers(|blockers| loaded_find(held, registered, id, blockers)) {
-            LoadedFind::Found => Ok(true),
-            LoadedFind::NotFound => Ok(false),
-            LoadedFind::Unsure => Err(subject_unsure()),
-        }
+        loaded_match(scope, held, registered, id, subject_unsure)
     })
+}
+
+/// `seqid::relation::loaded_find` of `id` in a sequence of the ids `held`, with the handles of
+/// the ids `registered` and the run's now: refused with the words `unsure` where those decide and
+/// are not known.
+fn loaded_match<'a, I: Iterator<Item = &'a ParsedSeqId>>(
+    scope: &ScopeBioseqs<'_, '_>,
+    held: &[ParsedSeqId],
+    registered: impl Fn() -> I,
+    id: &ParsedSeqId,
+    unsure: impl FnOnce() -> Cow<'static, str>,
+) -> std::result::Result<bool, Cow<'static, str>> {
+    match scope.with_blockers(|blockers| loaded_find(held, registered, id, blockers)) {
+        LoadedFind::Found => Ok(true),
+        LoadedFind::NotFound => Ok(false),
+        LoadedFind::Unsure => Err(unsure()),
+    }
+}
+
+/// The query Bioseq that NCBI's scope finds for the subject id `id` of the own keys `own`, before
+/// any other data source; refused where several hold it.
+fn query_source(
+    inputs: &ObjectInputs<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+    own: &OwnKeys,
+    id: &ParsedSeqId,
+) -> Result<Option<SubjectSource>> {
+    match scope.queries_holding_own(own, id) {
+        Some(Finds::One(query)) => Ok(Some(SubjectSource::Query(query))),
+        Some(Finds::Several) => Err(refused_in(
+            inputs.formats(),
+            "a subject id that names several query Bioseqs of the request",
+        )),
+        None => Ok(None),
+    }
 }
 
 /// The holder that NCBI's scope takes for an id that no loaded sequence holds itself, of `loaded`
@@ -3352,6 +3379,17 @@ enum Note {
     Unread,
 }
 
+/// How a report asks for the subject of a Seq-align id (`Subjects::index_at`).
+enum Asked<'a, 'r> {
+    /// A row or a hit's first id (`Subjects::index_of`).
+    Read,
+    /// Without the prefetch, a further id of a hit: the hit's first id and its subject, and the
+    /// sequences loaded so far (`Subjects::index_in_hit`).
+    InHit(&'a ParsedSeqId, Option<usize>, &'a mut QueryLookups<'r>),
+    /// Without a database, a row that shows nothing of it (`Subjects::index_unshown`).
+    Unshown,
+}
+
 /// What a report shows of the subject of an id (`Subjects::source_for`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
@@ -3464,12 +3502,28 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
+        self.index_at(inputs, scope, id, Asked::Read)
+    }
+
+    /// `index_of`, `index_in_hit` and `index_unshown`, as `asked` says.
+    fn index_at<'r>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        id: &ParsedSeqId,
+        asked: Asked<'_, 'r>,
+    ) -> Result<usize> {
         let index = match self.known(id) {
             Some(index) => index,
             None => {
                 scope.note_handles([id]);
+                if matches!(asked, Asked::Unshown) {
+                    return self.index_apart(inputs, scope, id, Shown::Nothing);
+                }
                 let key = Self::text_key(inputs, id);
                 if let Some(index) = self.handle_answer(key.as_ref(), id) {
+                    self.keep(id, index)
+                } else if let Some(index) = self.index_loaded(inputs, scope, id, asked)? {
                     self.keep(id, index)
                 } else {
                     let source = self.loaded_source(inputs, scope, id)?;
@@ -3507,63 +3561,69 @@ impl<'db> Subjects<'db> {
         (first, hit): (&ParsedSeqId, Option<usize>),
         lookups: &mut QueryLookups<'r>,
     ) -> Result<usize> {
-        if scope.own_finds.at_reads && self.known(id).is_none() {
-            scope.note_handles([id]);
-            // The scope keeps the answer of a handle's first text (`handle_answer`).
-            let text_key = Self::text_key(inputs, id);
-            if text_key.is_some_and(|key| self.by_handle.contains_key(&key)) {
-                return self.index_of(inputs, scope, id);
-            }
-            let loaded = lookups
+        let asked = if scope.own_finds.at_reads {
+            Asked::InHit(first, hit, lookups)
+        } else {
+            Asked::Read
+        };
+        self.index_at(inputs, scope, id, asked)
+    }
+
+    /// The subject index that the sequences loaded so far give for `id`, a further id of a hit
+    /// (`Asked::InHit`; `None` for the others): that of the hit where none matches another text
+    /// of its first id's handle, whose answer the scope keeps. A query Bioseq's id is none of
+    /// theirs: its data source comes first (`query_source`).
+    fn index_loaded<'r>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        id: &ParsedSeqId,
+        asked: Asked<'_, 'r>,
+    ) -> Result<Option<usize>> {
+        let Asked::InHit(first, hit, lookups) = asked else {
+            return Ok(None);
+        };
+        let loaded = if query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some() {
+            None
+        } else {
+            lookups
                 .loaded_subject(scope, self, id, inputs.database.is_some())
                 .map_err(|what| {
                     let what = what.replacen("a query id", "a subject id", 1);
                     refused_in(inputs.formats(), &what)
-                })?;
-            let query = match loaded {
-                Some(LoadedFrom::Subject(index)) => {
-                    let index = self.note_found_id(index, id);
-                    self.keep(id, index);
-                    None
-                }
-                Some(LoadedFrom::Query(at)) => Some(&scope.queries[at]),
-                Some(LoadedFrom::Row(at)) => Some(&lookups.rows[at]),
-                // Another text of the hit's own handle, whose answer the scope keeps.
-                None => {
-                    if let Some(hit) = hit.filter(|_| one_handle(id, first)) {
-                        self.keep(id, hit);
-                    }
-                    None
-                }
-            };
-            if let Some(query) = query {
-                self.keep_query(inputs, scope, id, query)?;
-            }
+                })?
+        };
+        match loaded {
+            Some(LoadedFrom::Subject(index)) => Ok(Some(self.note_found_id(index, id))),
+            Some(LoadedFrom::Query(at)) => self
+                .located_subject(inputs, scope, id, &scope.queries[at])
+                .map(Some),
+            Some(LoadedFrom::Row(at)) => self
+                .located_subject(inputs, scope, id, &lookups.rows[at])
+                .map(Some),
+            None => Ok(hit.filter(|_| one_handle(id, first))),
         }
-        self.index_of(inputs, scope, id)
     }
 
-    /// Keeps for `id` the database sequence of `query`, a query location or a row's query, which
-    /// can be no subject yet: found then by its own first id, and refused where that finds
-    /// another.
-    fn keep_query(
+    /// The subject index of the database sequence of `query`, a query location or a row's query
+    /// that `id` found. Where it is no subject yet, it is found by its own first id, and refused
+    /// where that finds another.
+    fn located_subject(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
         query: &QueryEntry<'_>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let sequence = query.scope_sequence();
         if let Some(&index) = self.by_sequence.get(&sequence) {
-            let index = self.note_found_id(index, id);
-            self.keep(id, index);
-            return Ok(());
+            return Ok(self.note_found_id(index, id));
         }
         let source = self.loaded_source(inputs, scope, &query.located_ids[0])?;
         if source.sequence(scope) != sequence {
             return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
         }
-        self.admit(inputs, scope, id, source, false).map(|_| ())
+        self.subject_index(inputs, scope, id, source, Note::Load)
     }
 
     /// `index_of` for a row that shows nothing of its subject (`TabularSpec::shows_no_subject`):
@@ -3577,11 +3637,12 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if inputs.database.is_some() {
-            return self.index_of(inputs, scope, id);
-        }
-        scope.note_handles([id]);
-        self.index_apart(inputs, scope, id, Shown::Nothing)
+        let asked = if inputs.database.is_some() {
+            Asked::Read
+        } else {
+            Asked::Unshown
+        };
+        self.index_at(inputs, scope, id, asked)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084
@@ -3999,14 +4060,8 @@ impl<'db> Subjects<'db> {
     ) -> Result<(SubjectSource, bool)> {
         // The id's own keys, made once for both data sources.
         let own = OwnKeys::of(id);
-        let source = match scope.queries_holding_own(&own, id) {
-            Some(Finds::One(query)) => SubjectSource::Query(query),
-            Some(Finds::Several) => {
-                return Err(refused_in(
-                    inputs.formats(),
-                    "a subject id that names several query Bioseqs of the request",
-                ))
-            }
+        let source = match query_source(inputs, scope, &own, id)? {
+            Some(source) => source,
             None => match inputs.database {
                 None => {
                     let unheld = || {

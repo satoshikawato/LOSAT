@@ -97,6 +97,8 @@ mod library_examples;
 mod library_html_posts;
 #[path = "../library_out_taxdb.rs"]
 mod library_out_taxdb;
+#[path = "../library_search_read.rs"]
+mod library_search_read;
 #[path = "../library_strategy.rs"]
 mod library_strategy;
 #[path = "../llvm_profile.rs"]
@@ -215,10 +217,14 @@ mod redo_sw_inc;
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rpsblast_long_query.rs"]
+mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
 #[path = "../rpstblastn_long_query.rs"]
 mod rpstblastn_long_query;
+#[path = "../run_end_batch_refusals.rs"]
+mod run_end_batch_refusals;
 #[path = "../scan_byte_copy_hold.rs"]
 mod scan_byte_copy_hold;
 #[path = "../search_environment.rs"]

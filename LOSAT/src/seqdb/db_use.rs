@@ -274,14 +274,21 @@ struct CmdRequest {
     output: crate::blastdbcmd::OutputReads,
     /// `-entry all`: every sequence in OID order without ISAM lookups.
     all_entries: bool,
-    /// The id kinds named by `-entry` (other than `all`) and by an `-entry_batch` that was read
-    /// ([`DbUse::with_entry_batch`]).
-    entries: crate::blastdbcmd::EntryKinds,
-    /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
-    /// ISAM on version 4 volumes unless `-get_dups` is set).
+    /// The id lookups of `-entry` (other than `all`) and of an `-entry_batch` that was read
+    /// ([`DbUse::with_entry_batch`]), in the order of their ids (row D35-ORD0).
+    entries: crate::blastdbcmd::EntryLookups,
+    /// The `-entry_batch` may hold a bare number that the check does not see (the standard input,
+    /// or a file whose ids are not read: [`DbUse::resolved`]), which looks up the string ISAM
+    /// before the GI ISAM on version 4 volumes unless `-get_dups` is set.
     batch_numeric: bool,
+    /// The ids of the `-entry_batch` file were read ([`DbUse::with_entry_batch`]): their bare
+    /// numbers (`blastdbcmd::EntryKinds::numeric`) look up the string ISAM as
+    /// `batch_numeric`'s do, and a version 4 lookup that stops the run at one of them stops it
+    /// before it writes a sequence unless `-get_dups` is set
+    /// ([`DbUse::volume_can_yield_entries`]).
+    batch_read: bool,
     /// An `-entry_batch` file whose ids are not read: the run asks every kind
-    /// ([`crate::blastdbcmd::EntryKinds::ALL`]). The check reads the file only where `-logfile`
+    /// ([`crate::blastdbcmd::EntryLookups::ALL`]). The check reads the file only where `-logfile`
     /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), or a taxonomy file
     /// that the run looks for where they reach a sequence ([`super::EntryReach::Batch`]), so that
     /// a run reads it once otherwise.
@@ -314,17 +321,9 @@ impl CmdRequest {
     const NONE: Self = Self {
         output: crate::blastdbcmd::OutputReads::FASTA,
         all_entries: false,
-        entries: crate::blastdbcmd::EntryKinds {
-            string: false,
-            gi: false,
-            ti: false,
-            pig: false,
-            oid: false,
-            numeric: false,
-            numeric_label: false,
-            ti_string_fallback: false,
-        },
+        entries: crate::blastdbcmd::EntryLookups::NONE,
         batch_numeric: false,
+        batch_read: false,
         batch: false,
         get_dups: false,
         pigs: false,
@@ -351,7 +350,7 @@ impl CmdRequest {
                 if value == Some(b"all".as_slice()) {
                     self.all_entries = true;
                 } else if let Some(entry) = value {
-                    self.entries.merge(crate::blastdbcmd::entry_kinds(entry));
+                    self.entries.merge(crate::blastdbcmd::entry_lookups(entry));
                 }
             }
             "entry_batch" => {
@@ -360,7 +359,7 @@ impl CmdRequest {
                 match value {
                     Some(b"-") | Some(b"") | None => {
                         self.batch_numeric = true;
-                        self.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+                        self.entries.merge(crate::blastdbcmd::EntryLookups::ALL);
                     }
                     Some(_) => self.batch = true,
                 }
@@ -913,9 +912,11 @@ impl DbUse {
         }
         let mut request = request;
         if request.batch {
-            request.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+            request.entries.merge(crate::blastdbcmd::EntryLookups::ALL);
             request.batch_numeric = true;
         }
+        let entries = request.entries.all;
+        request.batch_numeric |= request.batch_read && entries.numeric;
         let output = request.output;
         let asked = |flag: bool| {
             if flag {
@@ -937,15 +938,15 @@ impl DbUse {
             headers: output.headers,
             letters: output.letters,
             lengths: output.lengths,
-            string_index: asked(request.entries.string || batch_string),
-            gi_index: asked(request.entries.gi),
-            trace_index: asked(request.entries.ti),
-            numeric_fallback: request.entries.numeric && !batch_string,
-            numeric_label: request.entries.numeric_label,
-            ti_fallback: request.entries.ti_string_fallback,
+            string_index: asked(entries.string || batch_string),
+            gi_index: asked(entries.gi),
+            trace_index: asked(entries.ti),
+            numeric_fallback: entries.numeric && !batch_string,
+            numeric_label: entries.numeric_label,
+            ti_fallback: entries.ti_string_fallback,
             entry_only,
-            entry_oid: request.entries.oid,
-            ipg_index: request.pigs || request.entries.pig,
+            entry_oid: entries.oid,
+            ipg_index: request.pigs || entries.pig,
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
@@ -1039,10 +1040,10 @@ impl DbUse {
         matches!(self.reader, Reader::BlastDbCmd(request) if request.batch)
     }
 
-    /// This use with the ids of the run's `-entry_batch` read: their kinds `kinds`
-    /// (`blastdbcmd::entry_batch_kinds`), in place of every kind; this use where the run has
+    /// This use with the ids of the run's `-entry_batch` read: their lookups `lookups`
+    /// (`blastdbcmd::entry_batch_lookups`), in place of every kind; this use where the run has
     /// none.
-    pub(crate) fn with_entry_batch(self, kinds: crate::blastdbcmd::EntryKinds) -> Self {
+    pub(crate) fn with_entry_batch(self, lookups: crate::blastdbcmd::EntryLookups) -> Self {
         let Reader::BlastDbCmd(mut request) = self.reader else {
             return self;
         };
@@ -1050,12 +1051,44 @@ impl DbUse {
             return self;
         }
         request.batch = false;
-        request.batch_numeric |= kinds.numeric;
-        request.entries.merge(kinds);
+        request.batch_read = true;
+        request.entries.merge(lookups);
         Self {
             reader: Reader::BlastDbCmd(request),
             ..self
         }
+    }
+
+    /// This use on a volume of version 4 (row D35-ORD0): of a `blastdbcmd` run, the lookups of
+    /// the ids before the first that stops a version 4 lookup in place of every id's: where an
+    /// `-entry_batch` without `-get_dups` looks every id up first
+    /// ([`crate::blastdbcmd::EntryLookups::v4`]), else line by line
+    /// ([`crate::blastdbcmd::EntryLookups::v4_by_line`], which a line that its mask algorithm may
+    /// skip does not end); this use for any other program. [`DbUse::resolved`] is taken after it.
+    pub(super) fn of_version4(self) -> Self {
+        let Reader::BlastDbCmd(mut request) = self.reader else {
+            return self;
+        };
+        request.entries.all = if request.batch_read && !request.get_dups {
+            request.entries.v4
+        } else {
+            request.entries.v4_by_line
+        };
+        Self {
+            reader: Reader::BlastDbCmd(request),
+            ..self
+        }
+    }
+
+    /// Whether a `blastdbcmd` run's `-entry_batch` without `-get_dups` stops at an id in a
+    /// version 4 lookup: it looks every id up before it writes any sequence (`batch_entry_no_dup`),
+    /// so it writes none from a version 4 volume (row D35-ORD0).
+    fn batch_stops_on_version4(self) -> bool {
+        matches!(
+            self.reader,
+            Reader::BlastDbCmd(request)
+                if request.batch_read && !request.get_dups && request.entries.v4_throws
+        )
     }
 
     /// The use of each database that the run's walk of a directory finds (`blastdbcmd -list`,
@@ -1173,6 +1206,8 @@ impl DbUse {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:399-407
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1362-1376
     /// Whether a `blastdbcmd -entry`/`-entry_batch` lookup can yield an OID from this volume (and
     /// thus open its `.hr` or `.sq` files). Always true outside `entry_only` mode or when the
     /// volume's index header could not be read (`!lmdb_known`). An ordinal id (`gnl|BL_ORD_ID|N`)
@@ -1181,14 +1216,24 @@ impl DbUse {
     /// blastdbcmd.cpp:203), so there it yields nothing. An id whose version 5 key is a number
     /// (`gi|N`) is looked up there as an accession of the LMDB file where no GI index finds it
     /// (blastdbcmd.cpp:186-197), so it can yield whatever the volume's GI index (an upper bound:
-    /// what the LMDB file holds decides).
+    /// what the LMDB file holds decides). A version 4 volume of an `-entry_batch` without
+    /// `-get_dups` whose ids stop a version 4 lookup yields nothing: the run looks every id up
+    /// before it writes a sequence, and stops at that id (blastdbcmd.cpp:399-407,
+    /// seqdbimpl.cpp:1362-1376; row D35-ORD0). Of a version 4 volume this use is the one of the
+    /// ids before that id ([`DbUse::of_version4`]).
     pub(super) fn volume_can_yield_entries(
         self,
         version5: bool,
         lmdb_known: bool,
         has: &dyn Fn(&str) -> bool,
     ) -> bool {
-        if !self.entry_only || !lmdb_known || (self.entry_oid && !version5) {
+        if !self.entry_only || !lmdb_known {
+            return true;
+        }
+        if !version5 && self.batch_stops_on_version4() {
+            return false;
+        }
+        if self.entry_oid && !version5 {
             return true;
         }
         if self.gi_index == IdLookups::Asked && has("ni") && has("nd") {

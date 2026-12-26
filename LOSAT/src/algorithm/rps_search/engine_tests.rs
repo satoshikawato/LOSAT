@@ -74,7 +74,6 @@ fn x_drop_run<'a>(
         x_drop_gapped_bits: gapped_bits,
         x_drop_final_bits: final_bits,
         gap_trigger_bits: 22.0,
-        chunks_queries: true,
         options,
         program: "RPSBLAST",
     }
@@ -972,7 +971,6 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         x_drop_gapped_bits: 15.0,
         x_drop_final_bits: 25.0,
         gap_trigger_bits: 22.0,
-        chunks_queries: false,
         options: &options,
         program: "RPSTBLASTN",
     };
@@ -1141,15 +1139,118 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     assert!(error.to_string().starts_with(scale_refusal), "{error}");
 }
 
+// Line ANONMEM, item ANON-RPSQ: rpsblast's search of a volume leaves every query's hit list with
+// an array of exactly its lists (`RpsTraceScratch::keep_exact`; the lists of all queries live
+// until the report), and the array the lists grew in stays with the worker, whose next query
+// (of this search and of the next) builds its list on it; the results are the same.
+#[test]
+fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let sequences: Vec<String> = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    // The windows of `units_of_contexts_give_the_results_of_the_search_in_order` as protein
+    // queries: the profiles' fragments, and two of other letters.
+    let letters: Vec<Vec<u8>> = [
+        (32, 0, 80),
+        (0, 0, 120),
+        (32, 60, 190),
+        (18, 300, 400),
+        (18, 380, 480),
+        (1, 10, 90),
+        (4, 1100, 1200),
+        (4, 1180, 1290),
+    ]
+    .iter()
+    .map(|&(record, start, end)| {
+        let sequence = &sequences[record];
+        encoded(&sequence[start.min(sequence.len())..end.min(sequence.len())])
+    })
+    .collect();
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let run = RpsRun {
+        queries: letters
+            .iter()
+            .map(|letters| cutoff_query(letters, 20_000_000))
+            .collect(),
+        cutoff_subject_length: 180,
+        ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+    };
+    let (dir, db) = rps_mini("exact");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    let workers = RpsWorkers::new(1);
+    let search = || {
+        run.search_volume(
+            &files,
+            &consensus,
+            &crate::utils::threading::SearchPool::x_serial(),
+            &workers,
+        )
+    };
+    let kept = || {
+        let free = workers.free.lock().unwrap();
+        assert_eq!(free.len(), 1);
+        let lists = &free[0].trace.lists;
+        assert!(lists.is_empty());
+        // NCBI's first reservation of the pointer array: 100 lists.
+        assert!(lists.capacity() >= 100, "{}", lists.capacity());
+        lists.as_ptr()
+    };
+    let shown = |results: RpsVolumeResults| -> Vec<String> {
+        let mut with_hits = 0;
+        let lines: Vec<String> = results
+            .searched
+            .into_iter()
+            .map(|result| {
+                let traced = result
+                    .expect("every query is searched")
+                    .expect("every search ends");
+                if let Some(hit_list) = traced.hit_list.as_ref() {
+                    assert_eq!(hit_list.hsplist_array.len(), hit_list.hsplist_count);
+                    assert_eq!(hit_list.hsplist_array.capacity(), hit_list.hsplist_count);
+                    with_hits += 1;
+                }
+                format!("{:?} {:?}", traced.hit_list, traced.k_mark)
+            })
+            .collect();
+        assert!(with_hits >= 1, "{lines:?}");
+        lines
+    };
+    let first = shown(search());
+    assert!(first[0].starts_with("Some(BlastpHitList"), "{}", first[0]);
+    let array = kept();
+    assert_eq!(shown(search()), first);
+    assert_eq!(kept(), array);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // Line RL4 item rps-later-batch-search-refusal-reports: the volume's refusal before the queries'
 // cutoffs (`RpsRun::refused_volume`; here the gapped X-drop at the scale) goes to the batch of the
 // first valid query, the first batch that NCBI searches (it searches no batch of invalid queries
 // only, cited at `refused_volume`); a run without a valid query never meets it. A query whose
 // preliminary list keeps an HSP fails its own search under `-sum_stats true` and at a Lambda
-// that the scale does not give back (with the Gumbel block), as does each valid query above
-// `MAX_DBSEQ_LEN` letters (`RpsRun::chunks_queries`), after its batch's refusals of the cutoffs;
-// a valid query without HSPs gets NCBI's report (fix round 1, findings 1, 1b and 4); under
-// `-sum_stats true` the list is cut at NCBI's hit cutoff with sum statistics (fix round 2, N1).
+// that the scale does not give back (with the Gumbel block); a valid query without HSPs gets
+// NCBI's report (fix round 1, findings 1, 1b and 4), and one above `MAX_DBSEQ_LEN` letters its
+// search; under `-sum_stats true` the list is cut at NCBI's hit cutoff with sum statistics (fix
+// round 2, N1).
 #[test]
 fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -1167,12 +1268,10 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         .skip(1)
         .collect();
     let letters = encoded(&record[..80]);
-    // A valid query without hits on rps_mini (q_w.faa's), and two above `MAX_DBSEQ_LEN` letters.
+    // A valid query without hits on rps_mini (q_w.faa's), and one of `MAX_DBSEQ_LEN` + 1 letters:
+    // X up to the letters of the query with hits, across the first chunk's end.
     let quiet = encoded("WWWW");
-    let long = [
-        encoded(&"A".repeat(MAX_DBSEQ_LEN + 1)),
-        encoded(&"A".repeat(MAX_DBSEQ_LEN + 2)),
-    ];
+    let long = encoded(&("X".repeat(MAX_DBSEQ_LEN + 1 - 80) + &record[..80]));
     let options = RpsSearch::default();
     let sum_stats = RpsSearch {
         sum_stats: true,
@@ -1192,14 +1291,14 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
-    // A query: invalid, valid with hits, valid without, or valid above `MAX_DBSEQ_LEN` letters
-    // (`MAX_DBSEQ_LEN` and 1 or 2 more).
+    // A query: invalid, valid with hits, valid without, or above `MAX_DBSEQ_LEN` letters (valid
+    // or not).
     #[derive(Clone, Copy)]
     enum Q {
         Invalid,
         Hits,
         Quiet,
-        Long(usize),
+        Long,
         LongInvalid,
     }
     use Q::{Hits, Invalid, Long, LongInvalid, Quiet};
@@ -1209,8 +1308,6 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         lambda: f64,
         gapped_bits: f64,
         sum_stats: bool,
-        // A query whose ungapped X-drop leaves 32 bits (refused at its cutoffs).
-        refused_cutoffs: Option<usize>,
         spans: &'c [usize],
         // `-evalue` (and the preliminary e-value).
         evalue: f64,
@@ -1219,21 +1316,16 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let queries = case
             .queries
             .iter()
-            .enumerate()
-            .map(|(q, &kind)| {
+            .map(|&kind| {
                 let mut query = cutoff_query(
                     match kind {
                         Invalid | Hits => &letters,
                         Quiet => &quiet,
-                        Long(extra) => &long[extra - 1],
-                        LongInvalid => &long[0],
+                        Long | LongInvalid => &long,
                     },
                     20_000_000,
                 );
                 query.frames[0].valid = !matches!(kind, Invalid | LongInvalid);
-                if case.refused_cutoffs == Some(q) {
-                    query.frames[0].kbp_std.lambda = 1e-300;
-                }
                 query
             })
             .collect();
@@ -1277,7 +1369,6 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
             lambda,
             gapped_bits: 15.0,
             sum_stats: false,
-            refused_cutoffs: None,
             spans,
             evalue: 10.0,
         }
@@ -1363,37 +1454,15 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(after[0], "[false]");
     assert!(after[1].starts_with(sum_stats_refusal), "{after:?}");
-    // A valid query above `MAX_DBSEQ_LEN` letters fails at its search, the batch before is
-    // searched; an invalid one gets no hits.
-    let chunk_refusal = |length: usize| {
-        format!(
-            "a query of {length} letters (NCBI BLAST+ searches a query above 5000000 letters in chunks) is not supported by LOSAT's RPSBLAST"
-        )
-    };
-    let chunked = search(case(&[Hits, Long(1)], lambda, &[1, 1]));
-    assert_eq!(chunked, ["[true]".to_string(), chunk_refusal(5_000_001)]);
+    // A valid query above `MAX_DBSEQ_LEN` letters is searched (in NCBI's chunks), in its own batch
+    // or with others; an invalid one gets no hits.
     assert_eq!(
-        search(case(&[LongInvalid, Hits], lambda, &[1, 1])),
-        ["[false]", "[true]"]
-    );
-    // In one batch the refusal of a later query's cutoffs comes first.
-    let cutoffs_first = search(Case {
-        refused_cutoffs: Some(1),
-        ..case(&[Long(1), Hits], lambda, &[2])
-    });
-    assert_eq!(cutoffs_first.len(), 1);
-    assert!(
-        cutoffs_first[0].starts_with(scale_refusal),
-        "{cutoffs_first:?}"
+        search(case(&[Hits, Long, LongInvalid], lambda, &[1, 1, 1])),
+        ["[true]", "[true]", "[false]"]
     );
     assert_eq!(
-        search(case(&[Long(1), Hits], lambda, &[2])),
-        [chunk_refusal(5_000_001)]
-    );
-    // Two long queries: the first in query order.
-    assert_eq!(
-        search(case(&[Hits, Long(2), Long(1)], lambda, &[3])),
-        [chunk_refusal(5_000_002)]
+        search(case(&[Long, Quiet, Hits], lambda, &[3])),
+        ["[true, false, true]"]
     );
     drop(files);
     let _ = std::fs::remove_dir_all(dir);

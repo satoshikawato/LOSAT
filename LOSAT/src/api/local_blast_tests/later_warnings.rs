@@ -73,6 +73,7 @@ impl Search {
             query_end,
             subject: subjects,
             id_scope,
+            ..
         } = crate::api::input::read_search_inputs(
             program,
             &command(),

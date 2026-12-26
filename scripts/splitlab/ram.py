@@ -16,7 +16,7 @@ def main():
         argv=['-query',str(q),'-db',str(db),'-num_threads','4','-outfmt','6']
         oracle=sp.check_output(['blastp',*argv])
         for m in [256,128,96,64,48]:
-            for label in 'NABCD':
+            for label in ('NABCDE' if Path('bin/E').exists() else 'NABCD'):
                 program=[os.environ['NCBI_REF']] if label=='N' else [str(Path('bin',label).resolve()),'blastp']
                 out=q.parent/'res'
                 out.unlink(missing_ok=True)

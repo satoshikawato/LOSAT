@@ -14,7 +14,7 @@ use super::{seq_align_id, seq_loc_id, Archive, ArchiveReader, Message, Search, S
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::real_of_parts;
-use crate::report::serial::asn_types::read::{Built, NoClasses};
+use crate::report::serial::asn_types::read::{Built, NoClasses, SeqIdsRead};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, text_stream, Encoding};
 use crate::report::serial::asn_types::table::{member, named};
@@ -1425,6 +1425,7 @@ fn the_stored_messages_are_read_by_their_code() {
                 ),
             ),
             true,
+            SeqIdsRead::ANY,
         )
     };
     let error = "get-request-info { request-id \"Error\" }";
@@ -2739,4 +2740,41 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     }
     let (edited, _) = edit(&xml, "to", 126, P32 - 1);
     assert!(read(&edited).is_ok(), "query to 2^32 - 1");
+}
+
+/// Line RG-KB item 12i-d2: each search keeps what the reader saw of its object's Seq-ids
+/// (`Search::seq_ids`, `ObjectStream::seq_ids_read`): a `pir` or `prf` Seq-align id is seen in
+/// the object that holds it, and not in the objects after it.
+#[test]
+fn a_search_keeps_whether_its_object_holds_a_pir_or_prf_seq_id() {
+    let pir_or_prf = |text: &[u8]| {
+        let (archives, error) = archives(text);
+        assert_eq!(error, None);
+        archives
+            .iter()
+            .map(|archive| match &archive.search {
+                Ok(Some(search)) => Some(search.seq_ids.pir_or_prf()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let batch = fixture("blastn_batch.asn");
+    let unchanged = pir_or_prf(&batch);
+    assert_eq!(unchanged.len(), 3);
+    assert!(
+        unchanged.iter().all(|&seen| seen == Some(false)),
+        "{unchanged:?}"
+    );
+    let subject =
+        "general {\n              db \"BL_ORD_ID\",\n              tag id 8\n            }";
+    let batch = String::from_utf8(batch).expect("ASCII");
+    assert_eq!(batch.matches(subject).count(), 1);
+    for kind in ["pir", "prf"] {
+        let changed = batch.replace(subject, &format!("{kind} {{ accession \"AB12\" }}"));
+        assert_eq!(
+            pir_or_prf(changed.as_bytes()),
+            [Some(true), Some(false), Some(false)],
+            "{kind}"
+        );
+    }
 }

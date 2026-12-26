@@ -2293,10 +2293,8 @@ pub(super) fn prefetch_reported_subjects(
                 }),
                 (title_reads, run_ends),
                 reports.delta_result.map(|result| result.title_loads),
-                (!args.app.prunes_after_traceback()).then_some((
-                    hit_loads,
-                    &mut run_read as &mut dyn FnMut(usize) -> RankReads,
-                )),
+                (!args.app.prunes_after_traceback())
+                    .then_some(&mut run_read as &mut dyn FnMut(usize) -> RankReads),
             )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).

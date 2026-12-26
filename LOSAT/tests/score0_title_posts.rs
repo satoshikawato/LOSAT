@@ -528,11 +528,14 @@ fn second_record(file: &str) -> String {
 /// globin first, whose lookup throws in the list with a database without an accession table, so its
 /// report is left out and loads neither x1, whose title posts, nor x257 of its slot, which it
 /// aligns next (x1 first). The database of x0 to x257 is made with `options`.
+/// `loaded_before` (BLASTP): three queries, of which the first aligns x257 before the globin, so
+/// that its report loads x257, and x1 after it; the second aligns nothing; the third is as above.
 fn after_a_throw(
     name: &str,
     program: &str,
     options: &[&str],
     environment: &[(&str, &str)],
+    loaded_before: bool,
 ) -> std::process::Output {
     let dir = std::env::temp_dir().join(format!("losat-throw-title-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -541,12 +544,20 @@ fn after_a_throw(
     let globin = second_record(&format!("multidb/mix2_q.{letters}"));
     let both = second_record(&format!("tchar/tc_qslotu.{letters}"));
     let query = dir.join("q.fa");
-    let text = format!(">q1\n{globin}{both}\n>q2\n{globin}{both}\n");
-    std::fs::write(&query, text).unwrap();
     // The 80 residues of each half, x257's without the last ten: it aligns after x1.
     let (stored, unit) = if nucleotide { ("fna", 3) } else { ("faa", 1) };
     let stored = second_record(&format!("tchar/tc_qslotu.{stored}"));
     let (x1, x257) = stored.split_at(80 * unit);
+    let text = if loaded_before {
+        // x257 (70 residues), 60 of the globin, 40 of x1: their order by score. Then 40 letters
+        // that align nothing.
+        let first = format!("{}{}{}", &x257[..70], &globin[..60], &x1[..40]);
+        let none = "VCIHKCETRVADRMYTYTHKRTVSTITKVHRFQEPRMDIQ";
+        format!(">q1\n{first}\n>q2\n{none}\n>q3\n{globin}{both}\n")
+    } else {
+        format!(">q1\n{globin}{both}\n>q2\n{globin}{both}\n")
+    };
+    std::fs::write(&query, text).unwrap();
     let subjects: Vec<(String, &str)> = (0..258)
         .map(|i| match i {
             1 => (format!("x1 {POSTS}"), x1),
@@ -598,7 +609,7 @@ fn a_title_posts_in_each_batch_where_no_load_follows_a_throw() {
         ("blastx", "blastx", &[]),
         ("blastn", "blastn", &[]),
     ] {
-        let output = after_a_throw(name, program, &[], environment);
+        let output = after_a_throw(name, program, &[], environment, false);
         // The post, then the exception that leaves the batch's report out, in LOSAT's words.
         let mut want = title_post(program, 20, "x1 postQ?QZP");
         let throw = "DB contains no accession info.";
@@ -630,10 +641,34 @@ fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
         ("parsed_blastn", "blastn", &["-parse_seqids"], 18),
         ("tblastx", "tblastx", &[], 18),
     ] {
-        let output = after_a_throw(name, program, options, &[]);
+        let output = after_a_throw(name, program, options, &[], false);
         let refusal = NOT_MODELLED
             .replace("sequence 1 ", &format!("sequence {sequence} "))
             .replace("BLASTN", &program.to_uppercase());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.ends_with(&format!("Error: {refusal}\n")),
+            "{name}: {stderr}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{name}");
+    }
+}
+
+// The first query's report loads x257, whose record takes the slot of x1's, so NCBI reads x1's title
+// again for the third (2 posts, exit status 0; 1 post where the first query does not align x257; its
+// 2.17.0 on 2026-12-27). LOSAT refuses that read, also where the first query is a block of its own
+// (170 letters) and the next block begins with a batch that aligns nothing, which reads no header:
+// that block's reports do not tell what the block before loaded.
+#[test]
+fn a_title_is_refused_after_a_load_of_the_block_before() {
+    let refusal = NOT_MODELLED
+        .replace("sequence 1 ", "sequence 16 ")
+        .replace("BLASTN", "BLASTP");
+    for (name, environment) in [
+        ("loaded", &[][..]),
+        ("loaded_block", &[("LOSAT_X_BPQBLOCK", "100")]),
+    ] {
+        let output = after_a_throw(name, "blastp", &[], environment, true);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.ends_with(&format!("Error: {refusal}\n")),

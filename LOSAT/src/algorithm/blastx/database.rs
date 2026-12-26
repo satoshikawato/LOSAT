@@ -1082,7 +1082,6 @@ impl ReportedSubjects {
         if database.program != super::args::ProgramName::RPSTBLASTN.refusal {
             shared::narrow_title_loads(
                 &database.db,
-                &loads,
                 |ordinal| parsed.get(&(ordinal as usize)).map(Arc::as_ref),
                 |ordinal| run_read(ordinal as usize),
             );

@@ -4940,10 +4940,7 @@ impl ListedTitles<'_> {
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         (title_reads, run_ends): (shared::TitleReads, bool),
         delta_loads: Option<&std::sync::Mutex<Vec<u32>>>,
-        mut run_reads: Option<(
-            &crate::report::db_subject::HitLoads,
-            &mut dyn FnMut(usize) -> shared::RankReads,
-        )>,
+        mut run_reads: Option<&mut dyn FnMut(usize) -> shared::RankReads>,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -5009,12 +5006,13 @@ impl ListedTitles<'_> {
                 (title_reads, subjects.listed()),
                 self.program,
             )?;
-            // Before the next batch's reads.
-            if let Some((loads, reads)) = &mut run_reads {
+            // Before the next batch's reads. A batch without an alignment read no header, so the
+            // loads still pending are not its own: they may be those of the call before (of the
+            // block before), which this call's walk does not hold.
+            if let (Some(reads), false) = (&mut run_reads, subjects.listed().is_empty()) {
                 let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
                 shared::narrow_title_loads(
                     db,
-                    loads,
                     |ordinal| self.parsed.get(rank(ordinal)?)?.as_deref(),
                     |ordinal| rank(ordinal).map_or(shared::RankReads::Loaded, &mut **reads),
                 );

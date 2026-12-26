@@ -3015,12 +3015,10 @@ pub(super) fn reported_subjects(
     // stream's): the loads of the last batch, which `batch_titles` took before this walk.
     shared::narrow_title_loads(
         &database.db,
-        &loads,
         |ordinal| titled_parsed(titles, ordinal as usize),
-        |ordinal| {
-            ordinals
-                .binary_search(&ordinal)
-                .map_or(shared::RankReads::Loaded, |rank| read_of(rank as u32))
+        |ordinal| match (&rank_reads, ordinals.binary_search(&ordinal)) {
+            (Some(reads), Ok(rank)) => reads[rank],
+            _ => shared::RankReads::Loaded,
         },
     );
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed

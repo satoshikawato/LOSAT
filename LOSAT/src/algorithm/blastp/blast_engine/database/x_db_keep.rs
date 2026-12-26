@@ -64,6 +64,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 
+use crate::algorithm::blastp::pair_lab;
 use crate::seqdb::{BlockRange, SeqDb, SequenceBlock};
 use crate::utils::threading::SearchPool;
 
@@ -185,6 +186,11 @@ where
     kit.scratch.prepare_independent_subject(first_diag_offset);
     let mut with_hits = Vec::new();
     let mut subject_result = BlastpSubjectResult::new(0);
+    let _pair_tile = pair_lab::install(range.first_ordinal as usize,
+            (0..block.len()).map(|i| {
+                let seq = block.protein_with_sentinels(i);
+                &seq[1..seq.len()-1]
+            }));
     for i in 0..block.len() {
         let s_idx = range.first_ordinal as usize + i;
         process_subject(
@@ -470,6 +476,7 @@ where
     P: PrelimSink + Send,
 {
     crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", true);
+    let block_bytes = pair_lab::bytes(block_bytes);
     let db = &database.db;
     if super::super::blastp_should_parallelize_stage(
         "prelim",
@@ -512,7 +519,12 @@ where
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
-        for i in 0..block.len() {
+        let _pair_tile = pair_lab::install(range.first_ordinal as usize,
+            (0..block.len()).map(|i| {
+                let seq = block.protein_with_sentinels(i);
+                &seq[1..seq.len()-1]
+            }));
+    for i in 0..block.len() {
             process_subject(
                 &mut scratch,
                 range.first_ordinal as usize + i,

@@ -30,6 +30,13 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             LOSAT
+            docs/evidence/tlosan_stage_d
+            docs/evidence/tlosan_stage_b
+            docs/evidence/tlosan_stage_a
+            docs/evidence/losatx_stage_d
+            docs/evidence/spouge_x87_20261027
+            docs/agents
+            docs/manual/src
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         if: matrix.binary != 'ncbi'
         with:
@@ -47,6 +54,7 @@ jobs:
               tar xzf "$f" --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
               ./blastp -version ;;
             tests)
+              ls docs/evidence/spouge_x87_20261027
               cargo test --manifest-path LOSAT/Cargo.toml --locked --lib pair_lab -- --nocapture
               cargo test --manifest-path LOSAT/Cargo.toml --locked --lib bfilter -- --nocapture ;;
             *)
@@ -56,7 +64,7 @@ jobs:
               f=${{ matrix.binary }}
               cp LOSAT/target/release/losat $f
               sha256sum $f
-              objdump -dC "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:\s+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
+              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:[[:space:]]+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
           esac
       - uses: actions/upload-artifact@v4
         if: matrix.binary != 'tests'
@@ -75,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        panel: [pilot, small, main]
+        panel: [pilot, small, diag, check, time0, time1, time2, time3, time4, bfast, mem, mema, q2, d2, both, one, many, wide, initial]
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

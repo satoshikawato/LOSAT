@@ -59,6 +59,16 @@ fn bfilter_random_and_tied_prefixes() {
             let hit = unsafe { super::super::two_hit(&query, subject, 3, p, p, x) }.unwrap();
             let (_, best, right) = walk_steps(&query, subject, 3, p, p, x);
             assert_eq!((best, right), (hit.ungapped_data.score, hit.right_extend));
+            let mut diag = DiagStruct::clear(40);
+            // SAFETY: same toy matrix, bounds and checked X as above.
+            let b3 = unsafe { arm(Config { mode: 3, audit: true }, &query, subject,
+                3, p, p, x, c, &mut diag, 117) };
+            assert_eq!(b3.is_none(), probe(16, &query, subject, 3, p, p, x, c).0);
+            if let Some(ref actual) = b3 {
+                assert_eq!(signature(actual), signature(&hit));
+            } else {
+                assert_eq!(diag.last_hit(), 117);
+            }
             for (idx, mode) in [16, 32].into_iter().enumerate() {
                 if probe(mode, &query, subject, 3, p, p, x, c).0 {
                     assert!(!hit.right_extend && hit.ungapped_data.score < c);

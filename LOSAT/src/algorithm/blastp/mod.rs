@@ -94,3 +94,5 @@ pub use blast_engine::run;
 // EXPERIMENT (LOSAT_X_BPGAP): the summary line `main` prints at exit.
 // No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub use gapalign::x_restricted_gap_print_summary;
+
+pub(crate) mod pair_lab;

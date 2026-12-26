@@ -288,6 +288,11 @@ impl BlastpPrelimKernel<'_> {
         // extension `$extend` (and its leading arguments): `extend_two_hit_blosum62` for BLOSUM62,
         // `extend_two_hit_table` of the search's matrix for another one (item SC2b). Each
         // expansion is a closure type of its own, so BLOSUM62's loops keep their own instances.
+        let checking=blastp::pair_lab::audit();
+        let events=std::cell::Cell::new(0u64);
+        let ncalls=std::cell::Cell::new(0u64);
+        let nexts=std::cell::Cell::new(0u64);
+        let ext_ns=std::cell::Cell::new(0u128);
         macro_rules! x_candidate_of {
             ($extend:path $(, $lead:expr)?) => {
                 |query_offset: i32,
@@ -301,6 +306,7 @@ impl BlastpPrelimKernel<'_> {
                     // offset less the distance in unsigned arithmetic: a distance past the
                     // query's start (an entry of an earlier hard chunk of the sequence, series NP,
                     // M4b-3b) passes it.
+                    if checking {ncalls.set(ncalls.get()+1);}
                     let (ctx_idx, frame_base) = x_context_table
                         .get_with_start(query_offset)
                         .unwrap_or_else(|| {
@@ -315,6 +321,13 @@ impl BlastpPrelimKernel<'_> {
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
+                    if checking {
+                        nexts.set(nexts.get()+1);
+                        for x in [query_offset,subject_offset,last_hit,diff,ctx_idx as i32] {
+                            events.set(events.get().wrapping_mul(1099511628211) ^ u64::from(x as u32));
+                        }
+                    }
+                    let tick=(checking && nexts.get()%128==1).then(std::time::Instant::now);
                     let x_drop = x_dropoff_per_context[ctx_idx];
                     let cutoff = word_cutoff_scores[ctx_idx];
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1109-1112
@@ -335,6 +348,7 @@ impl BlastpPrelimKernel<'_> {
                         return;
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
+                    if let Some(t)=tick {ext_ns.set(ext_ns.get()+t.elapsed().as_nanos());}
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -473,6 +487,7 @@ impl BlastpPrelimKernel<'_> {
                  diag_entry: &mut DiagStruct| {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573
                     // (as in the closure above, the unsigned test included)
+                    if checking {ncalls.set(ncalls.get()+1);}
                     let (ctx_idx, frame_base) = x_context_table
                         .get_with_start(query_offset)
                         .unwrap_or_else(|| {
@@ -487,6 +502,13 @@ impl BlastpPrelimKernel<'_> {
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
+                    if checking {
+                        nexts.set(nexts.get()+1);
+                        for x in [query_offset,subject_offset,last_hit,diff,ctx_idx as i32] {
+                            events.set(events.get().wrapping_mul(1099511628211) ^ u64::from(x as u32));
+                        }
+                    }
+                    let tick=(checking && nexts.get()%128==1).then(std::time::Instant::now);
                     let x_drop = x_dropoff_per_context[ctx_idx];
                     let cutoff = word_cutoff_scores[ctx_idx];
                     let s_left_off = last_hit + word_size;
@@ -494,19 +516,22 @@ impl BlastpPrelimKernel<'_> {
                         .expect("NCBI BLAST two-hit subject offset must be non-negative");
                     let q_right_off = usize::try_from(query_offset)
                         .expect("NCBI BLAST two-hit query offset must be non-negative");
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
-                    if b_config.mode != 0 && blastp::x_ungapped_sent::bfilter::reject(
-                        b_config, $sent_query, $sent_subject, s_left_off,
-                        s_right_off, q_right_off, x_drop, cutoff, diag_entry,
-                        subject_offset + subject_diag_offset,
-                    ) {
-                        return;
-                    }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
                     // (`x_ungapped_sent::two_hit`)
                     // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` (or `new_of`)
                     // checked.
-                    let extended = unsafe {
+                    let extended = if b_config.mode != 0 {
+                        // SAFETY: Same validated word, buffers and dropoff as two_hit below.
+                        unsafe {
+                            blastp::x_ungapped_sent::bfilter::arm(
+                                b_config, $sent_query, $sent_subject, s_left_off,
+                                s_right_off, q_right_off, x_drop, cutoff, diag_entry,
+                                subject_offset + subject_diag_offset,
+                            )
+                        }
+                    } else {
+                        // SAFETY: Same context X-drop checked by XSentQuery.
+                        unsafe {
                         blastp::x_ungapped_sent::two_hit(
                             $sent_query,
                             $sent_subject,
@@ -515,12 +540,14 @@ impl BlastpPrelimKernel<'_> {
                             q_right_off,
                             x_drop,
                         )
+                        }
                     };
                     let Some(ungapped_hit) = extended else {
                         return;
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
                     // (as in the closure above)
+                    if let Some(t)=tick {ext_ns.set(ext_ns.get()+t.elapsed().as_nanos());}
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -753,7 +780,8 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate,
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
-                blastp::x_seed_fused::x_scan_two_hit(
+                blastp::pair_lab::scan(
+                    s_idx,contexts,concatenated_query.len(),!chunk && !args.ungapped,
                     aa_lookup,
                     subject_sequence,
                     subject.aa_len,
@@ -765,7 +793,8 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate_sent!(sent_query, sent_subject),
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
-                blastp::x_seed_fused::x_scan_two_hit(
+                blastp::pair_lab::scan(
+                    s_idx,contexts,concatenated_query.len(),!chunk && !args.ungapped,
                     aa_lookup,
                     subject_sequence,
                     subject.aa_len,
@@ -778,7 +807,8 @@ impl BlastpPrelimKernel<'_> {
                 );
             } else {
                 match &lookup {
-                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
+                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::pair_lab::scan(
+                    s_idx,contexts,concatenated_query.len(),!chunk && !args.ungapped,
                         aa_lookup,
                         subject_sequence,
                         subject.aa_len,
@@ -790,7 +820,8 @@ impl BlastpPrelimKernel<'_> {
                         x_candidate,
                     ),
                     // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
-                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
+                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::pair_lab::scan(
+                    s_idx,contexts,concatenated_query.len(),!chunk && !args.ungapped,
                         aa_lookup,
                         subject_sequence,
                         subject.aa_len,
@@ -863,6 +894,10 @@ impl BlastpPrelimKernel<'_> {
             x_one_hit_scan!(x_one_hit, blastp_for_each_offset_pair);
         }
 
+        // No NCBI counterpart. Research counters are emitted only in a separate audit run.
+        if b_config.mode != 0 && b_config.audit {
+            blastp::x_ungapped_sent::bfilter::flush();
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:168-173
         match tables {
             Some(tables) => tables.finish_chunk(subject.aa_len as i32, window),
@@ -888,6 +923,11 @@ impl BlastpPrelimKernel<'_> {
         // lists in `subject_result`, with the subject's letters and word cutoffs made above. An
         // ungapped search (`-ungapped`) takes `ungapped_subject` instead: its HSPs are the ungapped
         // hits (decision D2 of task O4b: the one place where the mode enters the kernel).
+        let digest=|bytes:&[u8]|bytes.iter().fold(0u64,|v,b|v.wrapping_mul(1099511628211)^u64::from(*b));
+        let initial=if checking {
+            eprintln!("PAIR_A total=1 candidates={} ext={} initial={} ext_sample_ns={}",ncalls.get(),nexts.get(),init_hsps.len(),ext_ns.get());
+            digest(format!("{:?}",init_hsps).as_bytes())
+        }else{0};
         let scanned = ScannedSubject {
             subject,
             subject_sequence,
@@ -905,6 +945,13 @@ impl BlastpPrelimKernel<'_> {
                 self.tree_without_end
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
+        }
+        if checking {
+            let mut late=0u64;
+            for (qi,list) in &subject_result.x_compact_hsp_lists{
+                late=late.wrapping_mul(1099511628211)^digest(format!("{} {:?}",qi,list.hsps).as_bytes());
+            }
+            eprintln!("PAIR_TRACE oid={} ext={}.{} init={} late={}",s_idx,nexts.get(),events.get(),initial,late);
         }
     }
 

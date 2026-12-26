@@ -7134,8 +7134,11 @@ fn resolve_subject_finds_with(
     };
     SubjectFinds::resolve(
         &scope,
-        crate::seqid::relation::QueryFinds::Index(&index),
-        first..queries.len(),
+        (
+            crate::seqid::relation::QueryFinds::Index(&index),
+            first..queries.len(),
+            &|_| None,
+        ),
         [(4, &reported)],
         &record,
         &writers,
@@ -7406,8 +7409,11 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         assert!(scope.differs(), "{letters:?}");
         let finds = SubjectFinds::resolve(
             &scope,
-            crate::seqid::relation::QueryFinds::Index(&index),
-            0..queries.len(),
+            (
+                crate::seqid::relation::QueryFinds::Index(&index),
+                0..queries.len(),
+                &|_| None,
+            ),
             [(4, &reported)],
             &record,
             &writers,

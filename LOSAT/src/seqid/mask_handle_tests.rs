@@ -657,6 +657,59 @@ fn compact_forms_are_equal_exactly_where_keys_are() {
     assert_eq!(compact.len(), 13, "gb|AB123456.1| in 13 bytes");
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1581-1628
+// A form read back (`AccessionForm`): its id without name and release has the form of that id made
+// anew, and `FindReverseMatch`'s rule holds between the forms (the tree, the accession without
+// case, the version or none).
+#[test]
+fn accession_forms_read_back_what_the_text_tree_matches() {
+    let form = |id: &ParsedSeqId| {
+        let mut form = Vec::new();
+        assert_eq!(compact_handle_key_into(id, &mut form), Ok(true), "{id:?}");
+        form
+    };
+    let long = "n".repeat(300);
+    for (acc, version) in [
+        ("AB123456", 1),
+        ("JAAAAA010000001", 7),
+        ("AB123456", i32::MIN),
+    ] {
+        for (name, release) in [("N", ""), (long.as_str(), "R"), ("", "R")] {
+            let named = form(&P::Embl(tx(acc, Some(version), name, release)));
+            let bare = form(&P::Embl(tx(acc, Some(version), "", "")));
+            let named_form = AccessionForm::of(&named).unwrap();
+            let bare_form = AccessionForm::of(&bare).unwrap();
+            assert_eq!(named_form.nameless(), Some(bare.clone()));
+            assert_eq!(bare_form.nameless(), None);
+            assert!(named_form.reverse_matches(&bare_form));
+            assert!(bare_form.reverse_matches(&named_form));
+        }
+    }
+    let matches = |of: &ParsedSeqId, held: &ParsedSeqId| {
+        let (of, held) = (form(of), form(held));
+        AccessionForm::of(&of)
+            .unwrap()
+            .reverse_matches(&AccessionForm::of(&held).unwrap())
+    };
+    let one = P::Genbank(tx("AB123456", Some(1), "N", ""));
+    assert!(matches(&one, &P::Ddbj(tx("ab123456", Some(1), "M", ""))));
+    assert!(matches(&one, &P::Genbank(tx("AB123456", None, "", ""))));
+    assert!(!matches(&P::Genbank(tx("AB123456", None, "N", "")), &one));
+    assert!(!matches(
+        &one,
+        &P::Genbank(tx("AB123456", Some(2), "N", ""))
+    ));
+    assert!(!matches(&one, &P::Other(tx("AB123456", Some(1), "N", ""))));
+    assert!(!matches(&one, &P::Genbank(tx("AB123457", Some(1), "", ""))));
+    // An id without a version has no such synonym; a name alone and other ids are no accession's.
+    let unversioned = form(&P::Genbank(tx("AB123456", None, "N", "")));
+    assert_eq!(AccessionForm::of(&unversioned).unwrap().nameless(), None);
+    for other in [P::Genbank(tx("", None, "N", "")), P::Gi(5), lstr("abc")] {
+        assert!(AccessionForm::of(&form(&other)).is_none(), "{other:?}");
+    }
+}
+
 #[test]
 fn handle_order_packed() {
     // n56-n58: gi 123 (m_Packed 123) after ref|NC_000001.1| (m_Packed 1);

@@ -748,7 +748,8 @@ impl FoundShown {
         let first = span.start;
         let (holder, weak) =
             self.span_holder(span, known, (&record, skipped), several, |holders| {
-                (holders.found(keys), reported)
+                let beside = holders.found_beside_weak(keys);
+                (holders.found(keys), reported, beside)
             })?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
@@ -795,7 +796,7 @@ impl FoundShown {
         }
         let first = span.start;
         let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display)
+            (holders.display_found(keys), display, false)
         })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
@@ -821,7 +822,8 @@ impl FoundShown {
     }
 
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
-    /// keys find, and the id looked up) ([`SpanHolders`], made at the span's first find and read
+    /// keys find, the id looked up, and whether that id matches another query of them weakly,
+    /// `QueryIndex::found_beside_weak`: the walk of the matching handles then takes one or none) ([`SpanHolders`], made at the span's first find and read
     /// on as a later batch's caller has more of them; a searched query by its number, a skipped
     /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
     /// not hold the whole span, the scope finds no single query, or the query it finds is a
@@ -842,6 +844,7 @@ impl FoundShown {
         ) -> (
             Option<crate::seqid::relation::Found>,
             &'i crate::seqid::model::ParsedSeqId,
+            bool,
         ),
     ) -> Result<(usize, bool), NotNoted> {
         use crate::seqid::relation::Found;
@@ -849,7 +852,11 @@ impl FoundShown {
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
         match find(&holders.index) {
-            (Some(Found::Query { item, weak }), _) => holders
+            (Some(Found::Query { weak: false, .. }), id, true) => holders
+                .first_added(id, (record, skipped))
+                .map(|item| (item, false))
+                .ok_or(NotNoted::NoHolder),
+            (Some(Found::Query { item, weak }), _, _) => holders
                 .found_holder(item)
                 .map(|holder| (holder, weak))
                 .ok_or(NotNoted::NoHolder),
@@ -857,7 +864,7 @@ impl FoundShown {
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined; a `-subject`
             // record's stays refused (`OfSeveral::Refused`).
-            (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
+            (Some(Found::Several { weak }), id, _) if several == OfSeveral::FirstAdded => holders
                 .first_added(id, (record, skipped))
                 .map(|item| (item, weak))
                 .ok_or(NotNoted::NoHolder),
@@ -906,8 +913,10 @@ impl FoundShown {
     /// the sequence's (line RG-XT item pp-names-distinct-bioseq): `ref|X.1|` then `gb|X.1|KCNA`,
     /// one a batch, are both written as `ref|X.1|` in outfmt 5 (rows `db.ppn.*.dbrefname.*`),
     /// though the walk of both ends at the named one. Of a file that repeats an id the first
-    /// record is held as soon as any is. A single find keeps the span: the first lookup's rule for
-    /// a single find of a later batch than the first report's is line RG-XT's (item X7-2h).
+    /// record is held as soon as any is. A find of one query beside another that the id matches by
+    /// its name alone (`QueryIndex::found_beside_weak`) is one of several too. A single find keeps
+    /// the span: the first lookup's rule for a single find of a later batch than the first
+    /// report's is line RG-XT's (item X7-2h).
     fn several_span<'r>(
         &mut self,
         (span, first): (std::ops::Range<usize>, usize),
@@ -920,10 +929,12 @@ impl FoundShown {
         keys: &crate::seqid::relation::ReportedKeys,
     ) -> std::ops::Range<usize> {
         use crate::seqid::relation::Found;
+        let mut beside = false;
         let found = self.span_find(span.clone(), known, (record, skipped), |holders| {
+            beside = holders.found_beside_weak(keys);
             holders.found(keys)
         });
-        if !matches!(found, Ok(Some(Found::Several { .. }))) {
+        if !beside && !matches!(found, Ok(Some(Found::Several { .. }))) {
             return span;
         }
         FirstReports::held_span(first, span, batch_span_of)
@@ -3822,6 +3833,23 @@ pub(crate) fn check(
     // its ordinal): noted at every report whose scope finds a query by its Seq-align id, read
     // where it finds several (`several_span`).
     let first = seen.first_report(keys, query);
+    // A database sequence's id that BLASTN's DUST resolved to a query before the first report
+    // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside
+    // outfmt 5 keeps another scope.
+    let bound = match named {
+        Named::Database(_) if run.shows() && found_load_effect(run, subject).is_none() => scopes
+            .dust_bound((query, first), subject.alignment_id())
+            .filter(|_| !several_kept_refused(named, run, batch)),
+        _ => None,
+    };
+    if let Some(holder) = bound {
+        let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
+        let reported = subject.alignment_id();
+        if let Ok(made) = seen.holder_bioseq((holder, false), reported, &record, run.protein) {
+            seen.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
+            return Ok(());
+        }
+    }
     // The refusal of an earlier batch's query compares the noted Bioseq with the sequence's own
     // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
     // query's letters and length count as apart, as LOSAT compares none for such a find). A

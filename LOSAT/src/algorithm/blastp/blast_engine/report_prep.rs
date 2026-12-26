@@ -3862,12 +3862,25 @@ fn make_pssms(
     // NCBI makes a query's PSSM only where its run passes the query's report
     // (`HitLoads::passes`).
     let passes = |query: usize| hit_loads.passes(query);
+    // A query that repeats an earlier record's ids: that record's whole letters, from the run's
+    // records, or kept with the query where the call holds no other batch (the library's).
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(prep.reports.query_scopes);
+    let ranges = prep.ranges;
+    let holds_run = prep.args.first_query_ordinal == 0 && ranges.x_ordinal_base == 0;
+    let scope_letters = |query: usize| {
+        let repeat = repeats.get(query)?;
+        let first = ranges.input_records.get(repeat.first_input);
+        Some(match first.filter(|_| holds_run) {
+            Some(first) => first.seq(),
+            None => ranges.input_records[ranges.query_input.ordinal(query)].archive_letters(),
+        })
+    };
     prep.pssm_making.make(
         prep.args,
         (prep.contexts, prep.gapped_params, prep.database),
         prep.ranges,
         prep.reports.psi_round,
-        (prep.pssm_reads, &found_refusal, &passes),
+        (prep.pssm_reads, &found_refusal, &passes, &scope_letters),
         files,
     )?;
     Ok(refusal)

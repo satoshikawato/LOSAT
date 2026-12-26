@@ -3485,7 +3485,9 @@ fn psiblast_pssm_aligns(
 
 /// psiblast's PSSMs after its round (`-save_pssm_after_last_round` with `-out_pssm` and/or
 /// `-out_ascii_pssm`): one for each query whose results have alignments, in the order of the
-/// queries, from the query's whole record and its Seq-aligns before the formatter's cut
+/// queries, from the query's whole record (`scope_letters`: the letters of the earlier record that
+/// the scope finds for a query that repeats its ids, as `PsiRoundIo::scope_letters`) and its
+/// Seq-aligns before the formatter's cut
 /// (`aligns`, `psiblast_pssm_aligns`; `algorithm::psiblast::pssm`). They are made after the
 /// round's reports, with the letters that NCBI's reads by the Seq-align ids give there
 /// (`SubjectKeys::letters`), and each is saved after its query's report (`PssmFiles`: a save among
@@ -3505,7 +3507,7 @@ fn psiblast_pssm_aligns(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn psiblast_pssms(
+fn psiblast_pssms<'l>(
     args: &ResolvedBlastpArgs,
     request: &crate::algorithm::psiblast::pssm::PssmRequest,
     aligns: &[Option<crate::algorithm::psiblast::pssm::PssmSeqAligns>],
@@ -3513,10 +3515,11 @@ fn psiblast_pssms(
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-    (keys, found_refusal, passes): (
+    (keys, found_refusal, passes, scope_letters): (
         psi_round::SubjectKeys<'_>,
         &dyn Fn(usize) -> Option<anyhow::Error>,
         &dyn Fn(usize) -> bool,
+        &dyn Fn(usize) -> Option<&'l [u8]>,
     ),
 ) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
     use crate::algorithm::psiblast::pssm::{
@@ -3565,7 +3568,7 @@ fn psiblast_pssms(
         };
         let mut unread = Vec::new();
         let query_letters = [
-            record.seq(),
+            scope_letters(query).unwrap_or(record.seq()),
             args.psi_search
                 .as_deref()
                 .map_or(&[][..], |psi| psi.query_tail.as_slice()),
@@ -7094,6 +7097,10 @@ struct RunReader<'r> {
     records: &'r [FastaRecord],
     reading: QueryReading,
     batch_size: u32,
+    /// Whether the finds of a reading are those that a search of all batches told before, which
+    /// the next has to tell again (`QueryScopes::keep_finds_ahead`); not where the batches that
+    /// told them stay (`psi_round::search_rounds`).
+    finds_ahead: bool,
 }
 
 impl<'r> RunReader<'r> {
@@ -7127,7 +7134,10 @@ impl<'r> RunReader<'r> {
         };
         let mut query_scopes = blastp_query_scopes(args, query_records, outputs, database);
         if let Some(scopes) = query_scopes.as_mut() {
-            scopes.keep_finds(finds.to_vec());
+            match self.finds_ahead {
+                true => scopes.keep_finds_ahead(finds.to_vec()),
+                false => scopes.keep_finds(finds.to_vec()),
+            }
         }
         let batches = match args.app {
             // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159
@@ -8200,10 +8210,14 @@ fn write_prolog(
 /// The search after its prologs (`write_prolog`), of the queries `query_records` (read after them
 /// by the command line, before its formatter by `search`'s callers): the query batches
 /// (`RunReader::read`), the search of the batches that NCBI searches and their reports
-/// (`search_batches_read`). Where a report's check told finds by which NCBI reads a later batch's
-/// query (`ReadAgain`: before any report is written), the batches are read and searched again with
-/// them, as those before a failing batch are; each search again keeps one find more at least, and a
-/// run without two queries of one accession under two Seq-ids in two batches has none.
+/// (`search_batches_read`). Where the reports' checks told other finds by which NCBI reads a later
+/// batch's query than those that the batches were read with (`ReadAgain`: before any report is
+/// written), the batches are read and searched again with the finds told, as those before a failing
+/// batch are, until a run tells the finds that it was read with. That run is NCBI's: its first
+/// batch has no find to be read by, and each batch after it is read by the finds of the batches
+/// before, as told. Each search reads one batch more than the one before it as NCBI does at least;
+/// mostly the second reads all. A run without two queries of one accession under two Seq-ids in
+/// two batches is searched once.
 #[allow(clippy::too_many_arguments)]
 fn search_after_formatter(
     args: ResolvedBlastpArgs,
@@ -8221,6 +8235,7 @@ fn search_after_formatter(
         records: query_records,
         reading,
         batch_size: formatter.batch_size,
+        finds_ahead: true,
     };
     let mut search = |args: ResolvedBlastpArgs, finds: &[KeptFind]| {
         search_batches_read(
@@ -8245,7 +8260,7 @@ fn search_after_formatter(
                 let ReadAgain { finds: told } = error
                     .downcast()
                     .expect("the error was checked to be a ReadAgain");
-                finds.extend(told);
+                finds = told;
                 // The search looked the taxonomy up for its reports: the search again writes those
                 // texts again.
                 database.restart_taxonomy();
@@ -12795,10 +12810,12 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // after the first reads the batches again from the call's first: the scopes' queries too
     // (`FoundShown::walk_again`), not as far as an earlier walk read them.
     let mut walked = false;
-    // The finds that the walk told by which NCBI reads a later batch's query. A call of several
-    // batches is walked to the end of the first batch that tells one: what the batches after it
-    // show depends on it, and the run reads and searches them again.
-    let mut told = Vec::new();
+    // The finds that the walk told by which NCBI reads a later batch's query. Where a call of all
+    // batches tells others than its batches were read with (`again`), what a batch shows may
+    // depend on them, a refusal too: the run reads and searches the batches again.
+    let mut told: Vec<crate::blastinput::query_batch::KeptFind> = Vec::new();
+    let mut again = false;
+    let tells_apart = |told: &[_]| all_queries.is_none() && !scopes.run().reads_by(told);
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
@@ -12835,6 +12852,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         // longer than the sequence, in BLASTP, BLASTN and TBLASTX alike (rows
         // `db.pd.q1c.bp/bn/tx.clash.before.b1.5`, where only BLASTP's query is the longer; review 30
         // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6).
+        told.clear();
         let mut checked = 0;
         if all_queries.is_none() {
             for batch in query_batches {
@@ -12846,22 +12864,28 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
                     shown: run.shown.clone(),
                     ..run
                 };
-                titles.refuse_ids_of_queries(
+                let refused = titles.refuse_ids_of_queries(
                     hit_lists,
                     batch.searched.clone(),
                     scopes,
                     &batch_run,
-                )?;
+                );
                 checked = checked.max(batch.searched.end);
-                told = titles.take_finds_kept();
-                if !told.is_empty() {
-                    return Ok(());
+                told.extend(titles.take_finds_kept());
+                if refused.is_err() {
+                    again = tells_apart(&told);
+                    return if again { Ok(()) } else { refused };
                 }
             }
         }
-        titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)?;
-        told = titles.take_finds_kept();
-        Ok(())
+        let refused =
+            titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run);
+        told.extend(titles.take_finds_kept());
+        again = tells_apart(&told);
+        if again {
+            return Ok(());
+        }
+        refused
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -12874,20 +12898,17 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = titles.first_reports().clone();
     }
+    if again {
+        return Err(crate::blastinput::query_batch::ReadAgain { finds: told }.into());
+    }
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
-    // The finds told: a call of the rounds is one batch's, and the rounds read the later batches
-    // after it; every other call searched all batches together, so its run is read again.
-    if !told.is_empty() {
-        match reports.record_hits.filter(|_| all_queries.is_some()) {
-            Some(run) => run
-                .finds_kept
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend(told),
-            None => {
-                return Err(crate::blastinput::query_batch::ReadAgain { finds: told }.into());
-            }
-        }
+    // The finds that a call of the rounds told, one batch's: the rounds read the later batches
+    // after it.
+    if let Some(run) = reports.record_hits.filter(|_| all_queries.is_some()) {
+        run.finds_kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(told);
     }
     Ok(())
 }

@@ -202,6 +202,8 @@ pub struct Batches<'a> {
     skipped: Vec<bool>,
     /// Under `-parse_deflines` with `-subject`, NCBI's scope of the run's queries (`run_scopes`).
     run_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    /// BLASTN's DUST, by which the run's scope takes a query for another (`dust_of`).
+    dust: Option<crate::algorithm::blastn::coordination::DustReading>,
     /// Under `-parse_deflines`, NCBI's count of the query records into the batches
     /// (`query_batch::BatchCount`, `batch_count`).
     count: Option<BatchCount>,
@@ -294,6 +296,7 @@ pub fn run_batches_written<'a>(
             sizes: BatchSizes::Fixed(0),
             skipped: vec![false; lengths.len()],
             run_scopes: None,
+            dust: None,
             count: None,
             lengths,
             next_query: 0,
@@ -354,6 +357,7 @@ pub fn run_batches_written<'a>(
         })
         .collect::<Vec<bool>>();
     let run_scopes = run_scopes(search, inputs, command);
+    let dust = run_scopes.as_ref().and_then(|_| dust_of(command));
     let count = batch_count(search, inputs);
     Ok(Batches {
         search,
@@ -362,6 +366,7 @@ pub fn run_batches_written<'a>(
         lengths,
         skipped,
         run_scopes,
+        dust,
         count,
         next_query: 0,
         searched_before: 0,
@@ -447,6 +452,38 @@ fn run_scopes(
     )
 }
 
+/// The DUST of the call of `command`, a BLASTN search, as it reads `-dust` and `-strand`
+/// (`query_batch::QueryScopes::bind_dusted`); `None` in another program, and without DUST.
+fn dust_of(command: &Commands) -> Option<crate::algorithm::blastn::coordination::DustReading> {
+    let Commands::Blastn(args) = command else {
+        return None;
+    };
+    let mut args = args.clone();
+    args.resolve_dust().ok()?;
+    crate::algorithm::blastn::coordination::DustReading::of(&args)
+}
+
+/// Notes in the run's scope `scopes` the queries of its batch `batch` (`skipped` by record; its
+/// first record is the input record `start`, its first searched query `first_searched`) that DUST
+/// masks and that may bind a later batch's query, as BLASTN's loop notes them after the batch's
+/// search (`QueryScopes::note_dusted`).
+fn note_dusted(
+    scopes: &mut crate::blastinput::query_batch::QueryScopes,
+    dust: crate::algorithm::blastn::coordination::DustReading,
+    (batch, skipped): (&[FastaRecord], &[bool]),
+    (start, first_searched): (usize, usize),
+) {
+    use crate::blastinput::query_batch::QueryScopes;
+    let mut query = first_searched;
+    for (at, record) in batch.iter().enumerate().filter(|&(at, _)| !skipped[at]) {
+        if QueryScopes::repeat(Some(&*scopes), query).is_none() {
+            let interval = scopes.searched_interval(record.seq().len());
+            scopes.note_dusted(start + at, record, || dust.masks(&record.seq()[interval]));
+        }
+        query += 1;
+    }
+}
+
 /// Builds batch-local query views and local `RepeatQuery` entries when a batch in `run_batches`
 /// contains at least one repeat referencing an earlier batch (`repeat.first_input < range.start`):
 /// `Batches` holds the run's full `inputs.query`, so every repeat of the batch (same-batch and
@@ -492,7 +529,14 @@ fn cross_batch_repeat_views(
         let local_query = abs_query - first_searched;
         let local_input = local_ordinals[local_query];
         if let Some(first) = all_queries.get(repeat.first_input) {
-            repeat.set_up_view(&mut viewed[local_input], first, nucleotide);
+            let view = &mut viewed[local_input];
+            let own_runs = view.archive_lowercase_runs();
+            repeat.set_up_view(view, first, nucleotide);
+            // psiblast's saved PSSM is of the earlier record's whole letters, which the batch's
+            // call does not hold (`blast_engine::psiblast_pssms`).
+            if let (Program::Psiblast, Some(source)) = (program, view.source.as_deref_mut()) {
+                source.set_repeat_uncut(first.archive_letters().to_vec(), own_runs);
+            }
         }
         local_repeats.push((local_query, repeat));
     }
@@ -627,7 +671,16 @@ impl Batches<'_> {
         let scope_refusal = if batch_reader_error {
             None
         } else {
-            match self.run_scopes.as_mut().map(|scopes| {
+            let mut counted = counted;
+            let batch = &self.inputs.query[range.clone()];
+            let skipped = &self.skipped[range.clone()];
+            if let (Some(scopes), Some(counted), Some(dust)) =
+                (self.run_scopes.as_mut(), counted.as_mut(), self.dust)
+            {
+                let masks = |letters: &[u8]| dust.masks(letters);
+                scopes.bind_dusted(counted, batch, skipped, first_searched, &masks);
+            }
+            let refusal = match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_records(
                     self.inputs.query[range.clone()]
                         .iter()
@@ -644,7 +697,18 @@ impl Batches<'_> {
                     None => return Err(Error::search(&error)),
                 },
                 _ => None,
+            };
+            if let (Some(scopes), None, Some(dust)) =
+                (self.run_scopes.as_mut(), refusal.as_ref(), self.dust)
+            {
+                note_dusted(
+                    scopes,
+                    dust,
+                    (batch, skipped),
+                    (range.start, first_searched),
+                );
             }
+            refusal
         };
         let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
             self.run_scopes.as_ref().map_or_else(

@@ -266,6 +266,7 @@ pub(super) fn search_rounds<'r>(
                 // them: the batches before stay (no find changes the reading of a batch before the
                 // one after its report, `KeptFind`).
                 finds.extend(state.record_hits.take_finds_kept());
+                reader.finds_ahead = false;
                 run = reader.read(
                     &mut args.clone(),
                     (subjects, subject_source.database()),
@@ -4588,12 +4589,13 @@ impl PssmMaking<'_> {
     /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
     /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
     /// found query's letters, line RG item X7; `passes` whether NCBI's run passes a query's
-    /// report, `HitLoads::passes`), and the round's next PSSM into its outcome
+    /// report, `HitLoads::passes`; `scope_letters` the letters of a query that repeats an earlier
+    /// record's ids), and the round's next PSSM into its outcome
     /// (`RoundOutcome::next`, with its read warnings, `next_warnings`, and for a call whose archive
     /// shares the search the reads that make it, `archive_keys`), of the round `io`, with the
     /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
     /// listed subjects have).
-    pub(super) fn make(
+    pub(super) fn make<'l>(
         &self,
         args: &ResolvedBlastpArgs,
         (contexts, gapped, database): (
@@ -4603,10 +4605,11 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        (reads, found_refusal, passes): (
+        (reads, found_refusal, passes, scope_letters): (
             &super::database::PssmReads,
             &dyn Fn(usize) -> Option<anyhow::Error>,
             &dyn Fn(usize) -> bool,
+            &dyn Fn(usize) -> Option<&'l [u8]>,
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
@@ -4620,7 +4623,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                (keys, found_refusal, passes),
+                (keys, found_refusal, passes, scope_letters),
             )?);
         }
         if let Some(io) = io {

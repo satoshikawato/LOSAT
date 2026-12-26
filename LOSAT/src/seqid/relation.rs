@@ -2518,6 +2518,24 @@ impl QueryIndex {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Whether [`Self::found`] finds one query by an own key of the Seq-align id while the id
+    /// matches another query weakly: by its name alone (`sp||QZ1_HUMAN` beside
+    /// `sp|Q9ZZZ1|QZ2_HUMAN` for `sp|Q9ZZZ1|QZ1_HUMAN`), or by its accession with a version where
+    /// it has none. Unless the one query holds the id's own handle, NCBI's walk of the matching
+    /// handles decides between them ([`Self::first_added`]).
+    pub(crate) fn found_beside_weak(&self, keys: &ReportedKeys) -> bool {
+        let (Some(Finds::One(own)), false) = self.shown.finds_keys(&keys.own, &[]) else {
+            return false;
+        };
+        match self.shown.finds_keys(&[], &keys.weak).0 {
+            Some(Finds::One(weak)) => weak != own,
+            Some(Finds::Several) => true,
+            None => false,
+        }
+    }
+
     /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
     /// Seq-align id: a query of these by an id that it takes for the reported one, not a later
     /// batch's ([`Found::Later`]: at a batch's prefetch NCBI's scope does not hold it yet; review 2
@@ -3068,6 +3086,35 @@ impl QueryHandles {
         if !first_holds && self.other(&form).is_none() {
             self.push_other(item, &form);
         }
+    }
+
+    /// The handles kept of the records that may share the own key which the record `first` holds
+    /// first, with their records in order: those of `first`, then those of the table of other
+    /// handles (each of an own key that an earlier record holds by another handle, not of that
+    /// key alone).
+    pub(crate) fn held_beside(&self, first: usize) -> impl Iterator<Item = (usize, &[u8])> {
+        let number = u32::try_from(first).ok();
+        let at = number.map_or(self.first_records.len(), |number| {
+            self.first_records
+                .partition_point(|&record| record < number)
+        });
+        let entries = self.first_records[at..]
+            .iter()
+            .take_while(|&&record| Some(record) == number)
+            .count();
+        let mut place = (entries > 0).then(|| self.place_of(at));
+        let of_first = (0..entries).map(move |_| {
+            let (form, next) = self
+                .first_forms
+                .read(place.expect("an entry has its place"));
+            place = Some(next);
+            (first, form)
+        });
+        of_first.chain(
+            self.other_records
+                .iter()
+                .map(|other| (other.record, &self.other_forms[other.start..other.end])),
+        )
     }
 
     /// Drops the list of the first records' handles, which only a reader that adds records asks;

@@ -23,7 +23,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        panel: [a, ab, a2, ab2]
+        include:
+          - { panel: study, build: 51932661541, modes: "a3 ab3", idx: 71 }
+          - { panel: reverse, build: 51933772603, modes: "a4 a5", idx: 72 }
+          - { panel: last, build: 51935326445, modes: "ab4 ab5", idx: 73 }
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -40,6 +43,13 @@ jobs:
           pattern: cli-*
           merge-multiple: true
           path: bin
+      - uses: actions/download-artifact@v4
+        if: matrix.panel != 'study'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.build }}
+          name: cli-trial
+          path: bin
       - name: Trials
         run: |
           set -eu
@@ -49,33 +59,11 @@ jobs:
           lscpu
           cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max || true
           test -x bin/base && test -x bin/trial || exit 1
-          bash scripts/pair_balance.sh ${{ matrix.panel }}
+          grep -E 'MemTotal|MemAvailable|SwapTotal' /proc/meminfo
+          python3 -u scripts/bench.py main --threads 4 --index ${{ matrix.idx }} --warm 0 --reps 0 --modes dev ${{ matrix.modes }} --ncbi --extended
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: results-${{ matrix.panel }}
           path: results/
           retention-days: 14
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { panel: diag, source: 51933308277 }
-          - { panel: initial, source: 51933308277 }
-          - { panel: wide, source: 51933308277 }
-          - { panel: matches, source: 51933772603 }
-          - { panel: dual, source: 51933772603 }
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.source }}
-          name: results-${{ matrix.panel }}
-          path: results
-      - run: python3 scripts/pair_ordered.py results

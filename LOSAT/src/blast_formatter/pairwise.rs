@@ -3205,7 +3205,7 @@ fn hits_of_one_subject(
             .filter(|&(_, source)| held(source))
     };
     let held_in_hits = bioseq_in_hits(held_hits());
-    if !held_in_hits && !(sort.sorts() && ids_shared) {
+    if !(held_in_hits || sort.sorts() && ids_shared) {
         return (false, Ok(()));
     }
     let mut shown = vec![false; runs.len()];

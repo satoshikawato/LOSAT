@@ -661,10 +661,10 @@ impl TabularSpec {
     /// `slen`, no letters (`tabular_seqalign::reads_letters`), and for a `translated` row (a
     /// Std-seg, whose conversion and frames ask for the subject) no counts' block.
     pub fn shows_no_subject(&self, no_fetch: bool, translated: bool) -> bool {
-        !self.reads_subject_bioseq()
-            && !self.has(SubjectLength)
-            && !crate::report::tabular_seqalign::reads_letters(self, no_fetch)
-            && !(translated && self.opens_counts(&1))
+        !(self.reads_subject_bioseq()
+            || self.has(SubjectLength)
+            || crate::report::tabular_seqalign::reads_letters(self, no_fetch)
+            || translated && self.opens_counts(&1))
     }
 
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts

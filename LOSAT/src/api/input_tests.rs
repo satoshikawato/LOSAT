@@ -275,7 +275,7 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     let query: &[u8] = b">gb|LOCUSV.1| other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let (queries, _) = read_inputs(&search, query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
-    let (error, role) =
+    let (error, of_subjects) =
         crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
             .unwrap_err();
     assert_eq!(
@@ -284,7 +284,27 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
          -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by \
          LOSAT's BLASTP"
     );
-    assert_eq!(role, Some(Role::Subject));
+    assert!(of_subjects, "a refusal of the subject records");
+}
+
+// The call's own refusal, which no run of the command line meets (`Error::Argv`, the flag `false`:
+// `run::refusal_end` writes no line of an imported strategy's run before it): records read
+// without their ids (`read_fasta`) for a search with `-parse_deflines`.
+#[test]
+fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let query = read_fasta(Program::Blastp, Role::Query, PROTEIN).unwrap();
+    let subject = read_fasta(Program::Blastp, Role::Subject, PROTEIN).unwrap();
+    let (error, of_subjects) =
+        crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
+            .unwrap_err();
+    assert!(matches!(error, Error::Argv(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "-parse_deflines needs the records of read_inputs, which reads the ids"
+    );
+    assert!(!of_subjects, "the call's own refusal");
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
@@ -381,32 +401,36 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     }
 }
 
-// The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
-// the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
-// archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads
-// (a subject first, which it reads first); a search that writes another format runs.
+// Line RG-XT unit U11: a record whose first word had a range runs in a search that writes the
+// archive, as in one that writes another format, as NCBI BLAST+ 2.17.0 runs it (its archive holds
+// the record's Seq-hist alignment, `report::archive::bioseq`); the library's reading keeps the
+// defline as read and marks the record (`FastaRecord::archive_hist`), from which the archive
+// writes it (`range_hist`). The search refused such a record before.
 #[test]
-fn the_archive_refuses_a_record_with_a_range() {
+fn the_archive_runs_a_record_with_a_range() {
     use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
     let search = crate::api::validate(Program::Blastn, &["-parse_deflines"]).unwrap();
     let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTT\n";
     let ranged: &[u8] = b">rs:3-20 r\nACGTACGTACGTAAACCCGGGTTT\n";
-    for (query, subject, role) in [
-        (good, ranged, "subject"),
-        (ranged, good, "query"),
-        (ranged, ranged, "subject"),
-    ] {
+    for (query, subject) in [(good, ranged), (ranged, good), (ranged, ranged)] {
         let (queries, subjects) = read_inputs(&search, query, subject).unwrap();
         let inputs = Inputs::new(&queries, &subjects);
-        assert!(crate::api::run::check_inputs(&search, inputs, &[TABULAR]).is_ok());
-        let (error, _) =
-            crate::api::run::check_inputs(&search, inputs, &[ARCHIVE_FORMAT]).unwrap_err();
+        for numbers in [
+            &[TABULAR][..],
+            &[ARCHIVE_FORMAT],
+            &[ARCHIVE_FORMAT, TABULAR],
+        ] {
+            assert!(
+                crate::api::run::check_inputs(&search, inputs, numbers).is_ok(),
+                "{numbers:?}"
+            );
+        }
+        let marked = queries.iter().chain(&subjects).filter(|record| {
+            record.archive_defline() == Some(&b">rs:3-20 r"[..]) && record.archive_hist()
+        });
         assert_eq!(
-            error.to_string(),
-            format!(
-                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
-                 supported by LOSAT's BLASTN"
-            )
+            marked.count(),
+            usize::from(query == ranged) + usize::from(subject == ranged)
         );
     }
 }

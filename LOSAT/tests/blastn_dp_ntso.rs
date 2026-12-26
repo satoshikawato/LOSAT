@@ -79,7 +79,10 @@ fn the_report_is_the_same_with_and_without_the_kernel() {
         assert!(!report.is_empty(), "{options:?}: no hit");
         let ran = calls(&stderr);
         if runs_here() {
-            assert!(ran > Some(0), "{options:?}: the kernel did not run\n{stderr}");
+            assert!(
+                ran > Some(0),
+                "{options:?}: the kernel did not run\n{stderr}"
+            );
         } else {
             assert_eq!(ran, None, "{options:?}: {stderr}");
         }

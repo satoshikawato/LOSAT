@@ -313,13 +313,13 @@ class WindowsFormTests(unittest.TestCase):
             paths = db_search_fixtures.alias_list_paths(self.row(db=f"tests/db_search/{name}"), None)
             return db_search_fixtures.windows_text(b"must exist: '/losat-idlist-fixture-missing/none.txt', "
                                                    b"'/losat-oidlist-fixture-missing/none.msk', '/'", paths, [])
-        base = str(db_search_fixtures.ENGINE / "tests" / "db_search").replace("/", "\\").encode()
+        base = str(db_search_fixtures.ENGINE / "tests" / "db_search").replace("\\", "/").encode()
         # OIDLIST: the first volume's directory, or the alias file's when it lists alias files alone (`tfn` is one);
         # the others: the alias file's.
-        self.assertIn(b"'" + base + rb"\taxfilter\/losat-oidlist-fixture-missing/none.msk'", joined("oidlist/p_miss"))
-        self.assertIn(b"'" + base + rb"\oidlist\/losat-oidlist-fixture-missing/none.msk'", joined("oidlist/n_miss"))
-        self.assertTrue(joined("oidlist/p_dir").endswith(b", '" + base + rb"\taxfilter\/'"))
-        self.assertIn(b"'" + base + rb"\idlist\/losat-idlist-fixture-missing/none.txt'", joined("idlist/n_sqml"))
+        self.assertIn(b"'" + base + b"/taxfilter//losat-oidlist-fixture-missing/none.msk'", joined("oidlist/p_miss"))
+        self.assertIn(b"'" + base + b"/oidlist//losat-oidlist-fixture-missing/none.msk'", joined("oidlist/n_miss"))
+        self.assertTrue(joined("oidlist/p_dir").endswith(b", '" + base + b"/taxfilter//'"))
+        self.assertIn(b"'" + base + b"/idlist//losat-idlist-fixture-missing/none.txt'", joined("idlist/n_sqml"))
         self.assertEqual(db_search_fixtures.alias_list_paths(self.row(), None), {})
         self.assertEqual(db_search_fixtures.alias_list_paths(self.row(db="subject:tests/fasta/psiblast/tk.faa"), None),
                          {})

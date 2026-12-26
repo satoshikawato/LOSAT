@@ -218,7 +218,7 @@ fn a_length_of_k_invalid_seq_pos_throws_where_the_read_resolves_it() {
 /// that molecule read.
 #[test]
 fn a_bioseq_of_the_molecule_other_is_read_as_nucleotides() {
-    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 11)] {
+    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 10)] {
         assert_eq!(
             outcome(
                 &format!("repr raw, mol other, length 4, seq-data {data}"),

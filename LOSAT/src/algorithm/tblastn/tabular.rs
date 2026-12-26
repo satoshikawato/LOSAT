@@ -39,8 +39,9 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::QueryLetters;
 use crate::report::serial::seqalign::{reported_std_seg_row_range, row_range_exception, AlignRow};
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularField, TabularHsp, TabularKind,
-    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularField, TabularHsp,
+    TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularTaxonomy,
+    TabularWriter,
 };
 use crate::utils::genetic_code::GeneticCode;
 
@@ -435,7 +436,8 @@ pub(super) fn write_tblastn_tabular(
                             )
                         })
                     }));
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,

@@ -27,8 +27,8 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularHsp, TabularKind, TabularNames,
-    TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularHsp, TabularKind,
+    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularWriter,
 };
 use crate::utils::lower_bound::lower_bound_by;
 
@@ -274,7 +274,8 @@ pub(crate) fn write_blastn_tabular(
                         Some((from, to))
                     }
                 }));
-                group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                group_qcovs =
+                    coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                 group_qcovs
             } else if needs.qcovs && kept {
                 group_qcovs
@@ -360,8 +361,8 @@ pub(crate) fn write_blastn_tabular(
                     }
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:877-1095
-                // After the subject block (when subject lookup fails, NCBI returns early at line
-                // 877), an HSP whose query row starts below 0 in record coordinates throws
+                // After the subject block (when subject lookup fails, NCBI returns early,
+                // :877), an HSP whose query row starts below 0 in record coordinates throws
                 // `eInvalidDenseg` whenever the field list inspects row 0 through `CAlnVec`.
                 if !table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped) {
                     if let Some(exception) =

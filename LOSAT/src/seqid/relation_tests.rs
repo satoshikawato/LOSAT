@@ -411,6 +411,16 @@ fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
         weak_match_with(&id("pir|AB12|"), &id("pir||AB13"), unknown),
         Some(false)
     );
+    // Known handles answer for the trees they keep alone (`NameBlockers::blocks_packed`, line
+    // RG-KB item 12i-d2): of another tree they know nothing, and the name may match as under
+    // unknown handles; in a kept tree that holds no unpacked accession of the prefix, it matches.
+    let name = id("pir||AB12");
+    let unkept = UnpackedAccessions::in_trees(!(1 << handle_tree(&name)), []);
+    let unkept = NameBlockers::Known(&unkept, unkept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, unkept), None);
+    let kept = UnpackedAccessions::in_trees(1 << handle_tree(&name), []);
+    let kept = NameBlockers::Known(&kept, kept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, kept), Some(true));
     // `pir||AB12` may match `pir|AB12|`, and `gb|AB12.1|` does, in another tree: if NCBI's set
     // holds both, neither is better, and its order follows the records' addresses.
     let other_tree = ["pir||AB12", "gb|AB12.1|"].map(id);
@@ -1516,6 +1526,28 @@ fn a_weak_match_takes_the_better_handle_or_the_later_packed_one() {
     );
 }
 
+// `weak_match_ends` gives every holder that the walk of `weak_match_choice` may end at, once each,
+// in the order of `held`, and `None` where it takes no handle (item wm-wdb of line RG-KB, for
+// makeblastdb's feature lookups): every handle of one unpacked group of two trees may end it; of
+// `gb|AB000001.1|NAMEB` and the packed `gb|AB000001.1|`, the walk takes the packed one first.
+#[test]
+fn the_walk_s_ends_are_every_holder_it_may_end_at() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let ends = |ids: &[ParsedSeqId], holders: &[usize]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_ends(&held)
+    };
+    assert_eq!(ends(&[], &[]), vec![None]);
+    let trees = ids(&["gb|LOCUSY.1|", "tpg|LOCUSY.2|", "dbj|LOCUSY.1|N"]);
+    assert_eq!(ends(&trees, &[7, 4, 7]), vec![Some(7), Some(4)]);
+    let named = ids(&["gb|AB000001.1|NAMEB", "gb|AB000001.1|"]);
+    assert_eq!(ends(&named, &[0, 1]), vec![Some(0)]);
+    assert_eq!(
+        weak_match_choice(&[(&named[0], 0), (&named[1], 1)]),
+        Some(0)
+    );
+}
+
 // A PDB id without a chain compares equal to an id of another chain of its molecule
 // (`CPDB_seq_id::Match`), so NCBI's data loader keeps such a sequence that the lookup gives for
 // it, but its handle matches only its own molecule and chain: the scope finds no Bioseq of the
@@ -1655,13 +1687,48 @@ fn a_loaded_find_asks_the_one_owner_of_the_blocker_rule() {
             NameBlockers::Known(&set, set.now()),
         );
         assert_eq!(known, if blocks { NotFound } else { Found }, "{other}");
+        // The load registers its own lines' handles before the scope matches its Bioseq: they
+        // block the name under known handles too, which leave it open (line RG-KB item 12i-d2).
         let opened = NameBlockers::Known(&open, open.now());
         assert_eq!(
             loaded_find(&line, registered, &asked, opened),
-            Found,
+            if blocks { NotFound } else { Found },
+            "{other}"
+        );
+        // Known handles that do not keep the name's tree know nothing of it: the rest of the
+        // run decides where the own lines do not block (`NameBlockers::blocks_packed`).
+        let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&asked), []);
+        assert!(!unkept.keeps(tree));
+        assert_eq!(
+            loaded_find(
+                &line,
+                registered,
+                &asked,
+                NameBlockers::Known(&unkept, unkept.now())
+            ),
+            if blocks { NotFound } else { Unsure },
             "{other}"
         );
     }
+}
+
+// Line RG-KB item 12i-d2: a database load built of the line that holds a `pir` or `prf`
+// accession alone by its local form (`lcl|AB12|gb||AB12` for `pir|AB12|`) is found by the name
+// alone; a Bioseq that holds the id itself, or one without that name, is not.
+#[test]
+fn a_bioseq_is_found_by_a_name_alone_only_without_its_own_id() {
+    let by_name = |bioseq: &[&str], asked: &str| {
+        let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|&text| id(text)).collect();
+        found_by_name_alone(&bioseq, &id(asked))
+    };
+    assert!(by_name(&["lcl|AB12", "gb||AB12"], "pir|AB12|"));
+    assert!(by_name(&["lcl|ABCDE12", "gb||ABCDE12"], "pir|ABCDE12|"));
+    assert!(by_name(&["lcl|AB12", "emb||ab12"], "prf|AB12|"));
+    assert!(!by_name(&["lcl|AB12", "gb||AB12", "pir|AB12"], "pir|AB12|"));
+    assert!(!by_name(&["pir|AB12"], "pir|AB12|"));
+    assert!(!by_name(&["lcl|AB12", "gb|AB12|"], "pir|AB12|"));
+    assert!(!by_name(&["lcl|777"], "gi|777"));
+    assert!(!by_name(&["lcl|AB12", "gb||AB12"], "pir|AB12.1|"));
 }
 
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;

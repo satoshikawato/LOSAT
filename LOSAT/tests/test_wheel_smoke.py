@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for the license-file check of python/tools/wheel_smoke.py (`license_failures`).
+"""Tests for the checks of python/tools/wheel_smoke.py that need no search.
 
 No NCBI counterpart: this is LOSAT's own packaging tooling. .github/workflows/python-wheels.yml runs
-the check on a real wheel, but only for pull requests that touch python/**; these tests build a
+them on a real wheel, but only for pull requests that touch python/**; these tests build a
 fake wheel in a temporary directory, so they need neither maturin nor the network.
 """
 
@@ -72,6 +72,64 @@ class LicenseFailuresTests(unittest.TestCase):
         # "License-File:" in the long description (after the first empty line) is not a declaration.
         self.assertEqual(wheel_smoke.license_failures(self.wheel(declared=()), self.repo),
                          [f"METADATA has no License-File: {name}" for name in wheel_smoke.LICENSE_FILES])
+
+
+class PackageFailuresTests(unittest.TestCase):
+    FILES = {"pylosat/__init__.py": b"import x\n", "pylosat/_pylosat.abi3.so": b"new"}
+
+    def failures(self, installed: dict[str, bytes]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            wheel = Path(directory) / "pylosat-0.0.0-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("pylosat-0.0.0.dist-info/METADATA", metadata(()))
+                for name, data in self.FILES.items():
+                    archive.writestr(name, data)
+            site = Path(directory) / "site-packages"
+            for name, data in installed.items():
+                (site / name).parent.mkdir(parents=True, exist_ok=True)
+                (site / name).write_bytes(data)
+            return wheel_smoke.package_failures(wheel, site / "pylosat")
+
+    def test_the_files_of_the_wheel_pass(self) -> None:
+        compiled = {"pylosat/__pycache__/__init__.cpython-310.pyc": b"", "other/__init__.py": b""}
+        self.assertEqual(self.failures({**self.FILES, **compiled}), [])
+
+    def test_what_an_upgrade_leaves_behind_is_reported(self) -> None:
+        self.assertEqual(self.failures({**self.FILES, "pylosat/_old.py": b""}),
+                         ["pylosat/_old.py is installed, but not in the wheel"])
+        self.assertEqual(self.failures({**self.FILES, "pylosat/_pylosat.abi3.so": b"old"}),
+                         ["pylosat/_pylosat.abi3.so is not the wheel's"])
+        self.assertEqual(self.failures({"pylosat/__init__.py": b"import x\n"}),
+                         ["pylosat/_pylosat.abi3.so is not installed"])
+
+
+class ArrowFailuresTests(unittest.TestCase):
+    COLUMNS = [*wheel_smoke.REPORT_COLUMNS, "evalue", "bitscore", "score"]
+    ROW = dict(zip(COLUMNS, ("q1", "s1", 48.7654, 120, 60, 2, 1, 119, 5, 124, 1.234e-30, 101.4, 251)))
+    REPORT = "q1\ts1\t48.765\t120\t60\t2\t1\t119\t5\t124\t1.23e-30\t101\n"
+
+    def failures(self, columns: list[str], rows: list[dict[str, object]], report: str) -> list[str]:
+        scores = [(1.234e-30, 101.4)] * len(report.splitlines())
+        return wheel_smoke.arrow_failures(self.COLUMNS, scores, columns, rows, report)
+
+    def test_the_rows_of_the_report_pass(self) -> None:
+        self.assertEqual(self.failures(self.COLUMNS, [self.ROW, self.ROW], self.REPORT * 2), [])
+
+    def test_another_table_is_reported(self) -> None:
+        for name, columns, rows, report in (
+            ("columns", self.COLUMNS[:-1], [self.ROW], self.REPORT),
+            ("the order of the columns", self.COLUMNS[::-1], [self.ROW], self.REPORT),
+            ("the order of the rows", self.COLUMNS, [{**self.ROW, "saccver": "s2"}, self.ROW],
+             self.REPORT + self.REPORT.replace("s1", "s2")),
+            ("a row missing", self.COLUMNS, [self.ROW], self.REPORT * 2),
+            ("a value", self.COLUMNS, [{**self.ROW, "send": 125}], self.REPORT),
+            ("no value", self.COLUMNS, [{**self.ROW, "length": None}], self.REPORT),
+            ("the e-value", self.COLUMNS, [{**self.ROW, "evalue": 1.23e-30}], self.REPORT),
+            ("the bit score", self.COLUMNS, [{**self.ROW, "bitscore": 101.0}], self.REPORT),
+            ("no hit", self.COLUMNS, [], ""),
+        ):
+            with self.subTest(name):
+                self.assertEqual(len(self.failures(columns, rows, report)), 1)
 
 
 if __name__ == "__main__":

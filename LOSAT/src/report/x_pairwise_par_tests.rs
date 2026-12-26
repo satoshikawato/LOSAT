@@ -593,7 +593,7 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
 // reads (`sorted_reads`) and the model of the reads (`read_order`) join them alike.
 #[test]
 fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
-    use super::super::hit_sort::{HspScores, ReportSort};
+    use super::super::hit_sort::{GivenScores, HspScores, ReportSort};
     // In the order of the rows: subject 3, subject 9 (two HSPs) and 4, a copy of 3.
     let rows: Vec<PairwiseHit> = [(3, 50.0), (9, 90.0), (9, 60.0), (4, 50.0)]
         .iter()
@@ -607,7 +607,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
     let joins = |previous: u32, s_idx: u32| matches!((previous, s_idx), (3, 4) | (4, 3));
     let sorted = |hits: Option<u8>| {
         let sort = ReportSort { hits, hsps: None };
-        QueryGroup::sorted(&query_hits, &[], joins, sort, (false, &[])).unwrap()
+        QueryGroup::sorted(&query_hits, &[], joins, sort, (false, GivenScores::NONE)).unwrap()
     };
     // Without a sort, and where the sort keeps 9 between them (by identity: all are 100%), the
     // copies are two hits.
@@ -654,6 +654,20 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         assert_eq!(model.hits, [vec![9], vec![3, 4]], "{hits:?}");
         assert_eq!(model, writer_reads(&rows, joins, reading, false, None));
     }
+    // The `seq_` scores that an archive gives of the rows (`GivenScores`, by row) are what the
+    // sort by identity compares: 9 comes first by them, so the copies are one hit there too.
+    let given = GivenScores {
+        seq_scores: &[(0, [1e-5, 80.0]), (1, [1e-5, 90.0]), (3, [1e-5, 80.0])],
+        row_ranges: &[],
+    };
+    let sort = ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    let group = QueryGroup::sorted(&query_hits, &[], joins, sort, (false, given)).unwrap();
+    assert_eq!(group.subject_order.len(), 2);
+    assert_eq!(group.subject_order[0], 9);
+    assert_eq!(group.subject_hits[&group.subject_order[1]].len(), 2);
 }
 
 // Line WPUB SORT (gap (a) of the sort's joins): two subjects whose Seq-align ids match but that

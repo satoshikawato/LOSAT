@@ -13290,6 +13290,15 @@ impl HitLoads {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
     }
 
+    /// The loads of a run in which the load of subject `key` throws `exception`.
+    #[cfg(test)]
+    pub(crate) fn throwing(key: usize, exception: crate::ncbi_exception::NcbiException) -> Self {
+        HitLoads {
+            throws: [(key, exception)].into(),
+            ..HitLoads::default()
+        }
+    }
+
     /// Whether the load of some subject throws (`HitLoad::Throws`).
     pub fn any_throws(&self) -> bool {
         !self.throws.is_empty()

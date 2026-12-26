@@ -584,6 +584,50 @@ pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -
     )
 }
 
+/// The letters of a query's frame and its lookup segments (inclusive ranges of them), as the setup
+/// of a PHI-BLAST query reads them.
+fn phi_query(frame: &QueryFrame) -> (&[u8], Vec<(usize, usize)>) {
+    let segments = build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
+        .into_iter()
+        .map(|(left, right)| (left as usize, right as usize))
+        .collect();
+    (&frame.aa_seq[1..=frame.aa_len], segments)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229, 246-258
+/// Whether a run of psiblast's rounds with `-phi_pattern` ends with an error of its first query
+/// `query` (as searched) before NCBI writes a PSSM file, which it first does after round 1: at the
+/// second `SetOptions` (`PhiRounds::later`), at the pattern, or at round 1's setup of the query (no
+/// occurrence, or one over the whole query), found as `phi_start` finds them. `false` without
+/// `ResolvedBlastpArgs::phi_rounds`. (NCBI's message of a table without a Karlin block,
+/// `phi_karlin`, ends no run.)
+#[cold]
+#[inline(never)]
+pub(super) fn ends_before_round_files(
+    args: &ResolvedBlastpArgs,
+    query: &crate::blastinput::fasta_reader::FastaRecord,
+) -> bool {
+    let Some(rounds) = args.phi_rounds.as_deref() else {
+        return false;
+    };
+    if rounds.later.is_err() {
+        return true;
+    }
+    match args.phi.as_deref() {
+        Some(Ok(pattern)) => {
+            let frames = super::blastp_query_frames(args, std::slice::from_ref(query));
+            let (letters, segments) = phi_query(&frames[0][0]);
+            matches!(
+                engine::occurrences(pattern, letters, &segments),
+                Err(PhiSetupError::NotFound(_) | PhiSetupError::WholeQuery(_))
+            )
+        }
+        Some(Err(PhiError::Ncbi(_))) => true,
+        // LOSAT's own refusal of the pattern, or no pattern.
+        Some(Err(PhiError::Refusal(_))) | None => false,
+    }
+}
+
 /// The setup of each query of the call: NCBI's errors of the pattern (`PhiError::Ncbi`) and of
 /// the occurrences of each batch's query with letters (`PhiSetupError`), LOSAT's refusals of the
 /// query's scan, or the searches. A query without letters is not set up (its batch's query with
@@ -628,12 +672,7 @@ pub(super) fn phi_start(
             searches.push(None);
             continue;
         }
-        let letters = &frame.aa_seq[1..=frame.aa_len];
-        let segments: Vec<(usize, usize)> =
-            build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
-                .into_iter()
-                .map(|(left, right)| (left as usize, right as usize))
-                .collect();
+        let (letters, segments) = phi_query(frame);
         // Without NCBI's Karlin block the query is set up for its errors alone.
         let set_up = match &karlin {
             Ok(karlin) => engine::setup(&PhiSetup {

@@ -5996,8 +5996,9 @@ fn search_pssm_query(
         outputs,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
-    // The query joins the scope: the object manager's messages, then LOSAT's refusal of a
-    // `-subject` record that the scope finds as the query (a database's sequences:
+    // The query joins the scope: with the archive as the first format the object manager's messages
+    // (else they come with the batch's report, which a refused run does not reach), then LOSAT's
+    // refusal of a `-subject` record that the scope finds as the query (a database's sequences:
     // `query_batch::QueryScopes`).
     if let Some(handle) = &posts_archive {
         psi.annot
@@ -6029,8 +6030,8 @@ fn pssm_query(args: &BlastpArgs) -> bool {
         .is_some_and(|options| options.in_pssm.is_some() || options.in_msa.is_some())
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340, 248, 320 and
-// c++/src/app/blast/deltablast_app.cpp:293-297, 353
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340, 213-229, 248, 320 and
+// c++/src/app/blast/deltablast_app.cpp:293-297, 353 or 405
 /// Before the search of the first query batch: LOSAT's refusals of the PSSM files that it cannot
 /// write as NCBI does: the input PSSM of `-in_pssm` that NCBI would write back in a way LOSAT does
 /// not (`InPssmRounds::refuse_written_back`), and a name that is one of the report streams or a
@@ -6042,15 +6043,16 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// PSSM file before the request of its first batch (`SaveSearchStrategy`, whose own refusal
 /// `check_first_request_stream` makes just before), so a run that ends earlier ends with NCBI's
 /// error: at the formatter (`make_formatter`), at the prolog, at the read of its first batch, at
-/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search), or in
-/// deltablast's domain stage, before its call of this check (`psi_round::search_delta_batch`). A
+/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search; with
+/// `-phi_pattern` and rounds, `phi_hooks::ends_before_round_files` of `searched_queries`' first), or
+/// in deltablast's domain stage, before its call of this check (`psi_round::search_delta_batch`). A
 /// PSSM query's run writes its input PSSM's files before the query's set-up, and none where the
 /// object manager or the request ends it (`PsiSearch::writes_round_files`). `scope` says how many
 /// queries the names of `-save_each_pssm` count: the call's `records`, or the run's in the first of
 /// the library's query batches (none in the later ones, whose first batch made the check).
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
-    records: &[FastaRecord],
+    (records, searched_queries): (&[FastaRecord], &[FastaRecord]),
     batches: &crate::blastinput::query_batch::QueryBatches,
     database: bool,
     scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
@@ -6058,7 +6060,9 @@ fn check_psiblast_pssm_files(
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
     let reached = match resolved.psi_search.as_deref() {
         Some(psi) => psi.writes_round_files(resolved.strategy.is_some(), database),
-        None => !batches.starts.is_empty(),
+        None => batches.starts.first().is_some_and(|&(_, first)| {
+            !phi_hooks::ends_before_round_files(resolved, &searched_queries[first])
+        }),
     };
     if !reached {
         return Ok(());
@@ -8127,7 +8131,7 @@ fn search_after_formatter(
     if args.delta.is_none() {
         check_psiblast_pssm_files(
             &args,
-            query_records,
+            (query_records, &searched_queries),
             &batches,
             database.is_some(),
             pssm_scope,

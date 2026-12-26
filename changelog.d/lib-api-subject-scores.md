@@ -11,7 +11,10 @@
   by the query record's length, not by a `-query_loc` range as `qcovs` does; where the table shows
   in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject` records under
   `-parse_deflines`, such as `emb||X` and `gb||X`), each has the row's cover, where `qcovs` is `N/A`
-  on the rows of the later ones. In `psiblast`, each round's subject has that round's values; copies
+  on the rows of the later ones. In `psiblast`, each round's subject has that round's values, and in
+  the PHI-BLAST round of a pattern search, which has a table per pattern occurrence, those of its
+  occurrence; there `QueryHits::subjects()` / `QueryHits.subjects()` now give a subject one entry for
+  each occurrence also where two occurrences' entries follow each other, which were one entry; copies
   of one database record shown in one row each have that row's values. One case is not NCBI's: with
   `-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the
   sort puts next to each other keep a row each, where NCBI joins them into one row, so their Total
@@ -24,6 +27,6 @@
   `-outfmt 6` and `7` and the archive and failed in `-outfmt 0` alone, while the description table's
   values it gave were those of each sequence alone, not NCBI's one row, without a word; it stays
   refused until LOSAT joins such rows as NCBI does. The row is empty (`None`) where the search was
-  not asked, in the PHI-BLAST round of a pattern search, and where NCBI's table has no row for the
-  subject. A search that does not ask runs as before. See
+  not asked and where NCBI's table has no row for the subject. A search that does not ask runs as
+  before. See
   [Python (`pylosat`)](docs/manual/src/libraries/python.md#results).

@@ -6659,28 +6659,107 @@ fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
     }
 }
 
-/// psiblast's PHI-BLAST round (`Inputs::phi_pattern`), whose tables are one per pattern
-/// occurrence, has no rows (the case of the rows `db.ak.ps.phi.ds55.long.*`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
+/// psiblast's PHI-BLAST round (`Inputs::phi_pattern`) has a description table per pattern
+/// occurrence: a subject comes once for each occurrence that found it (`QueryHits::subjects`), with
+/// the values of that occurrence's table, whose Score and E Value are those that outfmt 0 of the
+/// same search writes, in its order. The first query has two occurrences whose lists differ (the
+/// case of the rows `db.phi.*`); in the second case (`db.ak.ps.phi.ds55.long.mts1.0`, whose
+/// report is NCBI's) each of the 35 occurrences of a query finds one subject, the same one, so that
+/// nothing but the occurrence parts their HSPs. The batches have the same rows.
 #[test]
-fn a_phi_blast_round_has_no_rows() {
-    let search = validate(Program::Psiblast, &["-max_target_seqs", "1"]).unwrap();
-    let bytes = std::fs::read(engine_tests("db_search/aliaskeys/q_hba_long.faa")).unwrap();
-    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
-    let pattern = std::fs::read(engine_tests("fixtures/phi/gkvg.pat")).unwrap();
-    let db = engine_tests("db_search/taxfilter/tfp");
-    let inputs = Inputs::database(&queries, &db)
-        .phi_pattern(&pattern)
-        .subject_rows(true);
-    let outcome = run_collect(&search, inputs, &["6"]).unwrap();
-    assert!(!outcome.hsps.is_empty());
-    let subjects: Vec<_> = outcome
-        .queries()
-        .flat_map(|query| query.subjects())
-        .collect();
-    assert!(!subjects.is_empty());
-    assert!(subjects
-        .iter()
-        .all(|subject| outcome.subject_row(subject).is_none()));
+fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
+    let cases = [
+        (
+            "fasta/psiblast/tk.faa",
+            "db_search/paja",
+            "ploop.pat",
+            &[][..],
+        ),
+        (
+            "db_search/aliaskeys/q_hba_long.faa",
+            "db_search/taxfilter/tfp",
+            "gkvg.pat",
+            &["-max_target_seqs", "1"][..],
+        ),
+    ];
+    for (at, (query, db, pattern, options)) in cases.into_iter().enumerate() {
+        let search = validate(Program::Psiblast, options).unwrap();
+        let bytes = std::fs::read(engine_tests(query)).unwrap();
+        let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+        let pattern = std::fs::read(engine_tests("fixtures/phi").join(pattern)).unwrap();
+        let db = engine_tests(db);
+        let inputs = Inputs::database(&queries, &db)
+            .phi_pattern(&pattern)
+            .subject_rows(true);
+        let outcome = run_collect(&search, inputs, &["0"]).unwrap();
+        let subjects: Vec<_> = outcome
+            .queries()
+            .flat_map(|query| query.subjects())
+            .collect();
+        // Each subject's HSPs are of one occurrence, and its row is made of them alone.
+        let mut rows = Vec::new();
+        for subject in &subjects {
+            let occurrence = subject.hsps[0].occurrence;
+            let context = format!("{query}: subject {} of {occurrence:?}", subject.s_idx);
+            assert!(occurrence.is_some(), "{context}");
+            assert!(
+                subject.hsps.iter().all(|hsp| hsp.occurrence == occurrence),
+                "{context}"
+            );
+            let row = *outcome.subject_row(subject).expect(&context);
+            let bits = || subject.hsps.iter().map(|hsp| hsp.bit_score);
+            assert_eq!(row.max_score, bits().fold(0.0, f64::max), "{context}");
+            assert_eq!(row.total_score, bits().sum::<f64>(), "{context}");
+            rows.push((subject.q_idx, subject.s_idx, occurrence, row));
+        }
+        // The tables of the report, one after the other.
+        let report = std::str::from_utf8(&outcome.reports[0].bytes).unwrap();
+        let mut lines = report.lines();
+        let mut written = Vec::new();
+        while let Some(line) = lines.next() {
+            if line.starts_with("Sequences producing significant alignments:") {
+                assert_eq!(lines.next(), Some(""));
+                for row in lines.by_ref().take_while(|line| !line.is_empty()) {
+                    let words: Vec<&str> = row.split_whitespace().collect();
+                    let [.., score, e_value] = words[..] else {
+                        panic!("{row}")
+                    };
+                    written.push([score.to_string(), e_value.to_string()]);
+                }
+            }
+        }
+        let ours: Vec<[String; 2]> = rows
+            .iter()
+            .map(|(_, _, _, row)| [row.text().max_score, row.text().e_value])
+            .collect();
+        assert_eq!(ours, written, "{query}");
+        // What the case is for: a subject found by two occurrences with different values, or
+        // the same subject one after the other.
+        let twice = |differ: bool| {
+            rows.iter().enumerate().any(|(first, left)| {
+                rows[first + 1..].iter().any(|right| {
+                    (left.0, left.1) == (right.0, right.1) && (!differ || left.3 != right.3)
+                })
+            })
+        };
+        if at == 0 {
+            assert!(twice(true), "{query}: {rows:?}");
+        } else {
+            assert!(twice(false), "{query}");
+            assert_eq!(rows.len(), 1 + 35, "{query}");
+        }
+        let mut batched = Vec::new();
+        for batch in run_batches(&search, inputs).unwrap() {
+            let batch = batch.unwrap();
+            for subject in batch.queries().flat_map(|query| query.subjects()) {
+                let row = *batch.subject_row(&subject).unwrap();
+                let occurrence = subject.hsps[0].occurrence;
+                batched.push((subject.q_idx, subject.s_idx, occurrence, row));
+            }
+        }
+        assert_eq!(batched, rows, "{query}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954

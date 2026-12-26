@@ -501,7 +501,10 @@ def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():
     assert len(rounds) > 1
 
 
-def test_the_phi_blast_round_has_no_rows():
+def test_the_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence():
+    # A table per pattern occurrence (two in this query): a subject comes once for each occurrence
+    # that found it, with the values of its HSPs. The later rounds search without the pattern
+    # (round 2 here, as in test_database.py's test_a_phi_pattern_search_is_the_command_lines).
     query, database = engine_file("fasta/psiblast/tk.faa"), engine_file("db_search/paja")
     outcome = Search("psiblast", num_iterations=3).run(
         Sequences.from_fasta(query),
@@ -510,14 +513,29 @@ def test_the_phi_blast_round_has_no_rows():
         subject_rows=True,
     )
     subjects = outcome.queries()[0].subjects()
-    first = [hits for hits in subjects if hits.round == 1]
-    assert first
-    assert all(hits.row is None for hits in first)
-    # The later rounds search without the pattern (round 2 here, as in
-    # test_database.py's test_a_phi_pattern_search_is_the_command_lines): their subjects have rows.
-    later = [hits for hits in subjects if hits.round > 1 and hits.row is not None]
-    assert later
-    for hits in later:
+    assert {hits.round for hits in subjects} == {1, 2}
+    found = []
+    for hits in subjects:
+        (occurrence,) = {hsp.occurrence for hsp in hits.hsps}
+        assert (occurrence is None) == (hits.round > 1)
+        found.append((hits.round, occurrence, hits.s_idx))
         bits = [hsp.bit_score for hsp in hits.hsps]
         assert hits.row.max_score == functools.reduce(max, bits, 0.0)
         assert hits.row.total_score == functools.reduce(operator.add, bits, 0.0)
+    assert {occurrence for _, occurrence, _ in found} == {1, 2, None}
+    assert len(set(found)) == len(found)
+
+
+def test_a_subject_of_two_pattern_occurrences_in_a_row_is_two_entries():
+    # Each of the 35 occurrences of the second query finds one subject, the same one: nothing but
+    # the occurrence parts their HSPs.
+    outcome = Search("psiblast", max_target_seqs=1).run(
+        Sequences.from_fasta(engine_file("db_search/aliaskeys/q_hba_long.faa")),
+        Database(engine_file("db_search/taxfilter/tfp")),
+        phi_pattern=engine_file("fixtures/phi/gkvg.pat"),
+        subject_rows=True,
+    )
+    subjects = outcome.queries()[1].subjects()
+    assert [hits.hsps[0].occurrence for hits in subjects] == list(range(1, 36))
+    assert len({hits.s_idx for hits in subjects}) == 1
+    assert all(hits.row is not None for hits in subjects)

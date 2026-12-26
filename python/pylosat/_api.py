@@ -271,7 +271,8 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 @dataclass(frozen=True)
 class SubjectHits:
     """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
-    with `phi_pattern`, round 1 can give one subject several entries."""
+    with `phi_pattern`, round 1 gives a subject one entry for each pattern occurrence that found
+    it."""
 
     q_idx: int
     s_idx: int
@@ -292,7 +293,9 @@ class SubjectHits:
     not NCBI's (`sorthits` 0 and the default order are equal). psiblast's table has no such
     columns, and its report sorts nothing (`sorthits` and `sorthsps` change no order): a subject
     of each round has the values of that round's HSPs, and of two HSPs of one bit score the row
-    shows the first in the hit list's order.
+    shows the first in the hit list's order. The PHI-BLAST round of a `phi_pattern` search
+    (round 1) has a table per pattern occurrence, and a subject the values of its occurrence's
+    table (`Hsp.occurrence`).
 
     Query Cover is the table's: in percent of the query record's length (the report's `Length=`
     line; for a query id repeated under `parse_deflines`, its first record's), not of the
@@ -304,11 +307,10 @@ class SubjectHits:
     them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later
     ones.
 
-    `None`: where the search was not asked for them; in the PHI-BLAST round of psiblast's search
-    of a pattern (`phi_pattern`, round 1), whose tables are one per pattern occurrence; and where
-    NCBI's table has no row for the subject, as its read of the subject's HSPs throws (BLASTX's
-    and TBLASTN's HSP whose row is empty or starts with a gap, TBLASTN's HSP whose Std-segs have
-    no accurate lengths, BLASTN's gapped HSP whose query row lies left of the record)."""
+    `None`: where the search was not asked for them, and where NCBI's table has no row for the
+    subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
+    empty or starts with a gap, TBLASTN's HSP whose Std-segs have no accurate lengths, BLASTN's
+    gapped HSP whose query row lies left of the record)."""
 
 
 @dataclass(frozen=True)
@@ -326,12 +328,13 @@ class QueryHits:
     """The statistics of the rounds of the view, from its first round (`rounds`)."""
 
     def subjects(self) -> list[SubjectHits]:
-        """Consecutive HSPs of this query grouped by subject and round, in hit-list order.
+        """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
+        in hit-list order.
 
         In multi-round `psiblast`, a subject found again in a later round comes back as another
         entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
-        (`Hsp.occurrence`), so a subject found for several occurrences can come back as several
-        entries.
+        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
+        for each.
         """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round, row)
@@ -343,7 +346,7 @@ class QueryHits:
 
         In multi-round `psiblast`, its round is the first round in this view with hits for
         `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
-        is 1, this one starts with the HSPs of the first pattern occurrence that found it.
+        is 1, this one holds the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 

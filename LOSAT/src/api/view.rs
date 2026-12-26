@@ -31,7 +31,8 @@ pub struct QueryHits<'a> {
 }
 
 /// The consecutive HSPs of one query against one subject in one round (`QueryHits::subjects`):
-/// with `Inputs::phi_pattern`, round 1 can give one subject several.
+/// with `Inputs::phi_pattern`, round 1 gives a subject one for each pattern occurrence that found
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct SubjectHits<'a> {
@@ -99,12 +100,16 @@ impl<'a> QueryHits<'a> {
     /// The runs of consecutive HSPs of this query with one subject and round, in the order of the
     /// hit list: the best first, round after round (a subject found again in a later round comes
     /// again there). With `Inputs::phi_pattern`, round 1 lists each pattern occurrence's hits in
-    /// turn (`HspRecord::occurrence`), so a subject found for several occurrences can come again
-    /// in round 1.
+    /// turn (`HspRecord::occurrence`), and a run holds the HSPs of one occurrence, so a subject
+    /// found for several occurrences comes once for each.
     pub fn subjects(&self) -> impl Iterator<Item = SubjectHits<'a>> + 'a {
         let q_idx = self.q_idx;
         self.hsps
-            .chunk_by(|left, right| left.s_idx == right.s_idx && left.round == right.round)
+            .chunk_by(|left, right| {
+                left.s_idx == right.s_idx
+                    && left.round == right.round
+                    && left.occurrence == right.occurrence
+            })
             .map(move |hsps| SubjectHits {
                 q_idx,
                 s_idx: hsps[0].s_idx,
@@ -114,8 +119,8 @@ impl<'a> QueryHits<'a> {
     }
 
     /// The first of `subjects()` for subject `s_idx`: its HSPs in the first round where it has
-    /// any; with `Inputs::phi_pattern`, in round 1 only the run that starts with the first pattern
-    /// occurrence that found it.
+    /// any; with `Inputs::phi_pattern`, in round 1 only those of the first pattern occurrence that
+    /// found it.
     pub fn subject(&self, s_idx: usize) -> Option<SubjectHits<'a>> {
         self.subjects().find(|subject| subject.s_idx == s_idx)
     }
@@ -186,7 +191,9 @@ impl Outcome {
     /// them in one row), the call is refused as outfmt 0 is (`Inputs::subject_rows`). psiblast's
     /// table has no such columns: its values are those that
     /// `blast_formatter -outfmt 0 -sorthits 0` writes for each round, and a subject of each round
-    /// has that round's.
+    /// has that round's. The PHI-BLAST round of psiblast's search of a pattern
+    /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
+    /// values of its occurrence's table (`HspRecord::occurrence`).
     ///
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
     /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record
@@ -199,13 +206,11 @@ impl Outcome {
     /// has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the
     /// rows of the first and `N/A` on those of the later ones.
     ///
-    /// `None`: where the call does not ask for them; in the PHI-BLAST round of psiblast's search of
-    /// a pattern (`Inputs::phi_pattern`, round 1), whose tables are one per pattern occurrence;
-    /// where NCBI's table has no row for the subject, as its read of the subject's HSPs throws
-    /// (BLASTX's and TBLASTN's HSP whose row is empty or starts with a gap, TBLASTN's HSP whose
-    /// Std-segs have no accurate lengths, BLASTN's gapped HSP whose query row lies left of the
-    /// record); and for a subject that is not one of this outcome's (`queries`, `query`; a clone's
-    /// subjects are the clone's).
+    /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
+    /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or
+    /// starts with a gap, TBLASTN's HSP whose Std-segs have no accurate lengths, BLASTN's gapped
+    /// HSP whose query row lies left of the record); and for a subject that is not one of this
+    /// outcome's (`queries`, `query`; a clone's subjects are the clone's).
     ///
     /// The row is looked up when this is called (a binary search in the result's rows), so the
     /// views of a call that does not read the rows do nothing for them.

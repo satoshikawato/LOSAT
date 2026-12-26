@@ -413,22 +413,34 @@ impl HspTable {
         self.rows(start, end)
     }
 
-    /// `(s_idx, round, rows, row)` of each run of consecutive rows of a query with one subject and
-    /// round, in their order: `row` is the subject's row in the description table
-    /// (`SubjectHits.row`), where the search was asked for them and the table has one.
+    /// `(s_idx, round, rows, row)` of each run of consecutive rows of a query with one subject,
+    /// round and pattern occurrence (`Hsp.occurrence`), in their order: `row` is the subject's row
+    /// in the description table (`SubjectHits.row`), where the search was asked for them and the
+    /// table has one.
     fn _subjects(&self) -> Vec<(i64, i64, Self, Option<TableRow>)> {
-        let keys: Vec<(i64, i64)> = self
+        let occurrences = self
+            .batch
+            .column_by_name("occurrence")
+            .expect("a column of the table")
+            .as_primitive::<Int64Type>();
+        let keys: Vec<(i64, i64, Option<i64>)> = self
             .sorted_ints("s_idx")
             .iter()
             .copied()
             .zip(self.sorted_ints("round").iter().copied())
+            .enumerate()
+            .map(|(at, (s_idx, round))| {
+                let at = self.start + at;
+                let occurrence = occurrences.is_valid(at).then(|| occurrences.value(at));
+                (s_idx, round, occurrence)
+            })
             .collect();
         let rows = self
             .subject_rows
             .as_deref()
             .map(|rows| (rows, self.sorted_ints("index")));
         runs(&keys)
-            .map(|((s_idx, round), start, end)| {
+            .map(|((s_idx, round, _), start, end)| {
                 let row = rows.and_then(|(rows, indices)| subject_row(rows, indices[start]));
                 (s_idx, round, self.rows(start, end), row)
             })

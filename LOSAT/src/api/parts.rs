@@ -298,7 +298,9 @@ impl Parts {
 /// The rows of the subjects of `finished`'s records in the description table, from the values that
 /// the calls handed over, `scores` (with the part of each call, in the order of the parts), and
 /// the calls' hit lists `hits` (one record per HSP, in their order): one for each run of HSPs of
-/// one query and subject that has a row, at its first record, in the order of the records.
+/// one query and subject (`QueryHits::subjects`; in psiblast's PHI-BLAST round, of one pattern
+/// occurrence too, whose table has a row of its own for the subject) that has a row, at its first
+/// record, in the order of the records.
 fn rows(
     scores: &[(usize, Vec<SubjectScores>)],
     hits: &[Arc<Vec<PairwiseHit>>],
@@ -316,14 +318,22 @@ fn rows(
         let Some((_, values)) = scores.next_if(|(of, _)| *of == part) else {
             continue;
         };
-        let by_pair: std::collections::HashMap<(u32, u32), TableRow> = values
+        // Each subject by query, subject and pattern occurrence (`HspRecord::occurrence`).
+        let by_subject: std::collections::HashMap<(u32, u32, Option<u32>), TableRow> = values
             .iter()
-            .filter_map(|values| Some(((values.q_idx, values.s_idx), values.row?)))
+            .filter_map(|values| {
+                let subject = (values.q_idx, values.s_idx, values.occurrence);
+                Some((subject, values.row?))
+            })
             .collect();
-        let pair = |hit: &PairwiseHit| (hit.hit.q_idx, hit.hit.s_idx);
+        let subjects: Vec<_> = list
+            .iter()
+            .zip(records)
+            .map(|(hit, record)| (hit.hit.q_idx, hit.hit.s_idx, record.occurrence))
+            .collect();
         let mut at = 0;
-        for subject in list.chunk_by(|left, right| pair(left) == pair(right)) {
-            if let Some(&row) = by_pair.get(&pair(&subject[0])) {
+        for subject in subjects.chunk_by(|left, right| left == right) {
+            if let Some(&row) = by_subject.get(&subject[0]) {
                 rows.push(SubjectRow {
                     first: records[at].index,
                     row,

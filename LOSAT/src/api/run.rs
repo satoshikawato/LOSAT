@@ -290,8 +290,8 @@ pub struct Outcome {
     /// What the command line writes to its standard error for the search: the warnings of the
     /// reader and of the search, each once. Empty for a search without warnings.
     pub diagnostics: Vec<u8>,
-    /// The rows of the description table of the subjects of `hsps` (`SubjectHits::row`); empty
-    /// where the call does not ask for them (`Inputs::subject_rows`).
+    /// The rows of the description table of the subjects of `hsps` (`Outcome::subject_row`);
+    /// empty where the call does not ask for them (`Inputs::subject_rows`).
     pub(super) subject_rows: Vec<SubjectRow>,
 }
 
@@ -366,14 +366,13 @@ struct RangeRecorder {
     heading: Vec<Option<Range<usize>>>,
     /// The statistics, database ranks and rounds of each part.
     parts: Parts,
-    /// Whether the search hands over the values of the description table of each subject
-    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
-    rows: bool,
     /// The first observer event that does not fit the formatter contract; the search fails.
     fault: Option<String>,
 }
 
 impl RangeRecorder {
+    /// `rows`: whether the search hands over the values of the description table of each subject
+    /// (`Inputs::subject_rows`).
     fn new(positions: Vec<Arc<AtomicUsize>>, rows: bool) -> Self {
         let reports = positions.len();
         Self {
@@ -383,8 +382,7 @@ impl RangeRecorder {
             headings: vec![vec![Vec::new(); reports]],
             heading_start: vec![None; reports],
             heading: vec![None; reports],
-            parts: Parts::new(),
-            rows,
+            parts: Parts::new(rows),
             fault: None,
         }
     }
@@ -506,7 +504,7 @@ impl FormatObserver for RangeRecorder {
     }
 
     fn wants_subject_scores(&self) -> bool {
-        self.rows
+        self.parts.wants_subject_scores()
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
@@ -2126,9 +2124,9 @@ pub fn run_collect(
         held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
     // The records, statistics and rounds of the first search.
-    let finished = match searched.first_mut() {
-        Some(first) => std::mem::replace(&mut first.recorder.parts, Parts::new())
-            .finish(
+    let (finished, subject_rows) = match searched.first_mut() {
+        Some(first) => std::mem::replace(&mut first.recorder.parts, Parts::new(false))
+            .finish_with_rows(
                 search.program(),
                 inputs,
                 &first.hits,
@@ -2139,8 +2137,8 @@ pub fn run_collect(
             .map_err(|fault| {
                 Error::Search(format!("internal error in the search's parts: {fault}").into())
             })?,
-        None => Parts::new()
-            .finish(search.program(), inputs, &[], None, None, 0)
+        None => Parts::new(false)
+            .finish_with_rows(search.program(), inputs, &[], None, None, 0)
             .expect("no hit list"),
     };
     let hsps = finished.hsps;
@@ -2176,7 +2174,7 @@ pub fn run_collect(
         query_stats: finished.query_stats,
         rounds: finished.rounds,
         diagnostics,
-        subject_rows: finished.subject_rows,
+        subject_rows,
     })
 }
 

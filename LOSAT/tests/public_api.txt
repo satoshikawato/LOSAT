@@ -155,6 +155,7 @@ pub losat::api::Batch::query_stats: alloc::vec::Vec<core::option::Option<losat::
 pub losat::api::Batch::rounds: alloc::vec::Vec<losat::api::QueryRounds>
 impl losat::api::Batch
 pub fn losat::api::Batch::queries(&self) -> impl core::iter::traits::iterator::Iterator<Item = losat::api::QueryHits<'_>> + '_
+pub fn losat::api::Batch::subject_row(&self, &losat::api::SubjectHits<'_>) -> core::option::Option<&losat::api::TableRow>
 impl core::clone::Clone for losat::api::Batch
 pub fn losat::api::Batch::clone(&self) -> losat::api::Batch
 impl core::cmp::PartialEq for losat::api::Batch
@@ -383,6 +384,7 @@ pub losat::api::Outcome::rounds: alloc::vec::Vec<losat::api::QueryRounds>
 impl losat::api::Outcome
 pub fn losat::api::Outcome::queries(&self) -> impl core::iter::traits::iterator::Iterator<Item = losat::api::QueryHits<'_>> + '_
 pub fn losat::api::Outcome::query(&self, usize) -> core::option::Option<losat::api::QueryHits<'_>>
+pub fn losat::api::Outcome::subject_row(&self, &losat::api::SubjectHits<'_>) -> core::option::Option<&losat::api::TableRow>
 impl core::clone::Clone for losat::api::Outcome
 pub fn losat::api::Outcome::clone(&self) -> losat::api::Outcome
 impl core::cmp::PartialEq for losat::api::Outcome
@@ -557,7 +559,6 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Strategy
 pub losat::api::SubjectHits::hsps: &'a [losat::api::HspRecord]
 pub losat::api::SubjectHits::q_idx: usize
 pub losat::api::SubjectHits::round: u32
-pub losat::api::SubjectHits::row: core::option::Option<&'a losat::api::TableRow>
 pub losat::api::SubjectHits::s_idx: usize
 impl<'a> core::clone::Clone for losat::api::SubjectHits<'a>
 pub fn losat::api::SubjectHits<'a>::clone(&self) -> losat::api::SubjectHits<'a>

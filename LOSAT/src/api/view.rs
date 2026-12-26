@@ -1,9 +1,11 @@
 //! The results of a search by query and by subject: views of the flat HSP list.
 //!
-//! The final hit list holds a query's HSPs together and, in them, a subject's HSPs together, as
-//! NCBI's result set holds a `CSearchResults` per query and a Seq-align set per subject, so these
-//! views are ranges of it and copy nothing. With psiblast's rounds a query's HSPs hold each round
-//! together, round 1 first, as NCBI formats one result set per round.
+//! The final hit list holds a query's HSPs together and, in them, the HSPs of a subject in one
+//! result set together, as NCBI's result set holds a `CSearchResults` per query and a Seq-align
+//! set per subject, so these views are ranges of it and copy nothing. With psiblast's rounds a
+//! query's HSPs hold each round together, round 1 first, as NCBI formats one result set per
+//! round; with `Inputs::phi_pattern`, round 1 holds each pattern occurrence's HSPs in turn
+//! (`HspRecord::occurrence`), so a subject's HSPs there can lie in several runs.
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:361-386
 #![warn(missing_docs, unused)]
@@ -26,13 +28,10 @@ pub struct QueryHits<'a> {
     pub round: Option<u32>,
     /// The statistics of the rounds of the view, from its first round.
     round_stats: &'a [Option<QueryStats>],
-    /// The rows of the description table of the subjects of `hsps`, in the order of their first
-    /// HSPs: those of the result's rows (`Outcome::subject_rows`, `Batch::subject_rows`) whose
-    /// first HSP is one of `hsps`; empty where the call does not ask for them.
-    rows: &'a [SubjectRow],
 }
 
-/// The HSPs of one query against one subject in one round.
+/// The consecutive HSPs of one query against one subject in one round (`QueryHits::subjects`):
+/// with `Inputs::phi_pattern`, round 1 can give one subject several.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct SubjectHits<'a> {
@@ -44,17 +43,136 @@ pub struct SubjectHits<'a> {
     pub hsps: &'a [HspRecord],
     /// The round of the HSPs (`HspRecord::round`): 1 in a search without rounds.
     pub round: u32,
+}
+
+/// The row of a subject in NCBI's description table (`Outcome::subject_row`): the subject whose
+/// first HSP is the record `first` (`HspRecord::index`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct SubjectRow {
+    /// The `HspRecord::index` of the subject's first HSP.
+    pub(super) first: usize,
+    /// The row's values.
+    pub(super) row: TableRow,
+}
+
+/// The HSPs of query `q_idx` in a hit list, which is in the order of the queries.
+fn hsps_of_query(hsps: &[HspRecord], q_idx: usize) -> &[HspRecord] {
+    let start = hsps.partition_point(|hsp| hsp.q_idx < q_idx);
+    let end = start + hsps[start..].partition_point(|hsp| hsp.q_idx == q_idx);
+    &hsps[start..end]
+}
+
+/// The row of `subject` among `rows` (`SubjectRow`, in the order of `first`), the rows of a result
+/// whose HSPs are `hsps` (`Outcome::subject_row`, `Batch::subject_row`): `None` where the result
+/// has no rows, where `subject` is not a view of `hsps`, and where its subject has no row.
+pub(super) fn subject_row<'a>(
+    hsps: &[HspRecord],
+    rows: &'a [SubjectRow],
+    subject: &SubjectHits<'_>,
+) -> Option<&'a TableRow> {
+    if rows.is_empty() || !hsps.as_ptr_range().contains(&subject.hsps.as_ptr()) {
+        return None;
+    }
+    let first = subject.hsps.first()?.index;
+    rows.binary_search_by_key(&first, |row| row.first)
+        .ok()
+        .map(|at| &rows[at].row)
+}
+
+/// The results of query `q_idx` in a hit list, with its statistics and its rounds.
+pub(super) fn query_hits<'a>(
+    hsps: &'a [HspRecord],
+    q_idx: usize,
+    stats: Option<&'a QueryStats>,
+    rounds: Option<&'a QueryRounds>,
+) -> QueryHits<'a> {
+    QueryHits {
+        q_idx,
+        stats,
+        hsps: hsps_of_query(hsps, q_idx),
+        round: None,
+        round_stats: rounds.map_or(&[], |rounds| &rounds.stats),
+    }
+}
+
+impl<'a> QueryHits<'a> {
+    /// The runs of consecutive HSPs of this query with one subject and round, in the order of the
+    /// hit list: the best first, round after round (a subject found again in a later round comes
+    /// again there). With `Inputs::phi_pattern`, round 1 lists each pattern occurrence's hits in
+    /// turn (`HspRecord::occurrence`), so a subject found for several occurrences can come again
+    /// in round 1.
+    pub fn subjects(&self) -> impl Iterator<Item = SubjectHits<'a>> + 'a {
+        let q_idx = self.q_idx;
+        self.hsps
+            .chunk_by(|left, right| left.s_idx == right.s_idx && left.round == right.round)
+            .map(move |hsps| SubjectHits {
+                q_idx,
+                s_idx: hsps[0].s_idx,
+                hsps,
+                round: hsps[0].round,
+            })
+    }
+
+    /// The first of `subjects()` for subject `s_idx`: its HSPs in the first round where it has
+    /// any; with `Inputs::phi_pattern`, in round 1 only the run that starts with the first pattern
+    /// occurrence that found it.
+    pub fn subject(&self, s_idx: usize) -> Option<SubjectHits<'a>> {
+        self.subjects().find(|subject| subject.s_idx == s_idx)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
+    /// The results of each round of this query, round 1 first, each with its HSPs and its
+    /// statistics (`QueryRounds::stats`): one for a search without rounds, also a round without
+    /// hits. The view of one round gives itself.
+    pub fn rounds(&self) -> impl Iterator<Item = QueryHits<'a>> + 'a {
+        let this = *self;
+        let first = self.round.unwrap_or(1);
+        (0..self.round_stats.len()).map(move |offset| {
+            let round = first + offset as u32;
+            let start = this.hsps.partition_point(|hsp| hsp.round < round);
+            let end = start + this.hsps[start..].partition_point(|hsp| hsp.round == round);
+            QueryHits {
+                q_idx: this.q_idx,
+                stats: this.round_stats[offset].as_ref(),
+                hsps: &this.hsps[start..end],
+                round: Some(round),
+                round_stats: &this.round_stats[offset..offset + 1],
+            }
+        })
+    }
+}
+
+impl Outcome {
+    /// The results of each query record of the inputs, in their order, also of those without
+    /// hits.
+    pub fn queries(&self) -> impl Iterator<Item = QueryHits<'_>> + '_ {
+        self.query_stats.iter().enumerate().map(|(q_idx, stats)| {
+            query_hits(&self.hsps, q_idx, stats.as_ref(), self.rounds.get(q_idx))
+        })
+    }
+
+    /// The results of query record `q_idx` of the inputs.
+    pub fn query(&self, q_idx: usize) -> Option<QueryHits<'_>> {
+        let stats = self.query_stats.get(q_idx)?;
+        Some(query_hits(
+            &self.hsps,
+            q_idx,
+            stats.as_ref(),
+            self.rounds.get(q_idx),
+        ))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4316
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
-    /// The values of the subject's row in NCBI's description table of this query and round, where
-    /// the call asks for them (`Inputs::subject_rows`): the table's columns Max Score, Total
-    /// Score, Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt
-    /// 0 -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max
-    /// Ident" (the identity as a whole number). `max_score`, `total_score`, `e_value` and
+    /// The values of `subject`'s row in NCBI's description table of its query and round, where the
+    /// call asks for them (`Inputs::subject_rows`): the table's columns Max Score, Total Score,
+    /// Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt 0
+    /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max Ident"
+    /// (the identity as a whole number). `max_score`, `total_score`, `e_value` and
     /// `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the rounded
     /// value is above 100). They are those of the table that `-outfmt 0 -sorthits` of the search
-    /// writes, made by the search from the hit list of these HSPs, whatever the formats and
+    /// writes, made by the search from the hit list of the subject's HSPs, whatever the formats and
     /// `-num_descriptions` are. Of two HSPs of one bit score, the row shows the one that
     /// `-sorthits` and `-sorthsps` of the argv put first in blastn, blastp, blastx, tblastn and
     /// tblastx; psiblast applies neither (NCBI's psiblast sets no sort of its reports), and its
@@ -81,141 +199,17 @@ pub struct SubjectHits<'a> {
     /// has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the
     /// rows of the first and `N/A` on those of the later ones.
     ///
-    /// `None`: where the call does not ask for them, and in the calls that hand over no records
-    /// (`run`, `run_to_file`); in the PHI-BLAST round of psiblast's search of a pattern
-    /// (`Inputs::phi_pattern`, round 1), whose tables are one per pattern occurrence; and where
-    /// NCBI's table has no row for the subject, as its read of the subject's HSPs throws
+    /// `None`: where the call does not ask for them; in the PHI-BLAST round of psiblast's search of
+    /// a pattern (`Inputs::phi_pattern`, round 1), whose tables are one per pattern occurrence;
+    /// where NCBI's table has no row for the subject, as its read of the subject's HSPs throws
     /// (BLASTX's and TBLASTN's HSP whose row is empty or starts with a gap, TBLASTN's HSP whose
     /// Std-segs have no accurate lengths, BLASTN's gapped HSP whose query row lies left of the
-    /// record).
-    pub row: Option<&'a TableRow>,
-}
-
-/// The row of a subject in NCBI's description table (`SubjectHits::row`): the subject whose
-/// first HSP is the record `first` (`HspRecord::index`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SubjectRow {
-    /// The `HspRecord::index` of the subject's first HSP.
-    pub(super) first: usize,
-    /// The row's values.
-    pub(super) row: TableRow,
-}
-
-/// The HSPs of query `q_idx` in a hit list, which is in the order of the queries.
-fn hsps_of_query(hsps: &[HspRecord], q_idx: usize) -> &[HspRecord] {
-    let start = hsps.partition_point(|hsp| hsp.q_idx < q_idx);
-    let end = start + hsps[start..].partition_point(|hsp| hsp.q_idx == q_idx);
-    &hsps[start..end]
-}
-
-/// The rows of `rows` (`SubjectRow`, in the order of `first`) of the subjects of `hsps`, a run of
-/// the hit list whose `index` increases: those whose first HSP is one of `hsps`. Without rows it
-/// searches nothing.
-fn rows_of_hsps<'a>(rows: &'a [SubjectRow], hsps: &[HspRecord]) -> &'a [SubjectRow] {
-    let (Some(first), Some(last)) = (hsps.first(), hsps.last()) else {
-        return &[];
-    };
-    if rows.is_empty() {
-        return rows;
-    }
-    let start = rows.partition_point(|row| row.first < first.index);
-    let end = start + rows[start..].partition_point(|row| row.first <= last.index);
-    &rows[start..end]
-}
-
-/// The results of query `q_idx` in a hit list, with its statistics, its rounds and the rows of
-/// its subjects among those of the hit list, `rows` (`SubjectRow`).
-pub(super) fn query_hits<'a>(
-    hsps: &'a [HspRecord],
-    q_idx: usize,
-    stats: Option<&'a QueryStats>,
-    rounds: Option<&'a QueryRounds>,
-    rows: &'a [SubjectRow],
-) -> QueryHits<'a> {
-    let hsps = hsps_of_query(hsps, q_idx);
-    QueryHits {
-        q_idx,
-        stats,
-        hsps,
-        round: None,
-        round_stats: rounds.map_or(&[], |rounds| &rounds.stats),
-        rows: rows_of_hsps(rows, hsps),
-    }
-}
-
-impl<'a> QueryHits<'a> {
-    /// The subjects with HSPs for this query, in the order of the hit list: the best first, round
-    /// after round (a subject found again in a later round comes again there).
-    pub fn subjects(&self) -> impl Iterator<Item = SubjectHits<'a>> + 'a {
-        let q_idx = self.q_idx;
-        let rows = self.rows;
-        self.hsps
-            .chunk_by(|left, right| left.s_idx == right.s_idx && left.round == right.round)
-            .map(move |hsps| SubjectHits {
-                q_idx,
-                s_idx: hsps[0].s_idx,
-                hsps,
-                round: hsps[0].round,
-                row: rows
-                    .binary_search_by_key(&hsps[0].index, |row| row.first)
-                    .ok()
-                    .map(|at| &rows[at].row),
-            })
-    }
-
-    /// The HSPs of this query against subject `s_idx` in the first round where it has any.
-    pub fn subject(&self, s_idx: usize) -> Option<SubjectHits<'a>> {
-        self.subjects().find(|subject| subject.s_idx == s_idx)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
-    /// The results of each round of this query, round 1 first, each with its HSPs and its
-    /// statistics (`QueryRounds::stats`): one for a search without rounds, also a round without
-    /// hits. The view of one round gives itself.
-    pub fn rounds(&self) -> impl Iterator<Item = QueryHits<'a>> + 'a {
-        let this = *self;
-        let first = self.round.unwrap_or(1);
-        (0..self.round_stats.len()).map(move |offset| {
-            let round = first + offset as u32;
-            let start = this.hsps.partition_point(|hsp| hsp.round < round);
-            let end = start + this.hsps[start..].partition_point(|hsp| hsp.round == round);
-            let hsps = &this.hsps[start..end];
-            QueryHits {
-                q_idx: this.q_idx,
-                stats: this.round_stats[offset].as_ref(),
-                hsps,
-                round: Some(round),
-                round_stats: &this.round_stats[offset..offset + 1],
-                rows: rows_of_hsps(this.rows, hsps),
-            }
-        })
-    }
-}
-
-impl Outcome {
-    /// The results of each query record of the inputs, in their order, also of those without
-    /// hits.
-    pub fn queries(&self) -> impl Iterator<Item = QueryHits<'_>> + '_ {
-        self.query_stats.iter().enumerate().map(|(q_idx, stats)| {
-            query_hits(
-                &self.hsps,
-                q_idx,
-                stats.as_ref(),
-                self.rounds.get(q_idx),
-                &self.subject_rows,
-            )
-        })
-    }
-
-    /// The results of query record `q_idx` of the inputs.
-    pub fn query(&self, q_idx: usize) -> Option<QueryHits<'_>> {
-        let stats = self.query_stats.get(q_idx)?;
-        Some(query_hits(
-            &self.hsps,
-            q_idx,
-            stats.as_ref(),
-            self.rounds.get(q_idx),
-            &self.subject_rows,
-        ))
+    /// record); and for a subject that is not one of this outcome's (`queries`, `query`; a clone's
+    /// subjects are the clone's).
+    ///
+    /// The row is looked up when this is called (a binary search in the result's rows), so the
+    /// views of a call that does not read the rows do nothing for them.
+    pub fn subject_row(&self, subject: &SubjectHits<'_>) -> Option<&TableRow> {
+        subject_row(&self.hsps, &self.subject_rows, subject)
     }
 }

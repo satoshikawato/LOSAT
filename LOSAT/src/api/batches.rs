@@ -26,7 +26,7 @@ use super::run::{
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
-use super::view::{self, QueryHits, SubjectRow};
+use super::view::{self, QueryHits, SubjectHits, SubjectRow};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -34,7 +34,7 @@ use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, Sco
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
-use crate::report::subject_scores::SubjectScores;
+use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
 
 /// The results of one query batch of a search (`run_batches`).
@@ -53,7 +53,7 @@ pub struct Batch {
     /// What the command line writes to its standard error for this batch: the warnings of its
     /// queries, and with the first batch those of the run.
     pub diagnostics: Vec<u8>,
-    /// The rows of the description table of the subjects of `hsps` (`SubjectHits::row`), as in
+    /// The rows of the description table of the subjects of `hsps` (`Batch::subject_row`), as in
     /// `Outcome`; empty where the call does not ask for them (`Inputs::subject_rows`).
     subject_rows: Vec<SubjectRow>,
 }
@@ -94,9 +94,15 @@ impl Batch {
                     first + offset,
                     stats.as_ref(),
                     self.rounds.get(offset),
-                    &self.subject_rows,
                 )
             })
+    }
+
+    /// The values of `subject`'s row in NCBI's description table of its query and round, where the
+    /// call asks for them (`Inputs::subject_rows`), as `Outcome::subject_row` tells; `None` also
+    /// for a subject that is not one of this batch's (`queries`).
+    pub fn subject_row(&self, subject: &SubjectHits<'_>) -> Option<&TableRow> {
+        view::subject_row(&self.hsps, &self.subject_rows, subject)
     }
 }
 
@@ -151,9 +157,6 @@ struct BatchObserver {
     extensions: Option<i32>,
     /// The statistics, database ranks and rounds of the batch's search calls.
     parts: Parts,
-    /// Whether the batch's search hands over the values of the description table of each subject
-    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
-    rows: bool,
 }
 
 impl FormatObserver for BatchObserver {
@@ -198,7 +201,7 @@ impl FormatObserver for BatchObserver {
     }
 
     fn wants_subject_scores(&self) -> bool {
-        self.rows
+        self.parts.wants_subject_scores()
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
@@ -670,8 +673,7 @@ impl Batches<'_> {
             diagnostics: diagnostics.position.clone(),
             queries_begin: None,
             extensions: None,
-            parts: Parts::new(),
-            rows: inputs.subject_rows,
+            parts: Parts::new(inputs.subject_rows),
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
@@ -709,9 +711,9 @@ impl Batches<'_> {
         if result.map_err(|error| self.log.failed(&error))? == RunEnd::WithoutPost {
             return Ok((Batch::ended(range, bytes), true));
         }
-        let finished = observer
+        let (finished, subject_rows) = observer
             .parts
-            .finish(
+            .finish_with_rows(
                 self.search.program(),
                 inputs,
                 &collected,
@@ -737,7 +739,7 @@ impl Batches<'_> {
                 query_stats: finished.query_stats,
                 rounds: finished.rounds,
                 diagnostics: bytes,
-                subject_rows: finished.subject_rows,
+                subject_rows,
             },
             false,
         ))

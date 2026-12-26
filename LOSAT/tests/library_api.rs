@@ -6249,7 +6249,7 @@ fn a_subjects_row_is_that_of_the_description_table() {
             let mut ours: Vec<[String; 6]> = hits
                 .subjects()
                 .map(|subject| {
-                    let row = subject.row.unwrap_or_else(|| {
+                    let row = outcome.subject_row(&subject).unwrap_or_else(|| {
                         panic!("{context}: subject {} has no row", subject.s_idx)
                     });
                     let [max, total, cover, e_value, identity] = table_cells(&row);
@@ -6402,7 +6402,7 @@ fn the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects() {
         found.push(
             subjects
                 .iter()
-                .map(|subject| (subject.s_idx, *subject.row.unwrap()))
+                .map(|subject| (subject.s_idx, *outcome.subject_row(subject).unwrap()))
                 .collect(),
         );
     }
@@ -6431,7 +6431,9 @@ fn each_round_of_psiblast_has_the_values_of_its_hit_list() {
     for query in outcome.queries() {
         for subject in query.subjects() {
             let context = format!("{} {} {}", subject.q_idx, subject.s_idx, subject.round);
-            let row = subject.row.unwrap_or_else(|| panic!("{context}: no row"));
+            let row = outcome
+                .subject_row(&subject)
+                .unwrap_or_else(|| panic!("{context}: no row"));
             let bits = subject.hsps.iter().map(|hsp| hsp.bit_score);
             let max = bits.clone().fold(0.0, f64::max);
             let total: f64 = bits.sum();
@@ -6523,7 +6525,7 @@ fn a_subject_that_the_table_has_no_row_for_has_none() {
         .collect();
     assert_eq!(subjects.len(), 1);
     assert!(!subjects[0].hsps.is_empty());
-    assert_eq!(subjects[0].row, None);
+    assert_eq!(outcome.subject_row(&subjects[0]), None);
 }
 
 /// A call that does not ask for the rows (`Inputs::subject_rows`) gets none.
@@ -6535,7 +6537,9 @@ fn a_call_that_does_not_ask_gets_no_rows() {
         .flat_map(|query| query.subjects())
         .collect();
     assert!(!subjects.is_empty());
-    assert!(subjects.iter().all(|subject| subject.row.is_none()));
+    assert!(subjects
+        .iter()
+        .all(|subject| outcome.subject_row(subject).is_none()));
 }
 
 /// The batches of a search (`run_batches`) have the rows of the whole search (`run_collect`), also
@@ -6559,7 +6563,7 @@ fn the_batches_have_the_rows_of_the_whole_search() {
                     subject.q_idx,
                     subject.s_idx,
                     subject.round,
-                    subject.row.copied(),
+                    whole.subject_row(&subject).copied(),
                 )
             })
             .collect();
@@ -6579,7 +6583,7 @@ fn the_batches_have_the_rows_of_the_whole_search() {
                             subject.q_idx,
                             subject.s_idx,
                             subject.round,
-                            subject.row.copied(),
+                            batch.subject_row(&subject).copied(),
                         )
                     }),
             );
@@ -6589,10 +6593,11 @@ fn the_batches_have_the_rows_of_the_whole_search() {
 }
 
 /// A query's view (`QueryHits`, and those of its rounds) is equal in the whole search
-/// (`run_collect`) and in its batch (`run_batches`) where the call asks for the rows: a view holds
-/// the rows of its own subjects, not those of the search or of the batch. BLASTX's queries fill
-/// two batches (`the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects`); psiblast's
-/// batches hold one query each, with its rounds (`the_pssm_files_are_the_command_lines`).
+/// (`run_collect`) and in its batch (`run_batches`) where the call asks for the rows, and so are
+/// the rows of its subjects (`Outcome::subject_row`, `Batch::subject_row`), which each result
+/// looks up for its own views only. BLASTX's queries fill two batches
+/// (`the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects`); psiblast's batches hold
+/// one query each, with its rounds (`the_pssm_files_are_the_command_lines`).
 #[test]
 fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
     let bytes = std::fs::read(engine_tests("db_search/bslice_q.fna")).unwrap();
@@ -6638,7 +6643,14 @@ fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
                     whole_query.rounds().collect::<Vec<_>>(),
                     "{context}: the rounds"
                 );
-                rows |= query.subjects().any(|subject| subject.row.is_some());
+                for (subject, whole_subject) in query.subjects().zip(whole_query.subjects()) {
+                    let row = batch.subject_row(&subject);
+                    assert_eq!(row, whole.subject_row(&whole_subject), "{context}: the row");
+                    // A result looks up the rows of its own views only.
+                    assert_eq!(whole.subject_row(&subject), None, "{context}");
+                    assert_eq!(batch.subject_row(&whole_subject), None, "{context}");
+                    rows |= row.is_some();
+                }
             }
             with_rows += usize::from(rows);
         }
@@ -6666,7 +6678,9 @@ fn a_phi_blast_round_has_no_rows() {
         .flat_map(|query| query.subjects())
         .collect();
     assert!(!subjects.is_empty());
-    assert!(subjects.iter().all(|subject| subject.row.is_none()));
+    assert!(subjects
+        .iter()
+        .all(|subject| outcome.subject_row(subject).is_none()));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
@@ -6774,7 +6788,7 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
     assert_eq!(order, [1, 0]);
     let rows: Vec<TableRow> = subjects
         .iter()
-        .map(|subject| *subject.row.expect("the subject's row"))
+        .map(|subject| *outcome.subject_row(subject).expect("the subject's row"))
         .collect();
     assert_eq!(rows[1], rows[0]);
     assert_eq!(rows[0].query_cover, 100);

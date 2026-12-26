@@ -194,15 +194,19 @@ fn rounds_rows(rounds: &[api::QueryRounds]) -> Vec<RoundsRow> {
         .collect()
 }
 
-/// The subjects of `queries` that have a row in NCBI's description table (`api::SubjectHits::row`):
+/// The subjects of `queries`, the views of a result, that have a row in NCBI's description table,
+/// which `row` looks up in that result (`api::Outcome::subject_row`, `api::Batch::subject_row`):
 /// the `index` of each one's first HSP, and the row's values, in the order of the records.
-fn table_rows<'a>(queries: impl Iterator<Item = api::QueryHits<'a>>) -> Vec<SubjectRow> {
+fn table_rows<'a>(
+    queries: impl Iterator<Item = api::QueryHits<'a>>,
+    row: impl Fn(&api::SubjectHits<'a>) -> Option<&'a api::TableRow>,
+) -> Vec<SubjectRow> {
     queries
         .flat_map(|query| query.subjects())
         .filter_map(|subject| {
             Some(SubjectRow {
                 first: subject.hsps[0].index as i64,
-                row: TableRow::of(subject.row?),
+                row: TableRow::of(row(&subject)?),
             })
         })
         .collect()
@@ -252,7 +256,8 @@ pub fn run<'py>(
     let (outcome, table) = py
         .detach(|| {
             let outcome = api::run_collect(&loaded.search, loaded.inputs(subject_rows), &formats)?;
-            let rows = subject_rows.then(|| table_rows(outcome.queries()));
+            let rows = subject_rows
+                .then(|| table_rows(outcome.queries(), |subject| outcome.subject_row(subject)));
             let table = HspTable::with_subject_rows(of_records(&outcome.hsps), rows);
             Ok((outcome, table))
         })
@@ -449,7 +454,10 @@ fn run_typed<'py>(
         // `index` counts over the batches, so the rows of the batches one after the other are
         // those of the whole search.
         if let Some(rows) = rows.as_mut() {
-            rows.append(&mut py.detach(|| table_rows(batch.queries())));
+            rows.append(
+                &mut py
+                    .detach(|| table_rows(batch.queries(), |subject| batch.subject_row(subject))),
+            );
         }
         hsps.append(&mut batch.hsps);
         stats.append(&mut batch.query_stats);
@@ -565,7 +573,8 @@ impl Batches {
 
 /// The batch's results; `subject_rows`: whether the search hands over the rows of its subjects.
 fn batch_row(batch: api::Batch, subject_rows: bool) -> BatchRow {
-    let rows = subject_rows.then(|| table_rows(batch.queries()));
+    let rows =
+        subject_rows.then(|| table_rows(batch.queries(), |subject| batch.subject_row(subject)));
     (
         batch.query_indices.start,
         batch.query_indices.end,

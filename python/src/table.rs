@@ -413,9 +413,9 @@ impl HspTable {
         self.rows(start, end)
     }
 
-    /// `(s_idx, round, rows, row)` of each subject of a query's rows in each round, in their
-    /// order: `row` is the subject's row in the description table (`SubjectHits.row`), where the
-    /// search was asked for them and the table has one.
+    /// `(s_idx, round, rows, row)` of each run of consecutive rows of a query with one subject and
+    /// round, in their order: `row` is the subject's row in the description table
+    /// (`SubjectHits.row`), where the search was asked for them and the table has one.
     fn _subjects(&self) -> Vec<(i64, i64, Self, Option<TableRow>)> {
         let keys: Vec<(i64, i64)> = self
             .sorted_ints("s_idx")

@@ -1,7 +1,7 @@
 //! The values that NCBI's description table shows of each subject of a query (Max Score, Total
 //! Score, Query Cover, E value, Per. Ident), for a caller that shows a table of its own (LOSAT
 //! Web's, `api::local_blast::FormatObserver::subject_scores`) or reads them as values (the
-//! library's `api::SubjectHits::row`): the values of outfmt 0's
+//! library's `api::Outcome::subject_row`): the values of outfmt 0's
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 
@@ -23,7 +23,7 @@ pub struct SubjectScores {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 /// A subject's row in NCBI's description table (`x_GetScoreInfoForTable`; the library's
-/// `SubjectHits::row`): Max Score, Total Score, Query Cover, E value and Per. Ident.
+/// `Outcome::subject_row`): Max Score, Total Score, Query Cover, E value and Per. Ident.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TableRow {

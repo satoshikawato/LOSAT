@@ -788,7 +788,7 @@ pub struct Inputs<'a> {
     /// (`Inputs::new`, `check_inputs`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// Whether the results carry the values of the description table of each subject
-    /// (`Inputs::subject_rows`, `SubjectHits::row`).
+    /// (`Inputs::subject_rows`, `Outcome::subject_row`).
     pub(crate) subject_rows: bool,
 }
 
@@ -949,16 +949,17 @@ impl<'a> Inputs<'a> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
     /// The same inputs, whose results carry, where `ask` is true, the values of each subject's
-    /// row in NCBI's description table (`SubjectHits::row`): the columns Max Score, Total Score,
-    /// Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt 0
-    /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max
-    /// Ident" (the identity as a whole number), made by the search with its hit list. The calls
-    /// that hand over records ask the search for them (`run_collect`, `run_batches`); `run` and
-    /// `run_to_file`, which hand over none, ignore it. Where `ask` is false, as without this
-    /// call, the search makes none. Where two database sequences that follow each other in a
-    /// query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies
-    /// of one record (NCBI's table shows them in one row), a search that asks for them is refused
-    /// with the error of outfmt 0 (`Error::Search`), whatever the formats.
+    /// row in NCBI's description table (`Outcome::subject_row`, `Batch::subject_row`): the columns
+    /// Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table names them,
+    /// which `-outfmt 0 -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E
+    /// Value" and "Max Ident" (the identity as a whole number), made by the search with its hit
+    /// list. The calls that hand over records ask the search for them (`run_collect`,
+    /// `run_batches`); `run` and `run_to_file`, which hand over none, ignore it. Where `ask` is
+    /// false, as without this call, the search makes none. Where two database sequences that
+    /// follow each other in a query's hits have Seq-align ids that NCBI BLAST+ takes for one
+    /// sequence but are not copies of one record (NCBI's table shows them in one row), a search
+    /// that asks for them is refused with the error of outfmt 0 (`Error::Search`), whatever the
+    /// formats.
     pub fn subject_rows(self, ask: bool) -> Self {
         Self {
             subject_rows: ask,

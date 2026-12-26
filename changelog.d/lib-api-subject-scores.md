@@ -3,8 +3,9 @@
   Ident; `-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E Value and
   Max Ident), whatever formats it writes. Ask with `Inputs::subject_rows(true)` in Rust
   (`run_collect`, `run_batches`) or `subject_rows=True` in Python (`Search.run`, `Search.batches`);
-  `SubjectHits::row` (Rust) and `SubjectHits.row` (Python) then hold a `TableRow` (in Rust a
-  reference into the result): `max_score`, `total_score`, `e_value` and `percent_identity`
+  `Outcome::subject_row(&subject)` and `Batch::subject_row(&subject)` (Rust, a reference into the
+  result, for a subject of its `QueryHits::subjects()`) and `SubjectHits.row` (Python) then give a
+  `TableRow`: `max_score`, `total_score`, `e_value` and `percent_identity`
   unrounded, `query_cover` a whole percent (99 where the rounded value is above 100), and
   `TableRow::text()` / `TableRow.text()` gives them as the engine writes them. Query Cover divides
   by the query record's length, not by a `-query_loc` range as `qcovs` does; where the table shows

@@ -38,10 +38,6 @@ struct Part {
     /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
     occurrences: Option<Vec<u32>>,
-    /// The values of the description table of each subject of the call's hit list
-    /// (`FormatObserver::subject_scores`); `None` for a call that the observer did not ask for
-    /// them, and for a PHI-BLAST call, which makes none.
-    subject_scores: Option<Vec<SubjectScores>>,
 }
 
 impl Part {
@@ -53,7 +49,6 @@ impl Part {
             database_subjects: None,
             found_subjects: None,
             occurrences: None,
-            subject_scores: None,
         }
     }
 }
@@ -64,6 +59,15 @@ pub(super) struct Parts {
     parts: Vec<Part>,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
+    /// Whether the search hands over the values of the description table of each subject
+    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
+    rows: bool,
+    /// The values of the description table of each subject of a call's hit list
+    /// (`FormatObserver::subject_scores`), with the part of the call, in the order of the parts;
+    /// empty where the search does not hand them over. They are kept apart from the parts, so
+    /// that a search without them holds and finishes its parts as one that cannot hand them
+    /// over (`finish`, `rows`).
+    scores: Vec<(usize, Vec<SubjectScores>)>,
     /// The searched queries whose rounds converged.
     converged: Vec<usize>,
     /// The query of a PSSM search (`FormatObserver::pssm_query`), which the inputs do not hold.
@@ -81,18 +85,17 @@ pub(super) struct Finished {
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
     pub(super) rounds: Vec<QueryRounds>,
-    /// The subjects of `hsps` that have a row in the description table, in the order of their
-    /// first HSPs (`SubjectRow`); empty where the calls handed over no values
-    /// (`FormatObserver::subject_scores`).
-    pub(super) subject_rows: Vec<SubjectRow>,
 }
 
 impl Parts {
-    /// A search's parts before any event: one part, the whole search.
-    pub(super) fn new() -> Self {
+    /// A search's parts before any event: one part, the whole search. `rows`: whether the search
+    /// hands over the values of the description table of each subject (`Inputs::subject_rows`).
+    pub(super) fn new(rows: bool) -> Self {
         Self {
             parts: vec![Part::new(0, 1)],
             rounds: false,
+            rows,
+            scores: Vec::new(),
             converged: Vec::new(),
             pssm_query: None,
         }
@@ -157,24 +160,53 @@ impl Parts {
             .occurrences = Some(occurrences);
     }
 
-    /// `FormatObserver::subject_scores`.
+    /// `FormatObserver::wants_subject_scores`.
+    pub(super) fn wants_subject_scores(&self) -> bool {
+        self.rows
+    }
+
+    /// `FormatObserver::subject_scores`: the values of the hit list of the part that the call now
+    /// running fills.
     pub(super) fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .subject_scores = Some(scores);
+        let part = self.current();
+        match self.scores.last_mut() {
+            Some(last) if last.0 == part => last.1 = scores,
+            _ => self.scores.push((part, scores)),
+        }
+    }
+
+    /// `finish`, and the rows of the subjects of the records in the description table where the
+    /// calls handed over its values (`SubjectRow`, in the order of their first records; empty
+    /// where none did).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_with_rows(
+        mut self,
+        program: Program,
+        inputs: Inputs<'_>,
+        hits: &[Arc<Vec<PairwiseHit>>],
+        query_range: Option<SequenceRange>,
+        ordinals: Option<&[usize]>,
+        first_index: usize,
+    ) -> Result<(Finished, Vec<SubjectRow>), String> {
+        let scores = std::mem::take(&mut self.scores);
+        let finished = self.finish(program, inputs, hits, query_range, ordinals, first_index)?;
+        let rows = rows(&scores, hits, &finished);
+        Ok((finished, rows))
     }
 
     /// The records of the parts, from the hit lists that the calls handed over (`hits`, one per
     /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
-    /// (`pssm_query`), and the row of each subject of the records in the description table, where
-    /// the calls handed over the values (`subject_rows`). A search that handed over no hit list
-    /// has no records. The error is a fault of the engine: a search of rounds whose hit lists are
-    /// not one per round, a PSSM search with hits that reported no query.
+    /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
+    /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
+    /// hits that reported no query.
+    ///
+    /// It is a function of its own in the binary: compiled into `finish_with_rows`, its loop over
+    /// the records takes one to two instructions more per record, in a search without rows too.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(
+    #[inline(never)]
+    fn finish(
         self,
         program: Program,
         inputs: Inputs<'_>,
@@ -226,17 +258,6 @@ impl Parts {
             lengths.push(records.len());
             hsps.append(&mut records);
         }
-        // The rows apart from the records, so that a search without them runs the loop above
-        // alone.
-        let mut subject_rows = Vec::new();
-        let mut first = 0;
-        for ((part, list), length) in self.parts.iter().zip(hits).zip(&lengths) {
-            if let Some(scores) = &part.subject_scores {
-                let records = &hsps[first..first + length];
-                rows_of_records(scores, list, records, &mut subject_rows);
-            }
-            first += length;
-        }
         let queries = inputs.query_count();
         let mut query_stats = vec![None; queries];
         let mut round_stats: Vec<Vec<Option<QueryStats>>> = vec![Vec::new(); queries];
@@ -274,34 +295,46 @@ impl Parts {
             lengths,
             query_stats,
             rounds,
-            subject_rows,
         })
     }
 }
 
-/// Adds to `rows` the rows of the subjects of one call's records `records`, made of its hit list
-/// `list` (one record per HSP, in its order), in the description table whose values the call
-/// handed over, `scores` (`SubjectScores::of_hits`, by the hit list's query and subject): one
-/// for each run of HSPs of one query and subject that has a row, at its first record.
-fn rows_of_records(
-    scores: &[SubjectScores],
-    list: &[PairwiseHit],
-    records: &[HspRecord],
-    rows: &mut Vec<SubjectRow>,
-) {
-    let by_pair: std::collections::HashMap<(u32, u32), TableRow> = scores
-        .iter()
-        .filter_map(|scores| Some(((scores.q_idx, scores.s_idx), scores.row?)))
-        .collect();
-    let pair = |hit: &PairwiseHit| (hit.hit.q_idx, hit.hit.s_idx);
-    let mut first = 0;
-    for subject in list.chunk_by(|left, right| pair(left) == pair(right)) {
-        if let Some(&row) = by_pair.get(&pair(&subject[0])) {
-            rows.push(SubjectRow {
-                first: records[first].index,
-                row,
-            });
-        }
-        first += subject.len();
+/// The rows of the subjects of `finished`'s records in the description table, from the values that
+/// the calls handed over, `scores` (with the part of each call, in the order of the parts), and
+/// the calls' hit lists `hits` (one record per HSP, in their order): one for each run of HSPs of
+/// one query and subject that has a row, at its first record, in the order of the records.
+fn rows(
+    scores: &[(usize, Vec<SubjectScores>)],
+    hits: &[Arc<Vec<PairwiseHit>>],
+    finished: &Finished,
+) -> Vec<SubjectRow> {
+    let mut rows = Vec::new();
+    if scores.is_empty() {
+        return rows;
     }
+    let mut first = 0;
+    let mut scores = scores.iter().peekable();
+    for (part, (list, &length)) in hits.iter().zip(&finished.lengths).enumerate() {
+        let records = &finished.hsps[first..first + length];
+        first += length;
+        let Some((_, values)) = scores.next_if(|(of, _)| *of == part) else {
+            continue;
+        };
+        let by_pair: std::collections::HashMap<(u32, u32), TableRow> = values
+            .iter()
+            .filter_map(|values| Some(((values.q_idx, values.s_idx), values.row?)))
+            .collect();
+        let pair = |hit: &PairwiseHit| (hit.hit.q_idx, hit.hit.s_idx);
+        let mut at = 0;
+        for subject in list.chunk_by(|left, right| pair(left) == pair(right)) {
+            if let Some(&row) = by_pair.get(&pair(&subject[0])) {
+                rows.push(SubjectRow {
+                    first: records[at].index,
+                    row,
+                });
+            }
+            at += subject.len();
+        }
+    }
+    rows
 }

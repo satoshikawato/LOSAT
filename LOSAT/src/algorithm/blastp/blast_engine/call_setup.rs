@@ -471,6 +471,7 @@ pub(super) fn call_scoring(args: &ResolvedBlastpArgs) -> Result<BlastpScoring> {
 pub(super) struct BlastpCallLookup {
     pub(super) query_batches: Vec<RangedBatch>,
     pub(super) x_blocks: Option<Vec<Range<usize>>>,
+    pub(super) tiles: Option<Vec<Range<usize>>>,
     pub(super) lookup: BlastpRuntimeLookup,
     pub(super) contexts: Vec<QueryContext>,
     pub(super) context_lookup_bounds: BlastpContextLookupBounds,
@@ -489,6 +490,7 @@ pub(super) struct BlastpCallLookup {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:47-53
 pub(super) fn call_lookup(
+    database_search: bool,
     setup: &CallSetup<'_, '_>,
     query_frames: &[Vec<QueryFrame>],
     query_lengths: &[usize],
@@ -541,6 +543,31 @@ pub(super) fn call_lookup(
     if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
         crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
     }
+    // Opt-in experiment. Keep the block's contexts but avoid building an extra full table.
+    // The decision is made before any lookup is built. Other paths are left in place.
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    let tiles = if database_search
+        && prelim.is_none()
+        && x_blocks.is_none()
+        && !query_chunk
+        && x_prebuilt.is_none()
+        && !x_lookup_ahead::x_bp_lkp_ahead()
+    {
+        super::database::x_db_keep::tiles::plan(args, &query_batches, query_lengths)
+    } else {
+        if std::env::var_os("LOSAT_SEED_MODE").is_some()
+            && std::env::var_os("LOSAT_TILE_STATS").is_some()
+        {
+            eprintln!("[FALLBACK] reason=database_or_plan_or_lookahead q={} database={} chunk={} blocks={} ahead={}",
+                query_lengths.len(),database_search,query_chunk,x_blocks.is_some(),x_lookup_ahead::x_bp_lkp_ahead());
+        }
+        None
+    };
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    let tiles: Option<Vec<Range<usize>>> = {
+        let _ = database_search;
+        None
+    };
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -551,7 +578,9 @@ pub(super) fn call_lookup(
         _ if args.phi.is_some() => super::phi_hooks::phi_lookup(args, query_frames),
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the preliminary stage in blocks (`x_blocks`): each block
         // builds its own table; this call has the contexts of all queries (`x_blocks_contexts`).
-        _ if x_blocks.is_some() => x_blocks_contexts(args, query_frames, blastp_parallel_pool),
+        _ if x_blocks.is_some() || tiles.is_some() => {
+            x_blocks_contexts(args, query_frames, blastp_parallel_pool)
+        }
         // `blastp_aa_lookup`. EXPERIMENT (LOSAT_X_BPLKPAHEAD): or the table and contexts built
         // ahead of this block by the same call on the block search's spare vectors
         // (`blast_engine/x_lookup_ahead.rs`). EXPERIMENT (LOSAT_X_BPLKREUSE): or, where nothing is
@@ -623,7 +652,7 @@ pub(super) fn call_lookup(
     // EXPERIMENT (LOSAT_X_BPQBLOCK): with the preliminary stage in blocks (`x_blocks`) this call
     // scans no subject (each block's call makes its own query and table), so it makes neither
     // the concatenated query nor the context table (both empty).
-    let x_scans = x_blocks.is_none();
+    let x_scans = x_blocks.is_none() && tiles.is_none();
     let concatenated_query = if x_scans {
         build_blastp_concatenated_query(&contexts)
     } else {
@@ -683,6 +712,7 @@ pub(super) fn call_lookup(
         }
     }
     Ok(BlastpCallLookup {
+        tiles,
         query_batches,
         x_blocks,
         lookup,

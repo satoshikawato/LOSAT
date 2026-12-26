@@ -203,6 +203,7 @@ impl XDbSubjects<'_> {
         let mut block = self.db.x_read_sequence_pooled(ordinal).map_err(|error| {
             crate::algorithm::common::database::database_error(error, self.program)
         })?;
+        super::x_seed_fused::panel::reread(block.protein(0).len(),false);
         if x_has_recounted_residue(block.protein(0)) {
             self.recounted[rank as usize].store(true, Ordering::Relaxed);
         }

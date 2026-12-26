@@ -270,6 +270,8 @@ impl BlastpPrelimKernel<'_> {
             None => scratch.diag_offset,
         };
 
+        let seed_stats = blastp::x_seed_fused::panel::stats();
+        let seed_trace = s_idx == 0 && blastp::x_seed_fused::panel::trace();
         let scan_ungapped_start = blastp_timing_start(timing_enabled);
         // The scan ranges (`-lcase_masking`, `-db_soft_mask`), and those of a search on `tables`
         // (the whole subject where the caller gives none).
@@ -311,7 +313,9 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
+                    if seed_trace { eprintln!("[TWO] base={} q={} s={} last={} diff={}",self.x_trace_query_base,query_offset,subject_offset,last_hit,diff); }
                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                        if seed_stats{blastp::x_seed_fused::panel::rejected();}
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -335,6 +339,7 @@ impl BlastpPrelimKernel<'_> {
                         return;
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
+                    if seed_trace { eprintln!("[EXT] q={} s={} len={} score={} right={} end={}",ungapped_hit.ungapped_data.q_start,ungapped_hit.ungapped_data.s_start,ungapped_hit.ungapped_data.length,ungapped_hit.ungapped_data.score,ungapped_hit.right_extend,ungapped_hit.s_last_off); }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -481,7 +486,9 @@ impl BlastpPrelimKernel<'_> {
                             );
                             (idx, contexts[idx].frame_base)
                         });
+                    if seed_trace { eprintln!("[TWO] base={} q={} s={} last={} diff={}",self.x_trace_query_base,query_offset,subject_offset,last_hit,diff); }
                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                        if seed_stats{blastp::x_seed_fused::panel::rejected();}
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
                         return;
                     }
@@ -511,6 +518,7 @@ impl BlastpPrelimKernel<'_> {
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
                     // (as in the closure above)
+                    if seed_trace { eprintln!("[EXT] q={} s={} len={} score={} right={} end={}",ungapped_hit.ungapped_data.q_start,ungapped_hit.ungapped_data.s_start,ungapped_hit.ungapped_data.length,ungapped_hit.ungapped_data.score,ungapped_hit.right_extend,ungapped_hit.s_last_off); }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -854,6 +862,12 @@ impl BlastpPrelimKernel<'_> {
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:168-173
+        if seed_stats {
+            blastp::x_seed_fused::panel::initial(init_hsps.len());
+        }
+        if seed_trace {
+            eprintln!("[INIT] {:?}", init_hsps);
+        }
         match tables {
             Some(tables) => tables.finish_chunk(subject.aa_len as i32, window),
             None => scratch.finish_subject(subject.aa_len, window),

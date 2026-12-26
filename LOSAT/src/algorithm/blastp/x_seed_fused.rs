@@ -313,6 +313,7 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
+pub(crate) mod panel;
 use crate::algorithm::tblastx::blast_aascan::XScanCells;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::{
@@ -1194,6 +1195,9 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
         test,
         &mut candidate,
     );
+    if panel::stats() {
+        panel::count(counts.cells, counts.hits, counts.candidates);
+    }
     counts.add_to_totals();
 }
 
@@ -2087,6 +2091,14 @@ fn x_scan_cells_bf<K: XCell, C>(
 ) where
     C: FnMut(i32, &[K::Hit]),
 {
+    let slot = panel::selected();
+    let log_cells = panel::trace() && panel::trace_subject();
+    if panel::stats() {
+        panel::scanned(subject_length, lookup.word_length as usize, slot.is_some());
+    }
+    if let Some(pair) = slot {
+        return panel::feed(lookup, pair, on_cell);
+    }
     // The presence vector has the entry of every masked index (checked once here), so the
     // unchecked presence reads of `x_block_candidates` stay inside it whatever the bytes; a byte
     // past the alphabet makes an index whose bit is 0 or that of another word, as in
@@ -2135,6 +2147,15 @@ fn x_scan_cells_bf<K: XCell, C>(
             // SAFETY: the first `n` candidates were written by `x_block_candidates`.
             let c = unsafe { c.assume_init() };
             let hits = backbone[(c & 0xffff_ffff) as usize].hits(overflow);
+            if log_cells {
+                eprintln!(
+                    "[WORD] table={} s={} key={} hits={:?}",
+                    panel::trace_table(),
+                    (c >> 32) as i32,
+                    c as u32,
+                    hits.iter().map(|h| h.q()).collect::<Vec<_>>()
+                );
+            }
             on_cell((c >> 32) as i32, hits);
         }
         block_first = block_last + 1;

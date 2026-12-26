@@ -241,6 +241,7 @@ impl ListedSubjects {
                 .x_read_sequence_into(self.ordinals[rank], &mut buffer)
                 .map_err(|error| database_error(error, database.program))?;
             let aa_len = stored.protein(0).len();
+            crate::algorithm::blastp::x_seed_fused::panel::reread(aa_len,true);
             shown.subjects[rank] = EncodedProtein {
                 aa_seq: stored.x_into_protein_between(NCBISTDAA_GAP),
                 aa_len,

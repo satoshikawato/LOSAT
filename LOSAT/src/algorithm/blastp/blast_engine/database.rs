@@ -65,7 +65,7 @@ mod x_db_cut;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-mod x_db_keep;
+pub(super) mod x_db_keep;
 mod x_listed_lean;
 mod x_redo_db_subjects;
 #[cfg(test)]

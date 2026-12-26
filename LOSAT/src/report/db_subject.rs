@@ -13144,9 +13144,19 @@ impl HitLoads {
         self.found.has_in(reports, key)
     }
 
-    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
+    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`). Every table
+    /// row asks this: a run without a load that throws makes the one test here, in the caller.
+    #[inline]
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
-        // `throws` first: a run without a load that throws asks no map.
+        if self.throws.is_empty() {
+            return None;
+        }
+        self.exception_of(key)
+    }
+
+    /// [`HitLoads::thrown`] in a run where some load throws.
+    #[cold]
+    fn exception_of(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         let exception = self.throws.get(&key)?;
         (!self.shown.contains_key(&key)).then_some(exception)
     }
@@ -13185,6 +13195,7 @@ impl HitLoads {
     /// its rows are the found query's. One subject can throw in one query's report and be found
     /// in another's (psiblast reads one query per batch: the batch of the query that holds the
     /// subject's id finds it, the others load it), whatever the order of the queries.
+    #[inline]
     pub fn thrown_in(
         &self,
         report: usize,
@@ -13196,6 +13207,7 @@ impl HitLoads {
     /// [`HitLoads::thrown_in`] in the report that `report` gives, which is asked only where the
     /// subject's load throws in some report ([`HitLoads::thrown`]): a writer that has a group of
     /// one query's hits and not the query (`pairwise::thrown_load`) reads the query there alone.
+    #[inline]
     pub fn thrown_in_with(
         &self,
         report: impl FnOnce() -> usize,

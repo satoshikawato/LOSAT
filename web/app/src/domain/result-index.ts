@@ -15,12 +15,28 @@ export interface SubjectGroup {
   readonly rows: readonly number[];
 }
 
+export interface OccurrenceGroup {
+  /** 1-based pattern occurrence in the query (NCBI's `Significant alignments for pattern occurrence N`). */
+  readonly occurrence: number;
+  /** 1-based position of the occurrence in the query, as outfmt 0 writes it (`at position P`). */
+  readonly position?: number;
+  /** Subjects in the engine's order: the order of their first HSPs in this occurrence's result, its description table's (none for an occurrence without HSPs). */
+  readonly subjects: readonly SubjectGroup[];
+  readonly hspCount: number;
+}
+
 export interface RoundGroup {
   /** 1-based PSI-BLAST iteration round, or 0 for searches without rounds. */
   readonly round: number;
   /** Subjects in the engine's order: the order of their first HSPs in this round. */
   readonly subjects: readonly SubjectGroup[];
   readonly hspCount: number;
+  /**
+   * psiblast's PHI-BLAST round: the result of each occurrence of the pattern in the query, in the query's order, each
+   * with a description table of its own as in NCBI's outfmt 0 (a subject can be in more than one; an occurrence without
+   * HSPs has an empty one); empty in other rounds.
+   */
+  readonly occurrences: readonly OccurrenceGroup[];
 }
 
 export interface QueryGroup {
@@ -52,7 +68,16 @@ export function buildResultIndex(table: HspTable): ResultIndex {
   const order = Array.from({ length: table.count }, (_, row) => row).sort((a, b) => table.index[a]! - table.index[b]!);
   const queries = new Map<
     number,
-    Map<number, { round: number; subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>
+    Map<
+      number,
+      {
+        round: number;
+        subjects: Map<number, { sIdx: number; rows: number[] }>;
+        hspCount: number;
+        occurrences: Map<number, { subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>;
+        positions: readonly number[] | undefined;
+      }
+    >
   >();
   for (const row of order) {
     const qIdx = table.qIdx[row]!;
@@ -64,7 +89,7 @@ export function buildResultIndex(table: HspTable): ResultIndex {
     const round = table.round[row]!;
     let roundGroup = byRound.get(round);
     if (roundGroup === undefined) {
-      roundGroup = { round, subjects: new Map(), hspCount: 0 };
+      roundGroup = { round, subjects: new Map(), hspCount: 0, occurrences: new Map(), positions: undefined };
       byRound.set(round, roundGroup);
     }
     const sIdx = table.sIdx[row]!;
@@ -75,6 +100,22 @@ export function buildResultIndex(table: HspTable): ResultIndex {
     }
     subject.rows.push(row);
     roundGroup.hspCount++;
+    const number = table.occurrence[row]!;
+    if (number > 0) {
+      roundGroup.positions ??= table.patternPositions.get(row);
+      let occurrence = roundGroup.occurrences.get(number);
+      if (occurrence === undefined) {
+        occurrence = { subjects: new Map(), hspCount: 0 };
+        roundGroup.occurrences.set(number, occurrence);
+      }
+      let inOccurrence = occurrence.subjects.get(sIdx);
+      if (inOccurrence === undefined) {
+        inOccurrence = { sIdx, rows: [] };
+        occurrence.subjects.set(sIdx, inOccurrence);
+      }
+      inOccurrence.rows.push(row);
+      occurrence.hspCount++;
+    }
   }
   const frozen = new Map<number, QueryGroup>();
   for (const [qIdx, byRound] of queries) {
@@ -83,10 +124,9 @@ export function buildResultIndex(table: HspTable): ResultIndex {
       .map((entry) =>
         Object.freeze({
           round: entry.round,
-          subjects: Object.freeze(
-            [...entry.subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) })),
-          ),
+          subjects: frozenSubjects(entry.subjects),
           hspCount: entry.hspCount,
+          occurrences: frozenOccurrences(entry.occurrences, entry.positions),
         }),
       );
     const last = rounds[rounds.length - 1]!;
@@ -101,6 +141,33 @@ export function buildResultIndex(table: HspTable): ResultIndex {
     );
   }
   return Object.freeze({ table, queries: frozen });
+}
+
+/**
+ * The occurrences of a PHI-BLAST round: every occurrence of the pattern that the records give the positions of (those
+ * without HSPs included, as outfmt 0 writes an empty table for them), else those with HSPs, by their number.
+ */
+function frozenOccurrences(
+  occurrences: Map<number, { subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>,
+  positions: readonly number[] | undefined,
+): readonly OccurrenceGroup[] {
+  const numbers =
+    positions === undefined ? [...occurrences.keys()].sort((a, b) => a - b) : positions.map((_, at) => at + 1);
+  return Object.freeze(
+    numbers.map((occurrence) => {
+      const group = occurrences.get(occurrence);
+      return Object.freeze({
+        occurrence,
+        ...(positions?.[occurrence - 1] === undefined ? {} : { position: positions[occurrence - 1] }),
+        subjects: group === undefined ? Object.freeze([]) : frozenSubjects(group.subjects),
+        hspCount: group?.hspCount ?? 0,
+      });
+    }),
+  );
+}
+
+function frozenSubjects(subjects: Map<number, { sIdx: number; rows: number[] }>): readonly SubjectGroup[] {
+  return Object.freeze([...subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) })));
 }
 
 // --- sorting with engine values ---------------------------------------------------------------

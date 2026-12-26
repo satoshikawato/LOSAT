@@ -2321,6 +2321,76 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     assert!(found.queries.is_empty() && found.subjects.is_empty());
 }
 
+/// What a prefetch that a lookup's throw ended leaves for the later objects (line DBID
+/// pig-bf-throws; NCBI BLAST+ 2.17.0, rows `pigl_ids_6e` and `pigl_ids_0`): each database sequence
+/// that it may have loaded is unsure (`LoaderRun::note_loads_unsure`), and an id of it that the
+/// database's lookup answers otherwise is refused, until a report reads the sequence, in the same
+/// object (at any of its reads, not the first alone) or a later one.
+#[test]
+fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let database: LoaderDatabase = (b"db".to_vec(), true);
+    let id = |oid: u32| ParsedSeqId::Gi(1000 + i64::from(oid));
+    let source = |oid: u32| SubjectSource::Database {
+        oid,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(std::sync::Arc::new(
+            crate::report::db_subject::ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    ids: vec![id(oid)],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+    };
+    let sources = [source(1), source(2), source(3)];
+    let run = LoaderRun::default();
+    // An object whose prefetch throws, over the sequences `oids`.
+    let throwing = |oids: std::ops::RangeInclusive<u32>| {
+        for oid in oids.clone() {
+            run.note_load_in(&database, oid, [&id(oid)]);
+        }
+        run.note_loads_unsure(&sources[*oids.start() as usize - 1..*oids.end() as usize]);
+    };
+    // The OID for the id of `oid` that the database's lookup does not find; `None`: refused.
+    let later = |oid: u32| match run.resolve_in(&database, &id(oid), None, format) {
+        Ok(given) => Some(given.expect("an id that an earlier load registered")),
+        Err(error) => {
+            assert!(error.to_string().contains(LOADED_BEFORE_THROW), "{error}");
+            None
+        }
+    };
+    throwing(1..=3);
+    assert!(run.subjects_read_unsure() && !run.reads_noted());
+    // The report of the first query reads sequence 1, that of the second sequence 2.
+    run.note_subjects_read(&sources[..1], SubjectRead::Loads);
+    assert!(run.subjects_read() && !run.subjects_read_unsure());
+    assert!(!run.reads_noted());
+    run.note_subjects_read(&sources[1..2], SubjectRead::Loads);
+    assert!(!run.reads_noted());
+    run.next_object();
+    assert_eq!([later(1), later(2), later(3)], [Some(1), Some(2), None]);
+    // The database's own answer is the same sequence: loaded or not, NCBI gives it.
+    assert_eq!(
+        run.resolve_in(&database, &id(3), Some(3), format).ok(),
+        Some(Some(3))
+    );
+    // A second throw over the same sequences changes nothing.
+    throwing(1..=3);
+    run.next_object();
+    assert_eq!([later(1), later(2), later(3)], [Some(1), Some(2), None]);
+    // A read of each sequence left leaves nothing to note, and the load is sure from then on.
+    throwing(3..=3);
+    run.note_subject_read(&sources[2], SubjectRead::Loads);
+    assert!(run.reads_noted());
+    run.next_object();
+    assert!(!run.reads_noted() && !run.subjects_read_unsure());
+    assert_eq!([later(1), later(2), later(3)], [Some(1), Some(2), Some(3)]);
+}
+
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
 /// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
 /// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the

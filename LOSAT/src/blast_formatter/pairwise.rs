@@ -2050,7 +2050,7 @@ fn note_shown_subjects_read(
 ) {
     let (sort, tblastx, _) = table;
     for pq in written.iter().filter(|pq| pq.hits > 0) {
-        if loaders.subjects_read() {
+        if loaders.reads_noted() {
             return;
         }
         let shown = first_runs(pq, (sort, tblastx, num_alignments));

@@ -2017,8 +2017,7 @@ pub(super) struct LoaderRun {
     /// The OIDs of the current object's loads that NCBI may not have made
     /// ([`Self::note_loads_unsure`]), those that its report read left out.
     unsure: std::cell::RefCell<FxHashSet<u32>>,
-    /// Whether a further read of a subject changes neither: one was read and `unsure` is empty
-    /// (what a table asks at each row).
+    /// Whether a further read of a subject changes neither ([`Self::reads_noted`]).
     reads_noted: std::cell::Cell<bool>,
 }
 
@@ -2070,6 +2069,14 @@ impl LoaderRun {
         self.subjects_read.get()
     }
 
+    /// Whether a further read of a subject by the current object's report has nothing to note: one
+    /// was read ([`Self::subjects_read`]) and none is left of the loads that NCBI may not have made
+    /// (`note_loads_unsure`). What a report asks before it notes its reads, a table at each row.
+    #[inline(always)]
+    pub(super) fn reads_noted(&self) -> bool {
+        self.reads_noted.get()
+    }
+
     /// The current object's report read the subject `source` as `how` reads it, which builds the
     /// classes of the definition lines where the read does (`SubjectSource::builds_deflines`;
     /// [`Self::subjects_read`]): a report that reads one subject at a time, such as a table's row.
@@ -2078,7 +2085,7 @@ impl LoaderRun {
     /// definition line cost 15 to 18 instructions a row).
     #[inline(always)]
     pub(super) fn note_subject_read(&self, source: &SubjectSource, how: SubjectRead<'_, '_, '_>) {
-        if !self.reads_noted.get() && source.builds_deflines(how) {
+        if !self.reads_noted() && source.builds_deflines(how) {
             self.note_read(source);
         }
     }
@@ -2102,13 +2109,13 @@ impl LoaderRun {
         read: impl IntoIterator<Item = &'s SubjectSource>,
         how: SubjectRead<'_, '_, '_>,
     ) {
-        if self.reads_noted.get() {
+        if self.reads_noted() {
             return;
         }
         for source in read {
             if source.builds_deflines(how) {
                 self.note_read(source);
-                if self.reads_noted.get() {
+                if self.reads_noted() {
                     return;
                 }
             }

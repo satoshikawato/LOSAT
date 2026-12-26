@@ -346,7 +346,7 @@ Blast4-archive ::= {
             local str "Query_1",
             general {
               db "PIG",
-                tag str "abc"
+              tag str "abc"
             }
           },
           starts {

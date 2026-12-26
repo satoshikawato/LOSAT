@@ -27,6 +27,98 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+// No NCBI counterpart. Specialize only the five-letter BLASTP block builder.
+#[inline]
+fn x_clut5_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("LOSAT_X_CLUT5").as_deref() {
+        Ok("loop") => 1,
+        Ok("1") => 2,
+        _ => 0,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:919-929,1019-1053,1075-1121
+#[inline]
+fn x_block_word(words: &XWords<'_>, word: &[u8], sink: &mut impl XSink) {
+    let mode = x_clut5_mode();
+    if mode != 0 && words.word_length == 5 && words.alphabet == 15 {
+        if let (Some(pairs), Ok(five)) = (&words.pairs, <&[u8; 5]>::try_from(word)) {
+            return x_five(words, pairs, five, sink, mode == 2);
+        }
+    }
+    words.for_each_word(word, sink);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:969-998,1019-1053,1075-1121
+// Expand the three outer calls of neighbors_paired in their original order.
+// The remaining pair uses the existing sorted row. Its best score is the sum
+// of its two maxima. Any pair except (0,0) scores at most max((1,0),(0,1)),
+// so a strict miss there leaves (0,0) alone, ties included in the normal path.
+#[inline(never)]
+fn x_five(
+    words: &XWords<'_>,
+    pairs: &XPairTable,
+    word: &[u8; 5],
+    sink: &mut impl XSink,
+    single: bool,
+) {
+    let mut own = 0i32;
+    for &c in word {
+        let code = words.compress_table[c as usize] as usize;
+        if code >= 15 {
+            return;
+        }
+        own += words.matrix[c as usize][code];
+    }
+    let t = words.threshold;
+    if t == 0 || own < t {
+        let (index, skip) = compute_compressed_index(5, word, 15, words.scaled_compress_table);
+        if skip == 0 {
+            sink.one(index as u32);
+        }
+    }
+    if t == 0 {
+        return;
+    }
+    let [a, b, c, d, e] = word.map(usize::from);
+    let row = pairs.row(d, e);
+    let score = &words.info.matrix_sorted;
+    let code = &words.info.matrix_sorted_char;
+    let (sa, sb, sc) = (&score[a], &score[b], &score[c]);
+    let (ca, cb, cc) = (&code[a], &code[b], &code[c]);
+    let high = score[d][0] + score[e][0];
+    let second = (score[d][1] + score[e][0]).max(score[d][0] + score[e][1]);
+    let direct = (u32::from(code[d][0]) + 15 * u32::from(code[e][0])) * 3375;
+    for i in 0..15 {
+        let bound_a = sa[i] + sb[0] + sc[0] + high;
+        if bound_a < t {
+            break;
+        }
+        let x = u32::from(ca[i]);
+        for j in 0..15 {
+            let ab = sa[i] + sb[j];
+            if ab + sc[0] + high < t {
+                break;
+            }
+            let xy = x + 15 * u32::from(cb[j]);
+            for k in 0..15 {
+                let abc = ab + sc[k];
+                if abc + high < t {
+                    break;
+                }
+                let partial = xy + 225 * u32::from(cc[k]);
+                let key = t.saturating_sub(abc);
+                if single && key > second {
+                    sink.one(partial + direct);
+                } else {
+                    row.emit(key, partial, 3375, sink);
+                }
+            }
+        }
+    }
+}
+
 // No NCBI counterpart: one worker record of the batch that closed a block in Pass 1, carried
 // whole to the next block so that its entries stay where they were written (none is copied, split
 // or moved). Its runs tile the record in order; each is one slot of the next block's batch 0.
@@ -422,7 +514,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
                             words.for_each_word_from(&start, word, wave_letters, targets);
                         })
                     } else {
-                        state.record_offset(offset, |targets| words.for_each_word(word, targets))
+                        state.record_offset(offset, |targets| x_block_word(words, word, targets))
                     }
                 });
                 if !complete {
@@ -749,7 +841,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                     );
                     counted = x_offset_words(words, &start, word, &mut scratch);
                 } else {
-                    words.for_each_word(word, &mut worker.record.targets);
+                    x_block_word(words, word, &mut worker.record.targets);
                 }
                 let appends = worker.record.targets.len() - before;
                 worker.record.targets.pay(dead);
@@ -2232,6 +2324,17 @@ pub(crate) fn x_bp_compressed_block_pass1(
         let info = CompressedNeighborInfo::new(&scores, header.alphabet);
         let words = XWords::new(&header, scaled_threshold, &scores, &info);
         let pairs = words.pairs.clone();
+        // No NCBI counterpart. Separate from wall-time measurements.
+        if x_clut5_mode() != 0 && std::env::var_os("LOSAT_TIMING").is_some() {
+            eprintln!(
+                "[CLUT5] mode={} active={} size={} alphabet={} waves={}",
+                x_clut5_mode(),
+                word_size == 5 && header.alphabet == 15 && pairs.is_some() && waves == 1,
+                word_size,
+                header.alphabet,
+                waves
+            );
+        }
         let res = if waves == 1 {
             let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
             let k_most = COMPRESSED_HITS_PER_BACKBONE_CELL * (backbone_size - 1);

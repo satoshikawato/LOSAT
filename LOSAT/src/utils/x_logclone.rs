@@ -21,6 +21,11 @@ pub fn print_shadow_stats() {}
 #[inline]
 pub(crate) fn log_slice(src: &[f64], out: &mut [f64]) {
     debug_assert_eq!(src.len(), out.len());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+    #[cfg(target_arch = "x86_64")]
+    if super::glibc_fma_libm::k26_logs(src, out) {
+        return;
+    }
     for (o, &x) in out.iter_mut().zip(src) {
         *o = x.glibc_ln();
     }

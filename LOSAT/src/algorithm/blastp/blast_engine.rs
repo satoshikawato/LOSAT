@@ -13380,6 +13380,7 @@ fn search_call<'a>(
     // of it, during the block before it (`blast_engine/x_lookup_ahead.rs`); else encoded by
     // `query_frames_of` and built by `call_lookup` (`blast_engine/call_setup.rs`).
     let mut x_prebuilt = x_ahead.take_prebuilt(query_records);
+    let dead_prebuilt = x_prebuilt.is_some();
     let query_frames_held = call_setup::query_frames_of(&call_in, &mut x_prebuilt);
     let query_frames: &[Vec<QueryFrame>] = &query_frames_held;
     if let Some(timing) = timing.as_ref() {
@@ -13684,6 +13685,15 @@ fn search_call<'a>(
         ))]
         blastp_num_threads,
     };
+    // No NCBI counterpart. Track each lookup and whether a prior block built it.
+    if timing_enabled && database.is_some() && x_blocks.is_none() && reads && contexts.iter().any(|ctx| ctx.is_valid) {
+        let bits = match &lookup {
+            BlastpRuntimeLookup::Aa16(_) => 16,
+            BlastpRuntimeLookup::Aa(_) => 32,
+            _ => 0,
+        };
+        eprintln!("[TABLE] q={} span={total_query_span} bits={bits} diag={} prebuilt={dead_prebuilt} next={} threshold={} window={} word={}",query_ids.len(),diag_mask+1,x_ahead.x_starts_next(),args.threshold,window,word_size);
+    }
     let prelim_run::PrelimOutcome {
         rps_gapped_k,
         rps_multi_volume,
@@ -13733,6 +13743,9 @@ fn search_call<'a>(
     // collector's do.
     if let Some(filter) = prelim_filter.take() {
         filter.finish(&mut x_compact_hit_lists);
+    }
+    if timing_enabled {
+        super::x_seed_fused::x_deadline::flush();
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit

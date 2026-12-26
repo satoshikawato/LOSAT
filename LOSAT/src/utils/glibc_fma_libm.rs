@@ -1008,3 +1008,187 @@ pub(crate) mod variants;
 #[cfg(test)]
 #[path = "glibc_fma_libm_tests.rs"]
 mod tests;
+
+// Copyright (c) 2018, Arm Limited. SPDX-License-Identifier: MIT
+// The constants, range reduction and FMA sequence are those of this crate's ln_impl.
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:403-413
+// Group independent calls. The C library operations within one argument retain their order.
+#[cfg(target_arch = "x86_64")]
+mod k26 {
+    use super::{ln_impl, Fma, Fused, LOG_HEAD, LOG_TAB};
+    use std::arch::x86_64::*;
+    use std::sync::OnceLock;
+    #[inline]
+    pub(super) fn enabled() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var("LOSAT_X_K26LOG").as_deref() == Ok("1")
+                && is_x86_feature_detected!("avx2")
+                && is_x86_feature_detected!("fma");
+            if std::env::var_os("LOSAT_TIMING").is_some() {
+                eprintln!("[K26] log={on}");
+            }
+            on
+        })
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+    // Each lane goes through the library's existing Fused::fma. The compiler
+    // can then vectorize the four independent evaluations without contraction.
+    #[inline(always)]
+    fn product_sum(a: __m256d, b: __m256d, c: __m256d) -> __m256d {
+        // SAFETY: __m256d has the same four f64 lanes in memory as [f64;4].
+        unsafe {
+            let a = std::mem::transmute::<__m256d, [f64; 4]>(a);
+            let b = std::mem::transmute::<__m256d, [f64; 4]>(b);
+            let c = std::mem::transmute::<__m256d, [f64; 4]>(c);
+            std::mem::transmute::<[f64; 4], __m256d>(std::array::from_fn(|i| {
+                Fused::fma(a[i], b[i], c[i])
+            }))
+        }
+    }
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) unsafe fn batch(src: &[f64], out: &mut [f64]) {
+        let n = src.len().min(out.len());
+        let mut k = 0;
+        let iv = |v: i64| _mm256_set1_epi64x(v);
+        let h = |i: usize| _mm256_set1_pd(f64::from_bits(LOG_HEAD[i]));
+        // SAFETY: only complete groups of four are loaded/stored. Each pair of
+        // table indices is 2*i and 2*i+1, 0 <= i <= 127 by the low seven bits.
+        unsafe {
+            while k + 4 <= n {
+                let x = _mm256_loadu_pd(src.as_ptr().add(k));
+                let ix = _mm256_castpd_si256(x);
+                let normal = _mm256_and_si256(
+                    _mm256_cmpgt_epi64(ix, iv(0x000f_ffff_ffff_ffff)),
+                    _mm256_cmpgt_epi64(iv(0x7ff0_0000_0000_0000), ix),
+                );
+                let near = _mm256_and_si256(
+                    _mm256_cmpgt_epi64(ix, iv(0x3fed_ffff_ffff_ffff)),
+                    _mm256_cmpgt_epi64(iv(0x3ff1_0900_0000_0000), ix),
+                );
+                if _mm256_movemask_pd(_mm256_castsi256_pd(normal)) != 15 {
+                    for j in k..k + 4 {
+                        out[j] = ln_impl::<Fused>(src[j]);
+                    }
+                    k += 4;
+                    continue;
+                }
+                let t = _mm256_sub_epi64(ix, iv(0x3fe6_0000_0000_0000));
+                let idx = _mm256_and_si256(_mm256_srli_epi64::<44>(t), iv(254));
+                let z = _mm256_castsi256_pd(_mm256_sub_epi64(
+                    ix,
+                    _mm256_and_si256(t, iv(-(1i64 << 52))),
+                ));
+                // Sign-extend the 12-bit exponent without lossy integer conversions.
+                let kd = _mm256_sub_pd(
+                    _mm256_castsi256_pd(_mm256_or_si256(
+                        iv(0x4330_0000_0000_0000),
+                        _mm256_xor_si256(_mm256_srli_epi64::<52>(t), iv(2048)),
+                    )),
+                    _mm256_set1_pd(4503599627372544.0),
+                );
+                let tab = LOG_TAB.as_ptr().cast::<f64>();
+                let inv = _mm256_i64gather_pd::<8>(tab, idx);
+                let lc = _mm256_i64gather_pd::<8>(tab.add(1), idx);
+                let r = product_sum(z, inv, _mm256_set1_pd(-1.0));
+                let w = product_sum(kd, h(0), lc);
+                let hi = _mm256_add_pd(r, w);
+                let lo = product_sum(kd, h(1), _mm256_add_pd(_mm256_sub_pd(w, hi), r));
+                let sq = _mm256_mul_pd(r, r);
+                let p = product_sum(product_sum(r, h(6), h(5)), sq, product_sum(r, h(4), h(3)));
+                let tail = product_sum(_mm256_mul_pd(r, sq), p, product_sum(sq, h(2), lo));
+                let y = _mm256_add_pd(tail, hi);
+                // A single near-unity input used to force four scalar logs.
+                // Evaluate the near-one polynomial only for groups needing it,
+                // with every other lane replaced by 1 to avoid spurious overflow.
+                let mask = _mm256_castsi256_pd(near);
+                let y = if _mm256_movemask_pd(mask) != 0 {
+                    let one = _mm256_set1_pd(1.0);
+                    let r = _mm256_sub_pd(_mm256_blendv_pd(one, x, mask), one);
+                    let sq = _mm256_mul_pd(r, r);
+                    let cube = _mm256_mul_pd(r, sq);
+                    let c = _mm256_set1_pd(134217728.0);
+                    let t = product_sum(r, c, r);
+                    let rh = product_sum(_mm256_set1_pd(-134217728.0), r, t);
+                    let rl = _mm256_sub_pd(r, rh);
+                    let rr = _mm256_mul_pd(rh, rh);
+                    let h0 = product_sum(rr, h(7), r);
+                    let l0 = product_sum(rr, h(7), _mm256_sub_pd(r, h0));
+                    let p1 = product_sum(sq, h(10), product_sum(r, h(9), h(8)));
+                    let p2 = product_sum(sq, h(13), product_sum(r, h(12), h(11)));
+                    let p3 = product_sum(
+                        cube,
+                        h(17),
+                        product_sum(sq, h(16), product_sum(r, h(15), h(14))),
+                    );
+                    let p = product_sum(product_sum(p3, cube, p2), cube, p1);
+                    let l = product_sum(_mm256_mul_pd(h(7), rl), _mm256_add_pd(r, rh), l0);
+                    _mm256_blendv_pd(y, _mm256_add_pd(h0, product_sum(p, cube, l)), mask)
+                } else {
+                    y
+                };
+                _mm256_storeu_pd(out.as_mut_ptr().add(k), y);
+                k += 4;
+            }
+        }
+        for j in k..n {
+            out[j] = ln_impl::<Fused>(src[j]);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn k26_logs(src: &[f64], out: &mut [f64]) -> bool {
+    if k26::enabled() {
+        // SAFETY: both AVX2 and FMA were detected.
+        unsafe {
+            k26::batch(src, out);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
+fn k26_logs_match_each_scalar_bit() {
+    if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
+        return;
+    }
+    let mut v = vec![
+        1.,
+        0.,
+        -0.,
+        f64::INFINITY,
+        -1.,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+    ];
+    for base in [
+        0x3fee000000000000u64,
+        0x3ff1090000000000,
+        0x3ff0000000000000,
+    ] {
+        for value in base - 12..=base + 12 {
+            v.push(f64::from_bits(value));
+        }
+    }
+    let mut z = 67813u64;
+    for _ in 0..100000 {
+        z ^= z << 13;
+        z ^= z >> 7;
+        z ^= z << 17;
+        v.push(f64::from_bits(z & 0x7fefffffffffffff));
+    }
+    let mut out = vec![0.; v.len()];
+    // SAFETY: the CPU checks above gate the vector code.
+    unsafe {
+        k26::batch(&v, &mut out);
+    }
+    for (x, y) in v.into_iter().zip(out) {
+        assert_eq!(ln(x).to_bits(), y.to_bits(), "{x}");
+    }
+}

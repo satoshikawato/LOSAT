@@ -2740,3 +2740,37 @@ fn untaken_kept_buffers_are_returned_and_credited_to_the_hits_debt() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053,1075-1121
+#[test]
+fn x_five_emits_each_cell_in_order() {
+    let header = XHeader::new(5).unwrap();
+    let mut rng = XorShift(73);
+    for matrix in [ScoringMatrix::Blosum62, ScoringMatrix::Blosum80] {
+        let scores = matrix.score_matrix(header.alphabet).unwrap();
+        let info = CompressedNeighborInfo::new(&scores, header.alphabet);
+        for threshold in [0, 1250, 1500, 1600, 2100, i32::MAX] {
+            let w = XWords::with_pairs(&header, threshold, &scores, &info, true);
+            let pairs = w.pairs.as_deref().unwrap();
+            for trial in 0..512 {
+                let five: [u8; 5] = std::array::from_fn(|_| {
+                    if trial < 128 {
+                        rng.below(BLASTAA_SIZE) as u8
+                    } else {
+                        LETTERS[rng.below(LETTERS.len())]
+                    }
+                });
+                let mut reference = Vec::<u32>::new();
+                w.for_each_word(&five[..], &mut reference);
+                for single in [false, true] {
+                    let mut got = Vec::<u32>::new();
+                    x_five(&w, pairs, &five, &mut got, single);
+                    assert_eq!(
+                        reference, got,
+                        "{five:?} threshold={threshold} single={single}"
+                    );
+                }
+            }
+        }
+    }
+}

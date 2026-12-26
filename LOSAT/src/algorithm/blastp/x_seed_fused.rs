@@ -4424,3 +4424,7 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
 #[cfg(test)]
 #[path = "x_seed_fused_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+#[path = "x_deadline.rs"]
+pub(crate) mod x_deadline;

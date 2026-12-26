@@ -131,6 +131,31 @@ pub(crate) fn x_scan_two_hit_compressed_flat<const CALLER: u8, F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+    use super::x_seed_fused::x_deadline::{gd_amino, gd_fits, gd_native};
+    if gd_amino() && gd_fits(diag_offset, subject_length, word_size, window) {
+        let (mut all, mut passed) = (0u64, 0u64);
+        assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
+        let mut scratch = X_CELLS.with(Cell::take).unwrap_or_default();
+        lookup.for_each_cell::<true, _>(subject, subject_length, &mut scratch, |s, hits| {
+            all += hits.len() as u64;
+            for &q in hits {
+                let idx = ((q - s) & diag_mask) as usize;
+                // SAFETY: the ring bounds were checked once above.
+                let e = unsafe { diag_array.get_unchecked_mut(idx) };
+                let (next, pass) = gd_native(e.raw_bits(), s + diag_offset, word_size, window);
+                e.set_raw_bits(next);
+                if pass {
+                    passed += 1;
+                    let last = e.last_hit() - diag_offset;
+                    candidate(q, s, last, s - last, e);
+                }
+            }
+        });
+        X_CELLS.with(|slot| slot.set(Some(scratch)));
+        super::x_seed_fused::x_deadline::route::<3>(all, passed);
+        return;
+    }
     // EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the offsets listed without a branch on the presence bit.
     if x_bp_clut_scan_bf() {
         // The branch-free two-hit test and no read-ahead of the diagonal entries, where the test

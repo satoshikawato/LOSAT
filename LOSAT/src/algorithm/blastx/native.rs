@@ -1112,11 +1112,10 @@ fn run_inner(
             &options,
             database.as_ref(),
             &mut read,
-            &mut *stderr,
+            (&mut *stderr, archive.as_ref()),
             &search_error,
             &mut render,
             &mut take,
-            archive.as_ref(),
         ),
         None => run_query_batches(
             &options,

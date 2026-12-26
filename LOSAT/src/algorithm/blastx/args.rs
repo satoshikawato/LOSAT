@@ -301,16 +301,19 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     /// `native::run_query_batches` of RPSTBLASTN: the query batches of `read`, searched against
     /// the profile volumes of `database`, each handed to `take` (the search strategy's request,
     /// before its search, and NCBI's posts of the bytes replaced in it to the diagnostics, after
-    /// the batch's reader messages) and to `render` in the reader's order. A failed batch's posts
-    /// go to `diagnostics` and the run's BLAST archive `archive`, as BLASTX's. Returns the number
-    /// of queries reported.
+    /// the batch's reader messages) and to `render` in the reader's order. `diagnostics`: the
+    /// stream, and the handle of the run's BLAST archive, which saves the stream's posts and not
+    /// NCBI's standard error lines of a failed batch. Returns the number of queries reported.
     #[allow(clippy::too_many_arguments)]
     fn run_query_batches(
         &self,
         options: &ResolvedOptions,
         database: Option<&super::database::BlastxDatabase>,
         read: &mut super::native::QueryBatchReader<'_>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: (
+            &mut dyn std::io::Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut super::native::BatchRender<'_>,
         take: &mut dyn FnMut(
@@ -318,7 +321,6 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
             &[super::input::FastaRecord],
             usize,
         ) -> Result<()>,
-        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<usize>;
     /// What each query batch's set-up of the search writes into NCBI's options handle beyond the
     /// batch's search space (`rps_search::volumes::search_sets`), which the requests of the archive

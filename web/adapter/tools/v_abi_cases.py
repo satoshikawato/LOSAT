@@ -51,7 +51,9 @@ inputs of line WQA's D13 and D16 (`scan_d13`: gap lines, joined lines, Seq-id fi
 the instance whose `/work` holds the repeat database), the `-subject` searches of every program here of a query that
 the subject file holds too (`found_queries`, `-parse_deflines`, also with other hit list sizes), and PSIBLAST runs
 whose `-out_pssm` the run cannot open (`out_pssm_names`: the CLI's error words and report, line WQA D34).
-`--group fasta_input` writes that group of the full suite alone.
+PSIBLAST `-phi_pattern` (`phi_pattern`, line WUX item WUX-WEB-PHI): the full suite runs every PHI row of the database
+search manifest that LOSAT Web can run, the quick suite those of `PHI_QUICK_ROWS`, both with the pattern file's errors.
+`--group fasta_input` (or `blastdbcmd`, `phi_pattern`) writes that group of the full suite alone.
 
 Both suites add the tool runs of `losat_web2_tool` and `losat_web2_validate` for `windowmasker` (`tool`; line NP
 WW3a, 2026-11-22): a search with `"tool"` is one run of the command line `losat windowmasker <argv>` (`"tool": "run"`)
@@ -59,7 +61,7 @@ or one check of its argv (`"tool": "validate"`), in a directory that holds the f
 file). v_abi.js runs it on an instance whose `/work` is a folder of those files, and the native CLI in another folder of
 the same files, and compares exit status, standard output, standard error and every file the run wrote.
 
-Usage: v_abi_cases.py --suite quick|full [--group fasta_input] --out FILE.json
+Usage: v_abi_cases.py --suite quick|full [--group fasta_input|blastdbcmd|phi_pattern] --out FILE.json
 """
 from __future__ import annotations
 
@@ -399,7 +401,7 @@ FOUND_QUERY_OWN_6 = {
 FOUND_QUERY_FAILS = {
     "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
     "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
-    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "tblastn.own_lcl.p1",
+    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.phi", "tblastn.own_lcl.p1",
     "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",
     "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
 }
@@ -429,9 +431,10 @@ def found_queries() -> list[dict]:
     of the run (lines RG-XT items X7-6, X7-6c and X7-2h, 2026-12-08 to 2026-12-16, and WUX D-59-1/D-59-3 under
     `-subject_loc`, 2026-12-18): the `db.x76.<program>` rows of
     tests/db_search_manifest of each program of `FOUND_QUERY_PROGRAMS` whose run needs no environment variable
-    (`BATCH_SIZE=1`), shows no HTML, reads its query with `-query` (not `-in_msa` or `-in_pssm`, a query cell `msa:`
-    or `pssm-gz:`) and reads no file that a search does not register (`-phi_pattern`), one search per argv with the
-    frozen hashes of its formats 0, 6 and 7 from its NCBI rows (`ncbi`, exit status 0). The archive, which holds the
+    (`BATCH_SIZE=1`), shows no HTML and reads its query with `-query` (not `-in_msa` or `-in_pssm`, a query cell `msa:`
+    or `pssm-gz:`), one search per argv with the frozen hashes of its formats 0, 6 and 7 from its NCBI rows (`ncbi`,
+    exit status 0); a search with `-phi_pattern` runs on the instance whose `/work` holds its pattern file
+    (`"run_directory"`, as `phi_pattern`'s searches; line WUX item WUX-WEB-PHI, 2026-12-22). The archive, which holds the
     found query's Bioseq in the record's place, is compared with the native CLI's `-outfmt 11` like every search's. A
     search is named by its rows' names without their format (`db.x76.blastn.own_lcl.p2`): the run writes 0, 6, 7 and
     the archive whatever formats the rows froze, and the others (`.f5`, `.f20`, ...) are not compared here (review of
@@ -461,11 +464,14 @@ def found_queries() -> list[dict]:
                 or row["kind"] not in ("ncbi", "losat-rejection") or ":" in row["query"]:
             continue
         extra = shlex.split(row["extra_args"])
-        if "=" in extra[0] or "-html" in extra or "-phi_pattern" in extra:
-            continue  # a run with an environment variable, a report in HTML, and a pattern file
+        if any(map(db_search_fixtures.is_env_token, extra)) or "-html" in extra:
+            continue  # a run with an environment variable, and a report in HTML
         argv = [program, "-query", row["query"], "-subject", row["db"].removeprefix("subject:"), *extra]
+        # The pattern file of -phi_pattern is a file of the run's directory, as the CLI opens it there (line WUX item
+        # WUX-WEB-PHI, 2026-12-22): the run goes to the instance whose `/work` is LOSAT/ (`"run_directory"`).
         search = searches.setdefault(tuple(argv), {"program": program, "argv": argv, "cwd": str(REPO / "LOSAT"),
-                                                   "cases": [], "frozen": {}})
+                                                   "cases": [], "frozen": {},
+                                                   **({"run_directory": True} if "-phi_pattern" in extra else {})})
         name = re.sub(r"\.f[0-9A-Za-z]+(\.reject)?$", "", row["row_id"])
         if name not in search["cases"]:
             search["cases"].append(name)
@@ -498,6 +504,79 @@ def found_queries() -> list[dict]:
             search["frozen"] = {}  # a failed run keeps no output to compare with NCBI's
             if name in FOUND_QUERY_FAILS_EARLY:
                 search["prolog"] = False
+    return found
+
+
+# The rows of `phi_pattern` that the quick suite takes: a -db search in 0, 6, 7 and with fields, a -subject search,
+# two rounds, the formats both refuse (Seq-align after a PHI round), a pattern not in the query and a broken pattern.
+PHI_QUICK_ROWS = {"db.phi.0", "db.phi.6", "db.phi.7", "db.phi.6f", "db.phi.subj.0", "db.phi.b.it3.6", "db.phi.8",
+                  "db.phi.notq.6", "db.phi.brk.it3.6", "db.ps.inmsa.o.phi"}
+# The pattern files of `phi_pattern`'s own error searches, written under LOSAT/target as reader_error's inputs: a file
+# with no pattern line ("PHI pattern not read", exit 1) and one whose pattern is shorter than NCBI's reader takes
+# (its Substring error, exit 255). `missing.pat` is never written.
+PHI_ERROR_FILES = {"not_read.pat": b"ID  X\n", "substr.pat": b"PA\n"}
+
+
+def phi_pattern(every_row: bool = True) -> list[dict]:
+    """PSIBLAST `-phi_pattern` (PHI-BLAST, line PS item PS8a) in LOSAT Web (line WUX item WUX-WEB-PHI, 2026-12-22): the
+    psiblast rows of tests/db_search_manifest with `-phi_pattern` (but `db.x76.*`, which `found_queries` runs), run
+    from LOSAT/, whose pattern file the engine opens by the option's value in the run's directory, as the CLI does:
+    a `-db` search with `"database"`, a `-subject` search with `"run_directory"` (the instance whose `/work` is LOSAT/).
+    One search per argv: the rows of 0, 6 and 7 that the CLI writes share one, with NCBI's frozen hashes (`ncbi`, exit
+    status 0, but a row of a `device:` mode, whose hash is that of the device, such as standard output and standard
+    error in one file); a row of another format (or of 6 or 7 with fields) is a search with that `"outfmt"`, and a row whose run
+    fails (NCBI's error or LOSAT's refusal) is a search of its own format with `"expect": "failure"`, compared with the
+    native CLI's run. Left out: the rows with an environment variable (NCBI's BLASTDB, PRE_FETCH_SEQS_LIMIT), which
+    LOSAT Web does not have, those of `-export_search_strategy`, whose file the PSW1 section of v_abi.js compares
+    (`checkPsiblastAndTblastnPssm`), and those of the PSSM kinds (the manifest's `files`: `pssm`, `pssm-asn`,
+    `pssm-both`, whose PSSM files the db_search fixture tool asks for with options the argv does not hold), whose PSSM
+    files the PSW1 section compares (db.phi.b.it3.each; their reports are those of db.phi.b.it3.6). The `msa:` row (`-in_msa` with `-phi_pattern`, LOSAT's refusal) runs with no
+    query, as the application runs `-in_msa`. Then the errors of the pattern file (a missing file, a file with no
+    pattern, a pattern that NCBI's reader cuts) and `-in_pssm` with `-phi_pattern`, which the CLI's parser refuses.
+    Without `every_row`, the rows of `PHI_QUICK_ROWS` and the error searches."""
+    sys.path.insert(0, str(REPO / "LOSAT/tests"))
+    import db_search_fixtures  # noqa: E402  (the manifest reader)
+    searches: dict[tuple, dict] = {}
+    for row in db_search_fixtures.read_manifest()[1]:
+        extra = shlex.split(row["extra_args"])
+        if row["program"] != "psiblast" or "-phi_pattern" not in extra or row["row_id"].startswith("db.x76.") \
+                or any(map(db_search_fixtures.is_env_token, extra)) or "-export_search_strategy" in extra \
+                or row["files"].startswith("pssm"):
+            continue
+        if not every_row and row["row_id"] not in PHI_QUICK_ROWS:
+            continue
+        query = ["-in_msa", row["query"].removeprefix("msa:")] if row["query"].startswith("msa:") else ["-query", row["query"]]
+        assert ":" not in query[1], row["row_id"]
+        database = not row["db"].startswith("subject:")
+        target = ["-db", row["db"]] if database else ["-subject", row["db"].removeprefix("subject:")]
+        argv = ["psiblast", *query, *target, *extra]
+        outfmt, fails = row["outfmt"], row["rc"] != "0"
+        own = None if outfmt in ("0", "6", "7") and not fails else outfmt
+        search = searches.setdefault((tuple(argv), own), {
+            "program": "psiblast", "argv": argv, "cwd": str(REPO / "LOSAT"), "cases": [], "frozen": {},
+            ("database" if database else "run_directory"): True, **({"outfmt": own} if own is not None else {}),
+            **({"expect": "failure"} if fails else {}),
+            **({"files": True} if own in ("13", "14") else {}), **({"sam": True} if own == "17" else {})})
+        search["cases"].append(row["row_id"])
+        if row["kind"] == "ncbi" and not fails and own not in ("13", "14", "17") \
+                and db_search_fixtures.device_mode(row) is None:
+            search["frozen"]["custom" if own is not None else outfmt] = row["stdout_sha256"]
+    found = list(searches.values())
+    directory = Path("target/v_abi_phi")
+    (REPO / "LOSAT" / directory).mkdir(parents=True, exist_ok=True)
+    for name, data in PHI_ERROR_FILES.items():
+        (REPO / "LOSAT" / directory / name).write_bytes(data)
+    (REPO / "LOSAT" / directory / "missing.pat").unlink(missing_ok=True)
+    base = ["psiblast", "-query", "tests/fasta/psiblast/tk.faa", "-db", "tests/db_search/paja", "-num_iterations", "1"]
+    for name in ("missing.pat", *PHI_ERROR_FILES):
+        found.append({"program": "psiblast", "argv": [*base, "-phi_pattern", str(directory / name)], "cwd": str(REPO / "LOSAT"),
+                      "cases": [f"phi.error.{name.removesuffix('.pat')}"], "frozen": {}, "database": True,
+                      "outfmt": "6", "expect": "failure", "prolog": False})
+    found.append({"program": "psiblast", "argv": ["psiblast", "-in_pssm", "tests/fixtures/pssm/q1b_gi.asn", "-subject",
+                                                  "tests/fasta/psiblast/q1_subj_ids.faa", "-phi_pattern",
+                                                  "tests/fixtures/phi/ploop.pat"],
+                  "cwd": str(REPO / "LOSAT"), "cases": ["phi.error.in_pssm"], "frozen": {}, "run_directory": True,
+                  "expect": "failure", "prolog": False})
     return found
 
 
@@ -1808,7 +1887,7 @@ def blastdbcmd() -> list[dict]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=["quick", "full"], default="quick")
-    parser.add_argument("--group", choices=["fasta_input", "blastdbcmd"], help="one group of the full suite alone")
+    parser.add_argument("--group", choices=["fasta_input", "blastdbcmd", "phi_pattern"], help="one group of the full suite alone")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.group and args.suite != "full":
@@ -1817,10 +1896,12 @@ def main() -> int:
         searches = fasta_input()
     elif args.group == "blastdbcmd":
         searches = blastdbcmd()
+    elif args.group == "phi_pattern":
+        searches = phi_pattern()
     elif args.suite == "full":
-        searches = group(capture.all_cases(set(FORMATS)), frozen=True) + outfmt0_fixtures() + fasta_input()
+        searches = group(capture.all_cases(set(FORMATS)), frozen=True) + outfmt0_fixtures() + fasta_input() + phi_pattern()
     else:
-        searches = quick()
+        searches = quick() + phi_pattern(every_row=False)
     if not args.group:
         searches.append(direct_tblastx())
         searches += window_masker()

@@ -1470,8 +1470,8 @@ Rebuilding less:
   `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`,
   `c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches`,
   `c5_ring_pages_hold_the_ring_bytes_of_short_subjects`; `tests/tblastn_c5_pages.rs`: the reports of
-  700 and 300 subjects, and of a 287 kb sequence with 600 short ones, against the one-thread report
-  and `=0`, with the number of plans made).
+  10,000 subjects of 120 bases, where pages are evicted, of 300 subjects, and of a 287 kb sequence
+  with 600 short ones, against the one-thread report and `=0`, with the number of plans made).
   Where the form does not hold: a batch that starts at the first subject again when more subjects
   than the ring's have passed finds the first pages gone and makes their plans again, where the store
   of the whole search kept up to `KEEP_LIMIT` of plans. That is every later round of batches side by

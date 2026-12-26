@@ -27,7 +27,8 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
                   (one call error of the library, `FailsCall`: not an over-refusal)
   BOTH-REFUSE     the format fails alone and the multi call fails; if it is the list's first format (in list
                   order) to fail alone, the call's standard error is that format's alone standard error (after the posts
-                  of the list's first format where that one writes alone: the call's diagnostics are its)
+                  of the list's first format where that one writes alone: the call's diagnostics are its, and the
+                  failing format's own warnings may be missing: `fails_as_alone`)
   ERROR-TEXT      the list's first format to fail alone, the multi call fails with another standard error: the
                   call error of a library call that refuses (`FailsCall`) is the first refused format's own
                   error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
@@ -127,6 +128,7 @@ import concurrent.futures
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -172,6 +174,8 @@ RECORD_SET_LISTS = [
     ("0", TAXIDS_TABLE),
     ("15", "7", TAXIDS_TABLE),
 ]
+# Lines of warnings that a program posts, each whole.
+OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
@@ -453,12 +457,25 @@ def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[s
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
     first_refused = next(other for other in formats if alone[other].rc != 0)
-    lead = alone[formats[0]]
-    if format != first_refused or multi.stderr == (b"" if lead.rc else lead.stderr) + one.stderr:
+    lead = None if position == 0 else alone[formats[0]].stderr
+    if format != first_refused or fails_as_alone(one.stderr, multi.stderr, lead):
         return "BOTH-REFUSE"
     if kept is not None and multi.stderr == alone[kept].stderr:
         return "ERROR-TEXT-KEPT"
     return "ERROR-TEXT"
+
+
+def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
+    """Whether the standard error `multi` of a failed library call is that of its first refused format's run alone,
+    `alone`. `lead`: the standard error of the call's first format, where that one writes alone and the refused format
+    is a later one: its posts are the call's, and the refused format's own warnings (`OWN_WARNINGS`) before its error go
+    to no one (`-sorthits` beside a format above 4)."""
+    if lead is None:
+        return multi == alone
+    if not multi.startswith(lead):
+        return False
+    error = multi[len(lead):]
+    return alone == error or bool(error) and alone.endswith(error) and bool(OWN_WARNINGS.fullmatch(alone[:-len(error)]))
 
 
 def first_line(data: bytes) -> str:

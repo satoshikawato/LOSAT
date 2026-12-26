@@ -105,6 +105,21 @@ class ErrorTextTests(unittest.TestCase):
         multi = result(1, b"", b"", stderr=b"post of 15\nerror of 0")
         self.assertEqual(diff.classify("0", 0, ("0", "15"), alone, multi), "ERROR-TEXT")
 
+    def test_a_later_formats_own_warnings_before_its_error_go_nowhere(self):
+        # Rows db.x7.s7.sort.*.b2s3 (-sorthits 3), [0,5]: 0 writes without a post; 5 alone warns of -sorthits, then fails.
+        warning = b"Warning: [blastp] The parameter -sorthits is ignored for output formats > 4.\n"
+        alone = {"0": result(0, b"a"), "15": result(0, b"c", stderr=b"post of 15\n"),
+                 "5": result(1, b"", stderr=warning + b"line 1 of the error\nline 2\n")}
+        error = b"line 1 of the error\nline 2\n"
+        for formats, stderr, last in ((("0", "5"), error, "BOTH-REFUSE"), (("0", "5"), warning + error, "BOTH-REFUSE"),
+                                      (("15", "5"), b"post of 15\n" + error, "BOTH-REFUSE"),
+                                      (("15", "5"), error, "ERROR-TEXT"), (("0", "5"), b"line 2\n", "ERROR-TEXT"),
+                                      (("0", "5"), b"", "ERROR-TEXT"), (("0", "5"), error[1:], "ERROR-TEXT")):
+            multi = result(1, b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("5", 1, formats, alone, multi), last, (formats, stderr))
+        # The call's first format posts its own: without them the call lost its diagnostics.
+        self.assertEqual(diff.classify("5", 0, ("5", "0"), alone, result(1, b"", b"", stderr=error)), "ERROR-TEXT")
+
     def test_a_kept_call_keeps_only_the_error_it_names(self):
         self.assertEqual(self.classes(("5", "0"), b"error of 0", kept="0"), ["ERROR-TEXT-KEPT", "BOTH-REFUSE"])
         self.assertEqual(self.classes(("5", "0"), b"a third text", kept="0"), ["ERROR-TEXT", "BOTH-REFUSE"])

@@ -842,14 +842,19 @@ pub(crate) fn first_segment_stop(
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
-/// The 1-based range `(from, to)` of a row whose shown start and end are `ends` (`Hit`'s, or the
-/// `AlnMap`'s of a Dense-seg plus one): what NCBI's sorts and coverage read of the row of the
-/// Seq-align (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`). A translated row of a
-/// plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its residues
-/// in each segment, `row_residues`) is the Std-seg's, whose range is the least and greatest
-/// nucleotide of its intervals: `(low, high)`, where its ends say only its first and last
-/// segments' starts. Every other row's range lies between its ends, from the lower to the higher
-/// (a minus-strand row's start is its high end).
+/// The 1-based range `(from, to)` of a row of a report's `Hit` whose shown start and end are
+/// `ends`: what NCBI's sorts and coverage read of the row of the Seq-align
+/// (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`), for a row that a search wrote
+/// or whose archive's segments `blast_formatter::pairwise`'s `HspCore::check_edit_script` rebuilt
+/// and checked, whose Dense-seg covers the row's intervals (where it does not,
+/// `seqalign_read::PairDenseg::truncated`, the report reads the row as stored,
+/// `hit_sort::GivenScores`; `blast_formatter`'s other reads of a Seq-align read its rows as
+/// stored, `blast_formatter::pairwise::row_ranges`). A translated row
+/// of a plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its
+/// residues in each segment, `row_residues`) is the Std-seg's, whose range is the least and
+/// greatest nucleotide of its intervals: `(low, high)`, where its ends say only its first and
+/// last segments' starts. Every other row's range lies between its ends, from the lower to the
+/// higher (a minus-strand row's start is its high end).
 pub(crate) fn row_seq_range(
     ends: (usize, usize),
     plus_frame: bool,

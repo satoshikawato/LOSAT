@@ -2337,6 +2337,24 @@ pub(crate) fn holds_residue(letter: u8) -> bool {
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-686
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+/// Whether a column of a pairwise hit's shown row `letters` holds a residue as `x_FillLocList`
+/// counts it (`LocRow::residue`): a letter that `holds_residue`, or the `-` at one of
+/// the columns `stored` (in order: residues that the row shows as `-`,
+/// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`).
+/// `x_FillLocList` places a mask by the Seq-align's map (`GetAlnPosFromSeqPos`, from the
+/// Dense-seg's starts and lengths), where those columns are residues of the row whatever the
+/// Bioseq read for it holds. This is the rule for a row whose `-` can be a residue; a row builder
+/// with no stored columns tests `holds_residue`, which is this with `stored` empty.
+#[inline(always)]
+pub(crate) fn shown_residue<'a>(
+    letters: &'a [u8],
+    stored: &'a crate::report::row_letters::ColumnRuns,
+) -> impl Fn(usize) -> bool + Copy + 'a {
+    move |column: usize| holds_residue(letters[column]) || stored.contains(column as u32)
+}
+
 impl<R: Fn(usize) -> bool> LocRow<'_, R> {
     /// Whether the mask `from..=to` meets the row's range (`IntersectingWith`).
     #[inline(always)]

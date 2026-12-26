@@ -1924,8 +1924,7 @@ fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
 
 /// The range of a row that runs from its high end (`row_seq_range`) is the same from its edit
 /// script (`row_residues`, as `hit_sort::HspScores::of` reads a `Hit`) and from the segments that
-/// the rebuild makes of it (a row's residues where its start is not -1, as
-/// `blast_formatter::pairwise::HspScratch::columns` reads a Dense-seg): the least and greatest
+/// the rebuild makes of it (a row's residues where its start is not -1): the least and greatest
 /// nucleotide of its intervals, 3-92 and 3-200 for the HSPs above. Without a plus frame, or with
 /// its start below its end, a row's range lies between its ends.
 #[test]

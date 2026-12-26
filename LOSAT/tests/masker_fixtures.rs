@@ -2340,6 +2340,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     // A subject that no sequence holds as the reference of the SAM records.
     RefusedRow {
         program: "blast_formatter",
+        name: "d75_nnd_5_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that two loaded database sequences match, by an id that is not \
+                    an accession without a version",
+    },
+    RefusedRow {
+        program: "blast_formatter",
         name: "d75_nna_17sr",
         kind: "NotCovered",
         ncbi_status: 255,

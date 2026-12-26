@@ -194,3 +194,13 @@ d75_xlr_6q_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_xlr.asn -outfmt "6 qseqid e
 d75_qla_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qla.asn -outfmt 5
 d75_qle_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qle.asn -outfmt 5
 d75_qlf_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qlf.asn -outfmt 5
+# Rows d75_two2_0 to d75_v12k_5_np (line WQA-AR item D75, review round 15 of PR #2182, H1 M2), frozen by S-D75rows of ad-WQA-AR-64, 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine under unshare -cn, each run twice with identical bytes, rc 0 and stderr empty in every row. -subject, default prefetch: the description table's title is that of the Bioseq that the display id finds (in/d75_two2.asn, in/d75_abc.asn; in/d75_ttb.asn: `gb|AB000013.2|` "first copy", then `gb|AB000013.2|`, `lcl|two` "second copy"; in/d75_tte.asn: the first copy is `lcl|one`, `gb|AB000013.2|`). Without the prefetch: in/d75_nna2.asn, d75_nnb2.asn, d75_nnd.asn (the database in/db/d75_nn, makeblastdb 2.17.0 -parse_seqids, holds `gb|AB000013.1|LOCN` and `gb|AB000014.1|LOCN`; a further id `gb||LOCN` of a hit matches both by name) and d75_v12k.asn (the database in/db/d75_v12, `gb|AB000013.1|` and `.2`). Refused (REFUSED_ROWS in masker_fixtures.rs): d75_nnd_5_np, whose hit's sequence was loaded first.
+d75_two2_0	-archive in/d75_two2.asn -outfmt 0
+d75_abc_0	-archive in/d75_abc.asn -outfmt 0
+d75_ttb_0	-archive in/d75_ttb.asn -outfmt 0
+d75_ttb_1	-archive in/d75_ttb.asn -outfmt 1
+d75_tte_0	-archive in/d75_tte.asn -outfmt 0
+d75_nna2_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nna2.asn -outfmt 5
+d75_nnb2_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nnb2.asn -outfmt 5
+d75_nnd_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nnd.asn -outfmt 5
+d75_v12k_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_v12k.asn -outfmt 5

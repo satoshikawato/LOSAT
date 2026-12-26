@@ -1,1 +1,1 @@
-BLAST engine error: Cannot open RPS-BLAST auxiliary file: /home/kawato/losat-work/.worktrees/dbid-dlz-alias-sl/LOSAT/tests/db_search/dlz/dnq.aux
+BLAST engine error: Cannot open RPS-BLAST auxiliary file: {cwd}/tests/db_search/dlz/dnq.aux

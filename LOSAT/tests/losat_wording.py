@@ -1058,7 +1058,7 @@ def _main(argv: list[str]) -> int:
             i = start + int(data[i : start - 1])
             if i > len(data):
                 raise ValueError(f"an output of {i - start} bytes ends after the input")
-            print(ncbi_words_sha256(data[start:i]))
+            print(ncbi_words_sha256(data[start:i]).replace("\n", "\\n"))
         return 0
     mapped = losat_output_bytes(data) if argv[0] == "map-output" else losat_bytes(data)
     sys.stdout.buffer.write(mapped)

@@ -11,6 +11,7 @@ use super::{FastaRecord, ReadError, ReaderConfig, UpperRecord};
 use crate::ncbi_str::{
     is_blank, is_space, truncate_spaces, truncate_spaces_begin, truncate_spaces_end,
 };
+use crate::utils::byte_search::find_first;
 
 /// The kinds of reader problems (`ILineError::EProblem`) that LOSAT meets, for
 /// `PostWarning`'s list of ignored problems.
@@ -212,6 +213,49 @@ const NUCLEOTIDE_RESIDUES: [u8; 256] = kind_table(&NUCLEOTIDE_CHAR_TYPES, CharTy
 const NUCLEOTIDE_MASKED: [u8; 256] = kind_table(&NUCLEOTIDE_CHAR_TYPES, CharType::MaskedResidue);
 const PROTEIN_RESIDUES: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::Residue);
 const PROTEIN_MASKED: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::MaskedResidue);
+
+/// The title of a defline read without `-parse_deflines` (`ParseDefLine` with `fNoParseID`): from
+/// the first byte after the `>` that is not a space up to the first control byte, which the record's
+/// title is once `parse_title` trims it; `None` for a defline without such a byte. Inline where it
+/// is read, as [`title_from`] (LOSAT's speed only).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:146-226
+#[inline(always)]
+pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
+    if defline.len() <= 1 || is_blank(&defline[1..]) {
+        return None;
+    }
+    title_from(defline, 1)
+}
+
+/// The title of the defline line `defline` that `ParseDefline` takes from `title_start` (after the
+/// `>` without `fNoParseID`, `plain_title`; after the first word with the ids parsed,
+/// `-parse_deflines`): from the first byte there that is not a space up to the first control byte
+/// after it, which the record's title is once `parse_title` trims it; `None` for spaces only. The
+/// control byte is searched with `find_first` (LOSAT's speed only; NCBI's loop tests each byte).
+/// Inline where it is read, as the search was in the reader's two definition-line parsers before
+/// they shared it (LOSAT's speed only): out of line, the call of each record cost more than the
+/// search of a short title (callgrind of 11,000 `-parse_deflines` records without a title after
+/// their ids: +21 instructions a record).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:200-216
+#[inline(always)]
+pub(crate) fn title_from(defline: &[u8], title_start: usize) -> Option<&[u8]> {
+    let len = defline.len();
+    let title_start = title_start
+        + defline[title_start.min(len)..]
+            .iter()
+            .position(|&byte| !is_space(byte))
+            .unwrap_or(len.saturating_sub(title_start));
+    if title_start >= len {
+        return None;
+    }
+    let end = title_start
+        + 1
+        + find_first(&defline[title_start + 1..], |byte| byte < b' ')
+            .unwrap_or(len - title_start - 1);
+    Some(&defline[title_start..end])
+}
 
 /// The number of bytes at the start of `s` that `table` marks: first 32 at a time while
 /// `sure` (a subset of the table's bytes, tested without it) holds for them, then eight at
@@ -609,28 +653,10 @@ impl<R: Read> FastaReader<R> {
             self.defline.clear();
             self.defline.extend_from_slice(defline);
         }
-        let len = defline.len();
-        if len > 1 && !is_blank(&defline[1..]) {
-            let start = 1 + defline[1..]
-                .iter()
-                .position(|&byte| !is_space(byte))
-                .unwrap_or(len - 1);
-            let title_start = start
-                + defline[start..]
-                    .iter()
-                    .position(|&byte| !is_space(byte))
-                    .unwrap_or(len - start);
-            if title_start < len {
-                let end = title_start
-                    + 1
-                    + defline[title_start + 1..]
-                        .iter()
-                        .position(|&byte| byte < b' ')
-                        .unwrap_or(len - title_start - 1);
-                self.titles.push(LineText {
-                    text: defline[title_start..end].to_vec(),
-                });
-            }
+        if let Some(text) = plain_title(defline) {
+            self.titles.push(LineText {
+                text: text.to_vec(),
+            });
         }
         self.local_id = Some(self.generate_id());
     }
@@ -639,8 +665,8 @@ impl<R: Read> FastaReader<R> {
     /// (a generated local id for none, and for a word with a range), and the title after it.
     fn parse_believed_def_line(&mut self, defline: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
         use super::believed::{
-            duplicate_id, generated_ids, named_molecule, parse_believed_defline,
-            refuse_range_in_archive, refused_id, BelievedIds,
+            duplicate_id, generated_ids, named_molecule, parse_believed_defline, refused_id,
+            BelievedIds,
         };
         self.titles.clear();
         if self.config.keep_defline {
@@ -668,35 +694,18 @@ impl<R: Read> FastaReader<R> {
             message,
             line: line_number,
         })?;
-        let len = defline.len();
-        let mut title_start = parsed.title_search;
-        while title_start < len && is_space(defline[title_start]) {
-            title_start += 1;
-        }
-        if title_start < len {
-            let end = title_start
-                + 1
-                + defline[title_start + 1..]
-                    .iter()
-                    .position(|&byte| byte < b' ')
-                    .unwrap_or(len - title_start - 1);
+        if let Some(text) = title_from(defline, parsed.title_search) {
             self.titles.push(LineText {
-                text: defline[title_start..end].to_vec(),
+                text: text.to_vec(),
             });
         }
-        if parsed.range
-            && self.config.keep_defline
-            && self.config.archive_known
-            && !self.config.unasked_archive
-        {
-            return Err(ReadError::Unsupported(refuse_range_in_archive(
-                self.config.role,
-                self.config.program,
-            )));
-        }
         self.believed_molecule = named_molecule(&parsed.ids);
-        let ranged = parsed.range;
-        let written_ids = !parsed.ids.is_empty() && !ranged;
+        // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-641
+        // The ids of a first word with a range give way to a generated id and the Seq-hist
+        // alignment to them, which the Bioseq writer gives from the kept defline
+        // (`BelievedIds::hist`).
+        let hist = self.config.keep_defline && parsed.range.is_some();
+        let written_ids = !parsed.ids.is_empty() && parsed.range.is_none();
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
             self.believed_written.extend_from_slice(defline);
@@ -737,7 +746,7 @@ impl<R: Read> FastaReader<R> {
         let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
-        believed.ranged = ranged;
+        believed.hist = hist;
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())

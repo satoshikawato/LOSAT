@@ -139,6 +139,23 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2537-2537
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2554-2557
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3468-3468
+/// The count of the run's query records into its batches (`BatchCount`), of a `-subject` search
+/// (`subject`) or one that writes outfmt 5 (`xml`) in the run's scope; its refusals name the name
+/// that the run's scopes (`QueryScopes`) name.
+fn run_batch_count(
+    args: &BlastxArgs,
+    program: super::args::ProgramName,
+    (subject, xml): (bool, bool),
+) -> Option<crate::blastinput::query_batch::BatchCount> {
+    crate::blastinput::query_batch::BatchCount::of_search(
+        args.parse_deflines,
+        subject,
+        xml,
+        program.upper,
+    )
+    .map(|count| count.named(program.refusal))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3479-3479
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:198-200
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-735
@@ -422,14 +439,7 @@ fn run_inner(
         id_scope: id_scope.clone(),
         strand: crate::report::archive::bioseq::SeqLocStrand::of_option(&args.strand),
         data_loaders: settings.data_loaders,
-        // The count's refusals name the scopes' name (`query_scopes_of` below).
-        batch_count: crate::blastinput::query_batch::BatchCount::of_search(
-            args.parse_deflines,
-            database.is_none(),
-            choice.number == 5,
-            program.upper,
-        )
-        .map(|count| count.named(program.refusal)),
+        batch_count: run_batch_count(args, program, (database.is_none(), choice.number == 5)),
     };
     // The letters of a reader batch (below, where NCBI reads `BATCH_SIZE`, after the check of
     // an empty query), which the reads before the search take too.

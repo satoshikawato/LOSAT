@@ -4886,6 +4886,27 @@ fn read_batch_reported(
     }
 }
 
+/// The end of the loop's batch from the input record `input_start` on, of at most `batch_size`
+/// letters, and whether it reached that size (`BatchCount::next_batch`, with the records read
+/// against the run's scopes `query_scopes`).
+fn next_loop_batch(
+    count: Option<&mut BatchCount>,
+    query_runs: &QueryRuns<'_>,
+    input_start: usize,
+    batch_size: u32,
+    query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
+) -> (usize, bool) {
+    BatchCount::next_batch(
+        count,
+        &|record| query_runs.input_records[record].believed_shared(),
+        &query_runs.input.input_lengths,
+        &query_runs.input.skipped,
+        input_start,
+        batch_size,
+        query_scopes.borrow().as_ref(),
+    )
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
@@ -5043,14 +5064,12 @@ fn run_batch_loop(
     while input_start < input.input_lengths.len()
         || (reading.reads_past_records() && !reading_ended)
     {
-        let (input_end, reached_size) = BatchCount::next_batch(
+        let (input_end, reached_size) = next_loop_batch(
             count.as_mut(),
-            &|record| query_runs.input_records[record].believed_shared(),
-            &input.input_lengths,
-            &input.skipped,
+            query_runs,
             input_start,
             sizes.current(),
-            query_scopes.borrow().as_ref(),
+            query_scopes,
         );
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =

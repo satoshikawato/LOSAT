@@ -3702,6 +3702,12 @@ fn a_repeats_view_shows_the_earlier_records_id_and_keeps_its_own_local_id() {
     assert_eq!(&*view.names().query_id(), b"AB000001.1");
     assert_eq!(&*view.names().query_id(), &*first.names().query_id());
     assert_eq!(&*view.query_line(), b"AB000001.1 q one");
+    // NCBI's warnings name the query by its Seq-loc's id, its own record's, with the title of the
+    // earlier record (rows `db.ppn.*.girep*`), whichever trait or view of the names gives it.
+    use crate::blastinput::fasta_reader::InputRecord;
+    assert_eq!(view.warning_id(), b"NP_000001");
+    assert_eq!(view.believed_warning_id(), Some(&b"NP_000001"[..]));
+    assert_eq!(first.warning_id(), b"AB000001");
 }
 
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not

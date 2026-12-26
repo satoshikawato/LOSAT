@@ -2194,7 +2194,7 @@ pub(crate) struct QueryScopes {
 /// A searched query whose ids repeat those of an earlier record of its scope (`Meets::Repeat`)
 /// in a batch that NCBI searches. NCBI's scope finds the query's Bioseq by its id: the earlier
 /// record (`first_input`), whose title, Seq-ids and length every report of the query shows
-/// (`Query= q1 a`, outfmt 0's `Length=`, the XML family's definition, the id of its warnings,
+/// (`Query= q1 a`, outfmt 0's `Length=`, the XML family's definition, the title in its warnings,
 /// the archive's Bioseq), and whose letters `SetupQueries_OMF` reads in the query's own interval
 /// (`CBlastSeqVectorOM`). Where the interval passes that record's end (`past_end`,
 /// `SetUpRead::PastFirst`) the read fails: NCBI posts `CSeqVector_CI: cannot locate segment at

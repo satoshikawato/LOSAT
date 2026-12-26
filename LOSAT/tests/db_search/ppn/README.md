@@ -42,6 +42,10 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   (`dbnameoff`), NCBI then searches record 1's letters in its place and shows it as record 1 (rows
   `db.ppn.*.dbnameoff.db.*f5`). `dbgi` (`qp_dbgi.faa`) `gb|X.1|KCNA`, `gi|77|gb|X.1|`, `gb|X.1|`: record 2, whose
   Seq-loc id is its gi, is read in its own letters there, record 3 as record 1.
+- Added 2026-12-26 (the wider probe of ws run 22's red cell; `KCW99999.1`): `girep` (`qp_girep.faa`)
+  `gi|77|gb|X.1|`, `gb|X.1|`, `gb|X.1|` with the letters of `dbgi`'s records 2, 1 and 2, and `girepin`
+  (`qp_girepin.faa`) its records 1 and 3: records 2 and 3 repeat record 1 by its second id (record 2 is read
+  past record 1's end), and NCBI's warnings name them by their own id (`KCW99999`) with record 1's title.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
@@ -1263,6 +1263,187 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const reading = service();
     const read = await reading.data.addSource(new Unheld([THREE], 'x.fa'));
     await expect(reading.data.indexSource(read.sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
+  });
+
+  // What a browser throws where it has no memory for a buffer: a RangeError, or in Firefox the string "out of memory".
+  describe.each([
+    ['a RangeError', new RangeError('Array buffer allocation failed')],
+    ["Firefox's string", 'out of memory'],
+  ])('without the memory for an input (%s)', (_, refusal) => {
+    const MEMORY = { name: 'InputMemoryError', message: 'This input needs more memory than the browser can give.', cause: refusal };
+    const refuse = (): never => {
+      throw refusal;
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    /** Refuses every new array of `type` with this many elements. */
+    function refuseNew(type: 'Uint8Array' | 'Float64Array', length: number): void {
+      const Real = globalThis[type] as typeof Uint8Array;
+      vi.stubGlobal(
+        type,
+        class extends Real {
+          constructor(...given: unknown[]) {
+            if (given[0] === length) refuse();
+            super(...(given as [number]));
+          }
+        },
+      );
+    }
+
+    /** A source of three records in two files, 32 and 7 bytes, and its revisions, each read by the fake scanner. */
+    async function indexed(File_ = File, deps: Partial<DataServiceDeps> = {}) {
+      const { data } = service(deps);
+      const ids: string[] = [];
+      for (const text of [THREE, '>d\nTT\n']) {
+        const { sourceId } = await data.addSource(new File_([text], 'x.fa'));
+        ids.push((await data.indexSource(sourceId, NUCLEOTIDE)).revisionId);
+      }
+      return { data, ids };
+    }
+
+    it.each<[string, () => void]>([
+      ['the kinds', () => refuseNew('Uint8Array', 3)],
+      ["the bytes of the IDs in the page's copy", () => vi.spyOn(Uint8Array.prototype, 'slice').mockImplementation(refuse)],
+      ["a column of numbers in the page's copy", () => vi.spyOn(Float64Array.prototype, 'slice').mockImplementation(refuse)],
+    ])('says so for a record table without %s, and keeps no revision of it', async (_what, run) => {
+      const scanner: RecordScanner = {
+        scan: async (reader, chunks) => {
+          const answer = await new FakeScanner().scan(reader, chunks);
+          run();
+          return answer;
+        },
+      };
+      const { data } = service({ scanner });
+      const { sourceId } = await data.addSource(new File([THREE], 'x.fa'));
+      await expect(data.indexSource(sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
+      expect((data as unknown as { revisions: Map<string, DatasetRevision> }).revisions.size).toBe(0);
+    });
+
+    it.each<[string, () => void]>([
+      ['its joined bytes', () => refuseNew('Uint8Array', THREE.length + 1 + '>d\nTT\n'.length)],
+      ['the bytes of its IDs', () => refuseNew('Uint8Array', 'a\nb\nc\nd\n'.length)],
+      ['the ends of its IDs', () => refuseNew('Float64Array', 4)],
+    ])('says so for a run input without %s', async (what, run) => {
+      const records = recordKeys(['a', 'b', 'c', 'd'].map((id) => ({ id, length: 1 })));
+      const { data, ids } = await indexed(File, { checker: { check: async () => ({ ok: true, records }) } });
+      run();
+      await expect(data.buildRunInput(ids)).rejects.toMatchObject(MEMORY);
+      // A check joins the same bytes, and makes no IDs and lengths of the records.
+      const check = data.checkInput(NUCLEOTIDE, ids);
+      if (what === 'its joined bytes') await expect(check).rejects.toMatchObject(MEMORY);
+      else await expect(check).resolves.toMatchObject({ ok: true, records: 4 });
+    });
+
+    it("says so for the bytes of a file's range, and for the digest's copy of a run input", async () => {
+      class Unheld extends File {
+        held = true;
+        override slice(...range: Parameters<File['slice']>): Blob {
+          const part = super.slice(...range);
+          if (!this.held) part.arrayBuffer = () => Promise.reject(refusal);
+          return part;
+        }
+      }
+      const { data } = service();
+      const file = new Unheld([THREE], 'x.fa');
+      const { sourceId } = await data.addSource(file);
+      const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+      file.held = false;
+      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.previewSource(sourceId, 9)).rejects.toMatchObject(MEMORY);
+      await expect(data.previewFile(file, 9)).rejects.toMatchObject(MEMORY);
+      const compressed = new Unheld([gzipSync(THREE)], 'x.fa.gz');
+      compressed.held = false;
+      await expect(data.addSource(compressed)).rejects.toMatchObject(MEMORY);
+
+      const digesting = await indexed(File, { digest: () => Promise.reject(refusal) });
+      await expect(digesting.data.buildRunInput(digesting.ids)).rejects.toMatchObject(MEMORY);
+    });
+
+    it('says so for the records that a revision leaves out, and names an index of no record as what it is', async () => {
+      const { data, ids } = await indexed();
+      const failure = (call: Promise<unknown>) => call.then(() => 'revised', (error: unknown) => error);
+      vi.stubGlobal(
+        'Set',
+        class {
+          constructor() {
+            refuse();
+          }
+        },
+      );
+      const failed = [await failure(data.reviseDataset(ids[0]!, [0])), await failure(data.reviseDataset(ids[0]!, [3]))];
+      // The test runner makes Sets as well.
+      vi.unstubAllGlobals();
+      expect(failed[0]).toMatchObject(MEMORY);
+      const noRecord = { name: 'RangeError', message: 'record index 3 is not in the record table (3 records)' };
+      expect(failed[1]).toMatchObject(noRecord);
+      expect(await failure(data.reviseDataset(ids[0]!, [3]))).toMatchObject(noRecord);
+      expect((data as unknown as { revisions: Map<string, DatasetRevision> }).revisions.size).toBe(2);
+    });
+
+    // The engine gives the inflated bytes within its call, which an error of the page would stop.
+    it.each<[string, readonly string[]]>([
+      ['the first', ['>a\nACGT\n']],
+      ['the last, which comes at the end of the file', ['>c\nTTT\n']],
+      ['only one in the middle', ['>b\nGG\n']],
+    ])('says so for a compressed file of which it cannot keep %s part, with or without a scan, and throws nothing into the engine', async (_what, refused) => {
+      const real = Uint8Array.prototype.slice;
+      vi.spyOn(Uint8Array.prototype, 'slice').mockImplementation(function (this: Uint8Array<ArrayBuffer>, ...range) {
+        return refused.includes(decoder.decode(this)) ? refuse() : real.apply(this, range);
+      });
+      const intoEngine: unknown[] = [];
+      const inflater: FileInflater = {
+        open: async (_name, sink) => {
+          const give = (text: string) => {
+            try {
+              sink(encoder.encode(text));
+            } catch (error) {
+              intoEngine.push(error);
+            }
+          };
+          return {
+            compression: 'gzip',
+            plainName: 'x.fa',
+            push: async () => {
+              give('>a\nACGT\n');
+              give('>b\nGG\n');
+            },
+            end: async () => give('>c\nTTT\n'),
+            cancel: async () => undefined,
+          };
+        },
+      };
+      for (const reader of [undefined, NUCLEOTIDE]) {
+        const { data } = service({ inflater });
+        await expect(data.addSource(new File(['z'], 'x.fa.gz'), reader)).rejects.toMatchObject(MEMORY);
+        expect((data as unknown as { sources: Map<string, File> }).sources.size).toBe(0);
+      }
+      expect(intoEngine).toEqual([]);
+    });
+
+    it('says so for a compressed file whose inflated parts it cannot join', async () => {
+      const { data } = service();
+      const file = new File([gzipSync(THREE)], 'x.fa.gz');
+      for (const type of ['Blob', 'File'] as const) {
+        const Real = globalThis[type];
+        // `instanceof` stays that of the real one.
+        vi.stubGlobal(type, new Proxy(Real, { construct: refuse }));
+        await expect(data.addSource(file)).rejects.toMatchObject(MEMORY);
+        vi.unstubAllGlobals();
+      }
+      expect(await data.addSource(file)).toMatchObject({ name: 'x.fa', size: THREE.length });
+    });
+  });
+
+  it('says that a compressed file needs more memory than there is when the engine runs out of it as it inflates', async () => {
+    const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
+    const inflater: FileInflater = {
+      open: async () => ({ compression: 'gzip', plainName: 'x.fa', push: () => Promise.reject(full), end: async () => undefined, cancel: async () => undefined }),
+    };
+    await expect(service({ inflater }).data.addSource(new File(['z'], 'x.fa.gz'))).rejects.toMatchObject({ name: 'InputMemoryError', cause: full });
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

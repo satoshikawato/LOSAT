@@ -2019,6 +2019,11 @@ pub fn run_collect(
 /// error, after the diagnostics. Of [`run_batches_written`](super::run_batches_written), an error
 /// of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
 /// comes without the run's warnings that `run` writes before it.
+///
+/// The refusal that only the asking for the subjects' rows makes ([`Inputs::subject_rows`]) is an
+/// error that [`run`], which ignores the asking, and the command line do not give for the same
+/// formats: there `reports` and `diagnostics` hold what the call wrote before it (the reports of
+/// the query batches before).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Failed {

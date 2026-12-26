@@ -6252,7 +6252,7 @@ fn a_subjects_row_is_that_of_the_description_table() {
                     let row = outcome.subject_row(&subject).unwrap_or_else(|| {
                         panic!("{context}: subject {} has no row", subject.s_idx)
                     });
-                    let [max, total, cover, e_value, identity] = table_cells(&row);
+                    let [max, total, cover, e_value, identity] = table_cells(row);
                     [
                         titles[subject.s_idx].clone(),
                         max,
@@ -6384,7 +6384,7 @@ fn the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects() {
                 let row = outcome
                     .subject_row(subject)
                     .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
-                let [max, total, cover, e_value, identity] = table_cells(&row);
+                let [max, total, cover, e_value, identity] = table_cells(row);
                 [
                     subject.hsps[0].subject_id.to_string_lossy().into_owned(),
                     max,

@@ -299,6 +299,23 @@ fn chunk_scans(
     (scans, raised)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-606
+/// `candidate(..)`, never inlined: [`x_scan_two_hit_ranges`] tests each hit in a call of its own,
+/// and an extension inlined there would make every hit save and restore the registers of its walks.
+#[inline(never)]
+fn call_candidate<F>(
+    candidate: &mut F,
+    query_offset: i32,
+    subject_offset: i32,
+    last_hit: i32,
+    diff: i32,
+    entry: &mut DiagStruct,
+) where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    candidate(query_offset, subject_offset, last_hit, diff, entry);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (cited at
 // `x_seed_fused::x_test_hit`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-573
@@ -349,7 +366,14 @@ pub(super) fn x_scan_two_hit_ranges<T, F>(
                 x_test_hit(entry, subject_offset, diag_offset, window, word_size)
             {
                 let diff = batch_context_distance(query_offset, diff, batch_start);
-                candidate(query_offset, subject_offset, last_hit, diff, entry);
+                call_candidate(
+                    &mut candidate,
+                    query_offset,
+                    subject_offset,
+                    last_hit,
+                    diff,
+                    entry,
+                );
             }
         },
     );

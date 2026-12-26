@@ -1,0 +1,46 @@
+name: Split lab reference
+on:
+  push:
+    branches: ['codex/blastp-split-stream-88b8b330']
+    paths: ['.github/workflows/split-reference.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  reference:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Build unmodified dev and benchmark client
+        run: bash scripts/splitlab/build.sh A
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: split-A
+          path: bin/
+          retention-days: 14
+  source:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check reference batch timing
+        run: |
+          set -e
+          curl -fLsS --retry 2 https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-src.tar.gz -o src.tar.gz
+          tar xzf src.tar.gz --wildcards '*/src/app/blast/blastp_app.cpp' '*/src/algo/blast/blastinput/blast_input.cpp' '*/src/algo/blast/blastinput/blast_input_aux.cpp'
+          find . -name '*.cpp' -exec sha256sum {} \;
+          nl -ba $(find . -name blastp_app.cpp | head -1) | sed -n '195,302p'
+          nl -ba $(find . -name blast_input.cpp | head -1) | sed -n '134,172p'
+          nl -ba $(find . -name blast_input_aux.cpp | head -1) | sed -n '89,140p'

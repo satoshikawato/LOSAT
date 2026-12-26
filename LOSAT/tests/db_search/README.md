@@ -3098,7 +3098,7 @@ BLASTN's outfmt 1 to 4 write its rows as the query's Bioseq. `pdbchain/q_pdb1ab6
 NCBI aborts in outfmt 1 to 4 (exit 134; outfmt 0 exit 0), PD-LOSAT-NCBI-DEFECTS 1.23. All four are written by
 `make_pdbchain.py` (`pdbnnorm pdbnnself` as its arguments).
 `x72c/q_bb_ab.faa` (row `db.fqb.o3l.dl.dom.g2.bbab.15`) is written by hand: `gb|BB000001.1|` with the letters of `x72c/g2dom`'s
-sequence 1, then `lcl|AB000001` with the 20 letters of the second query of that row.
+sequence 1, then `lcl|AB000001` with the 20 letters of `lcl|AB000001` in `x72c/f1d_dq2.faa`.
 
 `pdbchain/pdbtwo` (line RG-KB item 12, review 2; rows `db.pdbchain.two.*`) holds two records of two definition lines
 each: the first `pdb 1AB1` or `1AB2` chain 321 without a chain-id (the Seq-align id; untitled for `1AB1`, `t0` for

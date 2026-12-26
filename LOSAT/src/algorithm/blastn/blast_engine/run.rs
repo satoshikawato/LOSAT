@@ -3225,7 +3225,7 @@ fn x_sort_idle_bytes() -> usize {
 
 /// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
 /// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
-/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
+/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::Census::of`,
 /// `x_qgroup_par::group_in_place`) are `u32`s. A list that reaches it is full (`x_hits_full`):
 /// it takes no more hits (`x_push_ungapped`; the merge of a partitioned stage,
 /// `x_pair_seed::part`), and its chunk ends the search with LOSAT's out-of-memory report, exit
@@ -5185,7 +5185,7 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
-    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the outfmt 6 / 7 rows
+    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the tabular rows
     /// (`algorithm::blastn::x_tab_par`); `None`: the serial writer.
     x_tab_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master
@@ -6441,7 +6441,7 @@ fn write_custom_tabular(
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
-    use super::super::tabular::{write_blastn_tabular, BlastnTabular};
+    use super::super::tabular::BlastnTabular;
     use crate::algorithm::common::tabular::TabularSubjects;
     let needs = spec.needs();
     let record_length = |s_idx: usize| {
@@ -6575,7 +6575,14 @@ fn write_custom_tabular(
         app: report.app,
         names: names.as_ref(),
     };
-    write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
+    super::super::x_tab_par::write_tabular(
+        report.x_tab_pool,
+        &tab,
+        hit_lists,
+        writer,
+        warnings,
+        probe,
+    )
 }
 
 /// `settings` are the NCBI application settings that LOSAT reproduces
@@ -8394,6 +8401,77 @@ fn write_run_prolog<'s>(
 /// makes the type in BLASTN.
 fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::new(error).into()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:891-900
+/// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
+/// database search with an index: of the batch's concatenated query `query`, its contexts and
+/// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
+/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
+/// old-style index volume did not load (`index_pre_search`).
+fn batch_index_seeds<'a>(
+    args: &'a BlastnArgs,
+    subjects: SubjectSource<'a>,
+    query: &'a [u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> Option<mb_index_seeds::IndexSeeds<'a>> {
+    let (SubjectSource::Database(database), Some(index)) =
+        (subjects, args.megablast_index_loaded.as_deref())
+    else {
+        return None;
+    };
+    let hard_mask = args
+        .db_mask_resolved
+        .as_ref()
+        .filter(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+        .map(|mask| (database, mask.id));
+    Some(mb_index_seeds::IndexSeeds::new(
+        index,
+        database.oid_map(),
+        query,
+        query_contexts,
+        context_valid,
+        crate::dbindex::search::SearchOptions {
+            word_size: word_size as u64,
+            two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
+        },
+        hard_mask,
+    ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+/// NCBI's `PreSearch` of the MegaBLAST database index for a batch or a query chunk of a database
+/// search, which `context_statistics::context_statistics` places: with an old-style
+/// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
+/// (`batch_index_seeds`) read and search the volumes before it, then the run ends
+/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+fn index_pre_search(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    query: &[u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> anyhow::Result<()> {
+    if args
+        .megablast_index_loaded
+        .as_deref()
+        .is_none_or(|index| index.load_failure.is_none())
+    {
+        return Ok(());
+    }
+    batch_index_seeds(
+        args,
+        subjects,
+        query,
+        query_contexts,
+        context_valid,
+        word_size,
+    )
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -13446,8 +13524,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
         BatchStage::ChunkPrelim { .. } => false,
     };
-    // The Karlin-Altschul blocks of the batch's contexts, the checks of the set-up and the
-    // effective search spaces (`context_statistics::context_statistics`).
+    // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
+    // checks of the set-up and the effective search spaces
+    // (`context_statistics::context_statistics`).
     let context_statistics::ContextStatistics {
         context_karlin,
         round_down_evalue_score,
@@ -13462,6 +13541,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             scoring_spec,
             query_contexts: &query_contexts,
             query_lengths: &query_lengths,
+            query: encoded_query_concat_blastna,
+            word_size: config.effective_word_size,
             batching,
             first_batch,
             stage,
@@ -13825,24 +13906,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
     // index volumes that the preliminary stage reaches searched here, one after another on the
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
-    // chunk searched its own above).
-    let index_seeds = match (subjects, args.megablast_index_loaded.as_deref()) {
-        (SubjectSource::Database(database), Some(index)) if index_search => {
-            Some(mb_index_seeds::IndexSeeds::new(
-                index,
-                database.oid_map(),
-                encoded_query_concat_blastna,
-                &query_contexts,
-                &context_valid,
-                crate::dbindex::search::SearchOptions {
-                    word_size: effective_word_size as u64,
-                    two_hits: crate::algorithm::blastn::coordination::determine_window_size(args)
-                        as u64,
-                },
-                db_hard_mask.map(|algo_id| (database, algo_id)),
-            ))
-        }
-        _ => None,
+    // chunk searched its own above). An old-style index volume that does not load ended the run
+    // at the batch's `PreSearch` (`index_pre_search`).
+    let index_seeds = if index_search {
+        batch_index_seeds(
+            args,
+            subjects,
+            encoded_query_concat_blastna,
+            &query_contexts,
+            &context_valid,
+            effective_word_size,
+        )
+    } else {
+        None
     };
     if let Some(index) = &index_seeds {
         index.search_volumes(parallel_pool);
@@ -13954,7 +14030,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         query_concat_length,
         search_karlin_ref,
         round_down_evalue_score,
-        queries: queries_ref,
         query_contexts: query_contexts_ref,
         query_eff_searchsp: trace_eff_searchsp,
         cutoff_scores: &trace_cutoffs.0,

@@ -30,6 +30,13 @@ pub struct Posts(Vec<Post>);
 enum Post {
     /// Lines that are each a warning.
     Lines(Vec<u8>),
+    /// Lines, each a warning, that NCBI posts once per process and the search's read posts here
+    /// (`Posts::once`): the run alone of every format writes them, but for those of the throw
+    /// answers `posted_by`, which posted them at a load of a batch before.
+    Once {
+        lines: Vec<u8>,
+        posted_by: Vec<usize>,
+    },
     /// One post of `severity` (`WARNING`, `ERROR`, `CRITICAL`) with its text.
     Whole { severity: i32, text: Vec<u8> },
     /// The place of a search strategy request (`Posts::request`): writing it marks it reached.
@@ -172,6 +179,21 @@ impl Posts {
             posts.0.push(Post::Lines(lines));
         }
         posts
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+    /// `lines`, each a warning that NCBI posts once per process, at the place where the search's
+    /// read posts it (`common::database::Utf8Read::post`). `posted_by`: the throw answers of later
+    /// formats (`write_own`'s `by_other`) whose run alone posted it at a load of a batch before.
+    /// Where there is none, the run of every format writes it here: lines as any other
+    /// (`of_lines`). Else it is no line that every format's run writes: the first format's
+    /// receiver takes it (`write_with`), and each later format whose answer is not among them
+    /// writes it as its own (`write_own`).
+    pub fn once(lines: Vec<u8>, posted_by: Vec<usize>) -> Self {
+        if posted_by.is_empty() || lines.is_empty() {
+            return Self::of_lines(lines);
+        }
+        Self(vec![Post::Once { lines, posted_by }])
     }
 
     /// The lines `lines` that NCBI writes to its standard error stream (a search's first request of its
@@ -331,7 +353,8 @@ impl Posts {
             match post {
                 Post::Lines(lines) => self.lines(lines),
                 Post::FirstFormat(posts) => self.first_format(posts),
-                Post::Whole { .. }
+                Post::Once { .. }
+                | Post::Whole { .. }
                 | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Loads(_)
@@ -370,7 +393,8 @@ impl Posts {
                 }
                 Post::Lines(lines) => posts.lines(lines),
                 Post::FirstFormat(own) => posts.first_format(&own.placed_in(ledger)),
-                Post::Whole { .. }
+                Post::Once { .. }
+                | Post::Whole { .. }
                 | Post::Replaced(_)
                 | Post::Request(_)
                 | Post::Later(_)
@@ -404,7 +428,9 @@ impl Posts {
     /// the archive alone posts (`Post::ArchiveAlone`: NCBI's warning of a UTF8String header at the
     /// search's read of it, which a load of the first format's posted before): a format whose
     /// batches do not prefetch where the first format's do is a Seq-align format, whose run reads
-    /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`).
+    /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`). The warning of
+    /// the search's read that NCBI posts once per process (`Post::Once`) is a line of every format
+    /// but those of an answer whose run posted it at a load before.
     pub(crate) fn write_own(
         &self,
         reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
@@ -431,6 +457,11 @@ impl Posts {
                     posts.write_reads(reads, &mut own)?
                 }
                 Post::ArchiveAlone(lines) if reads.is_none() || by_other.is_some() => {
+                    own.sink.write_all(lines)?
+                }
+                Post::Once { lines, posted_by }
+                    if by_other.is_none_or(|answer| !posted_by.contains(&answer)) =>
+                {
                     own.sink.write_all(lines)?
                 }
                 _ => {}
@@ -476,9 +507,13 @@ impl Posts {
             match (post, ledger) {
                 (Post::Result(_), _) => own.later()?,
                 (Post::FirstFormat(posts), _) => posts.write_reads(ledger, own)?,
-                (Post::Lines(text) | Post::Whole { text, .. } | Post::Cerr(text), Some(_)) => {
-                    own.sink.write_all(text)?
-                }
+                (
+                    Post::Lines(text)
+                    | Post::Once { lines: text, .. }
+                    | Post::Whole { text, .. }
+                    | Post::Cerr(text),
+                    Some(_),
+                ) => own.sink.write_all(text)?,
                 (Post::Loads(reads), Some(ledger)) => {
                     for read in reads {
                         own.sink.write_all(&read.placed_in(Some(ledger)))?;
@@ -494,6 +529,7 @@ impl Posts {
                     | Post::OtherAnswer(..)
                     | Post::ArchiveAlone(_)
                     | Post::Lines(_)
+                    | Post::Once { .. }
                     | Post::Whole { .. }
                     | Post::Cerr(_)
                     | Post::Loads(_)
@@ -537,6 +573,7 @@ impl Posts {
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
             Post::FirstFormat(posts) => posts.has_text(),
             Post::Lines(_)
+            | Post::Once { .. }
             | Post::Result(_)
             | Post::Whole { .. }
             | Post::Replaced(_)
@@ -550,6 +587,7 @@ impl Posts {
         for post in &self.0 {
             match post {
                 Post::Lines(bytes)
+                | Post::Once { lines: bytes, .. }
                 | Post::Result(bytes)
                 | Post::Whole { text: bytes, .. }
                 | Post::Cerr(bytes) => text.extend_from_slice(bytes),
@@ -583,7 +621,7 @@ impl Posts {
     }
 
     /// `write`, with `shared_posts` on while the posts other than the first format's own
-    /// (`first_format`) are written: those are the lines that the run of every format writes,
+    /// (`first_format`) and those that not every format's run writes (`once`) are written: those are the lines that the run of every format writes,
     /// which the copy of the first format's standard error to its receiver leaves out
     /// (`api::local_blast::ReportStderr::Copied`; line WQA's walk F2, plan C', 2026-12-24).
     pub(crate) fn write_with(
@@ -603,7 +641,9 @@ impl Posts {
         written
     }
 
-    /// `write_with`'s posts, `shared` turned off around the first format's own.
+    /// `write_with`'s posts, `shared` turned off around the first format's own and around a
+    /// warning that not every format's run writes here (`Post::Once`; the archive's handle holds
+    /// that one as any line, its run alone posts it).
     fn write_posts(
         &self,
         diagnostics: &mut dyn std::io::Write,
@@ -657,6 +697,12 @@ impl Posts {
                 (Post::FirstFormat(posts), None) => {
                     shared(false);
                     let written = posts.write(&mut *diagnostics, None);
+                    shared(true);
+                    written?
+                }
+                (Post::Once { lines, .. }, _) => {
+                    shared(false);
+                    let written = diagnostics.write_all(lines);
                     shared(true);
                     written?
                 }

@@ -1682,16 +1682,19 @@ impl Utf8Read {
     /// NCBI's warning of this read, with the post prefix `program` (the lower-case program
     /// name, `[blastp]`; `None`: none), where the run of `db` has not posted it (`SeqDb::take_utf8_post`):
     /// the posts that a program writes there (`Posts::write` makes it a message of a BLAST
-    /// archive), `None` once posted.
+    /// archive), `None` once posted. It comes once per process, so the run alone of a later format
+    /// that posted it at a load before (`SeqDb::utf8_answers`) does not post it here
+    /// (`Posts::once`).
     pub(crate) fn post(
         &self,
         db: &SeqDb,
         program: Option<&str>,
     ) -> Option<crate::report::diag_log::Posts> {
         db.take_utf8_post().then(|| {
-            crate::report::diag_log::Posts::of_lines(crate::seqid::ber::utf8_string_warning(
-                program, &self.path,
-            ))
+            crate::report::diag_log::Posts::once(
+                crate::seqid::ber::utf8_string_warning(program, &self.path),
+                db.utf8_answers(),
+            )
         })
     }
 
@@ -9542,6 +9545,8 @@ impl TaxdbRun {
         self.swap_run(db, &mut run);
         let modelled = model();
         self.swap_run(db, &mut run);
+        // The search's read posts the warning for the other formats only (`Utf8Read::post`).
+        db.note_utf8_answer(answer, &run.utf8);
         self.answer_runs
             .lock()
             .expect("the answers' runs")

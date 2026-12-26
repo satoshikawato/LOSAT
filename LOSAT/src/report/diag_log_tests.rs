@@ -127,3 +127,57 @@ fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads
     assert_eq!(own(true, None), line);
     assert!(Posts::archive_alone(line.to_vec()).text().is_empty());
 }
+
+// NCBI's warning that comes once per process, at the search's read, where the run alone of the
+// throw answer 1 posted it at a load before (`Posts::once`): a line of the diagnostics that the
+// first format's receiver takes (it is not shared) and that each later format writes as its own,
+// but for those of that answer. Where no answer posted it, it is a line as any other.
+#[test]
+fn a_once_per_process_post_is_an_own_line_of_the_formats_that_did_not_post_it() {
+    let line = b"Warning: [blastp] (803.10) read\n";
+    let reader = b"Warning: [blastp] reader\n";
+    assert_eq!(
+        Posts::once(line.to_vec(), Vec::new()),
+        Posts::of_lines(line.to_vec())
+    );
+    assert!(Posts::once(Vec::new(), vec![1]).is_empty());
+    let mut posts = Posts::of_lines(reader.to_vec());
+    posts.append(&Posts::once(line.to_vec(), vec![1]));
+    let posts = posts.placed();
+    assert!(posts.has_text());
+    assert_eq!(posts.text(), [&reader[..], line].concat());
+    // What is written while the posts are shared (the second), and while they are not.
+    struct Split<'s> {
+        shared: &'s std::cell::Cell<bool>,
+        lines: [Vec<u8>; 2],
+    }
+    impl std::io::Write for Split<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.lines[usize::from(self.shared.get())].extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let shared = std::cell::Cell::new(false);
+    let mut split = Split {
+        shared: &shared,
+        lines: Default::default(),
+    };
+    posts.write_with(&mut split, None, Some(&shared)).unwrap();
+    assert_eq!(split.lines, [line.to_vec(), reader.to_vec()]);
+    // The archive (no ledger), a format that reads as the first, and those of other answers.
+    let ledger = std::sync::Arc::default();
+    let own = |reads: bool, by_other: Option<usize>| -> Vec<u8> {
+        let mut sink = Vec::new();
+        posts
+            .write_own(reads.then_some(&ledger), false, by_other, &mut sink)
+            .unwrap();
+        sink
+    };
+    assert_eq!(own(false, None), line);
+    assert_eq!(own(true, None), line);
+    assert_eq!(own(true, Some(2)), line);
+    assert!(own(true, Some(1)).is_empty());
+}

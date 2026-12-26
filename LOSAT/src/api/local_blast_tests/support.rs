@@ -472,6 +472,18 @@ pub(super) fn search_refusing_posts_with(
 /// second format's run alone writes a line beside the first format's (the case is pinned). Gives
 /// each format's receiver.
 pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
+    let later = assert_receivers_as_alone(argv, formats);
+    assert!(
+        formats.len() < 2 || !later[1].is_empty(),
+        "outfmt {formats:?}: outfmt {} gives a line of its own",
+        formats[1]
+    );
+    later
+}
+
+/// [`assert_later_receivers_as_alone`], where the second format's run alone may write no line
+/// beside the first format's.
+pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
     let marked: Vec<(&str, bool)> = formats
         .iter()
         .enumerate()
@@ -502,11 +514,6 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
             .unwrap_or_else(|| panic!("{what}: the first format's line {line:?} in the posts"));
         shared.remove(at);
     }
-    assert!(
-        formats.len() < 2 || !later[1].is_empty(),
-        "{what}: outfmt {} gives a line of its own",
-        formats[1]
-    );
     for (at, &outfmt) in formats.iter().enumerate() {
         let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
         assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
@@ -520,6 +527,31 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
         );
     }
     later
+}
+
+/// The call of `argv` whose first batch's query hits a sequence that outfmt 6's and 0's prefetch
+/// posts NCBI's (803.10) warning of a UTF8String header at, and whose later batch's query one that
+/// the search's own read posts it at (`later_batch`; else the later batch comes first, and the
+/// read is the first of every format's run): each format's receiver, with the lines of the run of
+/// every format, holds that warning once, as its run alone writes it.
+pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batch: bool) {
+    let posts = |receiver: &[u8]| {
+        String::from_utf8_lossy(receiver)
+            .matches("Warning: (803.10)")
+            .count()
+    };
+    for formats in [&["8", "6"][..], &["8", "0"], &["8", "6", "11"]] {
+        let receivers = assert_receivers_as_alone(argv, formats);
+        for (outfmt, receiver) in formats.iter().zip(&receivers) {
+            assert_eq!(
+                posts(receiver),
+                usize::from(later_batch),
+                "{argv:?}, outfmt {formats:?}: the receiver of outfmt {outfmt}"
+            );
+        }
+        let (.., alone) = search_refusing_posts(argv, &[(formats[1], false)]);
+        assert_eq!(posts(&alone), 1, "{argv:?}: outfmt {} alone", formats[1]);
+    }
 }
 
 /// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their

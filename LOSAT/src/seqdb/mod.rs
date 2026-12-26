@@ -1315,6 +1315,9 @@ struct Utf8Post {
     /// run of the archive alone may not make (a report's or a prefetch's, `Utf8Load`) posted it
     /// (`SeqDb::take_archive_utf8_post`, whose first read decides it whether it posts or not).
     archive_posted: AtomicBool,
+    /// The throw answers of later formats whose run alone posted it at a load
+    /// (`SeqDb::note_utf8_answer`), each once.
+    answers: std::sync::Mutex<Vec<usize>>,
 }
 
 /// A contiguous range of sequences inside one volume, as planned by
@@ -5299,13 +5302,40 @@ impl SeqDb {
 
     /// The batches are searched and their loads modelled again from the start, nothing of the
     /// first model written (BLASTP's search of the batches before a failed one): no load posts
-    /// the warning yet (`claim_utf8_post`, `end_scope_utf8_loads`).
+    /// the warning yet, of the run (`claim_utf8_post`, `end_scope_utf8_loads`) or of another
+    /// answer's (`note_utf8_answer`).
     pub fn restart_utf8_loads(&self) {
         self.utf8_post
             .claimed
             .store(0, std::sync::atomic::Ordering::Relaxed);
         self.scope_utf8_ended
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.utf8_post
+            .answers
+            .lock()
+            .expect("the answers that posted")
+            .clear();
+    }
+
+    /// Notes the throw answer `answer`, whose formats' run alone (its state `run`, as
+    /// `swap_utf8_run` took it out) posted NCBI's warning of a UTF8String header at one of its
+    /// loads; nothing where none did.
+    pub fn note_utf8_answer(&self, answer: usize, run: &Utf8RunState) {
+        if run.claimed == 0 {
+            return;
+        }
+        let mut answers = (self.utf8_post.answers.lock()).expect("the answers that posted");
+        if !answers.contains(&answer) {
+            answers.push(answer);
+        }
+    }
+
+    /// The throw answers whose run alone posted that warning at a load so far
+    /// (`note_utf8_answer`): the search's read posts it for the others only.
+    pub fn utf8_answers(&self) -> Vec<usize> {
+        (self.utf8_post.answers.lock())
+            .expect("the answers that posted")
+            .clone()
     }
 
     /// Swaps the run's state of NCBI's warning of a UTF8String header that the order of its posts

@@ -8,10 +8,11 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_refusals_as_alone, assert_refused_beside_outfmt_5, assert_tabular_ranges,
-    db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records,
-    run_formats, run_formats_with, search_refusing, search_refusing_posts, temp_path,
-    with_padded_first_record, Run, TempFasta,
+    assert_once_per_process_warning_as_alone, assert_refusals_as_alone,
+    assert_refused_beside_outfmt_5, assert_tabular_ranges, db_search_volumes, field,
+    fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
+    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
+    Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2128,9 +2129,9 @@ fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
 // in outfmt 6, 8, 0 and 11 each, both orders; q0 alone one in outfmt 6 and 0, none in 8 and 11;
 // line WQA's walk F2, probe3, 2026-12-25). Those loads write a record of another database
 // sequence (the holder of `gb|DUP00001.1|`, OID 0) whose header or the hit's holds a UTF8String,
-// which LOSAT refuses (`ShownHolders::shown`): the call refuses each format as its run alone
-// does, and the load that posts before the search's read of a later batch is never written (run8
-// of 2026-12-25).
+// which LOSAT refuses (`ShownHolders::shown`) where the two records differ, as here: the call
+// refuses each format as its run alone does (run8 of 2026-12-25). Where they hold the same line,
+// both formats are written: `a_later_format_holds_a_once_per_process_warning_once`.
 #[test]
 fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_as_alone() {
     let test =
@@ -2160,6 +2161,50 @@ fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_a
             "{name}: {refused:?}"
         );
         assert_refusals_as_alone(&argv, &["8", "0"]);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// The same where the two records hold the same line (pds5's `gb|DUP00005.1|` and pdo5_same's, of
+// a UTF8String title), so that every format is written: NCBI posts the warning once per process,
+// outfmt 6 and 0 at their prefetch of q0's batch, outfmt 8 and 11 at the search's read of
+// pdo_none's for q1; with q1 first, every format at that read (rows `db.walkf2.blastp.once.q.b1.8`,
+// `.6` and `.0`, NCBI BLAST+ 2.17.0: one (803.10) each; line WQA's walk F2, review of PR #2426, M1,
+// 2026-12-26).
+#[test]
+fn a_later_format_holds_a_once_per_process_warning_once() {
+    let test = "a_later_format_holds_a_once_per_process_warning_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo5_same", "t5/pds5", "t5/pdo_none"]);
+    let mut argv = later_reads_argv(&database);
+    for (query, later_batch) in [("hd_q.faa", true), ("hd_q10.faa", false)] {
+        let query = format!("tests/db_search/t5/{query}");
+        argv[3] = &query;
+        assert_once_per_process_warning_as_alone(&argv, later_batch);
+    }
+}
+
+// The same in batches parted by their size alone, as LOSAT Web's: a query of 10,500 letters
+// between q0 and q1 fills blastp's batch of 10,000 letters.
+#[test]
+fn a_later_format_holds_a_once_per_process_warning_once_in_batches_by_size() {
+    let database = db_search_volumes(&["t5/pdo5_same", "t5/pds5", "t5/pdo_none"]);
+    let q0 = fixture_letters("tests/db_search/t5/hd_q0.faa");
+    let q1 = fixture_letters("tests/db_search/t5/hd_q1.faa");
+    let long = b"GA".repeat(5250);
+    for (name, first, last, later_batch) in [
+        ("blastp_once_q01.faa", &q0, &q1, true),
+        ("blastp_once_q10.faa", &q1, &q0, false),
+    ] {
+        let records = [("first", first), ("long", &long), ("last", last)];
+        let records = records.map(|(id, letters)| (id, letters.as_slice()));
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        assert_once_per_process_warning_as_alone(&argv, later_batch);
     }
 }
 

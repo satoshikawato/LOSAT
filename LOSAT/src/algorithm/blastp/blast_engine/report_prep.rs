@@ -2707,7 +2707,9 @@ type ReportReads<'r> =
 /// to the batch whose prefetch stops, where those formats fail alone (`other_stop_error`). The
 /// call's first format makes no read of the subjects then, so the run's state of the lookups and
 /// of the UTF8String headers that these prefetches read is that of their run alone (line WQA's walk
-/// F2, open point (ii), piece (d), 2026-12-24). Where a batch's prefetch is off, or fails at a
+/// F2, open point (ii), piece (d), 2026-12-24). Where one of these loads posts NCBI's warning of a
+/// UTF8String header, the search's read of a later batch does not post it again for these formats
+/// (`TaxdbRun::as_answer_run`, `Posts::once`). Where a batch's prefetch is off, or fails at a
 /// subject whose lookup throws on the id (which NCBI's prefetch catches with its warning, ending
 /// its loads), those formats' reports load its subjects one by one: the texts of each query's
 /// loads, by the query, as `one_by_one` reads them (`report_reads` of the answer's first format,

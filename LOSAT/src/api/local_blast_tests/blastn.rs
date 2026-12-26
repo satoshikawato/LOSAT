@@ -5,7 +5,8 @@
 use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
-    assert_later_receivers_as_alone, assert_observer_ranges, assert_refusals_as_alone,
+    assert_later_receivers_as_alone, assert_observer_ranges,
+    assert_once_per_process_warning_as_alone, assert_refusals_as_alone,
     assert_refused_beside_outfmt_5, db_search_volumes, fixture_sequence, reader_records,
     run_formats, with_padded_first_record, Run, TempFasta,
 };
@@ -1404,6 +1405,24 @@ fn a_later_formats_receiver_holds_the_warning_of_its_failed_prefetch() {
         refusals[0].is_none() && refusals[1].is_some(),
         "{refusals:?}"
     );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// blastp's test of this name, for BLASTN (rows `db.walkf2.blastn.once.q.b1.8`, `.6` and `.0`, NCBI
+// BLAST+ 2.17.0: one (803.10) each).
+#[test]
+fn a_later_format_holds_a_once_per_process_warning_once() {
+    let test = "a_later_format_holds_a_once_per_process_warning_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/ndo5_same", "t5/nds5", "t5/ndo_none"]);
+    let mut argv = later_reads_argv(&database);
+    for (query, later_batch) in [("hd_q.fna", true), ("hd_q10.fna", false)] {
+        let query = format!("tests/db_search/t5/{query}");
+        argv[3] = &query;
+        assert_once_per_process_warning_as_alone(&argv, later_batch);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

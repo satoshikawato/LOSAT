@@ -9250,6 +9250,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
+            .is_some()
     };
     let query = Found::Query {
         item: 0,

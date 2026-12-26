@@ -246,13 +246,18 @@ fn pack_groups(
 
 /// The packed byte of `group`, four letters of a subject of `length` letters of which at least one
 /// is ambiguous: the letters in order. It stays out of the loop of `pack_groups`, whose values then
-/// fit in the registers.
+/// fit in the registers of x86-64. Making the generator draws nothing from it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
 #[inline(never)]
 fn pack_ambiguous_group(group: &[u8], length: usize, random: &mut Option<NcbiRandom>) -> u8 {
+    let random = random.get_or_insert_with(|| NcbiRandom::new(length as u32));
     group.iter().fold(0, |byte, &letter| {
-        (byte << 2) | subject_ncbi2na_code(letter, length, random)
+        let mut code = UNAMBIGUOUS_NCBI2NA[letter as usize];
+        if code == AMBIGUOUS_LETTER {
+            code = resolve_ncbi4na_base(iupacna_to_ncbi4na(letter).unwrap_or(15), random);
+        }
+        (byte << 2) | code
     })
 }
 

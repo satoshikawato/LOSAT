@@ -23,6 +23,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::utils::xahead::Padded;
+
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
 /// for the owner. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
@@ -33,16 +35,12 @@ pub(super) struct WaitingBound<'a> {
     pub(super) max_bytes: usize,
 }
 
-// No NCBI counterpart: cache-line padding against false sharing; it does not change any value
-// NCBI computes.
-#[repr(align(128))]
-struct Padded<T>(T);
-
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
 /// owner has handed over, and a ring of `window` slots for the results waiting for it (item
 /// `i` in slot `i % window`). `next` and `handed` are written for every item, and every thread
-/// reads the other fields for every item: the two have cache lines of their own, so that a write
-/// does not take the other fields from the threads' caches, wherever the window lies on the stack.
+/// reads `n`, `window` and the addresses of the slots for every item: the two have cache lines of
+/// their own, so that a write does not take those fields from the threads' caches, wherever the
+/// window lies on the stack.
 struct Window<'a, R> {
     n: usize,
     window: usize,

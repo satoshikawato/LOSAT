@@ -95,6 +95,11 @@ def traces(err):
 def stats(err):
     keys=Counter()
     for line in err.splitlines():
+        if line.startswith((b'[TIMING] x_bpdiag:',b'[TIMING] x_bpmasked:')):
+            for k,v in re.findall(rb'(\w+)=(\d+)',line):
+                keys['simd_'+k.decode()]+=int(v)
+            m=re.search(rb'mode=([a-z0-9-]+)',line)
+            if m: keys['simd_mode_'+m[1].decode()]+=1
         if line.startswith(b'STAT '):
             for k,v in re.findall(rb'(\w+)=(-?\d+)',line):
                 keys[k.decode()]+=int(v)
@@ -126,11 +131,21 @@ def cases(s):
             yield c('near',kind='tiny',args=a)
         for p in ['p01','sample','near','diverse']:
             yield c(p)
+        for n in [128,170,171,1024]:
+            yield c('near',n,kind='tiny')
+        for n in [1,31,32,33,64,65]:
+            yield c('boundary',n,l=60,t=1,kind='boundary')
+        yield c('near',args='-window_size 0',kind='tiny')
+        yield c('near',args='-word_size 2',kind='tiny')
     elif s=='scale':
         for n,d in [(32,1),(128,1),(16,1),(64,1),(1,1),(4,1),(8,1),
                     (32,2),(32,4),(32,8),(32,12),(256,1),(512,1),(32,80),(1024,1)]:
             for p in pair:
                 yield c(p,n,d,r=2 if n*d>=1024 else 5)
+    elif s=='double':
+        for n,d in [(16,1),(32,1),(64,1),(128,1),(256,1),(512,1),(1024,1),(32,2),(32,4),(32,8),(32,12),(32,80)]:
+            for p in pair:
+                yield c(p,n,d,r=5)
     elif s=='extra':
         for p in ['real','mixed','indel','dupe']:
             yield c(p)
@@ -146,6 +161,9 @@ def cases(s):
                     yield c(p,t=t,r=3)
         for p in pair:
             yield c(p,4096,l=30,r=1)
+        yield c('family',5)
+        yield c('globin',32,l=100,kind='globin')
+        yield c('globin',16,l=141,kind='globin')
     elif s in ['large','giant']:
         for n,d in ([(128,12),(128,80),(1024,12)] if s=='large' else [(1024,80)]):
             for p in pair:
@@ -238,6 +256,9 @@ def measure(opts,ds,tmp,i,case):
                 if trace:
                     data=traces(diag)
                     diff=compare(prev,data) if prev is not None else None
+                    if opts.trace_dir:
+                        Path(opts.trace_dir).mkdir(exist_ok=True,parents=True)
+                        (Path(opts.trace_dir)/(cid+'-'+mode+'.trace')).write_bytes(data)
                     log('TRACECHK',[cid,mode,data.count(b'\n'),digest(data),diff])
                     if mode=='off': prev=data
                 if same==0:
@@ -267,6 +288,7 @@ def measure(opts,ds,tmp,i,case):
 
 def main():
     ap=argparse.ArgumentParser()
+    ap.add_argument('--trace-dir')
     ap.add_argument('--suite',default='pilot')
     ap.add_argument('--shard',type=int,default=0)
     ap.add_argument('--shards',type=int,default=1)
@@ -275,6 +297,7 @@ def main():
     ap.add_argument('--budget',type=int,default=0)
     ap.add_argument('--only',help='case numbers, comma-separated')
     opts=ap.parse_args()
+    os.environ['BLAST_USAGE_REPORT']='false'
     start=CLOCK()
     log('INFO',dict(options=vars(opts),runner=platform.platform(),python=platform.python_version(),
         cpu=next(line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),
@@ -294,6 +317,9 @@ def main():
             try:
                 measure(opts,ds,tmp,i,c)
             except (OSError,sp.CalledProcessError) as e:
+                if c['panel']=='globin' and isinstance(e,OSError):
+                    log('SKIP',[i,str(e)])
+                    continue
                 if opts.suite=='limits':
                     log('SKIP',[i,str(e)])
                     break

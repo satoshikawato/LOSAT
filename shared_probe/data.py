@@ -1,4 +1,4 @@
-"""Deterministic public-fixture inputs. Python stdlib, no downloads.
+"""Deterministic public-fixture inputs. Only optional globins require a download.
 Run at the pinned checkout root. Query and DB preparation precede all timings.
 """
 import argparse
@@ -210,7 +210,14 @@ class Dataset:
         path = self.out / f"q_{panel}_{count}_{length}_{group}.faa"
         if path in self._cache:
             return path
-        if panel in LEGACY:
+        extra = {}
+        if panel in ("family", "globin"):
+            if __package__:
+                from .family import family_panel
+            else:
+                from family import family_panel
+            qs, extra["accessions"] = family_panel(self.records, panel, count, length)
+        elif panel in LEGACY:
             if length != 300 or not (0 <= group < 4) or count > (4 - group) * 32:
                 raise ValueError("legacy panels have 4 groups of 32 queries, length 300")
             qs = [q for i in range(group, 4) for q in self.legacy[panel, i]][:count]
@@ -222,11 +229,10 @@ class Dataset:
             raise ValueError(panel)
         data = b"".join(b">q%d\n%s\n" % (i + 1, q) for i, q in enumerate(qs))
         path.write_bytes(data)
-        extra = {}
         if panel == "real":
             extra["pair_identity"] = [sum(a == b for a, b in zip(x, y)) / length
                                       for x, y in zip(qs[::2], qs[1::2])]
-        if panel in LEGACY or panel in ("near", "diverse", "mixed", "indel", "real"):
+        if panel in LEGACY or panel in ("near", "diverse", "mixed", "indel", "real", "family", "globin"):
             pairs = [(q, r) for j, q in enumerate(qs[:32]) for r in qs[:j]]
             if pairs:
                 extra["first32_identity"] = round(sum(sum(a == b for a, b in zip(q, r))
@@ -249,7 +255,7 @@ class Dataset:
             yield boundary(0)[0]  # identical scores, different OIDs
             yield boundary(1)[0] * 3
             return
-        if kind not in ("real", "shuffle", "extra") or copies < 1:
+        if kind not in ("real", "shuffle", "extra", "globin") or copies < 1:
             raise ValueError((kind, copies))
         rng = random.Random(938216)
         for block in range(copies):
@@ -257,6 +263,13 @@ class Dataset:
                 if block > 0 and kind == "shuffle":
                     seq = bytearray(seq)
                     rng.shuffle(seq)
+                yield seq
+        if kind == "globin":
+            if __package__:
+                from .family import globins
+            else:
+                from family import globins
+            for _, seq in globins():
                 yield seq
         if kind == "extra":
             for name in EXTRA:

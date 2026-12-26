@@ -13604,17 +13604,29 @@ fn search_call<'a>(
     // calls it with the subject's preliminary statistics `values` (`prelim_run::
     // run_preliminary_with`), alone or inside the masked kernels (`db_masked.rs`).
     let tree_without_end = std::sync::atomic::AtomicBool::new(false);
-    let share = shared::Plan::new(&args, &contexts, &lookup, database,
-        reads && database.is_some() && args.app == BlastpApp::Blastp
-        && args.db_mask_resolved.is_none() && x_soft_subjects.is_none()
-        && !query_chunk && x_blocks.is_none() && phi_call.is_none()
-        && contexts.iter().all(|c| c.is_valid));
+    let share = shared::Plan::new(
+        &args,
+        &contexts,
+        &lookup,
+        database,
+        reads
+            && database.is_some()
+            && args.app == BlastpApp::Blastp
+            && args.db_mask_resolved.is_none()
+            && x_soft_subjects.is_none()
+            && !query_chunk
+            && x_blocks.is_none()
+            && phi_call.is_none()
+            && contexts.iter().all(|c| c.is_valid),
+    );
     // Once selected, every subject uses this plan. Only the standard kernel
     // can enter, so there are no other readers of the old table or diagonals.
-    let (lookup,offset_array_size,diag_array_size) = if share.active() {
+    let (lookup, offset_array_size, diag_array_size) = if share.active() {
         drop(lookup);
-        (empty_aa_lookup(3),0,0)
-    } else {(lookup,offset_array_size,diag_array_size)};
+        (empty_aa_lookup(3), 0, 0)
+    } else {
+        (lookup, offset_array_size, diag_array_size)
+    };
     let kernel = prelim_kernel::BlastpPrelimKernel {
         share: &share,
         args: &args,

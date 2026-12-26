@@ -4,29 +4,85 @@ on:
     branches: [codex/shared-two-hit-f99197f5]
 permissions:
   contents: read
+env:
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  BLAST_USAGE_REPORT: 'false'
 jobs:
-  source:
-    runs-on: ubuntu-slim
-    timeout-minutes: 10
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: devbin, sha: f99197f51284984ddf2a02e3b1b6c914ca8bd052}
+          - {label: newbin, sha: "${{ github.sha }}"}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: f99197f51284984ddf2a02e3b1b6c914ca8bd052
-          sparse-checkout: |
-            LOSAT/src
-            LOSAT/build
-            LOSAT/tests/fixtures/wording
-            LOSAT/examples
-            LOSAT/tests/fasta
-            LOSAT/tests/db_search/delta
+          ref: ${{ matrix.sha }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
       - run: |
+          cd LOSAT
           git rev-parse HEAD
-          git ls-files -s LOSAT > source.manifest
-          tar czf shared-dev.tgz LOSAT source.manifest
-          sha256sum shared-dev.tgz
+          rustc -Vv
+          cargo build --release --locked --bin losat
+          cp target/release/losat ../${{ matrix.label }}
+          sha256sum ../${{ matrix.label }}
       - uses: actions/upload-artifact@v4
         with:
-          name: source
-          path: shared-dev.tgz
-          retention-days: 1
+          name: ${{ matrix.label }}
+          path: ${{ matrix.label }}
+          retention-days: 5
+  experiments:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include: [{"label": "check", "args": "--suite test"}, {"label": "limits", "args": "--suite limits"}, {"label": "max0", "args": "--suite giant --shard 0 --shards 2 --reps 0 --modes dev,auto,off,split,force"}, {"label": "max1", "args": "--suite giant --shard 1 --shards 2 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large0", "args": "--suite large --shard 0 --shards 6 --reps 2 --modes dev,auto,off,split,force"}, {"label": "large1", "args": "--suite large --shard 1 --shards 6 --reps 2 --modes dev,auto,off,split,force"}, {"label": "large2", "args": "--suite large --shard 2 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large3", "args": "--suite large --shard 3 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large4", "args": "--suite large --shard 4 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large5", "args": "--suite large --shard 5 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "panels0", "args": "--suite panels --shard 0 --shards 2"}, {"label": "extra0", "args": "--suite extra --shard 0 --shards 2"}, {"label": "panels1", "args": "--suite panels --shard 1 --shards 2"}, {"label": "extra1", "args": "--suite extra --shard 1 --shards 2"}, {"label": "scale0", "args": "--suite scale --shard 0 --shards 4 --reps 5"}, {"label": "scale1", "args": "--suite scale --shard 1 --shards 4 --reps 5"}, {"label": "scale2", "args": "--suite scale --shard 2 --shards 4 --reps 5"}, {"label": "scale3", "args": "--suite scale --shard 3 --shards 4 --reps 5"}]
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            shared_probe
+            LOSAT/tests/fasta
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*bin'
+          merge-multiple: true
+      - run: |
+          chmod +x devbin newbin
+          if [[ "${{ matrix.label }}" == "check" || "${{ matrix.label }}" == "limits" ]]; then
+            f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+            curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+            echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+            tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+            echo "$PWD/ncbi-blast-2.17.0+/bin" >> "$GITHUB_PATH"
+          fi
+          lscpu | head -26
+          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max || true
+      - run: python3 -u shared_probe/bench.py ${{ matrix.args }} --trace-dir traces | tee results.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.label }}
+          path: |
+            results.log
+            traces/
+          retention-days: 7

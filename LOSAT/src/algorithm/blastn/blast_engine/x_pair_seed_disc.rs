@@ -267,7 +267,6 @@ fn in_scope(x: &Inputs<'_>) -> bool {
             x.small_na_word,
             x.diagnostics,
         )
-        && x.one_subject_owner
 }
 
 /// No NCBI counterpart: whether a chunk with a discontiguous table and the diagonal array (a
@@ -284,7 +283,6 @@ fn in_scope_array(x: &Inputs<'_>) -> bool {
             x.small_na_word,
             x.diagnostics,
         )
-        && x.one_subject_owner
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
@@ -2080,7 +2078,7 @@ pub(super) fn run(
         reach_latest(false);
         return false;
     }
-    let threads = match pool_threads() {
+    let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
@@ -2563,7 +2561,7 @@ fn run_array(
         reach_lean(false);
         return false;
     }
-    let threads = match pool_threads() {
+    let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {

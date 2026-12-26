@@ -3623,10 +3623,11 @@ impl ListedTitles<'_> {
     /// loader first. Where that loader serves a sequence, `-db`'s load is never made and nothing
     /// throws (`ParsedSubject::loaded_by_domain`); where that loader's own lookup or load throws,
     /// the scope asks no other, and its throw is the subject's
-    /// (`ParsedSubject::thrown_by_domain`, where it is not the same one as `-db`'s); else `-db`'s throw stays, and where the domain
-    /// database's lookup gives a sequence that its loader does not serve, the length read by the
-    /// id succeeds (`ParsedSubject::length_by_domain`). Made once, where the titles are read, so
-    /// that the batch's prefetch (`prefetch_stop`), the reports' loads (`HitLoads`) and the find
+    /// (`ParsedSubject::thrown_by_domain`, where it is not the same one as `-db`'s); else
+    /// `-db`'s throw stays, and where the domain database's lookup gives a sequence that its
+    /// loader does not serve, the length read by the id succeeds
+    /// (`ParsedSubject::length_by_domain`). Made once, where the titles are read, so that the
+    /// batch's prefetch (`prefetch_stop`), the reports' loads (`HitLoads`) and the find
     /// of a later batch's query (`query_bioseq::check`) all read the one answer; it is asked as
     /// if the run had posted NCBI's warning of a UTF8String header, on which the answer does not
     /// depend, so that it stays the one that `domain_shown` gets after the post (a post that is

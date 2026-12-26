@@ -20,36 +20,52 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: [mixed50, queries50]
+        series: [previous, large, large40, short, variants, compat]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          ref: 9774741aa44d87266192ec2bbec8a41fdef8ef31
+          sparse-checkout: |
+            scripts
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
+            LOSAT/src
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: paired-binaries
+          pattern: cli-*
+          merge-multiple: true
           path: bin
-          run-id: 51898306312
+          run-id: 51897580415
           github-token: ${{ github.token }}
       - run: |
           set -eu
-          echo "e2f1388c6866fc81147f85b819b576ab7edb03c661c6091c1a8307a179a65ac0  bin/base" | sha256sum -c -
-          echo "e978b877019275dd0f163364649278068d43ca02302b5560ddde83d9fa750764  bin/trial" | sha256sum -c -
+          echo "de99289cc942a2218e4be43997b529e104e0347a100bdd9fdab4bf3a52794af3  bin/base" | sha256sum -c -
+          echo "76ee88edd9bd9552dcf22745e8ae51ea171dd423cc4e86225785e74d871a114a  bin/trial" | sha256sum -c -
           chmod +x bin/base bin/trial
           lscpu
           cat /sys/fs/cgroup/cpu.max || true
-          PYTHONPATH=scripts python3 -u - '${{ matrix.series }}' <<'PYEND'
-          import seed_bench as b
-          # Reuse the original 2,000-query prefix and the exact mixed input
-          # distribution of the short validation run. No new search code.
-          b.CASES["queries50"]=[("short",50_000_000,n,b.EVAL_SEED,"dev t100 d100 f100 ctl50 g100") for n in [2000,4000]]
-          b.CASES["mixed50"]=[("mixed",50_000_000,2000,b.EVAL_SEED+100,b.MAIN+" g100")]
-          b.main()
-          PYEND
+          case '${{ matrix.series }}' in
+            short) runs="pilot tune scaleq scaledb" ;;
+            variants) runs="proper real" ;;
+            compat) runs="" ;;
+            *) runs='${{ matrix.series }}' ;;
+          esac
+          for item in $runs; do
+            python3 -u scripts/seed_bench.py "$item"
+          done
+      - name: Direct comparison
+        if: matrix.series == 'compat'
+        run: |
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+          export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
+          python3 -u scripts/seed_compat.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

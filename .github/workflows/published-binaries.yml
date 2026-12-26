@@ -16,7 +16,8 @@ name: Published binaries
 #    crates.io and Bioconda still have the version before it then (a warning says so); the next weekly
 #    run checks their new files;
 #  - workflow_dispatch;
-#  - a pull request that changes the script or this file: the script's unit tests only.
+#  - a pull request that changes the script, its tests, this file or a release contract: the script's
+#    unit tests only.
 # macOS runners are scarce (platform-checks.yml): one job checks the four macOS files, the x86_64 ones
 # through Rosetta 2.
 on:

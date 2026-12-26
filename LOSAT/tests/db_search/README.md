@@ -4280,14 +4280,14 @@ PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c
 `a` holds one protein under the two definition lines `gb|AAA00001.2| line two` and `gb|AAA00001.1| line one`, then
 `gb|BBB00002.1| another`; `b` holds `gb|AAA00001.1|` and `gb|AAA00001.2|` as two proteins of other letters; `c` holds
 one protein under `gb|AAA00001.2| line two`, `gb|AAA00001.1| line one` and `gb|AAA00001.3| line three`, then
-`gb|BBB00002.1| another`; `d` holds the two proteins of `b` in the other order; `e` holds one protein under `gb||NAMEA
-line L1` and `gb|AAA00005.1|NAMEA line L2`, then `gb|BBB00002.1| another` and `gb|CCC00003.1| third`; `f` holds that
-protein under `gb|QQQ00001.1|gb|AAA00001.2| line one Q` and `gb|AAA00001.1| line two`, then the same two others.
-`q.faa` is the query of the archives of `a` to `d`, `tests/blast_formatter/in/sh1_ids_*.asn`, whose Seq-aligns name
-the subject as `AAA00001.1`, `AAA00001` (no version) and `AAA00001.2`; those of `e` are `sh1_ids_name{y,r,l,m}.asn`
-(the ids `AAA00005.1` with and without the name `NAMEA`), that of `f` is `sh1_ids_pair.asn`; `q2.faa` is the query of
-these (rows `sh1_ids_*` of `tests/blast_formatter/cases.d/d63-sh1.tsv`). Made with NCBI BLAST+ 2.17.0 from
-`LOSAT/tests/blast_formatter`:
+`gb|BBB00002.1| another`; `d` holds the two proteins of `b` in the other order; `e` holds one protein under
+`gb||NAMEA line L1` and `gb|AAA00005.1|NAMEA line L2`, then `gb|BBB00002.1| another` and `gb|CCC00003.1| third`; `f`
+holds that protein under `gb|QQQ00001.1|gb|AAA00001.2| line one Q` and `gb|AAA00001.1| line two`, then the same two
+others. `q.faa` is the query of the archives of `a` to `d`, `tests/blast_formatter/in/sh1_ids_*.asn`, whose Seq-aligns
+name the subject as `AAA00001.1`, `AAA00001` (no version) and `AAA00001.2`; those of `e` are
+`sh1_ids_name{y,r,l,m}.asn` (the ids `AAA00005.1` with and without the name `NAMEA`), that of `f` is
+`sh1_ids_pair.asn`; `q2.faa` is the query of these (rows `sh1_ids_*` of `tests/blast_formatter/cases.d/d63-sh1.tsv`).
+Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     for d in a b c d e f; do makeblastdb -in ../db_search/sh1_ids/$d.faa -dbtype prot -parse_seqids -title $d \
         -out ../db_search/sh1_ids/$d; done

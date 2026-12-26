@@ -1362,6 +1362,151 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     );
 }
 
+/// Runs `read` with the inputs of an object of the protein database `db_search/sh1_ids/<volume>`
+/// and a scope of no query.
+fn with_sh1_ids(volume: &str, read: impl for<'a> Fn(&ObjectInputs<'a>, &ScopeBioseqs<'_, '_>)) {
+    use crate::report::archive::read::options::SeqRange;
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/sh1_ids").join(volume);
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let options = BuiltOptions {
+        program: EProgram::Blastp,
+        setters: Vec::new(),
+        entrez_query: None,
+        first_db_seq: None,
+        final_db_seq: None,
+        gi_list: None,
+        negative_gi_list: None,
+        taxid_list: None,
+        negative_taxid_list: None,
+        db_filtering_algorithm_id: None,
+        db_filtering_algorithm_key: None,
+        subject_masking_type: None,
+        query_masks: None,
+        query_range: SeqRange::EMPTY,
+    };
+    let loaders = LoaderRun::default();
+    let inputs = ObjectInputs {
+        settings: &ApplicationSettings::default(),
+        options: &options,
+        believe: false,
+        choice: &FormatChoice {
+            number: 0,
+            spec: Vec::new(),
+            delimiter: Vec::new(),
+        },
+        formatter: &FormatterOptions::of(&options),
+        matrix_name: None,
+        hitlist: 500,
+        database: Some((name.as_slice(), &db)),
+        taxdb: &TaxdbRun::default(),
+        loaders: &loaders,
+        iteration: Ok(None),
+        subject_index: &std::cell::Cell::new(0),
+        seq_ids: SeqIdsRead::ANY,
+        seq_loc_list: false,
+    };
+    read(&inputs, &ScopeBioseqs::new(&[], &[], &loaders, false));
+}
+
+/// The Seq-id of `text`.
+fn sh1_id(text: &str) -> ParsedSeqId {
+    use crate::seqid::accguide::parse_flags;
+    crate::seqid::parse::seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {})
+        .expect("a Seq-id")
+}
+
+/// Line WQA item D63-sh1: a hit's description line takes its title from a second lookup, by the
+/// display id, not from the Bioseq that the hit's own id found (`Subjects::hit_title`). With the
+/// prefetch `gb|AAA00005.1|NAMEA` loads `e`'s sequence by its line `L1` and `gb|AAA00005.1|` by
+/// `L2`, whose display id is the first again: NCBI BLAST+ 2.17.0 writes `line L1` for the hit
+/// `gb|AAA00005.1|` (row `sh1_ids_namel_sh1`), and `line L2` where no load came before that hit's
+/// (`sh1_ids_namel_nphs3`).
+#[test]
+fn a_hits_title_is_that_of_the_second_lookup() {
+    let (named, bare) = (sh1_id("gb|AAA00005.1|NAMEA"), sh1_id("gb|AAA00005.1|"));
+    with_sh1_ids("e", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        subjects.prefetch(inputs, scope, &[&named, &bare]).unwrap();
+        let loaded = subjects.index_of(inputs, scope, &named).unwrap();
+        let index = subjects.index_of(inputs, scope, &bare).unwrap();
+        assert_ne!(index, loaded);
+        assert!(subjects.describes_apart(index, &bare));
+        let title = subjects.hit_title(inputs, scope, index, &bare).unwrap();
+        let expected = HitTitle {
+            of: TitleOf::Line(0),
+            held: Some(loaded),
+            loaded: None,
+        };
+        assert_eq!(title, expected);
+    });
+    with_sh1_ids("e", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let index = subjects.index_of(inputs, scope, &bare).unwrap();
+        let title = subjects.hit_title(inputs, scope, index, &bare).unwrap();
+        assert_eq!((title.of, title.loaded), (TitleOf::Own, None));
+    });
+}
+
+/// Line WQA item D63-sh1: the first lookup finds the hit's subject by the hit's own id, and the
+/// display id is that of the line that holds this id: without the prefetch `gb|AAA00001|` finds
+/// the Bioseq that `gb|AAA00001.1|` loaded, `a`'s `line one`, and its display id
+/// `gb|AAA00001.2|`, which that Bioseq does not hold, loads `line two` (row `sh1_ids_apart_np`:
+/// NCBI BLAST+ 2.17.0 writes `AAA00001.2 line two`).
+#[test]
+fn a_hits_display_id_is_that_of_the_line_of_its_own_id() {
+    let (versioned, bare) = (sh1_id("gb|AAA00001.1|"), sh1_id("gb|AAA00001|"));
+    with_sh1_ids("a", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let index = subjects.index_of(inputs, scope, &versioned).unwrap();
+        assert_eq!(subjects.index_of(inputs, scope, &bare).unwrap(), index);
+        assert!(!subjects.describes_apart(index, &versioned));
+        assert!(subjects.describes_apart(index, &bare));
+        let title = subjects.hit_title(inputs, scope, index, &bare).unwrap();
+        let expected = HitTitle {
+            of: TitleOf::Line(0),
+            held: None,
+            loaded: Some(sh1_id("gb|AAA00001.2|")),
+        };
+        assert_eq!(title, expected);
+    });
+}
+
+/// Line WQA item D63-sh1: `gb|AAA00001|` of `f` alone loads the Bioseq of `line two`, while the
+/// formatters take `line one Q`, which holds the id too, for it (`LoaderGives::other_line`):
+/// refused where the loader is asked for it, the prefetch's lookup among them, but not where the
+/// scope holds a Bioseq that the id finds, that of `gb|AAA00001.1|` (rows `sh1_ids_pair_np*`), nor
+/// for a hit that NCBI's report never reads.
+#[test]
+fn a_bioseq_of_another_line_than_the_shown_is_refused_only_where_the_loader_gives_it() {
+    let (versioned, bare) = (sh1_id("gb|AAA00001.1|"), sh1_id("gb|AAA00001|"));
+    with_sh1_ids("f", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let index = subjects.index_of(inputs, scope, &versioned).unwrap();
+        assert_eq!(subjects.index_of(inputs, scope, &bare).unwrap(), index);
+    });
+    let refused = |result: Result<()>| {
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains(SCOPE_ELSEWHERE), "{err}");
+    };
+    with_sh1_ids("f", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        refused(subjects.index_of(inputs, scope, &bare).map(|_| ()));
+    });
+    with_sh1_ids("f", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        let ids = [&versioned, &bare];
+        refused(subjects.prefetch(inputs, scope, &ids).map(|_| ()));
+    });
+    with_sh1_ids("f", |inputs, scope| {
+        let mut subjects = Subjects::default();
+        assert!(subjects.index_unread(inputs, scope, &bare).is_ok());
+    });
+}
+
 /// Line RG-KB item 12i-d2: the scope keeps every text tree's handles from the start
 /// (`ScopeBioseqs::new`'s `load_names`) only where a database is read and an id that the object
 /// looks up there is a `pir` or `prf` accession alone that packs; a query location of another id,

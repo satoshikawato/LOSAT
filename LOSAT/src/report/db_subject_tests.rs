@@ -5576,6 +5576,35 @@ fn a_scan_of_the_loaders_ids_that_dropped_none_is_re_armed_only_by_a_set_that_ca
     assert!(!ids.entries.contains_key(&199) && ids.entries.contains_key(&200));
 }
 
+// Line WQA item D63-sh1: the second lookup of a description line asks the Bioseqs that the scope
+// holds, then the loader's ids of the sequences loaded, whose answer is a load by the id's own line
+// that a later lookup finds held; an id of neither gives none.
+#[test]
+fn a_display_id_finds_a_held_bioseq_or_loads_the_line_that_holds_it() {
+    let set = lines(vec![vec![gb("AAA00001", 2)], vec![gb("AAA00001", 1)]]).set;
+    let subject = ParsedSubject::of_seq_align_id(set, Some(&gb("AAA00001", 1)))
+        .unwrap()
+        .in_database(DbSequence::of_unrestricted(0));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(
+        walk.report_load(&subject, true),
+        (Some(HitLoad::Loaded), None)
+    );
+    let found = |line, loaded| DisplayFound::Bioseq {
+        sequence: DbSequence::of_unrestricted(0),
+        line,
+        loaded,
+    };
+    for (id, expected) in [
+        (gb_unversioned("AAA00001"), found(1, false)),
+        (gb("AAA00001", 2), found(0, true)),
+        (gb("AAA00001", 2), found(0, false)),
+        (gb("BBB00002", 1), DisplayFound::Nowhere),
+    ] {
+        assert_eq!(walk.report_display(&IdKeys::of(&id)), expected, "{id:?}");
+    }
+}
+
 #[test]
 fn an_id_that_resolved_to_nothing_stays_unresolved_in_its_scope() {
     // Review 1 of line DBID holdrec, `ahA1`: A's lookup gives Y, whose line does not hold A's

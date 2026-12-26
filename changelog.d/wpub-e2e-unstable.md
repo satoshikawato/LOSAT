@@ -6,4 +6,4 @@
   alignments or the lines of a download above it change, and the message does not become shorter. A line of a
   download that goes with the page at its top can still move them, and so can the notice of a new version of LOSAT Web,
   and, after a key pressed elsewhere, what comes or goes above them while the focus is on a control on the screen or an
-  alignment is being read, or once the key scrolled the page.
+  alignment is being read, or once a key scrolled the page or the page jumped to an alignment, until the pointer moves.

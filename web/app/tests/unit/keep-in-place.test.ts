@@ -1040,11 +1040,14 @@ describe('the place under the resting pointer, where neither the reader nor the 
     const next = element(() => ({ top: 1100 - win.scrollY, bottom: 1120 - win.scrollY }));
     const states: [string, () => void][] = [
       ['the jump', () => undefined],
+      // WebKit sends a move of the still pointer after a scroll, over what came under it.
+      ['a still pointer’s move', () => act('pointermove', { clientX: 300, clientY: 400, movementX: 0, movementY: 0, target: canvas })],
       ['Shift', () => act('keydown')],
       ['the focus on the alignment', () => (page.activeElement = label)],
       ['Tab to "Next Match"', () => (act('keydown'), (page.activeElement = next))],
       ['ArrowDown', () => (act('keydown'), (win.scrollY += 40))],
-      ['a click on nothing took the focus', () => (page.activeElement = body)],
+      ['Shift after it', () => act('keydown')],
+      ['the control with the focus left the page', () => (page.activeElement = body)],
     ];
     for (const [state, enter] of states) {
       enter();
@@ -1080,13 +1083,28 @@ describe('the place under the resting pointer, where neither the reader nor the 
     expect(win.scrollY).toBe(112);
   });
 
-  it('is nothing after a key that scrolled the page: the reader reads what came', async () => {
+  it('is nothing after a key that scrolled the page, nor after the next key: the reader reads what came', async () => {
     const { at } = plotUnderPointer(1200, 1000);
     page.activeElement = body;
     act('keydown');
     win.scrollY = 1100;
-    await keepInPlace(NOWHERE, () => (at.laid += 22));
-    expect(win.scrollY).toBe(1100);
+    for (const next of ['nothing', 'Shift']) {
+      if (next === 'Shift') act('keydown');
+      await keepInPlace(NOWHERE, () => (at.laid += 22));
+      expect(win.scrollY, next).toBe(1100);
+    }
+  });
+
+  it('is nothing where a change brought it under the pointer', async () => {
+    const { at } = plotUnderPointer(1500, 1000, { target: element(() => ({ top: 1100 - win.scrollY, bottom: 1450 - win.scrollY })) });
+    page.activeElement = body;
+    act('keydown');
+    // What was above the plot goes: the plot comes up under the pointer, which rests at 400 px.
+    await keepInPlace(NOWHERE, () => (at.laid -= 200));
+    expect(win.scrollY).toBe(1000);
+    // An alignment's text comes above it.
+    await keepInPlace(NOWHERE, () => (at.laid += 300));
+    expect(win.scrollY).toBe(1000);
   });
 
   it('is nothing after a Tab to a control on the screen', async () => {

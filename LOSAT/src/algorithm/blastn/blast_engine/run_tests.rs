@@ -1828,6 +1828,8 @@ fn hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list() {
             .collect();
         let scan = HardScan::Nucleotide {
             scanned_word: word as usize,
+            lead: 0,
+            ungapped: false,
         };
         let shape = HardMaskShape::of_scan(&stored, None, &|| Some(length as usize), scan, None);
         // The same shape from the bounds of the length that the index gives (the packed bytes

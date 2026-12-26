@@ -1154,13 +1154,17 @@ impl BlastnDatabase {
     }
 
     /// LOSAT's refusals of the search masked with `mask` (`ResolvedMask::check_losat_limits`),
-    /// whose scan reads words of `scanned_word` letters.
-    pub(super) fn check_mask_limits(&self, mask: &ResolvedMask, scanned_word: usize) -> Result<()> {
-        mask.check_losat_limits(
-            &self.db,
-            self.program,
-            crate::blastinput::db_mask::HardScan::Nucleotide { scanned_word },
-        )
+    /// whose scan is `scan`. The soft ranges of the sequences that the MegaBLAST index `index`
+    /// covers are not scanned (`LoadedIndex::covers`).
+    pub(super) fn check_mask_limits(
+        &self,
+        mask: &ResolvedMask,
+        scan: crate::blastinput::db_mask::HardScan,
+        index: Option<&crate::dbindex::search::LoadedIndex>,
+    ) -> Result<()> {
+        mask.check_losat_limits_where(&self.db, self.program, scan, &|oid| {
+            index.is_none_or(|index| !index.covers(oid))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:197-218 and
@@ -1174,10 +1178,11 @@ impl BlastnDatabase {
     /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges (`kind`
     /// soft) or, with `-db_hard_mask`, its hard ranges (blast_engine.c:165-176). The soft ranges
     /// are clamped to the letters of the sequence's packed bytes
-    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans lies there (the search of
+    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans ends there (the search of
     /// a sequence whose scan reads past them is refused before it starts,
-    /// `blastinput::db_mask::first_past_scan`), so the clamp changes only ranges that are not
-    /// scanned, and the scan's sums of their ends cannot wrap.
+    /// `blastinput::db_mask::first_past_scan`) and finds no other match before the sequence
+    /// (`core::subject_split::ScanReach::Before`), so the clamp changes no hit, and the scan's
+    /// sums of the ends cannot wrap.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn seq_ranges_into(
         &self,

@@ -54,11 +54,24 @@ pub fn complement_masks(masks: &[(u32, u32)], length: usize, ranges: &mut Vec<(i
 pub enum ScanData {
     /// A BLASTN sequence of `letters` letters, four to a byte: `letters / 4 + 1` bytes, the last
     /// one holding the remainder (`[0, 4 * (letters / 4 + 1))` as letters).
-    Packed { letters: usize },
+    Packed {
+        letters: usize,
+        /// The letters before 0 that a scanned range may start at with the narrowest lookup word
+        /// of the search ([`ScanReach::Before`]).
+        lead: i64,
+        /// The hits are evaluated again on the unpacked letters (`-ungapped` with
+        /// `-db_hard_mask`), which hold one sentinel past the last: a range ends there at most.
+        unpacked: bool,
+    },
     /// A protein sequence or a translated frame of `length` residues, with the sentinel (`NULLB`)
     /// at `-1` and at `length`; `zero_words`: the query's lookup table can hold a word with the
-    /// residue 0, the sentinel (`blastinput::db_mask::HardScan`).
-    Residues { length: usize, zero_words: bool },
+    /// residue 0, the sentinel (`blastinput::db_mask::HardScan`); `readable`: the bytes around it
+    /// that NCBI has set or mapped, `[first, end)` in the sequence's (or frame's) coordinates.
+    Residues {
+        length: usize,
+        zero_words: bool,
+        readable: (i64, i64),
+    },
 }
 
 /// Where the scan of a range reads ([`scan_reach`]).
@@ -69,6 +82,10 @@ pub enum ScanReach {
     /// A protein or translated range whose words past `[0, length + 1)` each hold a sentinel and
     /// cannot hit: searched as [`clip_to_residues`] cuts it, with the same hits.
     Clipped,
+    /// A BLASTN range that starts before the sequence by no more than `lead` letters: its scan
+    /// finds the sequence's own matches where the lookup word of the query batch is short enough
+    /// (`blastinput::db_mask::ResolvedMask::check_batch_scan`), and is then searched from 0.
+    Before,
     /// A word of the range lies wholly outside the sequence's data (another sequence's letters,
     /// another frame's, or outside the buffer), or holds a sentinel that can hit: refused.
     Past,
@@ -87,29 +104,46 @@ pub enum ScanReach {
 // with the residue 0 (blast_aalookup.c:503-509), `zero_words`.
 /// Where the scan of the range `[left, right)` (`i64`: NCBI's `Int4` values of a stored mask,
 /// widened) of words of `word` letters reads in `data`: a range shorter than a word is not
-/// scanned. BLASTN: [`ScanReach::Past`] iff `left < 0` or `right` past the last byte's letters.
-/// Protein and translated: `Past` iff a word lies wholly outside `[-1, length + 1)` (`left <
-/// -word` or `right > length + word`), or with `zero_words` the range reads past `[0, length + 1)`
-/// (a sentinel word that can hit before the sequence or one past its end sentinel); else
-/// [`ScanReach::Clipped`] iff it reads past `[0, length + 1)`.
+/// scanned. BLASTN: [`ScanReach::Past`] iff `left < -lead` or `right` past the last byte's letters
+/// (with `unpacked`, past the sentinel after the last letter), else [`ScanReach::Before`] iff
+/// `left < 0`. Protein and translated: `Past` iff a word lies wholly outside `[-1, length + 1)`
+/// (`left < -word` or `right > length + word`), the range leaves `readable`, or with `zero_words`
+/// it reads past `[0, length + 1)` (a sentinel word that can hit before the sequence or one past
+/// its end sentinel); else [`ScanReach::Clipped`] iff it reads past `[0, length + 1)`.
 pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanReach {
     let word = word as i64;
     if right - left < word {
         return ScanReach::Own;
     }
     match data {
-        ScanData::Packed { letters } => {
-            let end = 4 * (letters as i64 / 4 + 1);
-            if left < 0 || right > end {
+        ScanData::Packed {
+            letters,
+            lead,
+            unpacked,
+        } => {
+            let letters = letters as i64;
+            let end = if unpacked {
+                letters + 1
+            } else {
+                4 * (letters / 4 + 1)
+            };
+            if left < -lead || right > end {
                 ScanReach::Past
+            } else if left < 0 {
+                ScanReach::Before
             } else {
                 ScanReach::Own
             }
         }
-        ScanData::Residues { length, zero_words } => {
+        ScanData::Residues {
+            length,
+            zero_words,
+            readable: (first, end),
+        } => {
             let length = length as i64;
             let outside = left < 0 || right > length + 1;
-            if left < -word || right > length + word || (zero_words && outside) {
+            if left < first.max(-word) || right > end.min(length + word) || (zero_words && outside)
+            {
                 ScanReach::Past
             } else if outside {
                 ScanReach::Clipped
@@ -118,6 +152,12 @@ pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanRea
             }
         }
     }
+}
+
+/// The letters that [`clip_to_residues`] leaves of the range `[left, right)` of a protein sequence
+/// or a frame of `length` residues (below 1: none).
+pub fn clipped_letters(left: i64, right: i64, length: usize) -> i64 {
+    right.min(length as i64 + 1) - left.max(0)
 }
 
 /// The range `range` of a chunk at `offset` (chunk coordinates) of a protein sequence or a frame of
@@ -130,8 +170,9 @@ pub fn clip_to_residues(range: (i32, i32), offset: usize, length: usize) -> (i32
 }
 
 /// The soft range `range` of a BLASTN sequence of `letters` letters, clamped to the letters of its
-/// packed bytes, `[0, 4 * (letters / 4 + 1)]` ([`clamp_to_data`]): a range NCBI scans lies there
-/// (else the search is refused, [`ScanReach::Past`]), so only ranges it does not scan change, and
+/// packed bytes, `[0, 4 * (letters / 4 + 1)]` ([`clamp_to_data`]): a range NCBI scans ends there
+/// (else the search is refused, [`ScanReach::Past`]) and starts there or finds no other match
+/// before it ([`ScanReach::Before`]), so no hit changes, and
 /// the scan's `Int4` sums of their ends (`left + word`, `right - word`) cannot wrap.
 pub fn clip_to_packed(range: (i32, i32), letters: usize) -> (i32, i32) {
     clamp_to_data(range, 0, 4 * (letters as i64 / 4 + 1))

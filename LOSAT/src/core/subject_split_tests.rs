@@ -105,7 +105,11 @@ fn protein_chunks_of_overlapping_masks_have_signed_lengths() {
 // widened `r - l` of NCBI's `Int4` values.
 #[test]
 fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
-    let packed = ScanData::Packed { letters: 1000 };
+    let packed = ScanData::Packed {
+        letters: 1000,
+        lead: 0,
+        unpacked: false,
+    };
     // L = 1000: 251 bytes, letters [0, 1004).
     assert_eq!(scan_reach(990, 1004, 11, packed), ScanReach::Own);
     assert_eq!(scan_reach(990, 1005, 11, packed), ScanReach::Past);
@@ -121,6 +125,7 @@ fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
     let frame = ScanData::Residues {
         length: 332,
         zero_words: false,
+        readable: (i64::MIN, i64::MAX),
     };
     assert_eq!(scan_reach(-3, 100, 3, frame), ScanReach::Clipped);
     assert_eq!(scan_reach(-4, 100, 3, frame), ScanReach::Past);
@@ -133,6 +138,7 @@ fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
     let zero = ScanData::Residues {
         length: 332,
         zero_words: true,
+        readable: (i64::MIN, i64::MAX),
     };
     assert_eq!(scan_reach(0, 333, 3, zero), ScanReach::Own);
     assert_eq!(scan_reach(0, 334, 3, zero), ScanReach::Past);
@@ -146,6 +152,73 @@ fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
         scan_reach(2_000_000_000, -2_000_000_000, 11, packed),
         ScanReach::Own
     );
+}
+
+// A BLASTN range that starts before the sequence is left to the query batches as far as `lead`.
+#[test]
+fn scan_reach_leaves_a_start_within_the_lead_to_the_batches() {
+    let packed = |lead| ScanData::Packed {
+        letters: 1000,
+        lead,
+        unpacked: false,
+    };
+    assert_eq!(scan_reach(-3, 1000, 11, packed(3)), ScanReach::Before);
+    assert_eq!(scan_reach(-1, 1004, 11, packed(3)), ScanReach::Before);
+    assert_eq!(scan_reach(-4, 1000, 11, packed(3)), ScanReach::Past);
+    assert_eq!(scan_reach(-1, 1005, 11, packed(3)), ScanReach::Past);
+    assert_eq!(scan_reach(-1, 1000, 11, packed(0)), ScanReach::Past);
+    assert_eq!(scan_reach(0, 1000, 11, packed(3)), ScanReach::Own);
+    // Shorter than a word: not scanned.
+    assert_eq!(scan_reach(-3, 7, 11, packed(3)), ScanReach::Own);
+}
+
+// `-ungapped` with `-db_hard_mask`: kept to `L + 1` at every `L % 4`, refused from `L + 2`.
+#[test]
+fn scan_reach_of_unpacked_letters_ends_at_the_sentinel() {
+    for letters in 1000..1004usize {
+        let data = |unpacked| ScanData::Packed {
+            letters,
+            lead: 0,
+            unpacked,
+        };
+        let end = letters as i64 + 1;
+        assert_eq!(scan_reach(900, end, 11, data(true)), ScanReach::Own);
+        assert_eq!(scan_reach(900, end + 1, 11, data(true)), ScanReach::Past);
+        assert_eq!(scan_reach(900, 1004, 11, data(false)), ScanReach::Own);
+    }
+}
+
+// The bytes that NCBI has set or mapped bound a range within the word past the sentinels.
+#[test]
+fn scan_reach_keeps_residues_in_the_readable_bytes() {
+    let data = |readable| ScanData::Residues {
+        length: 332,
+        zero_words: false,
+        readable,
+    };
+    let at_start = data((-1, i64::MAX));
+    assert_eq!(scan_reach(-1, 332, 3, at_start), ScanReach::Clipped);
+    assert_eq!(scan_reach(-2, 332, 3, at_start), ScanReach::Past);
+    let at_end = data((i64::MIN, 334));
+    assert_eq!(scan_reach(100, 334, 3, at_end), ScanReach::Clipped);
+    assert_eq!(scan_reach(100, 335, 3, at_end), ScanReach::Past);
+    // Further bytes do not widen the bound of the words.
+    let wide = data((-100, 1000));
+    assert_eq!(scan_reach(-4, 332, 3, wide), ScanReach::Past);
+    assert_eq!(scan_reach(100, 336, 3, wide), ScanReach::Past);
+}
+
+// The letters left are those of `clip_to_residues`.
+#[test]
+fn clipped_letters_are_those_of_the_clip() {
+    for range in [(331, 335), (-3, 100), (330, 334), (10, 20), (-2, 334)] {
+        let (left, right) = clip_to_residues(range, 0, 332);
+        assert_eq!(
+            clipped_letters(i64::from(range.0), i64::from(range.1), 332),
+            i64::from(right - left)
+        );
+    }
+    assert_eq!(clipped_letters(331, 335, 332), 2);
 }
 
 // The clamp of the soft ranges: lefts into `[0, end]`, rights into `[-1, end]` of the sequence

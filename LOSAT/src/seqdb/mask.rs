@@ -848,7 +848,8 @@ impl SeqDb {
     /// masks; `None` where they give none or cannot be read) and a function that reads the
     /// sequence's length (the sequence's index and its last byte; `None` when they cannot be
     /// read, and `test` then gives `Err(())`), which `test` calls only where the bounds do not
-    /// decide (review 2 S4 of M4a-2b: three reads per sequence were most of the walk). No NCBI
+    /// decide (review 2 S4 of M4a-2b: three reads per sequence were most of the walk), and the
+    /// sequence's place in the database ([`MaskedSequence`]). No NCBI
     /// counterpart: a check of the masks before the search for LOSAT's refusals
     /// (`blastinput::db_mask`, series NP, M4a-2b), with `-db_hard_mask` only. The masks are read
     /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks or length
@@ -861,6 +862,7 @@ impl SeqDb {
             &[(u32, u32)],
             Option<(usize, usize)>,
             &dyn Fn() -> Option<usize>,
+            MaskedSequence<'_>,
         ) -> Result<Option<T>, ()>,
     ) -> Option<(u32, PathBuf, T)> {
         const WALK_BLOCK: u32 = 4096;
@@ -932,14 +934,15 @@ impl SeqDb {
                         self.nucleotide_length(seq_ordinal).ok()
                     }
                 };
-                match test(masks, length_bounds, &length) {
+                let sequence = MaskedSequence {
+                    oid: self.volume_ranges[run.volume].oid(vol_oid),
+                    volume,
+                    vol_oid,
+                };
+                match test(masks, length_bounds, &length, sequence) {
                     Ok(None) => {}
                     Ok(Some(found)) => {
-                        return Some((
-                            self.volume_ranges[run.volume].oid(vol_oid),
-                            self.volumes[run.volume].base().to_path_buf(),
-                            found,
-                        ))
+                        return Some((sequence.oid, volume.base().to_path_buf(), found))
                     }
                     Err(()) => return None,
                 }
@@ -1039,6 +1042,27 @@ impl SeqDb {
             }
         }
         false
+    }
+}
+
+/// The place of a sequence of [`SeqDb::first_searched_masks`] in the database.
+#[derive(Clone, Copy)]
+pub struct MaskedSequence<'a> {
+    /// The NCBI OID (as `blastdbcmd`'s `%o`).
+    pub oid: u32,
+    volume: &'a Volume,
+    vol_oid: u32,
+}
+
+impl MaskedSequence<'_> {
+    /// The path of the sequence's volume.
+    pub(crate) fn volume_path(&self) -> &Path {
+        self.volume.base()
+    }
+
+    /// `Volume::protein_mapped_bytes` of the protein.
+    pub(crate) fn mapped_bytes(&self) -> Option<(i64, i64)> {
+        self.volume.protein_mapped_bytes(self.vol_oid)
     }
 }
 

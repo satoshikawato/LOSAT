@@ -1111,14 +1111,19 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
         assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
     }
     // With `-query_loc` the length of each record is the interval's as given, as its `qlen`: 100
-    // for e1 too, which has no letters (NCBI BLAST+ 2.17.0 writes 100).
+    // for e1 too, which has no letters (NCBI BLAST+ 2.17.0 writes 100). The first two records alone:
+    // letters 1 to 100 of the third do not hold the pattern, which ends the run with an error.
     let search = validate(
         Program::Psiblast,
         &["-num_iterations", "1", "-query_loc", "1-100"],
     )
     .unwrap();
+    let inputs = Inputs::database(&queries[..2], "tests/db_search/paja")
+        .named(query_name, "ignored")
+        .phi_pattern(&pattern);
     let outcome = run_collect(&search, inputs, &["6 qseqid qlen"]).unwrap();
-    let rows = std::str::from_utf8(&outcome.reports[0].bytes).unwrap();
+    let report = std::str::from_utf8(&outcome.reports[0].bytes).unwrap();
+    let rows: Vec<&str> = report.lines().filter(|line| line.contains('\t')).collect();
     let records: Vec<String> = outcome
         .hsps
         .iter()
@@ -1127,7 +1132,7 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
             format!("{id}\t{}", record.query_length)
         })
         .collect();
-    assert_eq!(rows.lines().collect::<Vec<_>>(), records);
+    assert_eq!(rows, records);
     assert!(outcome.hsps.iter().any(|record| record.q_idx == 0));
     assert!(outcome.hsps.iter().all(|record| record.query_length == 100));
 }

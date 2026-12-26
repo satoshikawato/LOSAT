@@ -1808,9 +1808,9 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // writer (also for its null row below). Where the merge of the same HSPs, every row of
             // the program's molecules, stops on the query's own Bioseq too, that Bioseq is the
             // cause, not the mark (blast_formatter row `6i_tna700oth_1`: kb12h_tn_a700_db_1's
-            // query of the molecule `other`). The subjects' found molecules go with the marks: a
-            // subject of the other molecule marks the query row too, and is the cause itself in
-            // the row `6i_v_sA_1`.
+            // query of the molecule `other`). The subjects' found molecules go with the marks: in
+            // an untranslated section a subject of the other molecule marks the query row too, and
+            // is the cause itself in the row `6i_v_sA_1`.
             Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
                 let of_program = Hsps {
                     other_queries: Vec::new(),

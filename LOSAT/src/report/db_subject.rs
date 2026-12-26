@@ -1462,6 +1462,22 @@ enum AnchoredRow {
     },
 }
 
+impl AnchoredRow {
+    /// The row of an alignment whose load of `subject` gave `shown`: another sequence's, or the
+    /// subject's own ([`ScopeWalk::answer`], where its lookup alone would leave the handle empty),
+    /// whose record the writers write by the line of that load.
+    fn of_shown(shown: ShownInstead, subject: &ParsedSubject) -> Self {
+        match shown.written() {
+            Some((sequence, line)) if subject.sequence == Some(sequence) => Self::Own {
+                sequence: Some(sequence),
+                line: line as u32,
+                target: line as u32,
+            },
+            written => Self::Shown(written),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-462 (cited at
 // `ScopeWalk`: a blob is the OID and the requested handle; a new one registers every line)
 /// A load of a walk ([`ScopeWalk`]) that NCBI's places before the lookup answered with a sequence
@@ -3835,6 +3851,12 @@ impl ScopeWalk {
             .or_else(|| self.registered_place(handle))?;
         self.scope.cache.insert(handle, CachedAnswer::new(resolved));
         match Self::answer(subject, Some(resolved)) {
+            // The subject's own Bioseq: its own title, as where the load gave it.
+            HitLoad::Shown(shown)
+                if shown.holder().is_some() && shown.holder() == subject.sequence =>
+            {
+                None
+            }
             HitLoad::Shown(shown) => Some(shown.given_by(ShownBy::Display)),
             _ => None,
         }
@@ -11464,7 +11486,7 @@ impl HitLoads {
                             shown_keys.iter().filter_map(|&key| {
                                 let subject = parsed(key)?;
                                 let row = match answers.get(&key)? {
-                                    HitLoad::Shown(shown) => AnchoredRow::Shown(shown.written()),
+                                    HitLoad::Shown(shown) => AnchoredRow::of_shown(shown, subject),
                                     HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
                                         sequence: None,
                                         line: NO_LINE,
@@ -12658,7 +12680,7 @@ impl HitLoads {
                     let key = *reads.hits[hit].first()?;
                     let subject = first(hit)?;
                     let row = match state[hit]? {
-                        Read::Shown(shown) => AnchoredRow::Shown(shown.written()),
+                        Read::Shown(shown) => AnchoredRow::of_shown(shown, subject),
                         Read::Loads(_) => AnchoredRow::Own {
                             sequence: places[hit].map(|(sequence, _)| sequence),
                             line: places[hit].map_or(NO_LINE, |(_, line)| line),

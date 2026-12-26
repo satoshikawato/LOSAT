@@ -90,7 +90,7 @@ In LOSAT's benchmark, 21 complete runs of 14 published tools (ABRicate, AMRFinde
 
 ### Compare a pipeline on BLAST+ and LOSAT
 
-To compare your own pipeline on both programs—final results, time and smallest memory limit—wrap it in a script that writes all outputs into the directory given as `$1`. The example below (`pipeline.sh`, executable) runs `blastp` and summarizes its hits; replace it with your own tool or script:
+To compare your own pipeline on both programs (final results, time and smallest memory limit), wrap it in a script that writes all outputs into the directory given as `$1`. The example below (`pipeline.sh`, executable) runs `blastp` and summarizes its hits; replace it with your own tool or script:
 
 ```bash
 #!/bin/bash
@@ -106,17 +106,20 @@ awk -F'\t' '!($1 in n) {best[$1] = $2 "\t" $3 "\t" $6; order[++k] = $1} {n[$1]++
 Run it once with BLAST+'s `bin` directory (`NCBI_BIN`) and once with LOSAT's shims (`SHIMS`, from `losat --install-shims DIR`), then compare the entire output directories and print wall time and peak memory:
 
 ```bash
+NCBI_BIN=/path/to/ncbi-blast-2.17.0+/bin
+SHIMS=$HOME/.local/share/losat-shims
 for arm in ncbi losat; do
   [ $arm = ncbi ] && bin=$NCBI_BIN || bin=$SHIMS
+  PATH="$bin:$PATH" blastp -version | head -1
   PATH="$bin:$PATH" /usr/bin/time -v -o $arm.time ./pipeline.sh $arm; echo "$arm: exit $?"
 done
 diff -r ncbi losat && echo "same results"
 grep -E "Elapsed|Maximum resident" ncbi.time losat.time
 ```
 
-`diff -r` checks the final results (`summary.tsv`), not only the BLAST table; mask or ignore dates, version lines and output paths if your tool writes them. `/usr/bin/time -v` reports the largest single process (`Maximum resident set size`), not the sum of all processes in the pipeline.
+The first line of each run names the program: LOSAT's contains `LOSAT`. `diff -r` checks the final results (`summary.tsv`), not only the BLAST table; mask or ignore dates, version lines and output paths if your tool writes them. `/usr/bin/time -v` reports the largest single process (`Maximum resident set size`), not the sum of all processes in the pipeline.
 
-To find the smallest memory limit across the whole pipeline (needs Linux with systemd and cgroup v2), first print `memory.max` once inside a scope to make sure limits take effect (it must print `1073741824`; under WSL 2 and on cgroup v1 systems, `systemd-run` accepts the option without setting a limit):
+To find the smallest memory limit of the whole pipeline, you need Linux with systemd and cgroup v2. First print `memory.max` from inside a scope. It must print `1073741824`. Where memory is still under cgroup v1, as in WSL 2 before version 2.5.1, this command fails and `systemd-run` accepts the option without setting a limit:
 
 ```bash
 systemd-run --user --scope -q -p MemoryMax=1G -p MemorySwapMax=0 \
@@ -137,4 +140,4 @@ for arm in ncbi losat; do
 done
 ```
 
-Each line shows whether the run exited `0` with the same output as the unlimited run. Both checks are needed because some tools continue and exit `0` with different results after a search process is killed; keep `timeout` in place because a run near its memory limit can slow down without end.
+Each line shows whether the run exited `0` with the same output as the unlimited BLAST+ run. Both checks are needed because some tools continue and exit `0` with different results after one of their processes is killed; keep `timeout` in place because a run near its memory limit can slow down without end.

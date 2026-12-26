@@ -1,6 +1,7 @@
 - The search programs now write a `-db` sequence whose Seq-align ID is a pdb ID without a chain
   (`pdb|1ABC|`) and whose lookup first gives a sequence of another chain (`pdb|1ABC|AB`,
-  `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: NCBI BLAST+ gets no sequence by that ID, so the
+  `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: unless the run has already loaded that sequence by
+  another of its IDs (see below), NCBI BLAST+ gets no sequence by that ID, so the
   reports show `Unknown`, skip the alignment as no longer in the database and give length 0, and
   `-outfmt 13` to `16` and a table's `slen` without other subject fields give the length of the
   sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`. LOSAT
@@ -19,6 +20,10 @@
   With `-sorthits` LOSAT also writes it where the sort puts no hit of a matching ID next to it
   (`lcl|300` never matches `bbs|300`). Before, LOSAT refused such a sequence in every format but
   `-outfmt 18`; `losat blast_formatter` still refuses it.
+- Where the run has already loaded such a sequence for another hit whose ID it also holds
+  (`gb|AAA00001|` for `pdb|1ABC|` with the second ID `gb|AAA00001.1|`; in the same query batch or an
+  earlier one), NCBI BLAST+ finds it by its own ID after all, and LOSAT writes its own IDs, title,
+  length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

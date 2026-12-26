@@ -3985,7 +3985,10 @@ impl ScopeWalk {
     /// subject's own record ([`ParsedSubject::own`]: the subject or a copy of its record) is
     /// `HitLoad::Loaded`, or `HitLoad::Placed` where the lookup gives none of it
     /// ([`ParsedSubject::lookup_gives_other_than`]: a place before the lookup gave it) by a
-    /// holder or a weak match, which NCBI's places reach; by an order that LOSAT does not know
+    /// holder or a weak match, which NCBI's places reach, or, where the lookup alone would leave
+    /// the handle empty ([`ParsedSubject::empty_handle_by_lookup_alone`]), `HitLoad::Shown` with
+    /// that sequence as its own holder, so that the writers write its record instead of the empty
+    /// handle's; by an order that LOSAT does not know
     /// (`ShownBy::Order`, `ShownBy::Calls`), it is an unnamed sequence (`HitLoad::Shown`,
     /// refused: the lookup's answer may come first). Another sequence's, also the one that the
     /// subject's own lookup gives
@@ -4000,10 +4003,12 @@ impl ScopeWalk {
             Some(Resolved::Blob(sequence, by, line)) if subject.own(sequence) => {
                 if !subject.lookup_gives_other_than(sequence) {
                     HitLoad::Loaded
-                } else if matches!(by, ShownBy::Holder | ShownBy::Weak) {
-                    HitLoad::Placed
-                } else {
+                } else if !matches!(by, ShownBy::Holder | ShownBy::Weak) {
                     HitLoad::Shown(ShownInstead::new(None, by, line))
+                } else if subject.empty_handle_by_lookup_alone() {
+                    HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
+                } else {
+                    HitLoad::Placed
                 }
             }
             Some(Resolved::Blob(sequence, by, line)) => {
@@ -5661,8 +5666,22 @@ impl ParsedSubject {
     /// rows of a failed lookup, `LookupFailure::empty_handle`, the organism report leaves its
     /// HSPs out); the lengths that NCBI reads without the Bioseq are the lookup's
     /// ([`Self::read_length`]). What is loaded differs, and the load side asks the two apart.
+    /// This is the lookup's answer: where an earlier load of the run holds the sequence, the load
+    /// gives its Bioseq ([`ScopeWalk::answer`]), and the writers get that record
+    /// ([`Self::shown_by`] of the sequence itself, which has no lookup), whose handle is not empty.
     pub fn empty_handle(&self) -> bool {
         self.scope_finds_none || self.scope_finds_none_of_other()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// Whether the handle is empty ([`Self::empty_handle`]) only because the lookup gives another
+    /// sequence first: a load of this sequence for another subject's id registers every id of its
+    /// lines (`RegisterIds`), and the data loader then gives this sequence for the Seq-align id
+    /// before any lookup (`x_GetOid`). Not where the scope gets no Bioseq of this sequence itself
+    /// for the id (`scope_finds_none`), whichever place gives it.
+    fn empty_handle_by_lookup_alone(&self) -> bool {
+        self.scope_finds_none_of_other() && !self.scope_finds_none
     }
 
     /// LOSAT's words for why the handle is empty (`empty_handle`), after the Seq-align id in a
@@ -6052,6 +6071,9 @@ impl ParsedSubject {
             // (review hr2br of line DBID hr-2a, L1).
             (Some(other), ShownBy::Holder) if self.lookup_gives_holder(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first: NCBI BLAST+ 2.17.0 writes that sequence's names and letters for it"
+            ),
+            (Some(own), ShownBy::Holder | ShownBy::Weak) if self.own(own) => format!(
+                "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives another database sequence first and an earlier load of the run this sequence itself: NCBI BLAST+ 2.17.0 writes this sequence's names and letters for it after that load"
             ),
             (Some(other), ShownBy::Holder | ShownBy::Calls) => format!(
                 "has the Seq-align id {id}, which database sequence {other} also holds (where both are reported, NCBI BLAST+ 2.17.0 can write that sequence's names and letters for it)"
@@ -10046,7 +10068,9 @@ pub enum HitLoad {
     /// cache or index, the data loader's `m_Ids`) holds the subject's blob from an earlier load,
     /// and LOSAT knows that NCBI's places reach it ([`ScopeWalk::answer`]). The reports write the
     /// subject's own record, as for `Loaded`; what the lookup would give is not checked
-    /// (`ParsedSubject::fetched_with_scope`). A read that takes the letters (psiblast's PSSM,
+    /// (`ParsedSubject::fetched_with_scope`). Not where the lookup would leave the Bioseq handle
+    /// empty: the load is then `Shown` with the subject's own sequence, whose record the writers
+    /// write in place of the empty handle's. A read that takes the letters (psiblast's PSSM,
     /// [`ScopeWalk::read`]) keeps it as the subject's own sequence given instead of the lookup's.
     Placed,
     /// The subject's lookup throws where a report loads it (`lookup_throws`): NCBI loads nothing
@@ -10063,7 +10087,8 @@ pub enum HitLoad {
     Refused(ThrowRefusal),
     /// A load of the subject gives another sequence ([`ScopeWalk`]: NCBI's scope or data loader
     /// holds it from a load before, or the prefetch's order gives it first; `ShownInstead::holder`, `None`
-    /// where LOSAT cannot name it): nothing throws there, and NCBI writes that sequence's record
+    /// where LOSAT cannot name it), or the subject's own sequence where its lookup alone would
+    /// leave an empty handle: nothing throws there, and NCBI writes that sequence's record
     /// for the subject, which LOSAT refuses (`ParsedSubject::fetched`). Where the subject throws in
     /// one report and is shown in a later one, it is shown.
     Shown(ShownInstead),
@@ -11829,7 +11854,9 @@ impl HitLoads {
     /// reports before: another sequence (`note_shown`), or no answer (`note_own`: the subject
     /// itself or a throw, which the record keeps as no answer; its own record from a place before
     /// the lookup too, `HitLoad::Placed`, so that it is noted as the lookup's answer, which
-    /// refuses a subject whose lookup gives another record, none or a failure).
+    /// refuses a subject whose lookup gives another record, none or a failure; where that lookup
+    /// would only leave the handle empty, which is no refusal, the answer is `HitLoad::Shown` with
+    /// the subject's own sequence, which the record keeps, [`ScopeWalk::answer`]).
     fn note_batch_answer(
         &mut self,
         (batch, key, subject): (Option<usize>, usize, &ParsedSubject),

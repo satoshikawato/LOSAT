@@ -7916,6 +7916,63 @@ fn another_sequence_without_a_bioseq_is_an_empty_handle() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+// Review 7 of line DBID item pdbblank, B1: B (`AAA00001.1`, then `BBB00001.1`) has an empty handle
+// by its lookup, which gives C first; A's load by `BBB00001.1` loads B's blob and registers both
+// ids, so B's id then gives B itself: the writers get B's own record, whose handle is not empty.
+// Per scope: before A's load B is the empty handle (`HitLoad::Loaded`).
+#[test]
+fn an_empty_handle_whose_sequence_another_load_holds_is_shown_as_itself() {
+    let (c, b) = (
+        DbSequence::of_unrestricted(0),
+        DbSequence::of_unrestricted(1),
+    );
+    let b_lines = vec![vec![gb("AAA00001", 1)], vec![gb("BBB00001", 1)]];
+    let c_record = sequence(vec![gb("CCC00001", 1)], 0);
+    let resolved = |gives_build: GivenBuild| {
+        let own = lines(b_lines.clone()).in_database(b);
+        let keys = own.shown_keys(&c_record.set, c);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(c)),
+            gives: Some(c),
+            gives_keys: Some(keys),
+            gives_build,
+            ..ScopeResolution::default()
+        })
+    };
+    let subject = resolved(GivenBuild::Null(150));
+    assert!(subject.empty_handle());
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.enter(Some(0));
+    assert_eq!(walk.load(&subject), HitLoad::Loaded);
+    let as_loaded = lines(b_lines.clone()).in_database(b);
+    let walk_after = || {
+        let before = recorded(0, &[&as_loaded], Some(1), false);
+        let mut walk = ScopeWalk::new(before, Some(false));
+        walk.enter(Some(1));
+        walk
+    };
+    let itself = shown_at(1, ShownBy::Holder, 0);
+    assert_eq!(walk_after().load(&subject), itself);
+    assert_eq!(walk_after().bulk([(7, &subject)])[&7], itself);
+    // The batch's prefetch answer is kept and written.
+    let mut loads = HitLoads::default();
+    loads.note_prefetched(Some(1), 7, itself);
+    loads.note_batch_answer((Some(1), 7, &subject), &Default::default());
+    assert_eq!(loads.written.get(&7), Some(&Some((b, 0))));
+    let record = ParsedSubject::shown_by(&subject, 0, &subject).unwrap();
+    assert!(!record.empty_handle());
+    // Another sequence that is no empty handle (LOSAT's refusal of the lookup) stays `Placed`.
+    let refused = resolved(GivenBuild::Unread);
+    assert_eq!(walk_after().load(&refused), HitLoad::Placed);
+    // An order that LOSAT does not know names no sequence.
+    assert_eq!(
+        ScopeWalk::answer(&subject, Some(Resolved::Blob(b, ShownBy::Order, 0))),
+        HitLoad::Shown(ShownInstead::new(None, ShownBy::Order, 0))
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
 // Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
 // the reports that read the Bioseq, whatever they write and however a pairwise report sorts the

@@ -354,7 +354,7 @@ impl<'a> MaskIdCheck<'a> {
 /// rows' Seq-ids, which `x_FillLocList` compares with the masks' (`query_masks`, `row_pairs`,
 /// `ReportSequences::subject_seq_id`, `ReportSequences::row_seq_id`).
 /// Past the first `hits` entries (one per run, the hit ranks), `runs` and `run_ids` hold the
-/// `-subject` Bioseqs shown in a run's hit that are not its first Seq-align's (`joined_aligns`):
+/// Bioseqs shown in a run's hit that are not its first Seq-align's (`joined_aligns`):
 /// each is its own subject, as the search's `-subject` records are (`db_subject::joins_in_hit`).
 struct PlannedQuery<'a> {
     aligns: Vec<ReadAlign<'a>>,
@@ -373,11 +373,11 @@ struct PlannedQuery<'a> {
     hsp_queries: Vec<SeqKey>,
     /// The runs (hits) among `runs`.
     hits: usize,
-    /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
+    /// The Seq-aligns (index in `aligns`) of a Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
     joined_aligns: Vec<(usize, usize)>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
-    /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
+    /// (`subjects_parsed`): a hit shows the Seq-aligns of other Bioseqs
     /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
     /// `refuse_bioseq_in_hits`). A Seq-align whose id does not match the one before opens a hit,
     /// whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record
@@ -456,7 +456,7 @@ struct PlannedQuery<'a> {
 
 impl PlannedQuery<'_> {
     /// The subject of the Seq-align `i` (the row whose letters and Seq-id its HSP shows): its
-    /// run's, or the `-subject` Bioseq shown in that run's hit whose Seq-align it is
+    /// run's, or the Bioseq shown in that run's hit whose Seq-align it is
     /// (`joined_aligns`).
     fn subject_of(&self, i: usize) -> u32 {
         match self
@@ -465,6 +465,17 @@ impl PlannedQuery<'_> {
         {
             Ok(found) => u32::try_from(self.hits + self.joined_aligns[found].1).unwrap_or(u32::MAX),
             Err(_) => self.align_s_idx[i],
+        }
+    }
+
+    /// The sources of the subjects that the description table can describe: its runs', and under
+    /// a sort, which can start a hit with any of its Seq-aligns, the joined Bioseqs' too
+    /// (`joined_aligns`).
+    fn describable(&self) -> &[u32] {
+        if self.sorted_table {
+            &self.runs
+        } else {
+            &self.runs[..self.hits]
         }
     }
 
@@ -516,7 +527,7 @@ impl PlannedQuery<'_> {
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
     /// first Seq-align's id shows it: `run_parsed`), by which the writers join following
     /// subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
-    /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
+    /// shows the Seq-aligns of other Bioseqs or one Bioseq is the subject of several
     /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
     /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
     /// give.
@@ -589,7 +600,7 @@ impl PlannedQuery<'_> {
     }
 }
 
-/// The `-subject` Bioseqs shown in a run's hit of one query that are not its first Seq-align's
+/// The Bioseqs shown in a run's hit of one query that are not its first Seq-align's
 /// (their ids match): the run, the source and the first Seq-align's id of each (`joined`), and
 /// their Seq-aligns with the index of their Bioseq in `joined` (`PlannedQuery::joined_aligns`).
 #[derive(Default)]
@@ -599,7 +610,7 @@ struct JoinedBioseqs<'a> {
 }
 
 impl<'a> JoinedBioseqs<'a> {
-    /// Notes the Seq-align `align` (subject id `id`) as one of the `-subject` Bioseq `source`
+    /// Notes the Seq-align `align` (subject id `id`) as one of the Bioseq `source`
     /// shown in the hit of the run `run`, and gives that Bioseq's id in its first Seq-align.
     fn note(
         &mut self,
@@ -621,6 +632,15 @@ impl<'a> JoinedBioseqs<'a> {
         };
         self.aligns.push((align, at));
         self.joined[at].2
+    }
+
+    /// The source of the Seq-align `align` where it is one of a Bioseq noted.
+    fn source_of(&self, align: usize) -> Option<u32> {
+        let at = self
+            .aligns
+            .binary_search_by_key(&align, |&(at, _)| at)
+            .ok()?;
+        Some(self.joined[self.aligns[at].1].1)
     }
 
     /// The (run, source) of each Bioseq noted: the hits that show it besides their first
@@ -1368,12 +1388,14 @@ pub(super) fn print_object(
                 runs_before += 1;
                 runs.len() - 1
             };
-            // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
-            // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
-            // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
-            // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
-            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+            // A Seq-align of another Bioseq than its run's first Seq-align's (their ids match):
+            // the hit is the run's, the HSP that Bioseq's (its letters, its row and, where a sort
+            // puts it first, its description line), as the search's `-subject` records shown in
+            // one hit (`db_subject::joins_in_hit`; NCBI BLAST+ 2.17.0 on an archive of the Bioseqs
+            // `emb||LOCUSY` and `gb||LOCUSY`, review 1 S1 of line DBID s7wk). A database sequence
+            // is one Bioseq per definition line that its ids find (`ParsedSubject::bioseq_line`;
+            // rows `sh1_ids_one_hs2` and `sh1_ids_one_hs2_3`).
+            let subject_id = if same_hit && runs[s_idx] != source_at {
                 joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]
@@ -1510,8 +1532,9 @@ pub(super) fn print_object(
         let hits = runs.len();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view);
-        let refusal = refusal
-            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, sort_inputs, formatting));
+        let refusal = refusal.and_then(|()| {
+            refuse_another_line_in_hits(&subjects, (&runs, &joined), sort_inputs, formatting)
+        });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows).
         if held_in_hits || refusal.is_err() {
@@ -2327,7 +2350,7 @@ fn identify_row_sequences(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 /// The subjects, by subject index of the object's `sources` sources, whose titles the report may
 /// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
-/// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
+/// Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
 /// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
 fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
     let mut shown = vec![false; sources];
@@ -2400,7 +2423,7 @@ fn refuse_description_lines(
         })
         .collect();
     let reported = |q: usize| -> Vec<u32> {
-        let mut found = planned[q].runs[..planned[q].hits].to_vec();
+        let mut found = planned[q].describable().to_vec();
         found.dedup();
         found
     };
@@ -2474,7 +2497,8 @@ fn refuse_no_bioseq_lines(
         return Ok(());
     }
     for pq in planned {
-        if !pq.runs[..pq.hits]
+        if !pq
+            .describable()
             .iter()
             .any(|at| refused_sources.contains_key(at))
         {
@@ -2504,7 +2528,7 @@ fn refuse_no_bioseq_lines(
 /// (`table_rows`), under `-sorthits` or `-sorthsps` those after the sort (`sorted_table`, in the
 /// order `order`; every hit where the sort does not reach its end here). NCBI's table makes one
 /// line of each hit (a stretch of Seq-aligns whose subject ids `Match`) and reads the subject of
-/// its first Seq-align only: after the sort that may be another `-subject` Bioseq than its run's
+/// its first Seq-align only: after the sort that may be another Bioseq than its run's
 /// (`PlannedQuery::subject_of`), and a run that the sort puts behind another run's hit of the same
 /// id is in no line of its own.
 fn described_sources(pq: &PlannedQuery<'_>, order: &HitOrder, count: usize) -> Vec<u32> {
@@ -2528,7 +2552,7 @@ fn described_sources(pq: &PlannedQuery<'_>, order: &HitOrder, count: usize) -> V
 /// of `pq` reads, in the order `order`, each with whether it reads it for a hit's heading: NCBI
 /// keeps every Seq-align of those hits (`PruneSeqalign`, which counts a hit at each Seq-align whose
 /// subject id does not `Match` the one before), makes each one's `CAlnVec` of the Bioseq of its own
-/// subject id (`PlannedQuery::subject_of`: its run's, or another `-subject` Bioseq whose id
+/// subject id (`PlannedQuery::subject_of`: its run's, or another Bioseq whose id
 /// matches, `joined_aligns`), and extracts the definition lines of outfmt 0's heading
 /// (`x_PrintDefLine`) only at a Seq-align that tries one (`x_pairwise_par::DisplayedHits`, the
 /// writer's rule, `QueryGroup::heading`): not at one that its per-Seq-align `try` skips before the
@@ -3317,7 +3341,7 @@ fn write_query_range(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
 /// Whether a subject that a sequence holds is in two of a query's hits (`runs`, the hits' first
-/// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
+/// sources, and the Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
 /// line DBID), and the refusal of the query's report for `view` if so (`refuse_bioseq_in_hits`).
@@ -3360,13 +3384,14 @@ fn hits_of_one_subject(
 /// subject's. `-html` and `-show_gis` show the line's GI. A hit's description line is of the
 /// Seq-align that starts it: without a sort the first of its run in `runs`, under one the first
 /// of each hit of the sorted Seq-aligns (`sorted_order` of `inputs`), whose id can be a later one
-/// of a run of ids that `Match` and are not equal: on the hit `gb|AAA00001.1|`, `gb|AAA00001|` of
-/// one sequence NCBI BLAST+ 2.17.0 writes the line `AAA00001.1 line one`, and with `-sorthsps 2`,
-/// which starts the hit with the second, `AAA00001.2 line two` (blast_formatter rows `sh1_ids_one`
-/// and `sh1_ids_one_hs2`). A sort that does not reach its end shows no line.
+/// of a run of ids that `Match` and are not equal. That id is compared with the subject of its
+/// own Seq-align (`joined`, else its run's), whose line the report writes: ids that find other
+/// definition lines of one sequence are other subjects (blast_formatter rows `sh1_ids_one_hs2`
+/// and `sh1_ids_chain_hs2`), so only an id that finds the line of the subject's own and shows
+/// another is refused. A sort that does not reach its end shows no line.
 fn refuse_another_line_in_hits(
     subjects: &Subjects<'_>,
-    runs: &[u32],
+    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     inputs: SortInputs<'_, '_>,
     formatting: &super::formatting::Formatting,
 ) -> Result<()> {
@@ -3385,7 +3410,8 @@ fn refuse_another_line_in_hits(
     // Each Seq-align's ids were read in the plan (one whose ids do not read ends the query).
     let hits = firsts.iter().filter_map(|&i| {
         let id = inputs.aligns[i].seq_id(1).ok()?;
-        Some((runs[inputs.s_idxs[i] as usize], id))
+        let source = joined.source_of(i);
+        Some((source.unwrap_or(runs[inputs.s_idxs[i] as usize]), id))
     });
     refuse_hit_of_another_line(hits, &subjects.sources, gi_shown)
 }
@@ -3428,7 +3454,7 @@ fn refuse_hit_of_another_line<'a>(
 }
 
 /// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,
-/// each hit's first Seq-align's (`PlannedQuery::runs`) and the `-subject` Bioseqs shown in it
+/// each hit's first Seq-align's (`PlannedQuery::runs`) and the Bioseqs shown in it
 /// (`JoinedBioseqs::hit_sources`), or those of them that a sequence holds.
 fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
     let mut in_hits: Vec<(u32, usize)> = hit_sources
@@ -3443,7 +3469,7 @@ fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:160-180
 /// Refuses the reports in which one Bioseq in two of a query's hits (ids of it that do not match,
-/// other hits between them, or a `-subject` Bioseq shown in the hit of another whose ids match and
+/// other hits between them, or a Bioseq shown in the hit of another whose ids match and
 /// in a hit of its own: `bioseq_in_hits`; `PlannedQuery::hits_by_runs`) does not stay in the hits
 /// that LOSAT shows: the query-anchored formats (`apart_in_rows`, -outfmt 1 to 4), whose rows
 /// NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: one sequence of all the Bioseq's hits,

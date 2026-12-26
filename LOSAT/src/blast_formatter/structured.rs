@@ -1085,12 +1085,12 @@ impl Document {
                 };
                 if same {
                     if let Some(group) = groups.last_mut() {
-                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
+                        // A Seq-align of another Bioseq than the hit's first Seq-align's
                         // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                        // BLAST+ 2.17.0, line DBID s7wk S1).
                         if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid)? {
+                            if !unheld(sid)? {
                                 let source = subjects.index_of(&inputs, &scope, sid)?;
                                 if source != first {
                                     group.own.push((group.aligns.len(), source));

@@ -997,6 +997,10 @@ fn joined_bioseqs_note_each_bioseq_once_per_run_with_its_first_id() {
     assert_eq!(joined.note(0, 7, &ids[0], 1), &ids[0]);
     assert_eq!(joined.note(0, 7, &ids[1], 2), &ids[0]);
     assert_eq!(joined.note(1, 7, &ids[2], 4), &ids[2]);
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|align| joined.source_of(align)),
+        [None, Some(7), Some(7), None, Some(7), None]
+    );
     let (mut runs, mut run_ids) = (vec![4, 5], vec![&ids[2], &ids[2]]);
     let aligns = joined.append_to(&mut runs, &mut run_ids);
     assert_eq!(aligns, vec![(1, 0), (2, 0), (4, 1)]);

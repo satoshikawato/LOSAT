@@ -148,11 +148,11 @@ Blast4-archive ::= {
           },
           {
             id str "e_value",
-            value real { 111000000000000, 10, -26 }
+            value real { 111, 10, -14 }
           },
           {
             id str "bit_score",
-            value real { 392700000000000, 10, -13 }
+            value real { 3927, 10, -2 }
           },
           {
             id str "num_ident",

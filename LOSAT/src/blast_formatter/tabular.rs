@@ -3939,11 +3939,15 @@ impl OwnLines {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2206
     /// The bytes of a heading under the list `list` (empty: none), which writes every line that
-    /// the list keeps; `None` where NCBI throws at a string of it.
+    /// the list keeps; `None` where NCBI throws at a string of it. NCBI throws too at a line
+    /// without a Seq-id, whether the list keeps it or not: other bytes.
     pub(super) fn heading<S: AsRef<[u8]>>(&self, list: &[S]) -> Option<LineBytes> {
         use crate::report::use_this_seq::shows;
         let mut kept = Vec::new();
         for (at, line) in self.set.deflines.iter().enumerate() {
+            if line.ids.is_empty() {
+                return Some(LineBytes::OTHERS);
+            }
             if shows(list, line)? {
                 kept.push(at);
             }

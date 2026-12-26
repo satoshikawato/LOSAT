@@ -1310,7 +1310,7 @@ fn write_subject_alignments_part<W: Write>(
                     probe.subject_begin(first_index);
                 }
                 if let Ok(heading) = &heading {
-                    write_subject_header(writer, heading, None, hits[0].subject_length)?;
+                    write_record_heading(writer, heading.as_deref(), hits[0].subject_length)?;
                 }
                 if let Some(probe) = probe.as_mut() {
                     writer.flush()?;
@@ -1377,11 +1377,14 @@ fn later_part_posts<W: Write>(
 /// title (`titled_record`, whose own id the heading's link and anchor take), or the Seq-id text of
 /// NCBI's `alignment skipped` line when the heading's title or HTML link throws.
 fn record_html_lines(
-    heading: &Result<Cow<'_, [u8]>, super::defline::UnknownEncoding>,
+    heading: &RecordHeading<'_>,
     html: HtmlHeading<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> io::Result<Result<Vec<u8>, Vec<u8>>> {
+    if matches!(heading, Ok(None)) {
+        return Ok(Ok(Vec::new()));
+    }
     let shown =
         titled_record(parsed, s_idx).map(crate::report::db_subject::ParsedSubject::alignment_id);
     let mut lines = Vec::new();
@@ -1390,12 +1393,29 @@ fn record_html_lines(
     }
     Ok(match heading {
         Ok(heading) => {
-            super::db_subject::wrap_title(&super::html::html_encode(heading), &mut lines);
+            let title = heading.as_deref().unwrap_or_default();
+            super::db_subject::wrap_title(&super::html::html_encode(title), &mut lines);
             lines.push(b'\n');
             Ok(lines)
         }
         Err(super::defline::UnknownEncoding) => Err(subject_skipped_id(parsed, None, s_idx)),
     })
+}
+
+/// The title in the alignment heading of a `-subject` record (`RecordTitle::heading`).
+type RecordHeading<'a> = Result<Option<Cow<'a, [u8]>>, super::defline::UnknownEncoding>;
+
+/// Writes the heading of a `-subject` record titled `title`, or the length alone for a record
+/// whose line the hit's list leaves out (`None`).
+fn write_record_heading<W: Write>(
+    writer: &mut W,
+    title: Option<&[u8]>,
+    length: Option<usize>,
+) -> io::Result<()> {
+    match title {
+        Some(title) => write_subject_header(writer, title, None, length),
+        None => write_heading_lines(writer, &[], length),
+    }
 }
 
 type ParsedSubjects<'a> = &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>];
@@ -1416,18 +1436,20 @@ enum SubjectHeading<'a> {
 struct RecordTitle<'a> {
     title: &'a [u8],
     bioseq: Option<&'a super::defline::BioseqTitles>,
+    /// Whether the alignment heading has the record's line
+    /// (`ParsedSubject::record_heading_shown`).
+    headed: bool,
 }
 
 impl<'a> RecordTitle<'a> {
     /// The record of subject `s_idx` with the title `title`, and its Bioseq's titles where its
     /// parsed record (`parsed`) has them.
     fn of(title: &'a [u8], parsed: ParsedSubjects<'a>, s_idx: u32) -> Self {
+        let record = parsed.get(s_idx as usize).and_then(Option::as_deref);
         RecordTitle {
             title,
-            bioseq: parsed
-                .get(s_idx as usize)
-                .and_then(Option::as_deref)
-                .and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
+            bioseq: record.and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
+            headed: titled_record(parsed, s_idx).is_none_or(|record| record.record_heading_shown()),
         }
     }
 
@@ -1456,9 +1478,15 @@ impl<'a> RecordTitle<'a> {
         }
     }
 
-    /// The record's title in its alignment heading.
-    fn heading(self, protein: bool) -> Result<Cow<'a, [u8]>, super::defline::UnknownEncoding> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2206
+    /// The record's title in its alignment heading; `None` where the hit's list leaves the line
+    /// out, whose title and link NCBI then does not make.
+    fn heading(self, protein: bool) -> RecordHeading<'a> {
+        if !self.headed {
+            return Ok(None);
+        }
         self.defline(protein, false, &super::defline::BioseqFacts::default())
+            .map(Some)
     }
 }
 
@@ -1470,6 +1498,8 @@ impl SubjectHeading<'_> {
     fn starts(self, protein: bool, html_throws: bool) -> super::x_pairwise_par::HeadingStarts {
         use super::x_pairwise_par::HeadingStarts;
         let throws = match self {
+            // Without its line the heading makes neither a title nor a link.
+            SubjectHeading::Record(record) if !record.headed => false,
             SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
             _ if html_throws => true,
             SubjectHeading::Database(heading) => {
@@ -1536,7 +1566,7 @@ impl SubjectHeading<'_> {
                     }
                     None => match defline {
                         Ok(defline) => {
-                            write_subject_header(writer, &defline, None, subject_length)?;
+                            write_record_heading(writer, defline.as_deref(), subject_length)?;
                             Ok(None)
                         }
                         Err(super::defline::UnknownEncoding) => {
@@ -6707,6 +6737,7 @@ pub fn database_description_label(
     let record = RecordTitle {
         title,
         bioseq: None,
+        headed: true,
     };
     record_description_label(record, source, parsed, protein, thrown)
 }

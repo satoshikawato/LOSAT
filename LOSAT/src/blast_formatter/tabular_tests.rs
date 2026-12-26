@@ -2637,6 +2637,13 @@ fn own_lines_under_lists_are_the_bioseqs_or_refused() {
             (None, None)
         );
     }
+    // A line without a Seq-id beside the Bioseq's: NCBI throws at it, whatever the list keeps.
+    let no_ids: &[&str] = &[];
+    for lines in [[&gi[..], no_ids], [no_ids, &gi[..]]] {
+        for list in [&named[..], &unnamed, &[]] {
+            assert_eq!(heading(own(&lines, &gi, false), list), OTHERS, "{list:?}");
+        }
+    }
     // A list that names no line: the last one's id without a GI.
     let last = |lines: &[&[&str]], show_gis| described(own(lines, &gi, show_gis), &unnamed);
     assert_eq!(last(&[&other, &gi], false), BOTH);

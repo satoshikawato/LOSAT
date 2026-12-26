@@ -249,6 +249,14 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
         "gb|ZZZ91010.1|KCNA",
     );
     assert_eq!((refusal, warnings), (None, line));
+    // The earlier one masked too: its id without its name, which packs, comes first in the set.
+    let first = nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let (_, refusal, warnings) = read_batches(&mut scopes, &[first, masked.clone()], (false, true));
+    let line = |id| warning("gb|ZZZ91010.1|KCNB", id, "gb|ZZZ91010.1|KCNA");
+    let nameless = line("gb|ZZZ91010.1|");
+    let lines = nameless.clone() + &line("gb|ZZZ91010.1|KCNA") + &nameless;
+    assert_eq!((refusal, warnings), (None, lines));
     // An unnamed query, then the masked one of a name: a later unnamed one is the first's repeat.
     let plain = |letters: &str| nucleotides(format!(">gb|ZZZ91010.1| a\n{letters}\n").as_bytes());
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);

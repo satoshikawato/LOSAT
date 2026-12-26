@@ -123,6 +123,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut BatchRender<'_>,
         take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<usize> {
         let Some(database) = database else {
             bail!("a search without -db is not supported by LOSAT's {PROGRAM}");
@@ -200,7 +201,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                         // What the batch's RPS search wrote before its error.
                         database
                             .rps_failed_read_posts()
-                            .write(&mut **diagnostics.borrow_mut(), None)?;
+                            .write(&mut **diagnostics.borrow_mut(), archive)?;
                         Ok(())
                     },
                 )

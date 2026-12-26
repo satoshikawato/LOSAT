@@ -1116,6 +1116,7 @@ fn run_inner(
             &search_error,
             &mut render,
             &mut take,
+            archive.as_ref(),
         ),
         None => run_query_batches(
             &options,

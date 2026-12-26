@@ -297,6 +297,7 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
                 &[crate::algorithm::blastx::input::FastaRecord],
                 usize,
             ) -> Result<()>,
+            _: Option<&crate::report::archive::ArchiveHandle>,
         ) -> Result<usize> {
             unreachable!()
         }

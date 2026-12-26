@@ -1450,7 +1450,7 @@ pub(super) fn batch_titles(
         }
     };
     database
-        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles.subjects))?
+        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles))?
         .write(diagnostics, archive)?;
     Ok(Some(titles))
 }

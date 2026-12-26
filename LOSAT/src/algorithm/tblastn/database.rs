@@ -846,7 +846,9 @@ impl<'a> CallReads<'a> {
                     &database.db,
                     aligned,
                     utf8,
-                    (self.title_reads, subjects.listed()),
+                    (self.title_reads, subjects.listed(), &|ordinal| {
+                        shared::titled_parsed(titles, ordinal as usize)
+                    }),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),

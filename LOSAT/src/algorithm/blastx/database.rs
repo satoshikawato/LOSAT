@@ -223,21 +223,23 @@ impl BlastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
-    /// its loads (`loads`: what the run's reports read, and the batch's distinct subjects,
-    /// `BatchTitles::subjects`; `shared::batch_title_posts`, asked before the batch's prefetch:
+    /// its loads (what the run's reports read, and the batch's `titles`, with its distinct
+    /// subjects; `shared::batch_title_posts`, asked before the batch's prefetch:
     /// the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_posts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        loads: (shared::TitleReads, &[u32]),
+        (title_reads, titles): (shared::TitleReads, &BatchTitles),
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_title_posts(
             &self.db,
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            loads,
+            (title_reads, &titles.subjects, &|ordinal| {
+                titles.parsed.get(&(ordinal as usize)).map(Arc::as_ref)
+            }),
             self.program,
         )
     }

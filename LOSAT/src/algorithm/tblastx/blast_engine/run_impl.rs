@@ -4766,8 +4766,12 @@ fn read_batch_titles(
             // (`run_batch_loop`).
             // Whether the batch posted it on the diagnostics (not for the archive alone).
             let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
-            let loads = (title_reads, subjects.listed());
-            let titled = match database.batch_title_parts(aligned(), utf8_posted, loads) {
+            let titled = database.batch_title_parts(
+                aligned(),
+                utf8_posted,
+                (title_reads, subjects.listed(), &reports.titles.borrow()),
+            );
+            let titled = match titled {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };

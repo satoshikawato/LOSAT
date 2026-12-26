@@ -1858,6 +1858,9 @@ pub struct SeqDb {
     /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's cache of
     /// header records modelled, and the posts of the reads asked (`title_caches`).
     replaced_titles: AtomicBool,
+    /// Whether the lookup of a reported sequence's Seq-align id gave another sequence
+    /// (`SeqDb::note_other_given`).
+    other_given: AtomicBool,
     /// The models of NCBI's caches of header records and of released blobs ([`TitleCaches`]),
     /// made at their first use: the first read of such a title, or the first batch's prefetch
     /// (`SeqDb::batch_blobs` or `SeqDb::prefetch_blobs`, which every prefetch meets from the run's
@@ -1915,8 +1918,10 @@ impl TitleCaches {
     /// A load of the sequence at `at` that NCBI may make or not ([`SeqDb::header_load_unsure`]).
     fn load_unsure(&mut self, at: SeqLocation, modelled: bool) {
         self.unmodelled_loads |= !modelled;
+        // Empty where no Seq-align read it: a load that reads another sequence than its subject,
+        // whose title does not post (`algorithm::common::database::BatchLoads`), so the record
+        // may stand there as read.
         let slot = self.headers.slot(at);
-        debug_assert!(!slot.is_empty(), "the batch's Seq-aligns read the slot");
         if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
             slot.push(at);
         }
@@ -3421,6 +3426,7 @@ impl SeqDb {
             scope_utf8_held: AtomicBool::new(false),
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
+            other_given: AtomicBool::new(false),
             title_caches: Default::default(),
             formatter_keeps_scope: false,
         };
@@ -5319,6 +5325,20 @@ impl SeqDb {
     pub fn note_replaced_title(&self) {
         self.replaced_titles
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Notes that NCBI's lookup of a reported sequence's Seq-align id gives another sequence
+    /// first (`algorithm::common::database::HeaderReader`): the loads of the batches' subjects
+    /// may then read other sequences than those (`BatchLoads` there).
+    #[cold]
+    pub fn note_other_given(&self) {
+        self.other_given
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup gave another sequence (`note_other_given`).
+    pub fn other_given(&self) -> bool {
+        self.other_given.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a reader read such a title (`note_replaced_title`).

@@ -4945,6 +4945,8 @@ impl ListedTitles<'_> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
         let mut posts = Vec::new();
+        let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
+        let parsed = |ordinal: u32| self.parsed.get(rank(ordinal)?)?.as_deref();
         if !replaced {
             // No load posts, but the batches' prefetches meet NCBI's cache of released blobs, as
             // `shared::batch_title_posts` models it where no title was met: a later call's batches
@@ -4955,7 +4957,7 @@ impl ListedTitles<'_> {
                 #[cfg(debug_assertions)]
                 self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
                 for subjects in &self.seq_aligns.subjects {
-                    db.prefetch_blobs(subjects);
+                    db.prefetch_blobs(shared::BatchLoads::of(db, subjects, &parsed).kept());
                 }
             }
             return Ok(posts);
@@ -4981,8 +4983,11 @@ impl ListedTitles<'_> {
             };
             let title_reads = match delta_loads {
                 Some(loads) => {
+                    let read = shared::BatchLoads::of(db, subjects.listed(), &parsed);
+                    read.check_titles(db, self.program)?;
                     let mut loads = loads.lock().expect("the batch's loads");
                     loads.extend_from_slice(subjects.listed());
+                    loads.extend(read.others);
                     shared::TitleReads::SeqAligns
                 }
                 None => title_reads,
@@ -5003,19 +5008,16 @@ impl ListedTitles<'_> {
                 reads.iter().copied(),
                 utf8,
                 Some(lookups.of_batch(number)),
-                (title_reads, subjects.listed()),
+                (title_reads, subjects.listed(), &parsed),
                 self.program,
             )?;
             // Before the next batch's reads. A batch without an alignment read no header, so the
             // loads still pending are not its own: they may be those of the call before (of the
             // block before), which this call's walk does not hold.
             if let (Some(reads), false) = (&mut run_reads, subjects.listed().is_empty()) {
-                let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
-                shared::narrow_title_loads(
-                    db,
-                    |ordinal| self.parsed.get(rank(ordinal)?)?.as_deref(),
-                    |ordinal| rank(ordinal).map_or(shared::RankReads::Loaded, &mut **reads),
-                );
+                shared::narrow_title_loads(db, parsed, |ordinal| {
+                    rank(ordinal).map_or(shared::RankReads::Loaded, &mut **reads)
+                });
             }
             if !batch_posts.is_empty() {
                 posts.push((batch.start, batch_posts));

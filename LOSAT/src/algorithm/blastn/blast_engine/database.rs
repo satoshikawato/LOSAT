@@ -39,7 +39,9 @@ use rayon::prelude::*;
 use crate::algorithm::blastn::coordination::SubjectMetadata;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnHspList, BlastnOutputFormat};
 pub(super) use crate::algorithm::common::database::PreliminaryReadError;
-use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
+use crate::algorithm::common::database::{
+    self as shared, titled_parsed, ParsedShown, ReportedHeader,
+};
 use crate::blastinput::db_mask::{DbMaskOption, ResolvedMask};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -2119,7 +2121,9 @@ impl BlastnDatabase {
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            (title_reads, subjects.listed()),
+            (title_reads, subjects.listed(), &|ordinal| {
+                titled_parsed(titles, ordinal as usize)
+            }),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);
@@ -2821,14 +2825,6 @@ fn run_reads(
     };
     let key = |rank: usize| ordinals[rank] as usize;
     shared::RunReads::new(loads, prefetch, &spans, key, ordinals.len()).reads(reports)
-}
-
-/// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
-fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
-    match titles.get(&u32::try_from(ordinal).ok()?) {
-        Some(ReportedHeader::Parsed(subject)) => Some(subject),
-        _ => None,
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1406-1414

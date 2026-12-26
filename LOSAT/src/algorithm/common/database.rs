@@ -1895,7 +1895,7 @@ pub(crate) fn failed_batch_title_posts(
             }
         }
     }
-    let no_loads = (TitleReads::SeqAligns, &[][..]);
+    let no_loads: (_, _, ParsedOf<'_, '_>) = (TitleReads::SeqAligns, &[][..], &|_| None);
     let reads = title_reads.iter().copied();
     batch_title_posts(db, reads, utf8_posted, None, no_loads, program)
 }
@@ -4590,6 +4590,9 @@ impl<'a> HeaderReader<'a> {
         if let Some(other) = other.filter(|_| resolution.utf8.is_none()) {
             resolution.utf8 = self.scope_read(other);
         }
+        if other.is_some() {
+            self.db.note_other_given();
+        }
         resolution.gives = other.map(|other| self.db.sequence(other));
         resolution.found = match other {
             None => first.is_none().then_some(FoundInstead::Nothing),
@@ -4603,6 +4606,11 @@ impl<'a> HeaderReader<'a> {
                         // Its blob registers its lines where `x_GetOid` keeps it: a header with
                         // parsed Seq-ids or an ordinal one alike (`bioseq_lines`).
                         if let Ok(set) = bioseq_lines(self.db, other) {
+                            // The load posts for its title, as for the subject's own.
+                            let mut lines = set.deflines.iter();
+                            if lines.any(|line| line.replaced_title_bytes > 0) {
+                                self.db.note_replaced_title();
+                            }
                             resolution.gives_keys = loader_keeps(&set, &subject.loader_id())
                                 .then(|| subject.shown_keys(&set, sequence));
                             // Where `x_GetOid` keeps it and no line holds the id, `GetBioseq`
@@ -7627,8 +7635,9 @@ fn seq_align_title_posts(
 
 /// [`seq_align_title_posts`] of a batch whose reads posted NCBI's warning of its first read of a
 /// UTF8String header or not (`utf8_posted`), followed by those of the batch's loads (`loads`: what
-/// the run's reports read, and the distinct subjects with a Seq-align of `reads`,
-/// [`BatchSubjects`], which [`TitleReads::SeqAligns`] does not ask): where the batch's prefetch
+/// the run's reports read, the distinct subjects with a Seq-align of `reads`,
+/// [`BatchSubjects`], which [`TitleReads::SeqAligns`] does not ask, and their records with parsed
+/// Seq-ids, by whose lookups the loads may read other sequences, [`BatchLoads`]): where the batch's prefetch
 /// loads them ([`TitleReads::Prefetched`]), the posts of those loads ([`prefetch_title_posts`]),
 /// with the run's taxonomy database and the record of its lookups that the batch's prefetch meets
 /// (`lookups`: [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
@@ -7645,7 +7654,7 @@ pub(crate) fn batch_title_posts(
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
     lookups: Option<PrefetchLookups<'_>>,
-    loads: (TitleReads, &[u32]),
+    loads: (TitleReads, &[u32], ParsedOf<'_, '_>),
     program: &str,
 ) -> Result<crate::report::diag_log::Posts> {
     batch_title_parts(db, reads, utf8_posted, lookups, loads, program)?.joined()
@@ -7729,7 +7738,7 @@ pub(crate) fn batch_title_parts(
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
     lookups: Option<PrefetchLookups<'_>>,
-    loads: (TitleReads, &[u32]),
+    loads: (TitleReads, &[u32], ParsedOf<'_, '_>),
     program: &str,
 ) -> Result<TitlePosts> {
     let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, lookups, loads, program)?;
@@ -7745,7 +7754,7 @@ pub(crate) fn batch_title_posts_before_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    loads: (TitleReads, &[u32]),
+    loads: (TitleReads, &[u32], ParsedOf<'_, '_>),
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
     batch_title_loads(db, reads, utf8_posted, None, loads, program)
@@ -7758,7 +7767,7 @@ fn batch_title_loads(
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
     lookups: Option<PrefetchLookups<'_>>,
-    (titles, subjects): (TitleReads, &[u32]),
+    (titles, subjects, parsed): (TitleReads, &[u32], ParsedOf<'_, '_>),
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
     // Asked once: the loads' model takes the slots that the Seq-aligns' reads left.
@@ -7783,18 +7792,29 @@ fn batch_title_loads(
         assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
     }
     let mut unasked = None;
+    let read = BatchLoads::of(db, subjects, parsed);
+    if replaced && titles != TitleReads::SeqAligns {
+        if let Err(refusal) = read.check_titles(db, program) {
+            posts.loads = Err(refusal);
+            return Ok((posts, unasked));
+        }
+    }
     match titles {
         TitleReads::Prefetched if replaced => {
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
             posts.loads =
-                prefetch_title_posts(db, lookups, subjects, &mut loads, program).map(|check| {
+                prefetch_title_posts(db, lookups, &read.kept, &mut loads, program).map(|check| {
                     unasked = check;
                     loads
                 });
+            unsure_title_loads(db, &read.unkept);
         }
-        TitleReads::Prefetched => db.prefetch_blobs(subjects),
-        TitleReads::Reports if replaced => unsure_title_loads(db, subjects),
+        TitleReads::Prefetched => db.prefetch_blobs(&read.kept),
+        TitleReads::Reports if replaced => {
+            unsure_title_loads(db, subjects);
+            unsure_title_loads(db, &read.others);
+        }
         TitleReads::Reports | TitleReads::SeqAligns => {}
     }
     // The loads' posts with that warning: their refusal, which a stop of the prefetch drops.
@@ -7802,6 +7822,96 @@ fn batch_title_loads(
         posts.loads = Err(utf8_title_order_refusal(db, reads, program));
     }
     Ok((posts, unasked))
+}
+
+/// The subject with parsed Seq-ids of an ordinal id (`None` without them), of the batch whose
+/// loads [`BatchLoads`] takes.
+pub(crate) type ParsedOf<'a, 'p> =
+    &'a dyn Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>;
+
+/// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
+pub(crate) fn titled_parsed(
+    titles: &std::collections::BTreeMap<u32, ReportedHeader>,
+    ordinal: usize,
+) -> Option<&crate::report::db_subject::ParsedSubject> {
+    match titles.get(&u32::try_from(ordinal).ok()?) {
+        Some(ReportedHeader::Parsed(subject)) => Some(subject),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-406
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:259-271
+// A load looks its Seq-align id up and reads the header of the sequence that the lookup gives
+// first (`GetSeqIDs`), then loads that sequence (`x_LoadData`): where the same id is in an earlier
+// volume, that volume's sequence and not the subject. NCBI's data source holds one blob a
+// sequence, whichever subject's id gave it (NCBI 2.17.0's counts of `803.7` posts, prefetch on
+// and off, versions 4 and 5: `a_load_reads_the_sequence_that_its_lookup_gives` of
+// `tests/score0_title_posts.rs`).
+/// The sequences whose header records the loads of a batch's subjects read, by ordinal id: each
+/// subject's own, or the other one that its lookup gives (`ParsedSubject::load_reads_other`).
+/// Not modelled: a load that NCBI's data loader answers by an id that another load registered.
+pub(crate) struct BatchLoads<'s> {
+    /// The distinct sequences whose blobs the loads keep.
+    kept: std::borrow::Cow<'s, [u32]>,
+    /// The other sequences that lookups give.
+    pub(crate) others: Vec<u32>,
+    /// Those of `others` whose header a load reads without a blob of it.
+    unkept: Vec<u32>,
+}
+
+impl<'s> BatchLoads<'s> {
+    /// The loads of the distinct `subjects`; they are the subjects where no lookup of the run
+    /// gave another sequence (`SeqDb::other_given`).
+    pub(crate) fn of(db: &SeqDb, subjects: &'s [u32], parsed: ParsedOf<'_, '_>) -> Self {
+        let (mut others, mut unkept) = (Vec::new(), Vec::new());
+        if !db.other_given() {
+            return Self {
+                kept: subjects.into(),
+                others,
+                unkept,
+            };
+        }
+        let mut kept = BatchSubjects::default();
+        for &ordinal in subjects {
+            let other = parsed(ordinal).and_then(|subject| subject.load_reads_other());
+            let (read, keeps) =
+                other.map_or((ordinal, true), |(other, keeps)| (other.ordinal(), keeps));
+            if other.is_some() {
+                others.push(read);
+            }
+            if keeps {
+                kept.unlisted_read(read, || true);
+            } else {
+                unkept.push(read);
+            }
+        }
+        Self {
+            kept: kept.listed.into(),
+            others,
+            unkept,
+        }
+    }
+
+    /// The distinct sequences whose blobs the loads keep.
+    pub(crate) fn kept(&self) -> &[u32] {
+        &self.kept
+    }
+
+    /// LOSAT's refusal where the title of one of the other sequences posts: NCBI's posts of its
+    /// load and of the reports' reads are not modelled, as of a subject with parsed Seq-ids
+    /// ([`check_reported_title`]).
+    pub(crate) fn check_titles(&self, db: &SeqDb, program: &str) -> Result<()> {
+        let prefix = program.to_ascii_lowercase();
+        let posts = |ordinal: &&u32| {
+            db.location_of(**ordinal)
+                .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
+        };
+        match self.others.iter().find(posts) {
+            Some(&other) => Err(reported_title_refusal(db, other, program)),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The loads of a batch's subjects `subjects`, which LOSAT does not model
@@ -7827,7 +7937,8 @@ pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
 /// so a later title that posts there is written. Asked before the next batch's Seq-aligns, of a
 /// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
 /// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
-/// another subject's id may read, and every one where such a subject has an id of the ordinal form.
+/// another subject's id may read, a sequence that such a subject's lookup gives ([`BatchLoads`]),
+/// and every one where such a subject has an id of the ordinal form.
 /// Nothing is done where no title of the run posts.
 pub(crate) fn narrow_title_loads<'p>(
     db: &SeqDb,
@@ -7845,8 +7956,12 @@ pub(crate) fn narrow_title_loads<'p>(
     };
     db.narrow_header_loads(|pending| {
         if !pending.iter().any(|&ordinal| ordinal_form(ordinal)) {
+            let given = |&ordinal: &u32| Some(parsed(ordinal)?.load_reads_other()?.0.ordinal());
+            let given: rustc_hash::FxHashSet<u32> = pending.iter().filter_map(given).collect();
             pending.retain(|&ordinal| {
-                parsed(ordinal).is_some() || reads(ordinal) == RankReads::Loaded
+                parsed(ordinal).is_some()
+                    || given.contains(&ordinal)
+                    || reads(ordinal) == RankReads::Loaded
             });
         }
     });

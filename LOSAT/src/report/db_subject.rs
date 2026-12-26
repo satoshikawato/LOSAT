@@ -5534,6 +5534,20 @@ impl ParsedSubject {
             && self.resolution.gives_build == GivenBuild::Bioseq
     }
 
+    /// The other sequence that the lookup of the Seq-align id gives first, whose header NCBI's
+    /// load of this subject reads instead of the subject's own (`x_GetOid`'s `GetSeqIDs`, cited at
+    /// `common::database::BatchLoads`), and whether the load keeps its blob: a copy of this record
+    /// or a holder ([`ParsedSubject::lookup_gives_holder`]), not a sequence that the loader does
+    /// not keep or whose build throws.
+    pub fn load_reads_other(&self) -> Option<(DbSequence, bool)> {
+        let other = self.resolution.gives?;
+        let kept = match self.resolution.found {
+            None | Some(FoundInstead::OtherTaxids(_) | FoundInstead::CopyApart(..)) => true,
+            _ => self.lookup_gives_holder(other),
+        };
+        Some((other, kept))
+    }
+
     /// Whether `sequence`, which NCBI's places give for this subject's Seq-align id, is not what
     /// the lookup gives (step 4 of [`ScopeWalk::load`]): another sequence than this record or the
     /// copy of it that the lookup gives, or this subject's own where the lookup gives another

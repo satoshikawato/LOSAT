@@ -32,7 +32,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
+use crate::algorithm::common::database::{
+    self as shared, titled_parsed, ParsedShown, ReportedHeader,
+};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -208,22 +210,24 @@ impl TblastxDatabase {
     }
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
-    /// its loads (`loads`: what the run's reports read, and the batch's distinct subjects,
-    /// `shared::BatchSubjects`), apart: a batch whose prefetch
+    /// its loads (what the run's reports read, and the batch's distinct subjects,
+    /// `shared::BatchSubjects`, whose records are in `titles`), apart: a batch whose prefetch
     /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
     /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        loads: (shared::TitleReads, &[u32]),
+        (title_reads, subjects, titles): (shared::TitleReads, &[u32], &DatabaseTitles),
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            loads,
+            (title_reads, subjects, &|ordinal| {
+                titled_parsed(titles, ordinal as usize)
+            }),
             self.program,
         )
     }
@@ -1077,14 +1081,6 @@ fn found_keys(
         }
     }
     found
-}
-
-/// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
-fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
-    match titles.get(&u32::try_from(ordinal).ok()?) {
-        Some(ReportedHeader::Parsed(subject)) => Some(subject),
-        _ => None,
-    }
 }
 
 /// The engine's identities of the hit `hsp` (its subject named by ordinal id) of the query whose

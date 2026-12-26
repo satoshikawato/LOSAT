@@ -141,6 +141,34 @@ fn command(binary: &str) -> Command {
     command
 }
 
+/// Runs the test `test` of this file alone in a child process of this test binary with the variables
+/// `set`, which the library reads from the process's environment, where other tests run at once.
+/// The caller's own `NCBI*`, `BATCH_SIZE`, `BLASTDB` and `PRE_FETCH_SEQS_LIMIT` do not reach the
+/// child: until 2026-12-27 the test passed without a run where one of them was set.
+fn run_in_child(test: &str, set: &[(&str, &str)]) {
+    let mut child = command(std::env::current_exe().unwrap().to_str().unwrap());
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.starts_with("NCBI")
+            || matches!(&*text, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+        {
+            child.env_remove(&name);
+        }
+    }
+    let test = format!("library_api::{test}");
+    let child = child
+        .envs(set.iter().copied())
+        .args([&*test, "--exact", "--nocapture", "--test-threads", "1"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 /// The command line's report for one `-outfmt`, and its standard error.
 fn cli(case: &Case, query: &Path, subject: &Path, outfmt: &str) -> (Vec<u8>, Vec<u8>) {
     let out = temp_path("cli.out");
@@ -1824,31 +1852,9 @@ const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 /// whose other tests run at once.
 #[test]
 fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI") || name == "BATCH_SIZE"
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("BATCH_SIZE", "1")
-        .env(LATER_BATCH_CHILD, "1")
-        .args([
-            "library_api::run_batches_later_batch_finds_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "run_batches_later_batch_finds_child",
+        &[("BATCH_SIZE", "1"), (LATER_BATCH_CHILD, "1")],
     );
 }
 
@@ -1931,31 +1937,9 @@ const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 /// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI") || name == "BATCH_SIZE"
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("BATCH_SIZE", "1")
-        .env(ARCHIVE_FIRST_FIND_CHILD, "1")
-        .args([
-            "library_api::run_archive_of_a_first_batch_find_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "run_archive_of_a_first_batch_find_child",
+        &[("BATCH_SIZE", "1"), (ARCHIVE_FIRST_FIND_CHILD, "1")],
     );
 }
 
@@ -4024,34 +4008,14 @@ const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
 // this one, whose other tests run at once.
 #[test]
 fn a_psiblast_call_of_a_held_report_and_a_table_answers_as_each_format_alone() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI")
-            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
     let directory = TempPath::keep_on_failure(temp_path("held_and_table"));
     std::fs::create_dir_all(&directory).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("PRE_FETCH_SEQS_LIMIT", "0")
-        .env(HELD_AND_TABLE_CHILD, directory.path())
-        .args([
-            "library_api::psiblast_held_and_table_call_without_prefetch",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "psiblast_held_and_table_call_without_prefetch",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "0"),
+            (HELD_AND_TABLE_CHILD, directory.path().to_str().unwrap()),
+        ],
     );
 }
 
@@ -4362,33 +4326,13 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // outfmt 0 held its prolog).
 #[test]
 fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI")
-            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let child = command(exe.to_str().unwrap())
-        .env("PRE_FETCH_SEQS_LIMIT", "1")
-        .env("BATCH_SIZE", "1")
-        .env(SPLIT_THROW_CHILD, "1")
-        .args([
-            "library_api::blastp_split_call_whose_lookup_throws",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
+    run_in_child(
+        "blastp_split_call_whose_lookup_throws",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "1"),
+            ("BATCH_SIZE", "1"),
+            (SPLIT_THROW_CHILD, "1"),
+        ],
     );
 }
 

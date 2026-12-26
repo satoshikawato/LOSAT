@@ -563,8 +563,7 @@ impl FoundShown {
         self.of_with_own_in(&self.notes, query, ordinal)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
     /// The query Bioseq that the notes `notes` (one scope's, [`FoundShown::notes_of`]) hold for
     /// the searched query `query` and the database sequence `ordinal`, with whether it is that
     /// query's own (line RG item X7-3): the Bioseq that the scope finds for the query's own
@@ -2072,7 +2071,7 @@ impl FoundWriters<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331, 2479
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
     /// Which finds the writer `writer` of the call writes as the found query (line RG item X7-3,
     /// RG-XT's Q-XT2): the program's rule `finds` narrowed by the writer's family. The pairwise
     /// report (outfmt 0, also with `-html` and `-show_gis`) and the query-anchored formats

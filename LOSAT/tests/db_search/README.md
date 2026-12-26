@@ -4131,6 +4131,14 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `tbn_m300seg.faa` (tblastn query `lcl|kcm1 q minus len300 seg`: `tbn_m300.faa` with residues 151-170 replaced by 20 `Q`, a
   stretch that SEG masks, rows `db.x73.tbn.v_m300seg.*`: a mask that misses the found pair's query row and meets its subject
   row, past the query's length all fills; line RG-KB review rv2070b LOW-1, 2026-12-24).
+- `kbx73/rep_bx.fna`, `rep_bx_s.fna`, `rep_tbn_s.faa`, `rep_tbx_s.fna`, `rep_rtbn.fna`: the record of `kb12c/qpn_own_lcl_2.fna`
+  (`rep_bx*`), `qnp_own_lcl_2.faa`, `qnn_own_lcl_1.fna` and `rq_gnl.fna` twice in one file, in the `_s` files the second time as
+  `... shorter`, cut to its first two thirds (rows `db.x73.{bx,tbn,tbx,rtbn}.rep.*`: a repeated Seq-id that a database sequence
+  has too). `kbx73/skv_n.*` and `skv_p.*` (`>gi|91|gb|AAQ00001| subject_title` with the letters of `lcl|kco1` of `kb12c/kcn`,
+  `kcp`): `makeblastdb -in skv_n.fa -dbtype nucl -parse_seqids -out skv_n -title skv_n`, `makeblastdb -in skv_p.fa -dbtype prot
+  -parse_seqids -out skv_p -title skv_p` (official 2.17.0, 2026-12-26). `kbx73/skv_nq.fna` (blastx, tblastx) and `skv_pq.faa`
+  (tblastn): `gb|AAQ00001.2| skipped` (5 letters), `gb|AAQ00001.1| one` (the third record's letters reversed), `lcl|qh hits` (rows
+  `db.x73.{bx,tn,tx}.disp.skip2.f0`). PR #2070, review rv2070r LOW-3.
 - `kbx73/thr_nqy.fna` (blastx) and `kbx73/thr_qy.faa` (tblastn): `lcl|qb query B`, then `gnl|PIG|x001 other query` with the same
   letters, the nucleotides (protein) of the `t5/ppig1` (`t5/npig1`) record `gnl|PIG|x001`, whose lookup by that id throws (`t5/`
   above): rows `db.x73.{bx,tbn}.thr.f<0-4>.reject` (line RG-KB fx70thr, 2026-12-23; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`

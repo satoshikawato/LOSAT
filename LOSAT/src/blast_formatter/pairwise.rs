@@ -3894,8 +3894,9 @@ fn validate_object_hits<'r>(
             }
         }
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
-        // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
-        // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
+        // The `seq_` scores of `q_hits` and their rows' ranges as the Seq-aligns store them, which
+        // the sorts read (`build_query_hits`), so that the sections modelled here are sorted as
+        // the writer's (`PairwiseConfig::seq_scores`, `PairwiseConfig::row_ranges`).
         let mut q_seq = Vec::new();
         let mut q_ranges = Vec::new();
         let mut q_strandless = Vec::new();
@@ -5467,8 +5468,9 @@ fn archive_hsps(
 /// block's query, whose record has `query_length` letters (the writer's
 /// `TblastxPairwiseQuery::query_length`, `validate_object_hits`). `parsed` holds the runs' subjects
 /// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's (with the `seq_`
-/// scores that `-sorthits 3` compares, `build_query_hits`; those whose translated query row has
-/// neither strand listed in `strandless`, as `PairwiseConfig::strandless_query_rows`), its query
+/// scores and the stored row ranges that its sorts read, `build_query_hits`; those whose
+/// translated query row has neither strand listed in `strandless`, as
+/// `PairwiseConfig::strandless_query_rows`), its query
 /// rows of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
 /// self-hit section at width 1 hid NCBI's abort), or its query that NCBI's display cannot read in
 /// the report of `unreadable` (`Hsps::set_query_unreadable`), so a merge that fails on such a row

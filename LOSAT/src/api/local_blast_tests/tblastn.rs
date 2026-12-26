@@ -813,9 +813,9 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 
 // The refusals of outfmt 0 to 4 that TBLASTN's writers make for a `-db` call
 // (`stage_e_report::render`) are each format's (line RG item X7-2h, review RV2H-1 A-F5): a query
-// whose own record is a reported database sequence, whose query-anchored section NCBI BLAST+
-// 2.17.0 aborts on (rows db.x73.tbn.own_ref.mp1d.*), refuses outfmt 1 and 3 alone, and outfmt 0
-// and 8 write it. A second query found for a database sequence whose lookup by its id throws (row
+// whose own record is a reported database sequence, whose query-anchored section's merge NCBI
+// BLAST+ 2.17.0 ends with an exception, which LOSAT writes too (rows db.x73.tbn.own_ref.mp1d.*),
+// fails outfmt 1 and 3 alone, and outfmt 0 and 8 write it. A second query found for a database sequence whose lookup by its id throws (row
 // db.x73.tbn.thr.f0.reject) refuses outfmt 0 alone, and outfmt 8 writes it. (The tables refuse
 // both.) The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
 // record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title (rows

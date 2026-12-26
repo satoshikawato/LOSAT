@@ -1166,7 +1166,9 @@ impl Sequences for OfQuery<'_> {
     /// The letters of `seq`. A query that repeats the Seq-id of an earlier, longer record has that
     /// record's Bioseq (`query_batch::RepeatQuery`), of which the query's record holds its own
     /// interval alone: where the merge puts positions of the subject that is the same Bioseq
-    /// (`query_bioseq`) in the query's row, those past the interval are read from that Bioseq.
+    /// (`query_bioseq`) in the query's row, those past the interval are read from that Bioseq. No
+    /// section measured against NCBI reads them so (PR #2070, review rv2070r): where the subject's
+    /// positions differ from the query's, NCBI's merge throws or gives them rows of their own.
     fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => {
@@ -1347,7 +1349,7 @@ pub(crate) fn database_label(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
 /// Whether the `-subject` record `subject` is query `query`'s own Bioseq in the query's section,
 /// whose rows `CAlnMix` tells apart by their Bioseq handles: where NCBI's scope finds a query's
 /// Bioseq for the record (`found`: `FoundFrom::of_with_own` of the call's query and the record's

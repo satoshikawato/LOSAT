@@ -257,11 +257,12 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
     let (record, settled) = against_old_cells(b, &two);
     assert_eq!(record, (4, 4));
     assert_eq!(settled, [Again, Again, SecondScan, SecondScan, Passed]);
-    // A scan that steps back into the first run after it was closed.
+    // A scan that steps back into the first run after it was closed (no cell is writable there, so
+    // the hit makes a third one).
     let mut back = repeated;
     back.push(hit(b + 512 * 6, 980, 1000));
     let (record, settled) = against_old_cells(b, &back);
-    assert_eq!(record, (2, u32::MAX));
+    assert_eq!(record, (3, u32::MAX));
     assert_eq!(settled, [Again, Again, SecondScan, SecondScan, SecondScan]);
 }
 

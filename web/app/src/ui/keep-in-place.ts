@@ -7,7 +7,9 @@
 // list of queries, the Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or
 // the focus in it, with the list, its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
 // focus and is on the screen); else the place the change's caller gives (the
-// Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since). So the plot
+// Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since); else, where
+// neither gives any (a key such as Shift was pressed with the focus on nothing on the screen), the part of the page that
+// the pointer rests over, as a click without a move goes there, but not after the page's own jump. So the plot
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
 // and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
 // key press of "Show earlier matches" or "Show later matches" leaves the button, its ring and its Tab where they were,
@@ -204,12 +206,20 @@ export function readerAnchor(): Element | undefined {
   return focus.isConnected && onScreen(focus) ? focus : undefined;
 }
 /** The first preferred anchor on the screen at whose region the reader is. */
-function placeAnchor(): Element | undefined {
+const placeAnchor = (): Element | undefined => anchorAt(readerAt);
+/** The first preferred anchor on the screen over whose region the pointer rests now, whatever the last act was. */
+function restingAnchor(): Element | undefined {
+  if (pointer?.rests !== true) return undefined;
+  const { x, y } = pointer;
+  return anchorAt((region) => isIn(region, x, y));
+}
+/** The first preferred anchor in the page and on the screen for whose region `at` holds. */
+function anchorAt(at: (region: Element) => boolean): Element | undefined {
   for (const { place } of preferred) {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
     const region = place.region();
-    if (region === undefined || !readerAt(region)) continue;
+    if (region === undefined || !at(region)) continue;
     if (onScreen(anchor)) return anchor;
   }
   return undefined;
@@ -232,16 +242,8 @@ function onScreen(element: Element): boolean {
 let above: (() => HTMLElement | undefined) | undefined;
 let held: { element: HTMLElement; width: number } | undefined;
 const isBelow = (anchor: Element | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
-/** Whether the pointer rests over a place below `element` now, with its anchor on the screen, whatever the last act was. */
-function restsBelow(element: Element): boolean {
-  if (pointer?.rests !== true) return false;
-  const { x, y } = pointer;
-  return [...preferred].some(({ place }) => {
-    const anchor = place.anchor();
-    const region = place.region();
-    return anchor !== undefined && region !== undefined && isBelow(anchor, element) && isIn(region, x, y) && onScreen(anchor);
-  });
-}
+/** Whether the pointer rests over a place below `element` now. */
+const restsBelow = (element: Element): boolean => isBelow(restingAnchor(), element);
 /**
  * Before a change: the text does not become shorter than it is now, while the reader is at `anchor` below it, or the
  * pointer rests over a place below it.
@@ -338,7 +340,8 @@ export function placeKept(): Place | undefined {
 }
 
 /**
- * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, where it was: once Vue has
+ * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, else the place that the
+ * pointer rests over (restingAnchor; not after a jump, until the reader's next act), where it was: once Vue has
  * updated the page, the page scrolls by as much as it moved, to where it is drawn where it was (scrollToDraw). Where it
  * was is where the last keeping kept the same place, while it is where that keeping left it (nothing moved it since: no
  * scroll, no change kept by no keeping) and less than a step (scrollUnit) from there: so a fraction of a px that a
@@ -349,8 +352,8 @@ export function placeKept(): Place | undefined {
  * page to the scroll it chose (the page's top or end stopped it short): a place that the page could not keep stays where
  * the page left it, by less than a step too (aimed back at its old row, it went 1 px down at the next change: review r3
  * of #2013, L5). `place` is measured only when there is no reader's place.
- * Nothing to measure (`place` gives undefined), the page stays. A change made while another keeping waits for the same
- * update is kept by that one. While a press keeps the pressed control in its place (press-hold.ts: from the press until
+ * Nothing to measure (none of the three gives a place), the page stays. A change made while another keeping waits for the
+ * same update is kept by that one. While a press keeps the pressed control in its place (press-hold.ts: from the press until
  * its click, while the pointer is on it), that keeps the page instead: a scroll here would move the control from under
  * the pointer again, and its click would be lost (line WQA's D27, 2026-11-27).
  */
@@ -359,9 +362,11 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     change();
     return keeping;
   }
-  const anchor = readerAnchor();
+  const reader = readerAnchor();
+  const given = reader === undefined ? place() : undefined;
+  const anchor = reader ?? (given === undefined && act?.jumped !== true ? restingAnchor() : undefined);
   const kept: Place = anchor === undefined ? place : () => topOf(anchor);
-  const before = kept();
+  const before = given ?? topOf(anchor);
   holdAbove(anchor);
   change();
   if (before === undefined) return Promise.resolve();

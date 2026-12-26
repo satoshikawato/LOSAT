@@ -3211,7 +3211,7 @@ struct ScopeSources<'v> {
     handles: Option<UnpackedAccessions>,
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:444-, 832-853, 956-
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:443-489, 832-853, 956-971
 /// The query Bioseqs of objects 2..N that a lookup of XML2/JSON's one scope has returned from
 /// their data source, by their position in the [`EarlierStore`] (`m_TSE_LockSet`, the history of
 /// a data source: a lookup that ends in a conflict adds both Bioseqs too), each with whether the

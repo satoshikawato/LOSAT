@@ -6096,8 +6096,7 @@ pub(super) struct SubjectScope {
 /// `CSeq_id_Handle`, [`HandleState`]: a local `id N` and `str "N"` are two handles, whose
 /// states NCBI keeps apart; line RG-F3 item WKF-L3, WKFL3-17k: rows `wkfl3_K1IIS_15p0`,
 /// `wkfl3_K2ISS_15` and `wkfl3_K3IIS_15`, NCBI BLAST+ 2.17.0 rc 0, twice). A handle's state, once
-/// set, does not change, but the first turn of `HandleState::queried`, which only the first
-/// lookups set.
+/// set, does not change.
 #[derive(Default)]
 struct LookedUp {
     ids: FxHashMap<ParsedSeqId, IdKeys>,
@@ -6105,32 +6104,24 @@ struct LookedUp {
     states: Vec<HandleState>,
 }
 
-/// The keys of a Seq-id looked up ([`LookedUp`]), made once: its own keys (`own`, [`OwnKeys::of`]),
-/// its handle's state (`handle`, in `LookedUp::states`; `None` for an id without a
-/// [`ScopeHandle`], whose each lookup is made again) and the order of its first lookup among the object's Seq-ids
-/// (`seq`, which `HandleState::queried` names).
+/// The keys of a Seq-id looked up ([`LookedUp`]), made once: its own keys (`own`, [`OwnKeys::of`])
+/// and its handle's state (`handle`, in `LookedUp::states`; `None` for an id without a
+/// [`ScopeHandle`], whose each lookup is made again).
 #[derive(Clone, Copy)]
 struct IdKeys {
     own: OwnKeys,
     handle: Option<usize>,
-    seq: usize,
 }
 
 /// What the scope keeps for a handle ([`LookedUp`]): the `-subject` Bioseqs' answer
 /// (`resolved`, with the turn whose lookup made it; [`SubjectScope::keep`],
 /// [`SubjectScope::seed`]), the query Bioseqs that the query data source gave
 /// (`queries`, [`SubjectScope::queries_found`]): the binding of that handle for the rest of the
-/// object, as `resolved` is of a `-subject` Bioseq's; and of an XML2/JSON object 2..N
-/// ([`SubjectScope::readded`]) whose single lookup the query data source answered
-/// ([`SubjectScope::find_after_queries`]), the first turn that asked and the Seq-id (`IdKeys::seq`)
-/// that it first asked for (`queried`): the document's one scope binds each that one object's
-/// data source alone holds (`structured.rs` `ScopeBindings::single_binds`,
-/// [`SubjectScope::queried`]).
+/// object, as `resolved` is of a `-subject` Bioseq's.
 #[derive(Default)]
 struct HandleState {
     resolved: Option<(ScopeAnswer, u32)>,
     queries: Option<Finds>,
-    queried: Option<(u32, usize)>,
 }
 
 impl LookedUp {
@@ -6150,11 +6141,9 @@ impl LookedUp {
         }
         buf.clear();
         let handle = write_handle_key(id, buf).then(|| self.handle_of_key(buf));
-        let seq = self.ids.len();
         let keys = IdKeys {
             own: OwnKeys::of(id),
             handle,
-            seq,
         };
         self.ids.insert(id.clone(), keys);
         keys
@@ -6501,20 +6490,6 @@ impl SubjectScope {
         }
     }
 
-    /// The Seq-ids that the single lookups of an XML2/JSON object 2..N asked the query data
-    /// source for (`HandleState::queried`: the first Seq-id of each handle), but those that only the rows of its result sets that it holds
-    /// past it (`held`, by index) asked: NCBI makes those rows at the flush, in a later object
-    /// (`PrefetchAligns::held`; cells `H8_15p0`, `H9_15` of WKFL3-17c14 of line RG-F3).
-    pub(super) fn queried(
-        &self,
-        held: impl Fn(usize) -> bool,
-    ) -> impl Iterator<Item = &ParsedSeqId> {
-        (self.looked.ids.iter()).filter_map(move |(id, keys)| {
-            let (turn, seq) = self.looked.states[keys.handle?].queried?;
-            (seq == keys.seq && (turn == 0 || !held(turn as usize - 1))).then_some(id)
-        })
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126, 2117-2157
     /// The scope of an XML2/JSON object 2..N, before whose lookups NCBI adds the `-subject`
@@ -6673,9 +6648,6 @@ impl SubjectScope {
                 None => state.queries.map(Bound::Queries),
             };
             if let Some(bound) = bound {
-                if matches!(bound, Bound::Queries(_)) {
-                    self.note_queried(keys);
-                }
                 return bound.answer();
             }
         }
@@ -6683,29 +6655,11 @@ impl SubjectScope {
             handles.add_ids([id]);
         }
         if let Some(queries) = self.queries_found(held, keys, id) {
-            self.note_queried(keys);
             return Err(queries);
         }
         let answer = self.unresolved(held, &keys.own, id, self.blockers());
         self.keep(held.subjects, keys.handle, &answer);
         Ok(answer)
-    }
-
-    /// Notes in its handle's `HandleState::queried` the single lookup of the Seq-id of `keys`
-    /// that the query data source answers in an XML2/JSON object 2..N ([`Self::readded`]), with
-    /// the first turn of its handle and the first Seq-id: the lookups that the document's one
-    /// scope binds (`structured.rs` `ScopeBindings::single_binds`), whether the handle's binding
-    /// or the data source answers it. A later lookup changes nothing: turns only grow.
-    fn note_queried(&mut self, keys: IdKeys) {
-        let Some(at) = keys.handle.filter(|_| self.readded) else {
-            return;
-        };
-        let turn = self.turn;
-        let queried = &mut self.looked.states[at].queried;
-        match queried {
-            Some((first, _)) => *first = (*first).min(turn),
-            None => *queried = Some((turn, keys.seq)),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240

@@ -269,6 +269,109 @@ fn a_bound_own_query_asks_its_own_ids_and_a_joining_result_is_not_refused() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 3280-3343
+/// Line RG-F3 item WKF-L3, WKFL3-17k6 (NCBI BLAST+ 2.17.0 rc 0, twice): a query data source of
+/// XML2/JSON's one scope answers a single lookup from the Bioseqs that an earlier lookup touched
+/// there, and only where none of those has the id from all of its Bioseqs, which the prefetch
+/// reads whatever was touched. Object 2 is [`lcl|"5"`]; `whole_finds` is each answer without the
+/// rule.
+#[test]
+fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    fn sources_of<'v>(
+        (store, earlier): (&EarlierStore, &EarlierQueries<'v>),
+        own: &[Bioseq<'v>],
+        touched: TouchedBioseqs,
+    ) -> ScopeSources<'v> {
+        let loaders = LoaderRun::default();
+        ScopeSources::new(store, earlier, (own, 1), &loaders, [], touched)
+    }
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const UNVERSIONED: &str = "genbank { accession \"AB000021\" }";
+    const S: &str = "local str \"5\"";
+    const X: &str = "local str \"6\"";
+    let bioseq_ids: [&[&str]; 7] = [&[S], &[G], &[S, G], &[X, G], &[UNVERSIONED], &[X], &[X, S]];
+    let values: Vec<_> = bioseq_ids
+        .iter()
+        .map(|ids| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ {} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \
+                 \"ACGT\" }} }}",
+                ids.join(", ")
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let bioseq = |ids: &[&str]| {
+        let at = bioseq_ids.iter().position(|&held| held == ids);
+        Bioseq::of(V::new(
+            named::BIOSEQ,
+            &values[at.expect("a Bioseq of the test")],
+        ))
+    };
+    let first_id = |id: &str| bioseq(&[id]).ids().next().expect("its Seq-id");
+    let [g, unversioned, s, x] = [G, UNVERSIONED, S, X].map(first_id);
+    let mut store = EarlierStore::default();
+    assert_eq!(store.add(&[bioseq(&[S])]), 0);
+    let found = store.found([s], []);
+    let earlier = found.queries(&[]);
+    let finds = |sources: &ScopeSources<'_>, id| sources.single_finds(&OwnKeys::of(id), id);
+    let look_up = |sources: &ScopeSources<'_>, id| {
+        let found = sources.look_up(&OwnKeys::of(id), id);
+        found.map(|found| matches!(found, SourceFinds::Conflict(_)))
+    };
+    let whole = |sources: &ScopeSources<'_>, id| {
+        sources.whole_finds(&sources.sources[2], &OwnKeys::of(id), id)
+    };
+
+    // Rows `wkfl3_p02_*`: the first added answers, until the conflict of `lcl|"5"` touched the
+    // second; a question of LOSAT's own touches nothing.
+    let own = [bioseq(&[G]), bioseq(&[S, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(finds(&sources, g), (Some(1), None));
+    assert_eq!(finds(&sources, s), (Some(0), Some(2)));
+    assert!(sources.touched.borrow().is_empty());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    assert_eq!(whole(&sources, g), Some(1));
+    // The next object's lookups read what this one's touched.
+    let touched = sources.touched.take();
+    assert_eq!(touched, [(0, false), (2, false)].into_iter().collect());
+    let sources = sources_of((&store, &earlier), &own, touched);
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    // The prefetch reads the whole data source, and touches and binds what it takes.
+    assert_eq!(sources.prefetch_finds(&OwnKeys::of(g), g), Some(1));
+    assert_eq!(finds(&sources, g), (Some(1), None));
+
+    // Rows `wkfl3_p05_*`: a touched Bioseq without the id changes nothing.
+    let own = [bioseq(&[G]), bioseq(&[X, S]), bioseq(&[G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(1), None));
+
+    // Rows `wkfl3_p12_*`: a touched Bioseq that the id matches weakly, before an untouched one
+    // that holds the id itself.
+    let own = [bioseq(&[UNVERSIONED]), bioseq(&[S, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(finds(&sources, unversioned), (Some(1), None));
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, unversioned), (Some(2), None));
+    assert_eq!(whole(&sources, unversioned), Some(1));
+
+    // Rows `wkfl3_q05_*`: of two touched ones, the one that a lookup bound.
+    let own = [bioseq(&[G]), bioseq(&[S, G]), bioseq(&[X, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    assert_eq!(look_up(&sources, x), Some(false));
+    assert_eq!(finds(&sources, g), (Some(3), None));
+}
+
 /// A query's summary keeps the results' query id only where it is another id than its best id:
 /// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
 /// and reads as that id; an id that differs in any field (here only the version) is kept.

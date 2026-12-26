@@ -2087,11 +2087,11 @@ pub(super) fn reported_subjects(
                             (letters, shown.holder_tables),
                         )?;
                     }
-                    // As NCBI's run reads the subject (`shared::RankReads`; review RV_U10 F1, F2, and
-                    // U10G's KNOWN 1): nothing of one that no batch the run reaches reports, and
-                    // of one that only its batch's Seq-aligns read, the title they read alone. The
-                    // most that a batch reads of it, in every scope: a scope of batches that read
-                    // less is checked for more (a refusal, never another record).
+                    // As NCBI's run reads the subject (`shared::RankReads`; review RV_U10 F1,
+                    // F2, and U10G's KNOWN 1): nothing of one that no batch the run reaches
+                    // reports, and of one that only its batch's Seq-aligns read, the title they
+                    // read alone. The most that a batch reads of it, in every scope: a scope of
+                    // batches that read less is checked for more (a refusal, never another record).
                     if let Some(shown) = run_reads.of(rank, reports).shown(shown) {
                         let facts = (ordinal, taxdb, seen_by_scope);
                         let lookups = (lookups, loads.prefetched_batches(ordinal as usize));

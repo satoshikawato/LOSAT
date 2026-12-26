@@ -11858,7 +11858,7 @@ fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
 /// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
 /// its second line), in a run that keeps one scope where `keeps_scope`.
 /// The walk of the reports `reports` (batch, keys) of A and B, with the scopes' records
-/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`HitLoads::of_call`, TBLASTN's).
+/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`RunLoads::loads`' form).
 fn walk_of_a_and_b_in(
     reports: &[(usize, &[usize])],
     keeps_scope: bool,
@@ -11955,7 +11955,7 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     // B is its own in each scope.
     assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
     assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
-    // TBLASTN's walk (`HitLoads::of_call`, review rv1 N2) keeps the call's record alone.
+    // A walk without the scopes' records (`RunLoads::loads`, review rv1 N2) keeps the call's alone.
     let call = walk_of_a_and_b_in(&[(0, &[1, 0]), (1, &[0])], false, true);
     assert!(!call.scoped.split && call.scoped.entries.is_empty());
     assert_eq!(call.scoped.scopes.capacity(), 0);

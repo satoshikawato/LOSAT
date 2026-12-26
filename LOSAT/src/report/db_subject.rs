@@ -13689,7 +13689,8 @@ impl HitLoads {
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
     /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
-    /// BLASTN's and TBLASTX's `RunLoads::loads`), and the one answer that
+    /// BLASTN's and TBLASTX's `RunLoads::loads`), the throws of TBLASTN's reports, which are the
+    /// same in every scope (its reports find no subject as a query), and the one answer that
     /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {

@@ -1,2 +1,2 @@
 Warning: Error pre-fetching sequence data
-Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with an id of a database sequence that NCBI BLAST+ may not have loaded in an earlier object (its prefetch ended at an id whose lookup in the database throws, or its report reads nothing of the sequence), where its data loader gives that sequence for the id only if it was loaded are not supported by LOSAT's BLAST_FORMATTER
+Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with an id of a database sequence that NCBI BLAST+'s prefetch of an earlier object loads before or after an id whose lookup in the database throws, where its data loader gives that sequence for the id only if it was loaded are not supported by LOSAT's BLAST_FORMATTER

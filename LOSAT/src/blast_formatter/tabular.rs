@@ -1827,20 +1827,19 @@ const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequen
      1000 of them";
 
 /// The refusal of an id whose answer NCBI's loader takes from the load of an earlier object that
-/// it may not have made (`LoaderRun::note_loads_unsure`), where the database's lookup answers
-/// otherwise ([`Unsure`]).
-const LOADED_BEFORE_THROW: &str = "an id of a database sequence that NCBI BLAST+ may not have \
-     loaded in an earlier object (its prefetch ended at an id whose lookup in the database \
-     throws, or its report reads nothing of the sequence), where its data loader gives that \
-     sequence for the id only if it was loaded";
+/// it may not have made (`LoaderRun::note_loads_unsure`), as a lookup's throw ended its prefetch,
+/// where the database's lookup answers otherwise (`Unsure::Prefetch`).
+const LOADED_BEFORE_THROW: &str = "an id of a database sequence that NCBI BLAST+'s prefetch of an \
+     earlier object loads before or after an id whose lookup in the database throws, where its \
+     data loader gives that sequence for the id only if it was loaded";
 
 /// Why NCBI may not have made a load of an object (`LoaderRun::note_loads_unsure`). Where two
 /// objects give two reasons for a sequence, the greater one holds, which refuses more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Unsure {
-    /// No prefetch ran, and no row of the table loads the subject (its fields read nothing of
-    /// it, or its length alone). A later id of it is refused only where the database's lookup of
-    /// the id throws (`LoaderRun::resolve`).
+    /// No prefetch loaded the sequence, and no row of the table loads it (its fields read nothing
+    /// of it, or its length alone): NCBI does not make the load. A later id of it whose lookup in
+    /// the database throws is that throw (`LoaderRun::resolve`).
     Rows,
     /// The prefetch ended at a lookup's throw, before or after the load. A later id of it is
     /// refused where the database's lookup gives another answer (`LoaderRun::resolve_slot`).
@@ -2049,25 +2048,20 @@ impl LoaderRun {
         self.reads_noted.set(false);
     }
 
-    /// The database sequences among the current object's subjects `sources` whose loads NCBI may
-    /// not have made for the reason `why`, but for those that the report then reads
+    /// The database sequences `oids` of the current object whose loads NCBI may not have made for
+    /// the reason `why`, but for those that the report then reads
     /// (`note_subject_read`). Where its prefetch ended at a lookup's throw, which of them NCBI had
     /// loaded before is not known (`Subjects::prefetch`), so neither are the ids that the loader
-    /// holds of them nor the classes of the definition lines; where no prefetch ran, the table's
-    /// rows found them (`PrePass::note_unread`). A later object that asks for one is refused
-    /// (`resolve`, `subjects_read_unsure`).
-    fn note_loads_unsure<'s>(
-        &self,
-        sources: impl IntoIterator<Item = &'s SubjectSource>,
-        why: Unsure,
-    ) {
-        self.unsure
-            .borrow_mut()
-            .extend(sources.into_iter().filter_map(|source| match source {
-                SubjectSource::Database { oid, .. } => Some((*oid, why)),
-                _ => None,
-            }));
-        self.reads_noted.set(false);
+    /// holds of them nor the classes of the definition lines: a later object that asks for one is
+    /// refused (`resolve_slot`, `subjects_read_unsure`). Where nothing loaded them, the table's
+    /// rows found them (`PrePass::note_unread`): a later id whose lookup throws is not theirs
+    /// (`resolve`).
+    fn note_loads_unsure(&self, oids: impl IntoIterator<Item = u32>, why: Unsure) {
+        let mut unsure = self.unsure.borrow_mut();
+        unsure.extend(oids.into_iter().map(|oid| (oid, why)));
+        if !unsure.is_empty() {
+            self.reads_noted.set(false);
+        }
     }
 
     /// Whether only the loads of a prefetch that a lookup's throw ended (`note_loads_unsure`) can
@@ -2160,7 +2154,7 @@ impl LoaderRun {
         out
     }
 
-    /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
+    /// The OID that NCBI's `x_GetOid` gives for `id` in the database `(name, protein)` where the
     /// map holds the id's handle, whose lookup in the database gave `found` (an OID, none, or an
     /// error, which counts as none):
     /// the OID of the latest load of an earlier object that registered it (the loads are in the
@@ -2168,22 +2162,21 @@ impl LoaderRun {
     /// lookup decides; within one object the scope finds the sequences that it holds before the
     /// loader is asked, and a repeated lookup gives the same OID). Refused where the map held
     /// `MAP_HANDLES` handles or more, so that it may have dropped the handle, and the lookup gives
-    /// another OID; and where NCBI may not have made that load and the lookup decides otherwise
-    /// ([`Unsure`]).
+    /// another OID; and where a prefetch that a throw ended may not have made that load and the
+    /// lookup decides otherwise (`Unsure::Prefetch`). `None` too where the lookup throws and the
+    /// earlier object's rows found the sequence without a load (`Unsure::Rows`): the map holds no
+    /// handle of it, so NCBI's lookup throws as LOSAT's.
     fn resolve<E>(
         &self,
-        (name, db): (&[u8], &SeqDb),
+        (name, protein): (&[u8], bool),
         id: &ParsedSeqId,
         found: &std::result::Result<Option<u32>, E>,
         format: FormatsName,
     ) -> Result<Option<u32>> {
-        let protein = db.seqtype() == SeqType::Protein;
         let answer = found.as_ref().ok().copied().flatten();
         let hit = self.resolve_slot(name, protein, id, answer, format)?;
         match (hit, found) {
-            (Some(oid), Err(_)) if self.left_unread(name, protein, oid) => {
-                Err(refused_in(format, LOADED_BEFORE_THROW))
-            }
+            (Some(oid), Err(_)) if self.left_unread(name, protein, oid) => Ok(None),
             _ => Ok(hit),
         }
     }
@@ -2205,7 +2198,7 @@ impl LoaderRun {
         found: Option<u32>,
         format: FormatsName,
     ) -> Result<Option<u32>> {
-        self.resolve_slot(&database.0, database.1, id, found, format)
+        self.resolve((&database.0, database.1), id, &Ok::<_, ()>(found), format)
     }
 
     /// [`Self::resolve`] for the loader `(name, protein)`.
@@ -3782,7 +3775,8 @@ fn lookup_database_oid(
     format: FormatsName,
 ) -> Result<LoaderOid> {
     let found = lookup.seqid_to_oid(id);
-    let hit = loaders.resolve((name, db), id, &found, format)?;
+    let protein = db.seqtype() == SeqType::Protein;
+    let hit = loaders.resolve((name, protein), id, &found, format)?;
     resolve_database_oid(hit, found, || lookup.throws_on_id(id), format)
 }
 
@@ -4691,7 +4685,7 @@ pub(super) fn print_object(
         }
     }
 
-    checks.note_unread(&subjects.sources[prefetched_subjects..]);
+    checks.note_unread(&plans, &subjects.sources, prefetched_subjects);
     let mut printed = vec![false; subjects.sources.len()];
     let mut row_subjects: Vec<Vec<usize>> = Vec::with_capacity(plans.len());
     for plan in &plans {
@@ -5681,32 +5675,68 @@ struct PrePass<'p, 'b, 'r> {
 }
 
 impl<'p> PrePass<'p, '_, '_> {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-916
-    /// After the object's last row: the subjects `sources`, which the rows found and no prefetch
-    /// loaded, are loads that NCBI may not have made (`LoaderRun::note_loads_unsure`) until the
-    /// report writes a row that loads its subject (`LoaderRun::note_subject_read`): a row whose
-    /// fields read nothing of the subject, or its length alone, loads none. Not a subject that is
-    /// a block's query, which the block loads. Nothing where the prefetch found every subject.
-    fn note_unread(&self, sources: &[SubjectSource]) {
-        if sources.is_empty() {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-916
+    /// After the object's last row: the database sequences that the rows of `plans` found by their
+    /// subject or query ids and that nothing loaded are loads that NCBI does not make
+    /// (`LoaderRun::note_loads_unsure`), until the report writes a row that loads its subject
+    /// (`LoaderRun::note_subject_read`): a row whose fields read nothing of the subject, or its
+    /// length alone, loads none. The prefetch loaded the first `prefetched` of `sources`, a block
+    /// its query, and a row its query where its fields read it (`loads_query`). Nothing where the
+    /// prefetch found every subject and no row a query of its own.
+    fn note_unread(&self, plans: &[QueryPlan<'_>], sources: &[SubjectSource], prefetched: usize) {
+        let (loaded, found) = sources.split_at(prefetched);
+        let Some((_, db)) = self.inputs.database else {
+            return;
+        };
+        if found.is_empty() && self.lookups.rows.is_empty() {
             return;
         }
-        let blocks: FxHashSet<u32> = self
-            .lookups
-            .blocks
-            .iter()
-            .filter_map(
-                |&at| match self.lookups.entry(self.scope.queries, at).sequence {
-                    QuerySequence::Database(ordinal) => Some(ordinal),
-                    _ => None,
-                },
-            )
-            .collect();
-        let unread = sources.iter().filter(|source| {
-            !matches!(source, SubjectSource::Database { ordinal, .. } if blocks.contains(ordinal))
-        });
+        let subject = |source: &SubjectSource| match source {
+            SubjectSource::Database { ordinal, .. } => Some(*ordinal),
+            _ => None,
+        };
+        let query = |at: usize| match self.lookups.entry(self.scope.queries, at).sequence {
+            QuerySequence::Database(ordinal) => Some(ordinal),
+            _ => None,
+        };
+        let blocks = self.lookups.blocks.iter().filter_map(|&at| query(at));
+        let mut loaded: FxHashSet<u32> = loaded.iter().filter_map(subject).chain(blocks).collect();
+        let mut unread: FxHashSet<u32> = found.iter().filter_map(subject).collect();
+        for plan in plans {
+            for (row, align) in plan.rows.iter().zip(&plan.aligns) {
+                match query(row.query as usize) {
+                    Some(ordinal) if loaded.contains(&ordinal) => {}
+                    Some(ordinal) if self.loads_query(row, align) => {
+                        loaded.insert(ordinal);
+                    }
+                    Some(ordinal) => {
+                        unread.insert(ordinal);
+                    }
+                    None => {}
+                }
+            }
+        }
+        let unread = unread.difference(&loaded).map(|&at| db.oid(at).get());
         self.inputs.loaders.note_loads_unsure(unread, Unsure::Rows);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-787
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:972-987
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1077
+    /// Whether the row `row` of `align` loads its query's Bioseq: in the query block, or where the
+    /// row reaches the counts' block (not one that ended at the subject block's `catch`) for the
+    /// letters of both rows or a translated row's query frame. `qlen` alone reads the length
+    /// without a load, as `slen`.
+    fn loads_query(&self, row: &PlannedRow, align: &ReadAlign<'_>) -> bool {
+        let spec = self.spec;
+        if spec.has_any(&QUERY_FIELDS) {
+            return true;
+        }
+        let frame = align.variant() == "std"
+            && spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]);
+        !row.caught
+            && (frame || reads_letters(spec, self.blastn))
+            && row_scores(align, spec).is_ok_and(|scores| spec.opens_counts(&scores.identities()))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
@@ -6336,9 +6366,11 @@ pub(super) fn prefetch_object<'db, 'r>(
     // is made. Which database sequences it loaded before the throw is not known
     // (`Subjects::prefetch`): the report's own reads note those that it shows.
     if throws {
-        inputs
-            .loaders
-            .note_loads_unsure(&subjects.sources, Unsure::Prefetch);
+        let oids = subjects.sources.iter().filter_map(|source| match source {
+            SubjectSource::Database { oid, .. } => Some(*oid),
+            _ => None,
+        });
+        inputs.loaders.note_loads_unsure(oids, Unsure::Prefetch);
         return Ok(PrefetchRun {
             loaded: true,
             threw: true,

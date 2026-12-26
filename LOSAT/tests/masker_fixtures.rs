@@ -1238,24 +1238,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
         losat_err: "data loader gives that sequence for the id only if it was loaded",
     },
-    // The same after an object without the prefetch whose rows load no subject: NCBI's second object
-    // warns, or ends at the row that reads the length.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_unread_1_evalue",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "Warning: Error pre-fetching sequence data",
-        losat_err: "or its report reads nothing of the sequence",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_unread_0_slen",
-        kind: "NotCovered",
-        ncbi_status: 1,
-        ncbi_err: "Invalid input format for BLAST Archive.",
-        losat_err: "or its report reads nothing of the sequence",
-    },
     // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).

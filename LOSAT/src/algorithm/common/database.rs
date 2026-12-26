@@ -3368,6 +3368,68 @@ impl PrefetchFormat {
     }
 }
 
+/// What of a search but its format decides whether it looks the names of its subjects' taxids up:
+/// the options of `psiblast` and `deltablast` ([`NameLookups::NONE`] for every other program). The
+/// one rule ([`NameLookups::of_format`]), of the engines ([`NameLookups::of_search`]) and of
+/// `-logfile`'s refusal (`seqdb::DbUse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NameLookups {
+    /// `PrefetchFormat::of`'s: `psiblast`. (`deltablast`'s application calls the prefetch before
+    /// it writes the archive only with other rounds than one, which look the names up anyway.)
+    pub(crate) archive_after_prefetch: bool,
+    /// `-num_iterations` is 1, its default.
+    pub(crate) one_round: bool,
+    /// `-save_pssm_after_last_round`.
+    pub(crate) save_last: bool,
+    /// `-phi_pattern`.
+    pub(crate) phi: bool,
+}
+
+impl NameLookups {
+    pub(crate) const NONE: Self = Self {
+        archive_after_prefetch: false,
+        one_round: true,
+        save_last: false,
+        phi: false,
+    };
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:380-398,507-514
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2024-2126
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
+    /// Whether a search of the format `outfmt` looks the names of its subjects' taxids up at the
+    /// `PRE_FETCH_SEQS_LIMIT` `limit`: NCBI's data loader looks them up where it loads a subject,
+    /// which these do:
+    /// - a report of any format but the Seq-annots (8, 9 and 12) and the archive (11), and the
+    ///   batches' prefetch, which takes the Seq-annots at the limit `INT_MAX`
+    ///   (`PrefetchFormat::reads_at`, true of every other format);
+    /// - a PHI-BLAST round's outfmt 11, which `PrintPhiResult` writes as the pairwise report;
+    /// - the PSSM that `psiblast` and `deltablast` make of the subjects for another round than one
+    ///   or for `-save_pssm_after_last_round`, which a PHI-BLAST round alone does not reach.
+    pub(crate) fn of_format(self, outfmt: i32, limit: Option<i32>) -> bool {
+        let phi_report =
+            self.phi && outfmt == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let pssm = !self.one_round || (self.save_last && !self.phi);
+        phi_report
+            || pssm
+            || PrefetchFormat::of(outfmt, self.archive_after_prefetch).reads_at(limit)
+    }
+
+    /// Whether a search that writes the formats `outfmts` (their `-outfmt` values) looks its
+    /// subjects' names up (`SeqDb::set_looks_names_up`): any of them does. A call without formats
+    /// (a library call's hit lists, `deltablast`'s domain search) and a format that does not
+    /// parse, which the call refuses, leave the look-up on.
+    pub(crate) fn of_search<'o>(self, outfmts: impl IntoIterator<Item = &'o [u8]>) -> bool {
+        let limit = prefetch_seqs_limit();
+        let mut outfmts = outfmts.into_iter().peekable();
+        outfmts.peek().is_none()
+            || outfmts.any(|outfmt| {
+                crate::blastinput::app::parse_formatting_string(outfmt)
+                    .map_or(true, |choice| self.of_format(choice.number, limit))
+            })
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at
 // `PrefetchFormat`)
 /// Whether NCBI's formatters, or psiblast's PSSM, may read a batch's reported sequences one by

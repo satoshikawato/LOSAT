@@ -1817,6 +1817,8 @@ pub struct SeqDb {
     search_path: Option<SearchPath>,
     /// `-show_gis` of the search that reads the headers for its reports.
     reports_show_gis: bool,
+    /// Whether the run looks the names of the subjects' taxids up (`SeqDb::taxdb_found`).
+    looks_names_up: bool,
     /// Whether the database was opened with a positive list (`SeqDb::restrict`).
     positive_list: bool,
     /// `SeqDb::list_taxids`.
@@ -2580,11 +2582,21 @@ impl SeqDb {
 
     /// Whether `taxdb.bti` is found on the search path the database was opened with
     /// (`SeqDB_ResolveDbPath` of `"taxdb.bti"`, data4xml2format.cpp:x_InitCommon): NCBI's XML2 and
-    /// JSON formats then write the scientific name of a taxid.
+    /// JSON formats then write the scientific name of a taxid. False, and no file looked for, in a
+    /// run that looks no name up (`SeqDb::set_looks_names_up`).
     pub fn taxdb_found(&self) -> bool {
-        self.search_path
-            .as_ref()
-            .is_some_and(|path| path.resolve_file(taxdb::INDEX_FILE.as_bytes()).is_some())
+        self.looks_names_up
+            && self
+                .search_path
+                .as_ref()
+                .is_some_and(|path| path.resolve_file(taxdb::INDEX_FILE.as_bytes()).is_some())
+    }
+
+    /// Sets whether the run looks the names of the subjects' taxids up in NCBI's taxonomy name
+    /// database (`common::database::NameLookups::of_search`; it does until this says otherwise):
+    /// before the first `taxdb_found`, whose answer a run keeps.
+    pub(crate) fn set_looks_names_up(&mut self, looks_names_up: bool) {
+        self.looks_names_up = looks_names_up;
     }
 
     /// Whether the reports of the search show the headers it reads with `-show_gis`.
@@ -3336,6 +3348,7 @@ impl SeqDb {
             filter: None,
             search_path: None,
             reports_show_gis: false,
+            looks_names_up: true,
             positive_list: false,
             list_taxids: Vec::new(),
             list_gis: Vec::new(),

@@ -125,8 +125,8 @@ pub use crate::report::log_inputs::SearchDatabases;
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
 /// sequences alone, `DbUse::REPEATS`: the repeat search looks up no Seq-id nor name of its hits;
 /// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
-/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search of a database or one whose
-/// report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
+/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search that loads the subjects of
+/// a database or whose report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
 /// `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a
 /// taxonomy filter that is widened), as the command line's refusal of `-logfile` reads them (lines
 /// WQA D19b, D26, D35). The databases of an imported strategy are opened as the type of its

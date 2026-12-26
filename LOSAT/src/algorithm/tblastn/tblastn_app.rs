@@ -836,6 +836,10 @@ fn open_search_database(
                 ),
             )?
             .showing_gis(args.show_gis)
+            .looking_names_up(
+                crate::algorithm::common::database::NameLookups::NONE
+                    .of_search(outputs.formats.iter().map(|format| format.outfmt)),
+            )
             .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,

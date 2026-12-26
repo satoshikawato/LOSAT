@@ -506,6 +506,12 @@ impl BlastnDatabase {
         self
     }
 
+    /// Whether the search looks its subjects' names up (`SeqDb::set_looks_names_up`).
+    pub(super) fn looking_names_up(mut self, looks_names_up: bool) -> Self {
+        self.db.set_looks_names_up(looks_names_up);
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:96-173
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707

@@ -96,10 +96,10 @@ pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
 // `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
 // (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and
 // `tool_database_files`) read a name against the taxonomy files that the run checks or opens (line
-// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that searches or reads
-// the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a
-// `-logfile taxdb.bti` would be found first, in the working directory, in place of the user's
-// database), and so does a search whose report looks every taxid up without a database.
+// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that loads the subjects
+// of a database or reads its sequences looks for `taxdb.bti` along its search path (a `-logfile
+// taxdb.bti` would be found first, in the working directory, in place of the user's database), and
+// so does a search whose report looks every taxid up without a database.
 /// The taxonomy files that a run of `db_use`, whose databases' reading reads of them `database`
 /// (`DbUse::database_taxonomy`), checks or opens along `search`, handed to `visit` in the order
 /// that it looks for them; a missing one too, since the run would find a file made there:

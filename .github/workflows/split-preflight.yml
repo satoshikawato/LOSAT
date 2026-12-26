@@ -1,0 +1,29 @@
+name: Split lab preflight
+on:
+  push:
+    branches: ['codex/blastp-split-stream-88b8b330']
+    paths: ['.github/workflows/split-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Inspect integration
+        run: |
+          set -eu
+          git merge-base 88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7 02d4c9bc549ea0a0d9d487a8af76e7b5dd0b2e6c
+          git -c user.name=Tester -c user.email=test@example.invalid merge --no-commit --no-ff 02d4c9bc549ea0a0d9d487a8af76e7b5dd0b2e6c || true
+          git diff --name-only --diff-filter=U
+          git diff --cc -- LOSAT/src | head -350 || true
+          ls -a LOSAT | head -40
+          rustc --version
+          nproc
+          echo "cgroup" && cat /sys/fs/cgroup/cpu.max
+          curl -IfsS https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-linux.tar.gz | head

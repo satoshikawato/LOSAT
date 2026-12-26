@@ -1,0 +1,110 @@
+# Rows of line WQA item D63-sh1 (blast_formatter -sorthits/-sorthsps joins), in the row form of ../cases.tsv; "the rows above" in the notes below are those of ../cases.tsv.
+# Rows from pw0_l2_s3split_sh1 on (line WQA item D63-sh1, ad-WQA-63, 2026-12-09): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d63/sh1/ws/freeze.py (two runs identical). Inputs by web-qa-20261119/fix-d63/sh1/mk_sh1.py from in/bx_subj.asn (its Seq-aligns a0 and a1 of Subject_1, a2 and a3 of Subject_2, a4 and a5 of Subject_3): in/sh1_s3drop.asn = a4, a0, a1, a2, a5 (the merged total of Subject_3's two runs passes Subject_2's one Seq-align), in/sh1_mix.asn = a4, a0, a2, a5, a3, a1 (six runs; -sorthits 1 puts the two runs of Subject_2 and of Subject_3 next to each other, not those of Subject_1). NCBI's sort flattens its hits into one Seq-align set, which the description table, the cut to -num_alignments, -num_descriptions and -max_target_seqs and the query-anchored table read again as hits: Seq-aligns whose subject id Matches the one before are one hit, so two runs of one subject that the sort puts next to each other are one (one description row with the larger score of the two, the total score and the query cover of both; one subject of each count). Exit status 0 in each.
+pw0_l2_s3split_sh1	-archive in/l2_s3split.asn -sorthits 1
+pw0_l2_s3split_sh2	-archive in/l2_s3split.asn -sorthits 2
+pw0_l2_s3split_sh4	-archive in/l2_s3split.asn -sorthits 4
+pw0_l2_s3split_sh1_html	-archive in/l2_s3split.asn -sorthits 1 -html
+pw0_l2_s3split_sh2_html	-archive in/l2_s3split.asn -sorthits 2 -html
+pw0_l2_s3split_sh1_na0	-archive in/l2_s3split.asn -sorthits 1 -num_alignments 0
+pw0_l2_s3split_sh1_na1	-archive in/l2_s3split.asn -sorthits 1 -num_alignments 1
+pw0_l2_s3split_sh1_na2	-archive in/l2_s3split.asn -sorthits 1 -num_alignments 2
+pw0_l2_s3split_sh1_na3	-archive in/l2_s3split.asn -sorthits 1 -num_alignments 3
+qa1_l2_s3split_sh1	-archive in/l2_s3split.asn -sorthits 1 -outfmt 1
+qa2_l2_s3split_sh1	-archive in/l2_s3split.asn -sorthits 1 -outfmt 2
+qa3_l2_s3split_sh1	-archive in/l2_s3split.asn -sorthits 1 -outfmt 3
+qa4_l2_s3split_sh1	-archive in/l2_s3split.asn -sorthits 1 -outfmt 4
+qa1_l2_s3split_sh2	-archive in/l2_s3split.asn -sorthits 2 -outfmt 1
+qa3_l2_s3split_sh1_na2	-archive in/l2_s3split.asn -sorthits 1 -num_alignments 2 -outfmt 3
+pw0_l2_s3split_sh1_sp1	-archive in/l2_s3split.asn -sorthits 1 -sorthsps 1
+pw0_l2_s3split_sh1_html_na2	-archive in/l2_s3split.asn -sorthits 1 -html -num_alignments 2
+pw0_sh1_s3drop_sh1	-archive in/sh1_s3drop.asn -sorthits 1
+pw0_sh1_s3drop_sh2	-archive in/sh1_s3drop.asn -sorthits 2
+pw0_sh1_s3drop_sh4	-archive in/sh1_s3drop.asn -sorthits 4
+pw0_sh1_s3drop_sh1_html	-archive in/sh1_s3drop.asn -sorthits 1 -html
+pw0_sh1_s3drop_sh2_html	-archive in/sh1_s3drop.asn -sorthits 2 -html
+pw0_sh1_s3drop_sh1_na0	-archive in/sh1_s3drop.asn -sorthits 1 -num_alignments 0
+pw0_sh1_s3drop_sh1_na1	-archive in/sh1_s3drop.asn -sorthits 1 -num_alignments 1
+pw0_sh1_s3drop_sh1_na2	-archive in/sh1_s3drop.asn -sorthits 1 -num_alignments 2
+pw0_sh1_s3drop_sh1_na3	-archive in/sh1_s3drop.asn -sorthits 1 -num_alignments 3
+qa1_sh1_s3drop_sh1	-archive in/sh1_s3drop.asn -sorthits 1 -outfmt 1
+qa2_sh1_s3drop_sh1	-archive in/sh1_s3drop.asn -sorthits 1 -outfmt 2
+qa3_sh1_s3drop_sh1	-archive in/sh1_s3drop.asn -sorthits 1 -outfmt 3
+qa4_sh1_s3drop_sh1	-archive in/sh1_s3drop.asn -sorthits 1 -outfmt 4
+qa1_sh1_s3drop_sh2	-archive in/sh1_s3drop.asn -sorthits 2 -outfmt 1
+qa3_sh1_s3drop_sh1_na2	-archive in/sh1_s3drop.asn -sorthits 1 -num_alignments 2 -outfmt 3
+pw0_sh1_s3drop_sh1_sp1	-archive in/sh1_s3drop.asn -sorthits 1 -sorthsps 1
+pw0_sh1_s3drop_sh1_html_na2	-archive in/sh1_s3drop.asn -sorthits 1 -html -num_alignments 2
+pw0_sh1_mix_sh1	-archive in/sh1_mix.asn -sorthits 1
+pw0_sh1_mix_sh2	-archive in/sh1_mix.asn -sorthits 2
+pw0_sh1_mix_sh3	-archive in/sh1_mix.asn -sorthits 3
+pw0_sh1_mix_sh4	-archive in/sh1_mix.asn -sorthits 4
+pw0_sh1_mix_sh1_html	-archive in/sh1_mix.asn -sorthits 1 -html
+pw0_sh1_mix_sh2_html	-archive in/sh1_mix.asn -sorthits 2 -html
+pw0_sh1_mix_sh1_nd2	-archive in/sh1_mix.asn -sorthits 1 -num_descriptions 2
+pw0_sh1_mix_sh1_na0	-archive in/sh1_mix.asn -sorthits 1 -num_alignments 0
+pw0_sh1_mix_sh1_na1	-archive in/sh1_mix.asn -sorthits 1 -num_alignments 1
+pw0_sh1_mix_sh1_na2	-archive in/sh1_mix.asn -sorthits 1 -num_alignments 2
+pw0_sh1_mix_sh1_na3	-archive in/sh1_mix.asn -sorthits 1 -num_alignments 3
+pw0_sh1_mix_sh1_mts2	-archive in/sh1_mix.asn -sorthits 1 -max_target_seqs 2
+qa1_sh1_mix_sh1	-archive in/sh1_mix.asn -sorthits 1 -outfmt 1
+qa2_sh1_mix_sh1	-archive in/sh1_mix.asn -sorthits 1 -outfmt 2
+qa3_sh1_mix_sh1	-archive in/sh1_mix.asn -sorthits 1 -outfmt 3
+qa4_sh1_mix_sh1	-archive in/sh1_mix.asn -sorthits 1 -outfmt 4
+qa1_sh1_mix_sh2	-archive in/sh1_mix.asn -sorthits 2 -outfmt 1
+qa3_sh1_mix_sh1_na2	-archive in/sh1_mix.asn -sorthits 1 -num_alignments 2 -outfmt 3
+pw0_sh1_mix_sh1_sp1	-archive in/sh1_mix.asn -sorthits 1 -sorthsps 1
+pw0_sh1_mix_sh1_html_na2	-archive in/sh1_mix.asn -sorthits 1 -html -num_alignments 2
+pw0_l2_apart_sh2	-archive in/l2_apart.asn -sorthits 2
+# Rows from pw0_rv_v1x_sh2 on (line WQA item D63-sh1 review r1 L3, ad-WQA-64, 2026-12-09): NCBI BLAST+ 2.17.0 (the official local build, two runs identical) by web-qa-20261119/fix-d63/rv-sh1r1/probe.py. Inputs by web-qa-20261119/fix-d63/rv-sh1r1/mk_rv.py from in/bx_subj.asn (its Seq-aligns a0 and a1 of Subject_1, a2 and a3 of Subject_2, a4 and a5 of Subject_3), with Subject_1's Bioseq holding the ids X.1 = AAA00001.1 and X.2 = AAA00001.2: in/rv_v12.asn = runs [a0 as X.1] [a4 a5] [a1 as X.2] [a2 a3], in/rv_v1x.asn = the same with a1 as X (AAA00001, no version). -sorthits 2 puts the two runs of Subject_1 next to each other: NCBI reads the sorted Seq-aligns again as hits by CSeq_id::Match of each subject id with the one before, so X.1 and X (which Match without being equal) are one hit (one description row, one subject of -num_alignments), X.1 and X.2 of one Bioseq (which do not Match) stay two. Exit status 0 in each.
+pw0_rv_v1x_sh2	-archive in/rv_v1x.asn -sorthits 2
+pw0_rv_v1x_sh2_na3	-archive in/rv_v1x.asn -sorthits 2 -num_alignments 3
+qa1_rv_v1x_sh2	-archive in/rv_v1x.asn -sorthits 2 -outfmt 1
+pw0_rv_v12_sh2	-archive in/rv_v12.asn -sorthits 2
+# Rows from pw0_rv_split on (line WQA item D63-sh1 review r1 M1, ad-WQA-64, 2026-12-09): NCBI BLAST+ 2.17.0 (the official local build, two runs identical) by web-qa-20261119/fix-d63/rv-sh1r1/probe.py. Input in/rv_split.asn by web-qa-20261119/fix-d63/rv-sh1r1/mk_rv.py (written back by LOSAT's ASN.1 text writer, same values): Subject_1's Bioseq holds X.1 = AAA00001.1 and X.2 = AAA00001.2, and its one run is [a0 as X.1, a1 as X (AAA00001, no version), a0 as X.2], each Matching the one before. -sorthsps 1 orders it X.1, X.2, X: NCBI reads the sorted Seq-aligns again by CSeq_id::Match of each subject id with the one before, inside the hit too, so X.2 starts a second hit of the subject (two description rows, two headings; -num_alignments 1 shows X.1's HSP alone; with -sorthits 1 the rows' max, total and cover split). Without -sorthsps the run stays one hit. Exit status 0 in each.
+pw0_rv_split	-archive in/rv_split.asn
+pw0_rv_split_sp1	-archive in/rv_split.asn -sorthsps 1
+pw0_rv_split_sp1_na1	-archive in/rv_split.asn -sorthsps 1 -num_alignments 1
+pw0_rv_split_sh1_sp1	-archive in/rv_split.asn -sorthits 1 -sorthsps 1
+pw0_rv_split_sp1_nd0	-archive in/rv_split.asn -sorthsps 1 -num_descriptions 0
+qa1_rv_split_sp1	-archive in/rv_split.asn -sorthsps 1 -outfmt 1
+# Rows from pw0_rv_c13v_sp1 on (line WQA item D63-sh1, review r13's corner, I-D63sh1k/o, ad-WQA-70/72, 2026-12-13/14): NCBI BLAST+ 2.17.0 (the official local build, two runs identical) by web-qa-20261119/fix-d63/sh1/k/probe.py. Inputs from in/rv_split.asn by web-qa-20261119/fix-d63/sh1/k/mk_corner3.py: in/rv_c13v.asn has the runs [X (AAA00001, no version), X.1] [X.2] (X.2 does not Match X.1, the one before it), Subject_2, Subject_3; -sorthsps 1 orders the first run X.1, X, so X.2 then follows X, which it Matches, and NCBI's sorted read joins the two runs in one hit. in/rv_c13v_x2.asn is in/rv_c13v.asn with X.2's bit_score an integer (NCBI's score read takes a real): -sorthsps never compares that one-Seq-align hit, and past the join it is not a hit's first, so with -num_descriptions 0 NCBI shows it ("no longer exists ... alignment skipped") under X.1's heading with exit status 0; with the description table, which reads every Seq-align of a hit, NCBI ends with exit status 1 (Invalid input format for BLAST Archive).
+pw0_rv_c13v_sp1	-archive in/rv_c13v.asn -sorthsps 1
+pw0_rv_c13v_x2_sp1_nd0	-archive in/rv_c13v_x2.asn -sorthsps 1 -num_descriptions 0
+pw0_rv_c13v_x2_sp1	-archive in/rv_c13v_x2.asn -sorthsps 1
+# Rows lk_s7own_sp2 and lk_nb_aba_jh2_sp2 (line WQA item D63-sh1, I-D63sh1o, ad-WQA-72, 2026-12-14, WQA DECISIONS 215): NCBI BLAST+ 2.17.0 (the official local build, two runs identical) by web-qa-20261119/fix-d63/sh1/k/probe.py. Under -sorthsps 2 the first HSP of the hit of emb||LOCUSZ two is that of gb||LOCUSZ one, the -subject Bioseq shown in its hit, and NCBI titles the hit (description line and alignment heading) with Bioseq one's title, as LOSAT's writer does since I-D63sh1q3 (ad-WQA-76, 2026-12-22: the description line by the Bioseq of the hit's first Seq-align after the sort, QueryGroup::description_subject; the heading by that of its first shown one, heading_subject); refused by name before.
+lk_s7own_sp2	-archive in/s7own.asn -sorthsps 2
+lk_nb_aba_jh2_sp2	-archive in/nb_aba_jh2.asn -sorthsps 2
+# Rows dbj_b3_sh4_nd0 to s7b0_sp4_nd0 (line WQA item D63-sh1, I-D63sh1q2, ad-WQA-75, 2026-12-22, WQA DECISIONS 231): NCBI BLAST+ 2.17.0 (the official local build, two runs identical under oracle.lock) by web-qa-20261119/fix-d63/rv-sh1r3/probe.py on archives that review r3 made (rv-sh1r3/mk_m1.py: in/s7own_b<i>.asn and in/nb_aba_jh2_b<i>.asn are in/s7own.asn and in/nb_aba_jh2.asn with an integer bit_score in Seq-align <i>, which NCBI's display skips, showalign.cpp:1965-1980; rv-sh1r3/mk_m1c.py: in/dbj_b3.asn = runs of emb||LOCUSZ two and gb||LOCUSZ one apart in the archive, which -sorthits 4 puts in one hit, with an integer bit_score in one's Seq-align, the hit's first after the sort). NCBI titles each alignment heading with the Bioseq of the hit's first SHOWN Seq-align (the first that its display does not skip), unsorted too (s7b0_nd0, jhb0_nd0), and the description table's line with the Bioseq of its first Seq-align: with -num_descriptions 0 no table shows the hit, so a hit that the sort starts with another -subject Bioseq's Seq-align is not refused (s7b1_sp2_nd0, jhb1_sp2_nd0).
+dbj_b3_sh4_nd0	-archive in/dbj_b3.asn -sorthits 4 -num_descriptions 0
+jhb0_sp4_nd0	-archive in/nb_aba_jh2_b0.asn -sorthsps 4 -num_descriptions 0
+jhb0_sp4_nd0_html	-archive in/nb_aba_jh2_b0.asn -sorthsps 4 -num_descriptions 0 -html
+s7b1_sp2_nd0	-archive in/s7own_b1.asn -sorthsps 2 -num_descriptions 0
+jhb1_sp2_nd0	-archive in/nb_aba_jh2_b1.asn -sorthsps 2 -num_descriptions 0
+s7b0_nd0	-archive in/s7own_b0.asn -num_descriptions 0
+jhb0_nd0	-archive in/nb_aba_jh2_b0.asn -num_descriptions 0
+s7b0_sp4_nd0	-archive in/s7own_b0.asn -sorthsps 4 -num_descriptions 0
+# Rows s7a0_nd0 to pv_s4_3 (line WQA item D63-sh1, I-D63sh1r, ad-WQA-81, 2026-12-23, review r4 M1 and L1): NCBI BLAST+ 2.17.0 (the official local build, under oracle.lock; two freezes of two runs each, identical, and identical to review r4's) by web-qa-20261119/fix-d63/rv-sh1r4/probe.py. in/s7own_a<i>.asn (rv-sh1r4/mk_p1.py) are in/s7own_b<i>.asn with Bioseq two and its Seq-align named emb|AB000001|LOCUSZ, whose id still matches gb||LOCUSZ by name (Textseq_id.cpp:143-170) but whose text is AB000001: NCBI's line in place of each skipped Seq-align names that Seq-align's own subject (showalign.cpp:1976-1979, avRef->GetSeqId(1)), one's LOCUSZ in a hit whose heading is two's AB000001 (s7a0_nd0, s7a0_sp4_nd0, s7a1_nd0 unsorted) and two's AB000001 where the sort puts one's shown Seq-align first (s7a1_sp2_nd0). in/pv6.asn is NCBI blastp -outfmt 11 of tests/db_search/d63pv/psort_q.faa against pv6 (db/pv6 = that database): -sorthits 2 and 4 put pdb|1ABC| and pdb|1ABC|A in one hit, and the query-anchored formats give each Bioseq its own row (CAlnMix per Bioseq handle, alnseq.cpp:213-260).
+s7a0_nd0	-archive in/s7own_a0.asn -num_descriptions 0
+s7a0_sp4_nd0	-archive in/s7own_a0.asn -sorthsps 4 -num_descriptions 0
+s7a1_nd0	-archive in/s7own_a1.asn -num_descriptions 0
+s7a1_sp2_nd0	-archive in/s7own_a1.asn -sorthsps 2 -num_descriptions 0
+pv_s2_1	-archive in/pv6.asn -sorthits 2 -outfmt 1
+pv_s4_3	-archive in/pv6.asn -sorthits 4 -outfmt 3
+# Rows bl2_0d_o1a_bits_def_line to bl2_0d_o1c_nbs_sh1_def_line (line WQA item D63-sh1, review m5r o1, I-2271o1p and I-2271o2, ad-WQA-102 and ad-WQA-103, 2026-12-25): NCBI BLAST+ 2.17.0 on ws (two runs identical) by web-qa-20261119/fix-d63/dm1/o1-rows/ws/freeze.py. Inputs by web-qa-20261119/fix-d63/dm1/o1-rows/mk_o1.py from in/bl2_bdl_def_line.asn (Query_1 alone, the closing archive kept): S1 = Subject_1 with its binary definition lines, S2n = Subject_2 without them, X = gb|U12345| "x one" without them, Y = gb|U12345.2| "y two" with its own (X and Y Match: next to each other, one hit), B = the local id "nowhere", which no Bioseq holds; a Seq-align with an integer bit_score or with one more score without an id is one that NCBI's alignment display skips ("...alignment skipped"), and it sets no previousId (showalign.cpp:1950-1981). With -num_descriptions 0 no description table reads the hits, so the display alone decides which -subject Bioseqs' binary definition lines NCBI reads: a hit's heading is made at its first Seq-align that the display shows, and a Seq-align after skipped ones joins the hit of the last one shown where its id Matches that one's. Reading them builds the class Blast-def-line, so the closing archive's message is read with NCBI's two posts of 803.7 (2), else it is refused without them (0); exit status 1 in each. o1a_bits, o1a_noid: S1's one Seq-align skipped, no heading (0). o1b_ok: X, then Y joined (0); o1b: X skipped, Y's heading (2). o1c_ok: X, S2n, Y, three headings (2); o1c: S2n skipped, Y joins X's hit (0); o1c_nb: B skipped, Y joins X's hit (0); o1c_nbs: Y, B, X: Y's heading, X joins it (2); o1c_nbs_sh1: -sorthits 1 orders them X, B, Y: Y joins X's hit (0). LOSAT 578862fb59, which headed each hit at its first Seq-align, read S1 in o1a_bits and o1a_noid and Y in o1c, o1c_nb and o1c_nbs_sh1 (2), and not Y in o1b (0).
+bl2_0d_o1a_bits_def_line	-archive in/bl2_o1a_bits_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1a_noid_def_line	-archive in/bl2_o1a_noid_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1b_ok_def_line	-archive in/bl2_o1b_ok_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1b_def_line	-archive in/bl2_o1b_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1c_ok_def_line	-archive in/bl2_o1c_ok_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1c_def_line	-archive in/bl2_o1c_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1c_nb_def_line	-archive in/bl2_o1c_nb_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1c_nbs_def_line	-archive in/bl2_o1c_nbs_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0d_o1c_nbs_sh1_def_line	-archive in/bl2_o1c_nbs_def_line.asn -outfmt 0 -num_descriptions 0 -sorthits 1
+# Row bl2_0d_o1a_ok_def_line (line WQA item D63-sh1, finding N1 of #2271, I-2271n1 of ad-WQA-103, 2026-12-25): NCBI BLAST+ 2.17.0 on ws (wsq 18313, two runs identical) by web-qa-20261119/fix-d63/dm1/o1-rows/ws/freeze.py, input by mk_o1.py as above (S1 = Subject_1 with its binary definition lines, its one Seq-align shown): x_PrintDefLine takes its branch of the Blast-def-lines for a -subject Bioseq that holds them, whose test writes the label of lcl|Subject_1 before the title (showalign.cpp:2417-2422): >Subject_1 s1 subject one, where a Bioseq without them has > s1 subject one (2336-2337). LOSAT 5117b53bcd wrote > s1 subject one.
+bl2_0d_o1a_ok_def_line	-archive in/bl2_o1a_ok_def_line.asn -outfmt 0 -num_descriptions 0
+# Rows bx_0d_bdl_def_line to bl2_0dh_bdl_def_line (line WQA item D63-sh1, finding N1 of #2271 and review o1r M1 and L1, M-2271fz of ad-WQA-106, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical) by web-qa-20261119/fix-d63/dm1/{m1,o2}-rows/ws/freeze.py (wsq 18426 and 18366). in/bx_bdl_def_line.asn (fix-d63/dm1/m1-rows/mk_bx.py) is a blastx -subject archive whose Subject_1 holds binary definition lines (ASN1_BlastDefLine), like in/bl2_bdl_def_line.asn and in/bl2_o1b_def_line.asn: x_PrintDefLine writes the label of lcl|Subject_1 before the title (showalign.cpp:2299-2310, 2417-2422), in every program.
+bx_0d_bdl_def_line	-archive in/bx_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+bx_0dh_bdl_def_line	-archive in/bx_bdl_def_line.asn -html -outfmt 0 -num_descriptions 0
+bl2_0dh_o1b_def_line	-archive in/bl2_o1b_def_line.asn -html -outfmt 0 -num_descriptions 0
+bl2_0d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+bl2_0dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0 -html

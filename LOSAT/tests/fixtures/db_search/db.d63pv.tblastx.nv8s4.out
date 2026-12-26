@@ -1,0 +1,647 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nv8
+           3 sequences; 2,898 total letters
+
+
+
+Query= psq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
+
+JHT00002.1 record two                                                 270      2184   59%    1e-76  1  31%       
+1ABC_A record one                                                     275      3139   47%    8e-78  1  31%       
+
+
+>JHT00002.1 record two
+Length=960
+
+ Score = 270 bits (585),  Expect = 1e-76
+ Identities = 101/110 (92%), Positives = 104/110 (95%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  451  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  630
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMWDKML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWDKML  180
+
+Query  631  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH  780
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH
+Sbjct  181  FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHH  330
+
+
+ Score = 239 bits (516),  Expect = 5e-67
+ Identities = 102/110 (93%), Positives = 102/110 (93%), Gaps = 0/110 (0%)
+ Frame = -1/-1
+
+Query  780  VVVSHLNDAVSVTHAILNRQHVFVPQPANRDFGGQLRFRRLLITHLRTQEQHFIPHRTRR  601
+            VVVSHLN  VSVTHAIL RQHVFVPQPAN DFGGQLRFRRLLITH RTQEQHFIPHRTR 
+Sbjct  330  VVVSHLNVQVSVTHAILQRQHVFVPQPANVDFGGQLRFRRLLITHPRTQEQHFIPHRTRH  151
+
+Query  600  GERVRFVQAIPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  451
+            GERVR VQA PQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF
+Sbjct  150  GERVRTVQAFPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  1
+
+
+ Score = 226 bits (487),  Expect = 5e-63
+ Identities = 95/109 (87%), Positives = 96/109 (88%), Gaps = 0/109 (0%)
+ Frame = -3/-3
+
+Query  778  GG*PSERCSKRYACNPEQTACICTTASKQRFWWSAAV*KTADHPSADAGTAFYPT*NAER  599
+            GG*PSER  KRYACNP   ACICTTASK+ FWWSAAV*KTADHPS DAGTAFYPT*NA  
+Sbjct  328  GG*PSERAGKRYACNPAAAACICTTASKR*FWWSAAV*KTADHPSTDAGTAFYPT*NAAW  149
+
+Query  598  *KS*ICSGNPTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  452
+            *KS*  SG  TAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF
+Sbjct  148  *KS*NGSGISTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  2
+
+
+ Score = 220 bits (475),  Expect = 2e-61
+ Identities = 97/109 (89%), Positives = 100/109 (92%), Gaps = 0/109 (0%)
+ Frame = -2/-2
+
+Query  779  WWLAI*TMQ*ALRMQS*TDSMYLYHSQQTEILVVSCGLEDC*SPICGRRNSILSHIERGE  600
+            WWLAI*T +*ALRMQS + SMYLYHSQQT ILVVSCGLEDC*SPI GRRNSILSHIERG 
+Sbjct  329  WWLAI*TCR*ALRMQSCSGSMYLYHSQQTLILVVSCGLEDC*SPIHGRRNSILSHIERGM  150
+
+Query  599  VKELDLFRQSHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  453
+            VKEL+ FR  HSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF
+Sbjct  149  VKELERFRHFHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  3
+
+
+ Score = 209 bits (450),  Expect = 6e-58
+ Identities = 95/109 (87%), Positives = 98/109 (90%), Gaps = 0/109 (0%)
+ Frame = +3/+3
+
+Query  453  KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVGLPEQI*LFHLSAFYVG*NAV  632
+            KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAV +PE  *LFH +AFYVG*NAV
+Sbjct  3    KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVEMPEPF*LFHHAAFYVG*NAV  182
+
+Query  633  PASADG*SAVF*TAADHQNLCLLAVVQIHAVCSGLHA*RLLHRSDG*PP  779
+            PAS DG*SAVF*TAADHQN  LLAVVQIHA  +GLHA*RL  RSDG*PP
+Sbjct  183  PASVDG*SAVF*TAADHQNQRLLAVVQIHAAAAGLHA*RLPARSDG*PP  329
+
+
+ Score = 195 bits (421),  Expect = 6e-54
+ Identities = 97/106 (92%), Positives = 98/106 (92%), Gaps = 0/106 (0%)
+ Frame = +2/+2
+
+Query  452  KKITRVI*CSAKVtltltgmllgllgWKVVNSVRTVLRCGIA*TNLTLSPLRVLCGIKCC  631
+            KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCG A*T LTLSP RVLCGIKCC
+Sbjct  2    KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCGNA*TVLTLSPCRVLCGIKCC  181
+
+Query  632  SCVRRWVISSLLNRS*PPKSLFAGCGTNTCCLFRIACVTLTASFRW  769
+            SCVR WVISSLLNRS*PPKS FAGCGTNTCC  RIACVTLT +FRW
+Sbjct  182  SCVRGWVISSLLNRS*PPKSTFAGCGTNTCCRCRIACVTLTCTFRW  319
+
+
+ Score = 131 bits (280),  Expect = 2e-34
+ Identities = 52/58 (90%), Positives = 52/58 (90%), Gaps = 0/58 (0%)
+ Frame = +1/+1
+
+Query  61   QEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFD  234
+            QE YGEG  KEDAWACATE EDVTSQ  HQWVCDCGACTTLGTSYREDCTASARRPFD
+Sbjct  781  QEQYGEGWGKEDAWACATEEEDVTSQWFHQWVCDCGACTTLGTSYREDCTASARRPFD  954
+
+
+ Score = 123 bits (264),  Expect = 3e-32
+ Identities = 48/57 (84%), Positives = 50/57 (88%), Gaps = 0/57 (0%)
+ Frame = -3/-3
+
+Query  232  RTDDEQKRCNLHGKRYPGWCKHRNRKPTGAGSER*HLPIR*RKPKHLLS*NLHRRFP  62
+            RTDDEQKRCNLHGKRYPGWCKHRNRKPTG  +ER*HL +R*RKPKHLL  NLHR  P
+Sbjct  952  RTDDEQKRCNLHGKRYPGWCKHRNRKPTGGTTER*HLLLR*RKPKHLLYPNLHRTVP  782
+
+
+ Score = 114 bits (244),  Expect = 2e-29
+ Identities = 52/58 (90%), Positives = 52/58 (90%), Gaps = 0/58 (0%)
+ Frame = -1/-1
+
+Query  234  IERTTSRSGAIFTVRGTQGGASTAIANPLVRDLRGNIFPFGSASPSIFFHRTFTVDFL  61
+            IERTTSRSGAIFTVRGTQGGASTAIANPLV  LRGNIF FGSASPSIFF  TFTV FL
+Sbjct  954  IERTTSRSGAIFTVRGTQGGASTAIANPLVEPLRGNIFFFGSASPSIFFTPTFTVLFL  781
+
+
+ Score = 109 bits (233),  Expect = 5e-28
+ Identities = 50/64 (78%), Positives = 53/64 (83%), Gaps = 0/64 (0%)
+ Frame = +2/+2
+
+Query  44   TVLSIARKSTVKVL*KKMLGLALPNGKMLPLRSRTSGFAIAVLAPPWVPLTVKIAPLLLV  223
+            ++ S  R STVKV  KKMLGLALP  KMLPL   TSGFAIAVLAPPWVPLTVKIAPLLLV
+Sbjct  764  SLFSACRNSTVKVGVKKMLGLALPKKKMLPLSGSTSGFAIAVLAPPWVPLTVKIAPLLLV  943
+
+Query  224  VRSI  235
+            VRS+
+Sbjct  944  VRSM  955
+
+
+ Score = 102 bits (218),  Expect = 6e-26
+ Identities = 42/52 (81%), Positives = 43/52 (83%), Gaps = 0/52 (0%)
+ Frame = +3/+3
+
+Query  63   GNLR*RFYERRCLGLRYRMGRCYLSDPAPVGLRLRCLHHPGYLLP*RLHRFC  218
+            G +R*R   RRCLGLRYR  RCYLS   PVGLRLRCLHHPGYLLP*RLHRFC
+Sbjct  783  GTVR*RLG*RRCLGLRYRRRRCYLSVVPPVGLRLRCLHHPGYLLP*RLHRFC  938
+
+
+ Score = 76.2 bits (160),  Expect = 6e-18
+ Identities = 47/54 (87%), Positives = 48/54 (89%), Gaps = 0/54 (0%)
+ Frame = -2/-2
+
+Query  233  SNGRRAEAVQSSR*EVPRVVQAPQSQTHWCGI*EVTsshsvaqaqasSFIEPSP  72
+            SNGRRAEAVQSSR*EVPRVVQAPQSQTHW   *EVTSS SVAQAQASS  +PSP
+Sbjct  953  SNGRRAEAVQSSR*EVPRVVQAPQSQTHWWNH*EVTSSSSVAQAQASSLPQPSP  792
+
+
+ Score = 19.4 bits (36),  Expect = 0.78
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = -3/-3
+
+Query  190  RYPGW  176
+            RYPGW
+Sbjct  439  RYPGW  425
+
+
+ Score = 17.6 bits (32),  Expect = 2.8
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = +3/+3
+
+Query  177  HPGYL  191
+            HPGYL
+Sbjct  426  HPGYL  440
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 4/7 (57%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  176  PPWVPLT  196
+            PP +P+T
+Sbjct  545  PPTIPIT  525
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -1/-1
+
+Query  654  ITHLRTQEQH  625
+            +TH   Q QH
+Sbjct  297  VTHAILQRQH  268
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 6/10 (60%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/-3
+
+Query  737  ACVTLTASFR  766
+            AC+  TAS R
+Sbjct  271  ACICTTASKR  242
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 3/9 (33%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +2/+2
+
+Query  161  IAVLAPPWV  187
+            ++   PPW+
+Sbjct  410  LSTTRPPWI  436
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 5/12 (42%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = +1/-2
+
+Query  472  MMFCEGNSHAHW  507
+            M+FC     A+W
+Sbjct  518  MLFCGIAQPANW  483
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 7/21 (33%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+ Frame = -3/-3
+
+Query  193  KRYPGWCKHRNRKPTGAGSER  131
+            KRY     HR   P+    +R
+Sbjct  358  KRYVPGSNHRGG*PSERAGKR  296
+
+
+ Score = 15.7 bits (28),  Expect = 9.9
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +2/+1
+
+Query  338  TKISVC  355
+            TKI+VC
+Sbjct  232  TKINVC  249
+
+
+ Score = 15.7 bits (28),  Expect = 9.9
+ Identities = 6/12 (50%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = +3/+3
+
+Query  18   LYRFPGRYVRFY  53
+            L+RF    VR+Y
+Sbjct  924  LHRFCSSSVRWY  959
+
+
+>1ABC_A record one
+Length=978
+
+ Score = 275 bits (594),  Expect = 8e-78
+ Identities = 102/110 (93%), Positives = 106/110 (96%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  451  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  630
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNRSNSFTMPRSMWNKML  180
+
+Query  631  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH  780
+            FLRPQMGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH
+Sbjct  181  FLRPQMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHH  330
+
+
+ Score = 243 bits (526),  Expect = 2e-68
+ Identities = 103/110 (94%), Positives = 104/110 (95%), Gaps = 0/110 (0%)
+ Frame = -1/-1
+
+Query  780  VVVSHLNDAVSVTHAILNRQHVFVPQPANRDFGGQLRFRRLLITHLRTQEQHFIPHRTRR  601
+            VVVSHLN  VSVTHAIL RQHVFVPQPAN DFGGQLRFRRLLITHLRTQEQHF+PHRTR 
+Sbjct  330  VVVSHLNVQVSVTHAILQRQHVFVPQPANVDFGGQLRFRRLLITHLRTQEQHFVPHRTRH  151
+
+Query  600  GERVRFVQAIPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  451
+            GERVR VQAIPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF
+Sbjct  150  GERVRTVQAIPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  1
+
+
+ Score = 228 bits (492),  Expect = 1e-63
+ Identities = 99/109 (91%), Positives = 102/109 (94%), Gaps = 0/109 (0%)
+ Frame = -2/-2
+
+Query  779  WWLAI*TMQ*ALRMQS*TDSMYLYHSQQTEILVVSCGLEDC*SPICGRRNSILSHIERGE  600
+            WWLAI*T +*ALRMQS + SMYLYHSQQT ILVVSCGLEDC*SPICGRRNSIL HIERG 
+Sbjct  329  WWLAI*TCR*ALRMQSCSGSMYLYHSQQTLILVVSCGLEDC*SPICGRRNSILFHIERGM  150
+
+Query  599  VKELDLFRQSHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  453
+            VKEL+ FRQSHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF
+Sbjct  149  VKELERFRQSHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  3
+
+
+ Score = 227 bits (491),  Expect = 1e-63
+ Identities = 96/109 (88%), Positives = 97/109 (89%), Gaps = 0/109 (0%)
+ Frame = -3/-3
+
+Query  778  GG*PSERCSKRYACNPEQTACICTTASKQRFWWSAAV*KTADHPSADAGTAFYPT*NAER  599
+            GG*PSER  KRYACNP   ACICTTASK+ FWWSAAV*KTADHPSADAGTAF  T*NA  
+Sbjct  328  GG*PSERAGKRYACNPAAAACICTTASKR*FWWSAAV*KTADHPSADAGTAFCST*NAAW  149
+
+Query  598  *KS*ICSGNPTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  452
+            *KS*  SGNPTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF
+Sbjct  148  *KS*NGSGNPTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  2
+
+
+ Score = 209 bits (451),  Expect = 4e-58
+ Identities = 96/109 (88%), Positives = 98/109 (90%), Gaps = 0/109 (0%)
+ Frame = +3/+3
+
+Query  453  KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVGLPEQI*LFHLSAFYVG*NAV  632
+            KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVGLPE  *LFH +AFYV  NAV
+Sbjct  3    KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVGLPEPF*LFHHAAFYVEQNAV  182
+
+Query  633  PASADG*SAVF*TAADHQNLCLLAVVQIHAVCSGLHA*RLLHRSDG*PP  779
+            PASADG*SAVF*TAADHQN  LLAVVQIHA  +GLHA*RL  RSDG*PP
+Sbjct  183  PASADG*SAVF*TAADHQNQRLLAVVQIHAAAAGLHA*RLPARSDG*PP  329
+
+
+ Score = 199 bits (430),  Expect = 3e-55
+ Identities = 98/106 (92%), Positives = 99/106 (93%), Gaps = 0/106 (0%)
+ Frame = +2/+2
+
+Query  452  KKITRVI*CSAKVtltltgmllgllgWKVVNSVRTVLRCGIA*TNLTLSPLRVLCGIKCC  631
+            KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCGIA*T LTLSP RVLCG KCC
+Sbjct  2    KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCGIA*TVLTLSPCRVLCGTKCC  181
+
+Query  632  SCVRRWVISSLLNRS*PPKSLFAGCGTNTCCLFRIACVTLTASFRW  769
+            SCVRRWVISSLLNRS*PPKS FAGCGTNTCC  RIACVTLT +FRW
+Sbjct  182  SCVRRWVISSLLNRS*PPKSTFAGCGTNTCCRCRIACVTLTCTFRW  319
+
+
+ Score = 22.6 bits (43),  Expect(2) = 0.080
+ Identities = 9/18 (50%), Positives = 12/18 (67%), Gaps = 0/18 (0%)
+ Frame = -2/-2
+
+Query  725  DSMYLYHSQQTEILVVSC  672
+            +S   +HSQQT+  V SC
+Sbjct  833  ESSRQHHSQQTKPSVTSC  780
+
+
+ Score = 19.4 bits (36),  Expect(2) = 0.080
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = -3/-3
+
+Query  190  RYPGW  176
+            RYPGW
+Sbjct  439  RYPGW  425
+
+
+ Score = 18.9 bits (35),  Expect = 1.1
+ Identities = 7/29 (24%), Positives = 11/29 (38%), Gaps = 0/29 (0%)
+ Frame = +1/+1
+
+Query  433  WNWRVFKKDHQGDMMFCEGNSHAHWDVAW  519
+            WN  +F +   GD    +       +V W
+Sbjct  166  WNKMLFLRPQMGDQQSSKPQLTTKINVCW  252
+
+
+ Score = 17.6 bits (32),  Expect = 2.8
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = +3/+3
+
+Query  177  HPGYL  191
+            HPGYL
+Sbjct  426  HPGYL  440
+
+
+ Score = 17.1 bits (31),  Expect = 3.8
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3/+3
+
+Query  819  LHVGCY  836
+            +H GCY
+Sbjct  774  VHAGCY  791
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 3/9 (33%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +2/+2
+
+Query  161  IAVLAPPWV  187
+            ++   PPW+
+Sbjct  410  LSTTRPPWI  436
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 4/7 (57%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  176  PPWVPLT  196
+            PP +P+T
+Sbjct  545  PPTIPIT  525
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -1/-1
+
+Query  654  ITHLRTQEQH  625
+            +TH   Q QH
+Sbjct  297  VTHAILQRQH  268
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 6/10 (60%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/-3
+
+Query  737  ACVTLTASFR  766
+            AC+  TAS R
+Sbjct  271  ACICTTASKR  242
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +2/+1
+
+Query  338  TKISVC  355
+            TKI+VC
+Sbjct  232  TKINVC  249
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 5/12 (42%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = +1/-2
+
+Query  472  MMFCEGNSHAHW  507
+            M+FC     A+W
+Sbjct  518  MLFCGIAQPANW  483
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 7/21 (33%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+ Frame = -3/-3
+
+Query  193  KRYPGWCKHRNRKPTGAGSER  131
+            KRY     HR   P+    +R
+Sbjct  358  KRYVPGSNHRGG*PSERAGKR  296
+
+
+ Score = 268 bits (580),  Expect = 7e-76
+ Identities = 100/110 (91%), Positives = 104/110 (95%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  451  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  630
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  180
+
+Query  631  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH  780
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH
+Sbjct  181  FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHH  330
+
+
+ Score = 238 bits (515),  Expect = 7e-67
+ Identities = 101/110 (92%), Positives = 102/110 (93%), Gaps = 0/110 (0%)
+ Frame = -1/-1
+
+Query  780  VVVSHLNDAVSVTHAILNRQHVFVPQPANRDFGGQLRFRRLLITHLRTQEQHFIPHRTRR  601
+            VVVSHLN  VSVTHAIL RQHVFVPQPAN DFGGQLRFRRLLITH RTQEQHF+PHRTR 
+Sbjct  330  VVVSHLNVQVSVTHAILQRQHVFVPQPANVDFGGQLRFRRLLITHPRTQEQHFVPHRTRH  151
+
+Query  600  GERVRFVQAIPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  451
+            GERVR VQA PQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF
+Sbjct  150  GERVRTVQAFPQRSTVRTLFTTFQPRRPSNIPVSVRVTFAEHHITLVIFF  1
+
+
+ Score = 218 bits (470),  Expect = 1e-60
+ Identities = 93/109 (85%), Positives = 94/109 (86%), Gaps = 0/109 (0%)
+ Frame = -3/-3
+
+Query  778  GG*PSERCSKRYACNPEQTACICTTASKQRFWWSAAV*KTADHPSADAGTAFYPT*NAER  599
+            GG*PSER  KRYACNP   ACICTTASK+ FWWSAAV*KTADHPS DAGTAF  T*NA  
+Sbjct  328  GG*PSERAGKRYACNPAAAACICTTASKR*FWWSAAV*KTADHPSTDAGTAFCST*NAAW  149
+
+Query  598  *KS*ICSGNPTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  452
+            *KS*  SG  TAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF
+Sbjct  148  *KS*NGSGISTAEHGTDAVYHLPAKKTKQHPSERESYLRRTSYHPGDLF  2
+
+
+ Score = 217 bits (469),  Expect = 1e-60
+ Identities = 96/109 (88%), Positives = 99/109 (91%), Gaps = 0/109 (0%)
+ Frame = -2/-2
+
+Query  779  WWLAI*TMQ*ALRMQS*TDSMYLYHSQQTEILVVSCGLEDC*SPICGRRNSILSHIERGE  600
+            WWLAI*T +*ALRMQS + SMYLYHSQQT ILVVSCGLEDC*SPI GRRNSIL HIERG 
+Sbjct  329  WWLAI*TCR*ALRMQSCSGSMYLYHSQQTLILVVSCGLEDC*SPIHGRRNSILFHIERGM  150
+
+Query  599  VKELDLFRQSHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  453
+            VKEL+ FR  HSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF
+Sbjct  149  VKELERFRHFHSGARYGRCLPPSSQEDQATSQ*A*ELPSQNIISPW*SF  3
+
+
+ Score = 203 bits (437),  Expect = 4e-56
+ Identities = 93/109 (85%), Positives = 96/109 (88%), Gaps = 0/109 (0%)
+ Frame = +3/+3
+
+Query  453  KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVGLPEQI*LFHLSAFYVG*NAV  632
+            KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAV +PE  *LFH +AFYV  NAV
+Sbjct  3    KRSPG*YDVLRR*LSRSLGCCLVFLAGRW*TASVPCSAVEMPEPF*LFHHAAFYVEQNAV  182
+
+Query  633  PASADG*SAVF*TAADHQNLCLLAVVQIHAVCSGLHA*RLLHRSDG*PP  779
+            PAS DG*SAVF*TAADHQN  LLAVVQIHA  +GLHA*RL  RSDG*PP
+Sbjct  183  PASVDG*SAVF*TAADHQNQRLLAVVQIHAAAAGLHA*RLPARSDG*PP  329
+
+
+ Score = 193 bits (416),  Expect = 3e-53
+ Identities = 96/106 (91%), Positives = 97/106 (92%), Gaps = 0/106 (0%)
+ Frame = +2/+2
+
+Query  452  KKITRVI*CSAKVtltltgmllgllgWKVVNSVRTVLRCGIA*TNLTLSPLRVLCGIKCC  631
+            KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCG A*T LTLSP RVLCG KCC
+Sbjct  2    KKITRVI*CSAKVTLTLTGMLLGLLGWKVVNSVRTVLRCGNA*TVLTLSPCRVLCGTKCC  181
+
+Query  632  SCVRRWVISSLLNRS*PPKSLFAGCGTNTCCLFRIACVTLTASFRW  769
+            SCVR WVISSLLNRS*PPKS FAGCGTNTCC  RIACVTLT +FRW
+Sbjct  182  SCVRGWVISSLLNRS*PPKSTFAGCGTNTCCRCRIACVTLTCTFRW  319
+
+
+ Score = 22.6 bits (43),  Expect(2) = 0.078
+ Identities = 9/18 (50%), Positives = 12/18 (67%), Gaps = 0/18 (0%)
+ Frame = -2/-2
+
+Query  725  DSMYLYHSQQTEILVVSC  672
+            +S   +HSQQT+  V SC
+Sbjct  833  ESSRQHHSQQTKPSVTSC  780
+
+
+ Score = 19.4 bits (36),  Expect(2) = 0.078
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = -3/-3
+
+Query  190  RYPGW  176
+            RYPGW
+Sbjct  439  RYPGW  425
+
+
+ Score = 18.0 bits (33),  Expect = 2.0
+ Identities = 7/29 (24%), Positives = 11/29 (38%), Gaps = 0/29 (0%)
+ Frame = +1/+1
+
+Query  433  WNWRVFKKDHQGDMMFCEGNSHAHWDVAW  519
+            WN  +F +   GD    +       +V W
+Sbjct  166  WNKMLFLRPWMGDQQSSKPQLTTKINVCW  252
+
+
+ Score = 17.6 bits (32),  Expect = 2.8
+ Identities = 5/5 (100%), Positives = 5/5 (100%), Gaps = 0/5 (0%)
+ Frame = +3/+3
+
+Query  177  HPGYL  191
+            HPGYL
+Sbjct  426  HPGYL  440
+
+
+ Score = 17.1 bits (31),  Expect = 3.8
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3/+3
+
+Query  819  LHVGCY  836
+            +H GCY
+Sbjct  774  VHAGCY  791
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 3/9 (33%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +2/+2
+
+Query  161  IAVLAPPWV  187
+            ++   PPW+
+Sbjct  410  LSTTRPPWI  436
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 4/7 (57%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  176  PPWVPLT  196
+            PP +P+T
+Sbjct  545  PPTIPIT  525
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -1/-1
+
+Query  654  ITHLRTQEQH  625
+            +TH   Q QH
+Sbjct  297  VTHAILQRQH  268
+
+
+ Score = 16.2 bits (29),  Expect = 7.2
+ Identities = 6/10 (60%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +2/-3
+
+Query  737  ACVTLTASFR  766
+            AC+  TAS R
+Sbjct  271  ACICTTASKR  242
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +2/+1
+
+Query  338  TKISVC  355
+            TKI+VC
+Sbjct  232  TKINVC  249
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 5/12 (42%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = +1/-2
+
+Query  472  MMFCEGNSHAHW  507
+            M+FC     A+W
+Sbjct  518  MLFCGIAQPANW  483
+
+
+ Score = 15.7 bits (28),  Expect = 9.8
+ Identities = 7/21 (33%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+ Frame = -3/-3
+
+Query  193  KRYPGWCKHRNRKPTGAGSER  131
+            KRY     HR   P+    +R
+Sbjct  358  KRYVPGSNHRGG*PSERAGKR  296
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 268200
+
+
+  Database: nv8
+    Posted date:  Dec 23, 2026  1:02 AM
+  Number of letters in database: 2,898
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

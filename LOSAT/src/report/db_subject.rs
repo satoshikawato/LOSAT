@@ -91,11 +91,16 @@ pub struct ParsedSubject {
     /// The name of the organism of the subject Bioseq's first source, from which NCBI makes its
     /// title (`with_source`).
     source: SourceTaxname,
-    /// Whether this is a `-subject` record (`of_record`): a Bioseq without definition lines.
+    /// Whether this is a `-subject` record (`of_record`): a Bioseq of the request, its one line
+    /// its own ids and title.
     record: bool,
     /// Whether it is a record that the reports show as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     local_record: bool,
+    /// Whether the record's Bioseq holds binary definition lines (`set_binary_lines`), which
+    /// `CSeqDB::ExtractBlastDefline` returns for its handle: its heading is that of a Bioseq with
+    /// Blast-def-lines (`heading_of_bioseq`).
+    binary_lines: bool,
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`); empty without a
     /// positive list.
     use_this_seqid: Vec<Vec<u8>>,
@@ -4996,6 +5001,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5043,6 +5049,7 @@ impl ParsedSubject {
             source: holder.source.clone(),
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: holder.use_this_seqid.clone(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5170,6 +5177,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: true,
             local_record: ids.subject_local(),
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5209,6 +5217,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: false,
             local_record: false,
+            binary_lines: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
@@ -5224,6 +5233,24 @@ impl ParsedSubject {
     /// `sall*` are still its own ids (`s_ReplaceLocalId` keeps a local id with `parse_local`).
     pub fn shown_as_record(&self) -> bool {
         self.local_record
+    }
+
+    /// Marks whether this record's Bioseq holds binary definition lines (`holds`;
+    /// `Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`).
+    pub fn set_binary_lines(&mut self, holds: bool) {
+        self.binary_lines = holds;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
+    /// Whether `x_PrintDefLine` writes this subject's heading by its branch of a Bioseq without
+    /// Blast-def-lines (`bdl.empty()`): a `-subject` record (`of_record`) whose Bioseq holds no
+    /// binary definition lines (`set_binary_lines`). `CSeqDB::ExtractBlastDefline` returns those
+    /// that a request Bioseq holds, so the heading of one that holds them takes the branch of the
+    /// Blast-def-lines, as a database sequence's does (`heading`). LOSAT's line of such a record
+    /// is still the Bioseq's own ids and title, not those of its binary lines.
+    pub fn heading_of_bioseq(&self) -> bool {
+        self.record && !self.binary_lines
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -7026,8 +7053,9 @@ impl ParsedSubject {
     /// The definition-line lines of the outfmt 0 alignment of the subject (each ending with a
     /// newline; `Length=` follows): the definition lines (`heading_shows`), the first after `>`
     /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
-    /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
-    /// id and always writes the space) and its title wrapped at
+    /// whose Bioseq holds no binary definition lines as a Bioseq without a Blast-def-line set,
+    /// `heading_of_bioseq`, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID` id, always writes the
+    /// space and always shows the generated title) and its title wrapped at
     /// 60 bytes. `every_line`: the Seq-align has no `ext` when the report is made, so nothing
     /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
@@ -7035,8 +7063,8 @@ impl ParsedSubject {
     /// text of NCBI's line in place of each alignment (`heading_skipped_id`).
     ///
     /// With `-html` (`html`): each line's id is its link, the id, `</a>` after a link and its
-    /// anchor (`HtmlHeading::line_id`; a `-subject` record's anchor without the version, as
-    /// `x_PrintDefLine` writes a Bioseq without definition lines), then always a space and the
+    /// anchor (`HtmlHeading::line_id`; the anchor of a record of `heading_of_bioseq` without the
+    /// version, as `x_PrintDefLine` writes a Bioseq without definition lines), then a space and the
     /// HTML-encoded title wrapped; a heading with more than 8 lines (NCBI's `maxNumBdl`: the
     /// definition lines, or the strings of the positive list) hides those after the third in the
     /// "more sequence titles" box (`html_ids::more_titles`, cited there). The id link precedes
@@ -7060,6 +7088,7 @@ impl ParsedSubject {
             self.use_this_seqid.len()
         };
         let (mut shown, mut id_label, mut hides) = (0, Vec::new(), false);
+        let bioseq = self.heading_of_bioseq();
         for defline in &self.set.deflines {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
@@ -7075,7 +7104,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
+                None => alignment_line_id(defline, self.show_gis, bioseq, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7088,8 +7117,8 @@ impl ParsedSubject {
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
-                            !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
+                            !bioseq,
+                            |out| alignment_line_id(defline, self.show_gis, bioseq, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7102,9 +7131,9 @@ impl ParsedSubject {
                 }
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
-            // The line of a Bioseq without definition lines (`self.record`) always has the space,
-            // also after a bare `>` whose id is left out (`alignment_line_id`).
-            if self.record || !first || out.len() - start > 1 {
+            // The line of a Bioseq without definition lines (`heading_of_bioseq`) always has the
+            // space, also after a bare `>` whose id is left out (`alignment_line_id`).
+            if bioseq || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;
@@ -7130,11 +7159,13 @@ impl ParsedSubject {
         Ok(Ok(out))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2251-2255, 2273
     /// Whether the heading shows the generated title for a definition line with the title
-    /// `title` (`x_FillDispParams`: an empty one; every line of a `-subject` record, whose
-    /// title is the record's own, as `heading_skipped_id` has it).
+    /// `title` (`x_FillAlnDispParams`: an empty one; every line of a Bioseq without
+    /// Blast-def-lines, `heading_of_bioseq`, whose title is the record's own, as
+    /// `heading_skipped_id` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
-        title.is_empty() || self.record
+        title.is_empty() || self.heading_of_bioseq()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
@@ -7572,8 +7603,10 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
-// No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
-// record; it refuses the others (`common::database::refuse_joined_hits`).
+// No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
+// copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
+// sort makes two other database sequences neighbours, the reread after it joins them as NCBI
+// does (`rejoins_in_hit`).
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: the two are
 /// copies of one record (the same definition lines but for their taxids). NCBI shows that hit
@@ -7601,10 +7634,12 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
 /// records (`of_record`), or copies of one database record (`joins_as_copy`).
-/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
+/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`) where
+/// they follow each other before the sort; where a sort makes them neighbours, the reread after
+/// it joins them (`rejoins_in_hit`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`). blast_formatter's subjects of a query whose hits these do
-/// not give join by their hits (`pairwise::subjects_join`).
+/// not give join by their hits (`pairwise::subject_joins`).
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     (earlier.record
         && later.record
@@ -7624,6 +7659,97 @@ pub fn rank_joins_in_hit(
         parsed.get(later).and_then(Option::as_deref),
     ) {
         (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+        _ => false,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1980
+/// Whether `later`, which a sort (`-sorthits`, `-sorthsps`) puts right after `earlier` in a
+/// search's hit list, continues `earlier`'s hit when the reports read the sorted Seq-aligns again
+/// as hits (`x_pairwise_par::hit_continues`): their Seq-align ids match (`joined_in_reports`),
+/// as NCBI's description table and alignments compare each Seq-align's subject id with the one
+/// before. Unlike the grouping before the sort (`joins_in_hit`), two database sequences that are
+/// not copies of one record join: the sort may make two such neighbours (such as `pdb|1ABC|` and
+/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses only before it
+/// (`common::database::refuse_joined_hits`); each is its own Bioseq for NCBI's scope (its own
+/// letters in its alignments, its own row in a query-anchored section,
+/// `pairwise::section_hsps`), as two `-subject` records of one hit are. blast_formatter reads
+/// its sorted hits again by its Seq-aligns' ids (`QuerySections::seq_align_ids`), which its
+/// subjects' Bioseqs' ids need not be, and never asks this.
+pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
+}
+
+// No NCBI counterpart: NCBI reads its hits as it writes them; LOSAT models a pairwise report's
+// reads before the rows exist, and this is the one owner of the joins of a search's models and
+// writers.
+/// The two joins of a search's subjects that its pairwise report makes and that every model of
+/// the report's reads makes as it does (`QueryGroup::read_order`, `QueryGroup::sorted`,
+/// `writer_reads`; each program's `pairwise_read_order`, for the loads of a database's subjects
+/// and the reads of the `-subject` records, `SeqAlignReads::of_batch`; the described subjects;
+/// the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the keys whose subjects
+/// with parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): before the
+/// sort, a subject joins the hit before as the writer shows it (`joins_in_hit`: two `-subject`
+/// records whose Seq-align ids match, line DBID item s7sort; copies of one database record); in
+/// the reread after it, a subject whose Seq-align id matches continues the hit before
+/// (`rejoins_in_hit`: for `-subject` records the same join, for database sequences also two that
+/// are no copies of one record, line WQA item D63-sh1).
+pub fn search_joins<'p, P>(
+    parsed: P,
+) -> (
+    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
+    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
+)
+where
+    P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
+{
+    (
+        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+            _ => false,
+        },
+        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
+            _ => false,
+        },
+    )
+}
+
+/// `search_joins` of the subjects of ranks (or subject indices) of `parsed` (the subjects with
+/// parsed Seq-ids).
+pub fn rank_search_joins(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+) -> (
+    impl Fn(u32, u32) -> bool + Copy + '_,
+    impl Fn(u32, u32) -> bool + Copy + '_,
+) {
+    search_joins(move |at: u32| parsed.get(at as usize).and_then(Option::as_deref))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// Whether subject `own`, whose HSPs the hit of subject `shown` shows (ranks or subject indices
+/// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
+/// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
+/// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), or a
+/// database sequence (a search's, or blast_formatter's of an archive whose Seq-aligns name a
+/// database) that is no copy of `shown`'s record (`joins_as_copy`), which only the reread after a
+/// sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's reread by the
+/// Seq-align ids: its Seq-id is another, whose Bioseq the scope gives). Copies of one record are
+/// one Bioseq; subjects without parsed Seq-ids keep their hit's row. The subjects of a
+/// blast_formatter query whose hits its plan gives (`PairwiseConfig::subject_hits`) have their own
+/// rows without this question (`pairwise::section_hsps`).
+pub fn rank_own_bioseq_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    shown: usize,
+    own: usize,
+) -> bool {
+    if rank_is_record(parsed, own) {
+        return true;
+    }
+    let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
+    match (subject(shown), subject(own)) {
+        (Some(shown), Some(own)) => !joins_as_copy(shown, own),
         _ => false,
     }
 }
@@ -9150,9 +9276,11 @@ pub struct PairwiseReads {
 }
 
 impl PairwiseReads {
-    /// The subjects in the order that the report reads them, each once: those of its description
-    /// lines, then those of its alignments (the texts of the reads one by one,
-    /// `common::database::subject_read_texts`). A subject of a hit that neither shows is never read.
+    /// The subjects in the order that the report reads them, each hit's once: those of its
+    /// description lines, then those of its alignments (the texts of the reads one by one,
+    /// `common::database::subject_read_texts`). A subject that a sort splits into two hits
+    /// (`blast_formatter`'s, `x_pairwise_par::read_sorted_hits`) comes once per hit; a subject of
+    /// a hit that neither shows is never read.
     pub fn subjects(&self) -> Vec<usize> {
         let mut read = vec![false; self.hits.len()];
         let mut subjects = Vec::new();

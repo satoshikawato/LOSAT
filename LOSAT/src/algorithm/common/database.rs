@@ -5845,9 +5845,13 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
 /// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
-/// first row (`N/A` on the other), which LOSAT does only for copies. `subjects` gives the ordinal
-/// id and the parsed subject of each HSP list of the hit list, in its order (`None` for a
-/// sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// first row (`N/A` on the other), which LOSAT does only for copies. Where a sort of the hits
+/// (`-sorthits`; `-sorthsps` orders HSPs inside a hit and makes no new neighbours) makes two such
+/// sequences neighbours, the pairwise reports (outfmt 0 to 4) join
+/// them in the reread after it as NCBI does (`report::db_subject::rejoins_in_hit`), so only the
+/// order before the sort is refused here. `subjects` gives the ordinal id and the parsed subject
+/// of each HSP list of the hit list, in its order (`None` for a sequence without parsed
+/// Seq-ids); `oids` the OIDs, by which the refusal names them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,

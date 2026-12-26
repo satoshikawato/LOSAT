@@ -811,11 +811,11 @@ pub(super) fn phi_result_warnings(
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
 /// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
 /// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
-/// it, `db_subject::rank_joins_in_hit`; psiblast's later round's two-part table, `found_before`):
-/// one result but PHI-BLAST's, whose report shows the description lines of each pattern
-/// occurrence's result in turn, then the alignments of each in turn (`PhiCall::lookup_results`,
-/// `report::phi_round`), each result's lines and alignments counted apart (`-num_descriptions`,
-/// `-num_alignments`).
+/// it before the sort and in the reread after it, `db_subject::rank_search_joins`; psiblast's
+/// later round's two-part table, `found_before`): one result but PHI-BLAST's, whose report shows
+/// the description lines of each pattern occurrence's result in turn, then the alignments of each
+/// in turn (`PhiCall::lookup_results`, `report::phi_round`), each result's lines and alignments
+/// counted apart (`-num_descriptions`, `-num_alignments`).
 pub(super) fn pairwise_read_order(
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     shown: &[Option<BlastpHitList>],
@@ -836,13 +836,8 @@ pub(super) fn pairwise_read_order(
             |(hit, seqalign_num_ident)| {
                 crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
             },
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            crate::report::db_subject::rank_search_joins(parsed),
+            &[],
             reading,
             false,
             found_before,
@@ -5223,7 +5218,8 @@ pub(super) fn query_rows<'r>(
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
 /// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
-/// `db_subject::joins_in_hit`) and, in psiblast's round after the first, the lines of its two-part
+/// `db_subject::joins_in_hit`, and in the reread after a sort `rejoins_in_hit`) and, in
+/// psiblast's round after the first, the lines of its two-part
 /// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
     view: crate::report::pairwise::PairwiseView,
@@ -5234,16 +5230,14 @@ pub(super) fn described_subjects(
     q_idx: usize,
 ) -> Vec<u32> {
     crate::report::pairwise::blastp_described_subjects(
-        view.report_sort(args.sort),
+        (view.report_sort(args.sort), false),
         psi_found_before
             .as_ref()
             .map(|found| found.found.as_slice()),
         args.num_descriptions,
         q_idx,
         rows,
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-        },
+        crate::report::db_subject::rank_search_joins(parsed),
     )
 }
 

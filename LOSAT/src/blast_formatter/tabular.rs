@@ -2557,8 +2557,10 @@ pub(super) enum SubjectRead<'s, 'b, 'r> {
     Loads,
     /// It also extracts the Bioseq's binary definition lines (`CSeqDB::ExtractBlastDefline`), a
     /// request Bioseq's from the Bioseqs of the scope: the pairwise report's description table,
-    /// the alignment display of outfmt 0, that of outfmt 1 to 4 only under `-html` for a hit whose
-    /// row in that view has a local id, the id through which the view first reached its Bioseq
+    /// the alignment display of outfmt 0 (at a hit's heading, and under `-html` at each Seq-align
+    /// of a local subject id whose subject row it reaches), that of outfmt 1 to 4 only under
+    /// `-html` for a hit whose row in that view has a local id, the id through which the view
+    /// first reached its Bioseq
     /// (`pairwise::note_shown_subjects_read`), a table's row with a field that reads them, the XML
     /// and JSON reports, the organism report.
     Extracts(&'s ScopeBioseqs<'b, 'r>),
@@ -6277,15 +6279,15 @@ impl<'r> LetterCache<'r> {
     /// for a database sequence or a query location: no read throws there): each row reads
     /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
     /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's
-    /// exception at the row (`LetterEnd::Exception`). One owner of the reads of a display that
-    /// NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
+    /// exception at the row (`LetterEnd::Exception`), given with the row. One owner of the reads of
+    /// a display that NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
     /// (`pairwise::rows_unread`).
     pub(super) fn read_map_rows(
         &self,
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
         key: impl Fn(usize) -> Option<BioseqKey>,
-    ) -> std::result::Result<(), LetterEnd> {
+    ) -> std::result::Result<(), (usize, LetterEnd)> {
         for row in 0..aln.num_rows() {
             let Some(key) = key(row) else {
                 continue;
@@ -6294,7 +6296,7 @@ impl<'r> LetterCache<'r> {
             if aln.seq_string_reads(row, |_, _| Err(())).is_ok() {
                 continue;
             }
-            let end = |error| letter_end_in(self.formats, error, key.what());
+            let end = |error| (row, letter_end_in(self.formats, error, key.what()));
             let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
             let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
             aln.seq_string_reads(row, |from, to| read_seq_pos(&mut vector, from, to))

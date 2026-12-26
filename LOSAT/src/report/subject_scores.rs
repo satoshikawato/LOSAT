@@ -6,7 +6,7 @@
 
 use super::hit_sort::ReportSort;
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
-use super::x_pairwise_par::{shown_subjects, QueryGroup};
+use super::x_pairwise_par::QueryGroup;
 
 /// The values of one subject of a query in NCBI's description table.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +89,7 @@ pub(crate) struct TableReport<'a> {
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
     /// The subjects with parsed Seq-ids by subject index: which subjects one row shows
-    /// (`db_subject::rank_joins_in_hit`).
+    /// (`db_subject::rank_search_joins`: before the sort and in the reread after it).
     pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
 }
 
@@ -104,9 +104,9 @@ impl SubjectScores {
         report: &TableReport<'_>,
         query_length: impl Fn(usize) -> usize,
     ) -> Vec<SubjectScores> {
-        let joins = |previous: u32, s_idx: u32| {
-            super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
-        };
+        // The joins before the sort and in the reread after it, as the report's
+        // (`QuerySections::joins`, `QuerySections::rejoins`).
+        let (joins, rejoins) = super::db_subject::rank_search_joins(report.parsed);
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
@@ -114,9 +114,9 @@ impl SubjectScores {
             let Some(group) = QueryGroup::sorted(
                 &indexed,
                 &[],
-                joins,
+                (joins, rejoins),
                 report.sort,
-                (report.tblastx, &[], super::pairwise::AlignIds::NONE),
+                (report.tblastx, &[], &[]),
             ) else {
                 continue;
             };
@@ -124,7 +124,7 @@ impl SubjectScores {
                 query_length: query_length(q_idx as usize),
                 tblastx: report.tblastx,
             };
-            let rows: std::collections::HashMap<u32, Option<TableRow>> = group
+            let rows: std::collections::HashMap<_, Option<TableRow>> = group
                 .subject_hits
                 .iter()
                 .map(|(&shown, hsps)| {
@@ -133,14 +133,20 @@ impl SubjectScores {
                     (shown, (!throws).then(|| table_row(hsps, columns)))
                 })
                 .collect();
-            let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
+            // The row of each subject: that of the first hit that shows its HSPs (the hit of a
+            // copy of its record before it, also one that the sort puts right before it,
+            // `QueryGroup::sorted`).
+            let mut shown_in = std::collections::HashMap::new();
+            for (shown, hit) in group.hsps() {
+                shown_in.entry(hit.hit.s_idx).or_insert(shown);
+            }
             let mut listed = std::collections::HashSet::new();
-            for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
+            for s_idx in query.iter().map(|hit| hit.hit.s_idx) {
                 if listed.insert(s_idx) {
                     scores.push(SubjectScores {
                         q_idx,
                         s_idx,
-                        row: rows[&shown],
+                        row: rows[&shown_in[&s_idx]],
                     });
                 }
             }

@@ -181,8 +181,9 @@ pub(crate) fn refuse_pairwise_reports(
         ranks
     };
     let described = |q_idx: usize| {
-        // The rows of the query's hits as the report sorts them (`QueryGroup::sorted`, with
-        // TBLASTX's alignment lengths in nucleotides), each with its Seq-align's identities.
+        // The rows of the query's hits, each with its Seq-align's identities, as the report
+        // sorts them (`pairwise::blastp_described_subjects`, the other programs' model, with
+        // TBLASTX's alignment lengths in nucleotides).
         let range = query_hits(q_idx);
         let rows: Vec<crate::report::pairwise::PairwiseHit> = hits[range.clone()]
             .iter()
@@ -195,21 +196,14 @@ pub(crate) fn refuse_pairwise_reports(
                 row
             })
             .collect();
-        let indexed: Vec<_> = rows.iter().enumerate().collect();
-        Ok(crate::report::x_pairwise_par::QueryGroup::sorted(
-            &indexed,
-            &[],
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    joined,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
-            sort,
-            (true, &[], crate::report::pairwise::AlignIds::NONE),
-        )
-        .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
+        Ok(crate::report::pairwise::blastp_described_subjects(
+            (sort, true),
+            None,
+            num_descriptions,
+            q_idx,
+            &rows,
+            crate::report::db_subject::rank_search_joins(joined),
+        ))
     };
     // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.
     let program = run.args.app().name();

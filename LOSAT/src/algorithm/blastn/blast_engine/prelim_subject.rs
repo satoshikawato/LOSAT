@@ -826,12 +826,13 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // The reference scan of this chunk and the steps of the offset pairs it collects
             // (`two_stage_scan::scan_two_stage_lookup`), with what they read and write, built once per
             // chunk; with the split hook (out of line, `scan_two_stage_split`) when the stage found
-            // no idle thread; a chunk that no stage wants takes no claimant's offer
-            // (`XHelpers::close_unless_wanted`).
+            // no idle thread and the scan has more than one strip (`XHelpers::splittable`); a chunk
+            // that no stage wants takes no claimant's offer (`XHelpers::close_unless_wanted`).
             if let Some(helpers) = &x_helpers {
                 helpers.close_unless_wanted();
             }
-            let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_wanting = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_split = x_wanting.filter(|helpers| helpers.splittable());
             let x_stop = two_stage_scan::scan_two_stage_with(
                 &two_stage_scan::TwoStageScanInputs {
                     scan,
@@ -886,7 +887,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
             x_count_stage(
-                x_split,
+                x_wanting,
                 s_id,
                 if x_stop.is_some() {
                     super::x_bnunits::ChunkStage::Split
@@ -982,7 +983,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             if let Some(helpers) = &x_helpers {
                 helpers.close_unless_wanted();
             }
-            let x_split = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_wanting = x_helpers.as_ref().filter(|helpers| helpers.wanted());
+            let x_split = x_wanting.filter(|helpers| helpers.splittable());
             let x_stop = na_scan::scan_na_with(
                 &na_scan::NaScanInputs {
                     scan,
@@ -1027,7 +1029,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 assert!(ran, "BNUNITS: the stage of a split chunk did not run");
             }
             x_count_stage(
-                x_split,
+                x_wanting,
                 s_id,
                 if x_stop.is_some() {
                     super::x_bnunits::ChunkStage::Split
@@ -1483,7 +1485,7 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
     };
     let search = |(gap_scratch, subject_scratch): &mut (GapAlignScratch, SubjectScratch),
                   i: usize| {
-        prelim_chunk_hits::<UNGAPPED>(
+        let hits = prelim_chunk_hits::<UNGAPPED>(
             scan,
             subject,
             &chunks[i],
@@ -1491,7 +1493,12 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
             gap_scratch,
             subject_scratch,
             true,
-        )
+        );
+        // The chunk's initial hits (32 bytes each, millions on a chunk of 5 Mb) leave with it: a
+        // claimant keeps its scratch until the subject's last claim, also while it helps other
+        // chunks.
+        subject_scratch.ungapped_hits = Vec::new();
+        hits
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
     let merge = |combined: &mut Vec<PrelimHit>, i: usize, hits: Vec<PrelimHit>| {

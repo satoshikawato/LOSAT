@@ -3595,7 +3595,7 @@ impl<'db> Subjects<'db> {
         let Asked::InHit(first, hit, lookups) = asked else {
             return Ok(None);
         };
-        let loaded = if scope.adds_query_bioseqs()
+        let loaded = if !inputs.seq_loc_list
             && query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some()
         {
             None

@@ -63,7 +63,6 @@ fn the_window_merges_in_ordinal_order_once() {
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
                 x_search_blocks_stream(
                     &database,
-                    u32::MAX,
                     pool,
                     block_bytes,
                     &|| {
@@ -134,7 +133,6 @@ fn segments_merge_in_ordinal_order_once() {
             let result = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
                 Ok(stream_blocks(
                     &database,
-                    u32::MAX,
                     pool,
                     1,
                     segment,
@@ -204,7 +202,6 @@ fn a_failing_block_in_the_middle_stops_the_window_as_it_stops_the_rounds() {
                     );
                     let window_result = stream_blocks(
                         &database,
-                        u32::MAX,
                         pool,
                         block_bytes,
                         3,

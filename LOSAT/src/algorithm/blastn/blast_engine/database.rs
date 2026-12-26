@@ -1376,13 +1376,9 @@ fn block_subject<'a>(
 /// threads claim the blocks in ordinal order and one of them hands the results over in that
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
-///
-/// The sequences searched are those before the ordinal id `end` (`u32::MAX`: all of them); no block
-/// at or past it is read (`mb_index_seeds::IndexSeeds::end`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
     pool: &SearchPool<'_>,
     parallel: bool,
     new_scratch: &I,
@@ -1420,7 +1416,6 @@ where
     if x_db_cut::x_bn_db_cut() {
         return x_db_cut::x_search_blocks_cut(
             database,
-            end,
             pool,
             parallel,
             blocks_per_thread,
@@ -1431,7 +1426,6 @@ where
     }
     search_blocks_of(
         database,
-        end,
         pool,
         parallel,
         BLOCK_BYTES,
@@ -1440,11 +1434,6 @@ where
         search,
         merge,
     )
-}
-
-/// `SeqDb::next_block`, cut before the ordinal id `end`.
-fn next_block_before(db: &SeqDb, first: u32, max_bytes: u64, end: u32) -> Option<BlockRange> {
-    db.next_block(first, max_bytes)?.before(end)
 }
 
 // No NCBI counterpart (scheduling only): the rounds of LOSAT's parallel stage; the merges in
@@ -1459,10 +1448,8 @@ fn next_block_before(db: &SeqDb, first: u32, max_bytes: u64, end: u32) -> Option
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-#[allow(clippy::too_many_arguments)]
 fn search_rounds<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     blocks_per_thread: usize,
@@ -1482,7 +1469,7 @@ where
     loop {
         let mut round: Vec<BlockRange> = Vec::with_capacity(round_blocks);
         while round.len() < round_blocks {
-            let Some(range) = next_block_before(db, next_ordinal, block_bytes, end) else {
+            let Some(range) = db.next_block(next_ordinal, block_bytes) else {
                 break;
             };
             round.push(range);
@@ -1536,13 +1523,45 @@ where
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
+// The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
+// stops at the first block that cannot be read or the first sequence whose length is rejected
+// (`block_subject`); the kernel itself returns no error. The parallel rounds of the same blocks
+// return the same error (the round's first in ordinal order).
+/// The error that the search of the sequences of `database` before the ordinal id `end` returns,
+/// found by reading their blocks again in order and each sequence's length; `None` when all read.
+pub(super) fn first_read_error(database: &BlastnDatabase, end: u32) -> Option<anyhow::Error> {
+    let (db, program) = (&database.db, database.program);
+    let mut next_ordinal = 0u32;
+    while let Some(range) = db
+        .next_block(next_ordinal, BLOCK_BYTES)
+        .and_then(|range| range.before(end))
+    {
+        let block = match db.read_nucleotide_search_block(range) {
+            Ok(block) => block,
+            Err(first) => return Some(search_read_error(first, program)),
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        let stopped = block.stopped_at_negative();
+        for i in 0..block.len() {
+            if let Err(first) = block_subject(&block, &range, i) {
+                return Some(search_read_error(first, program));
+            }
+        }
+        if stopped {
+            break;
+        }
+        next_ordinal = range.end_ordinal();
+    }
+    None
+}
+
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
 /// rounds).
 #[allow(clippy::too_many_arguments)]
 fn search_blocks_of<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
     pool: &SearchPool<'_>,
     parallel: bool,
     block_bytes: u64,
@@ -1568,7 +1587,6 @@ where
             crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", true);
             return x_db_stream::x_search_blocks_stream(
                 database,
-                end,
                 pool,
                 block_bytes,
                 new_scratch,
@@ -1578,7 +1596,6 @@ where
         }
         return search_rounds(
             database,
-            end,
             pool,
             block_bytes,
             blocks_per_thread,
@@ -1605,7 +1622,7 @@ where
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
-    while let Some(range) = next_block_before(db, next_ordinal, block_bytes, end) {
+    while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = x_read_block(db, range, &mut bytes)
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707

@@ -73,6 +73,8 @@ pub(super) struct ContextStatistics {
     pub(super) search_karlin: Vec<ContextKarlin>,
     /// The effective search space of each context.
     pub(super) query_eff_searchsp: Vec<i64>,
+    /// The number of the index's `PreSearch` of the batch (`run::index_pre_search`), 0 without one.
+    pub(super) index_search_number: u32,
 }
 
 /// The Karlin-Altschul blocks, the validity and the effective search space of every context of the
@@ -108,7 +110,7 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
     // set-up of a chunk without a valid context throws nothing, so its `PreSearch` runs before the
     // OID 0 read and the validity, `SplitBatchSteps::before_read`). A split batch runs it in its
     // chunks.
-    if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
+    let index_search_number = if matches!(inputs.stage, BatchStage::ChunkPrelim { .. })
         || (any_valid_context && !inputs.split)
     {
         index_pre_search(
@@ -127,8 +129,10 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
                 inputs.intro,
                 inputs.shown,
             )
-        })?;
-    }
+        })?
+    } else {
+        0
+    };
     let (search_karlin, query_eff_searchsp) = effective_search_spaces::<UNGAPPED>(
         inputs,
         outputs,
@@ -143,6 +147,7 @@ pub(super) fn context_statistics<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     })
 }
 

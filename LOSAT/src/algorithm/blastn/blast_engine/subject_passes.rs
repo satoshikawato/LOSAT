@@ -604,11 +604,6 @@ impl SubjectPasses<'_> {
                     excluded: database::fetch_excluded(database),
                     error: std::sync::Mutex::new(None),
                 });
-                // NCBI's search ends where the MegaBLAST database index throws.
-                let end = self
-                    .prelim_batch
-                    .mb_index
-                    .map_or(u32::MAX, |index| index.end());
                 // The database's blocks with the kernel `$search` (a subject's search, given
                 // its ordinal, its sequence and the worker's scratch), written into the blocks'
                 // callback, so that the callback captures what the kernel reads and no closure
@@ -617,7 +612,6 @@ impl SubjectPasses<'_> {
                     (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
                         database::search_blocks(
                             database,
-                            end,
                             parallel_pool,
                             use_parallel,
                             &new_scratch,
@@ -715,6 +709,15 @@ impl SubjectPasses<'_> {
                             })
                         })
                     }
+                };
+                // NCBI's search ends where the MegaBLAST database index throws: only a read error
+                // of a sequence before that place comes before the index's error
+                // (`IndexSeeds::failure`).
+                let searched = match self.prelim_batch.mb_index {
+                    Some(index) if searched.is_err() && index.failure().is_some() => {
+                        database::first_read_error(database, index.end()).map_or(Ok(()), Err)
+                    }
+                    _ => searched,
                 };
                 // The re-evaluation's fetches read every sequence with HSPs, in the order of
                 // the subject loop: the first that took a UTF8String for a VisibleString

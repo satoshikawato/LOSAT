@@ -162,13 +162,10 @@ fn blocks_of(db: &SeqDb, first_ordinal: u32, block_bytes: u64, max: usize) -> Ve
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413,1553-1554
 /// The window over the whole database: its blocks of at most `block_bytes`, `segment` blocks
-/// after `segment` blocks (`X_SEGMENT_BLOCKS`), those before the ordinal id `end`, through
-/// `search_window`; the first error in
+/// after `segment` blocks (`X_SEGMENT_BLOCKS`), through `search_window`; the first error in
 /// ordinal order is returned after the blocks before it are merged.
-#[allow(clippy::too_many_arguments)]
 fn stream_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     segment: usize,
@@ -184,11 +181,7 @@ where
 {
     let mut next_ordinal = 0u32;
     loop {
-        let mut blocks = blocks_of(&database.db, next_ordinal, block_bytes, segment.max(1));
-        blocks.truncate(blocks.partition_point(|range| range.first_ordinal < end));
-        if let Some(last) = blocks.last_mut() {
-            *last = last.before(end).unwrap_or(*last);
-        }
+        let blocks = blocks_of(&database.db, next_ordinal, block_bytes, segment.max(1));
         let Some(last) = blocks.last() else {
             return Ok(());
         };
@@ -213,7 +206,6 @@ where
 /// to `merge` in ordinal order (module documentation).
 pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
     pool: &SearchPool<'_>,
     block_bytes: u64,
     new_scratch: &I,
@@ -228,7 +220,6 @@ where
 {
     stream_blocks(
         database,
-        end,
         pool,
         block_bytes,
         X_SEGMENT_BLOCKS,

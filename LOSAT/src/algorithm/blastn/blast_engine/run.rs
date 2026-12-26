@@ -8409,7 +8409,8 @@ fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
 /// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
 /// database search with an index: of the batch's concatenated query `query`, its contexts and
 /// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
-/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// algorithm of its masks, as search number `search` of the index (`index_pre_search`); `None`
+/// for other subjects or without an index. The one producer of a
 /// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
 /// old-style index volume did not load (`index_pre_search`).
 fn batch_index_seeds<'a>(
@@ -8419,6 +8420,7 @@ fn batch_index_seeds<'a>(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
+    search: u32,
 ) -> Option<mb_index_seeds::IndexSeeds<'a>> {
     let (SubjectSource::Database(database), Some(index)) =
         (subjects, args.megablast_index_loaded.as_deref())
@@ -8441,6 +8443,8 @@ fn batch_index_seeds<'a>(
             two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
         },
         hard_mask,
+        search,
+        database.db.num_seqs(),
     ))
 }
 
@@ -8449,7 +8453,8 @@ fn batch_index_seeds<'a>(
 /// search, which `context_statistics::context_statistics` places: with an old-style
 /// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
 /// (`batch_index_seeds`) read and search the volumes before it, then the run ends
-/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+/// (`IndexSeeds::pre_search`); otherwise only its number, which the search's own seeds take
+/// (`batch_index_seeds`; 0 without an index).
 fn index_pre_search(
     args: &BlastnArgs,
     subjects: SubjectSource<'_>,
@@ -8457,13 +8462,13 @@ fn index_pre_search(
     query_contexts: &[QueryContext],
     context_valid: &[bool],
     word_size: usize,
-) -> anyhow::Result<()> {
-    if args
-        .megablast_index_loaded
-        .as_deref()
-        .is_none_or(|index| index.load_failure.is_none())
-    {
-        return Ok(());
+) -> anyhow::Result<u32> {
+    let Some(index) = args.megablast_index_loaded.as_deref() else {
+        return Ok(0);
+    };
+    let search = index.next_search();
+    if index.load_failure.is_none() {
+        return Ok(search);
     }
     batch_index_seeds(
         args,
@@ -8472,8 +8477,10 @@ fn index_pre_search(
         query_contexts,
         context_valid,
         word_size,
+        search,
     )
-    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))?;
+    Ok(search)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -13536,6 +13543,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         any_valid_context,
         search_karlin,
         query_eff_searchsp,
+        index_search_number,
     } = context_statistics::context_statistics::<UNGAPPED>(
         &context_statistics::ContextInputs {
             args,
@@ -13918,6 +13926,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &query_contexts,
             &context_valid,
             effective_word_size,
+            index_search_number,
         )
     } else {
         None

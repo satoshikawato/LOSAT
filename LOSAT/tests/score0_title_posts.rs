@@ -29,6 +29,7 @@ fn losat(program: &str) -> Command {
 struct Case {
     program: &'static str,
     options: &'static [&'static str],
+    outfmt: &'static str,
     environment: &'static [(&'static str, &'static str)],
     subjects: Vec<(String, &'static str)>,
     queries: Vec<String>,
@@ -55,7 +56,7 @@ fn subjects(
 
 impl Case {
     fn write(&self, dir: &Path) -> (PathBuf, PathBuf) {
-        let nucleotide = self.program != "blastp";
+        let nucleotide = !matches!(self.program, "blastp" | "psiblast");
         let mut fasta = String::new();
         for (title, letters) in &self.subjects {
             fasta.push_str(&format!(">{title}\n{letters}\n"));
@@ -88,8 +89,8 @@ impl Case {
         (query, db)
     }
 
-    /// Checks that the search writes `rows` (query and subject of each) and NCBI's post `count`
-    /// times: of the title `title`, whose byte 0xE9 is at `byte`.
+    /// Checks that the search writes `rows` (the first two fields of each: query and subject) and
+    /// NCBI's post `count` times: of the title `title`, whose byte 0xE9 is at `byte`.
     fn check(&self, name: &str, rows: &[&str], posts: (usize, usize, &str)) {
         self.check_end(name, rows, posts, None);
     }
@@ -117,7 +118,7 @@ impl Case {
             .arg("-db")
             .arg(&db)
             .args(self.options)
-            .args(["-outfmt", "6"])
+            .args(["-outfmt", self.outfmt])
             .output()
             .unwrap();
         let (before, after) = title.split_once('?').unwrap();
@@ -130,7 +131,13 @@ impl Case {
         post.push(0xe9);
         post.extend_from_slice(after.as_bytes());
         post.push(b'\n');
-        let mut want = post.repeat(count);
+        let mut want = Vec::new();
+        if self.program == "psiblast" {
+            want.extend_from_slice(
+                b"Warning: [psiblast] Examining 5 or more matches is recommended\n",
+            );
+        }
+        want.extend(post.repeat(count));
         if let Some(refusal) = refusal {
             want.extend_from_slice(format!("Error: {refusal}\n").as_bytes());
         }
@@ -191,6 +198,7 @@ fn the_batch_after_a_subject_with_score_0_alone_loads_it_blastp() {
         Case {
             program: "blastp",
             options: PROTEIN,
+            outfmt: "6",
             environment: &[],
             subjects: subjects("GG", (CLEAN, x1), (POSTS, "HCDWNN")),
             queries: vec![q1.into(), format!("{x1}HCDWNN")],
@@ -204,6 +212,7 @@ fn the_batch_after_a_subject_with_score_0_alone_loads_it_tblastn() {
     Case {
         program: "tblastn",
         options: PROTEIN,
+        outfmt: "6",
         environment: &[],
         subjects: subjects(
             "NNN",
@@ -220,6 +229,7 @@ fn the_batch_after_a_subject_with_score_0_alone_loads_it_blastn() {
     Case {
         program: "blastn",
         options: BLASTN,
+        outfmt: "6",
         environment: &[],
         subjects: subjects("GG", (CLEAN, HALF_N), (POSTS, Z)),
         queries: vec![STORED.into(), format!("{}{Z}", &HALF_N[..30])],
@@ -233,6 +243,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastp() {
     Case {
         program: "blastp",
         options: PROTEIN,
+        outfmt: "6",
         environment: &[],
         subjects: vec![(format!("x0 {ZERO}"), "LLLLLILLAY")],
         queries: vec!["VLILLLLLLILLVL".into()],
@@ -241,6 +252,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastp() {
     Case {
         program: "blastp",
         options: PROTEIN,
+        outfmt: "6",
         environment: &[],
         subjects: subjects("GG", (ZERO, "GGGGGSGGGGKKIHGLDDDG"), (CLEAN, "HCDWNN")),
         queries: vec!["GGGGAGGGGGGDIV".into()],
@@ -253,6 +265,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_tblastn() {
     Case {
         program: "tblastn",
         options: PROTEIN,
+        outfmt: "6",
         environment: &[],
         subjects: subjects(
             "NNN",
@@ -264,17 +277,12 @@ fn a_subject_with_score_0_alone_posts_its_title_once_tblastn() {
     .check("t3_x1bad", &[], x1_posts(1));
 }
 
-// BLASTN also in more batches: x1's record leaves its slot where a batch loads x257 (`pfl_no`), and
-// the title posts again in the next batch. Where that load is open, the last batch still ends as
-// NCBI's (`unsA_lo`), and a batch that then reads the title is refused: NCBI's data source holds
-// x257 from Q1's batch or not, by the addresses of its objects (`uns_lo`: 2 posts, and 1 where
-// x258 to x266 take the place of x2 to x10), and LOSAT does not model the loads of a prefetch with
-// a positive `PRE_FETCH_SEQS_LIMIT` (`pfl_1000`: 2 posts).
 #[test]
 fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
     Case {
         program: "blastn",
         options: BLASTN,
+        outfmt: "6",
         environment: &[],
         subjects: subjects(
             "GG",
@@ -284,17 +292,82 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
         queries: vec![STORED.into()],
     }
     .check("n3_x1bad", &[], x1_posts(1));
+}
 
-    let meets_both = format!("{STORED}{Z}");
-    let two_batches = |environment| Case {
+/// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
+/// and Q2 meets x1 again.
+fn two_batches(outfmt: &'static str, environment: &'static [(&'static str, &'static str)]) -> Case {
+    Case {
         program: "blastn",
         options: BLASTN,
+        outfmt,
         environment,
         subjects: subjects("GG", (ZERO, HALF_N), (CLEAN, Z)),
-        queries: vec![meets_both.clone(), STORED.into()],
-    };
-    two_batches(&[]).check("pfl_no", &["Q1 x257"], x1_posts(2));
+        queries: vec![format!("{STORED}{Z}"), STORED.into()],
+    }
+}
 
+// Where Q1's batch loads x257 the title posts again in Q2's. LOSAT does not model whether a
+// prefetch with a positive `PRE_FETCH_SEQS_LIMIT` loads it (NCBI: 2 posts) and refuses Q2's read.
+#[test]
+fn a_title_posts_again_after_a_load_took_its_slot_blastn() {
+    two_batches("6", &[]).check("pfl_no", &["Q1 x257"], x1_posts(2));
+    two_batches("6", &[("PRE_FETCH_SEQS_LIMIT", "1000")]).check_end(
+        "pfl_1000",
+        &["Q1 x257"],
+        x1_posts(1),
+        Some(NOT_MODELLED),
+    );
+}
+
+// No prefetch and rows that read nothing of the subject: nothing loads x257.
+#[test]
+fn a_title_posts_once_where_no_batch_loads_a_subject_blastn() {
+    two_batches("6 evalue bitscore", &[("PRE_FETCH_SEQS_LIMIT", "0")]).check(
+        "pfl_0",
+        &["2.08e-08 37.4"],
+        x1_posts(1),
+    );
+}
+
+// PSIBLAST makes the Seq-aligns before its formatter's cut: x257, which `-max_target_seqs` cuts
+// from Q2's report, takes the slot of x1's record, and the title posts again at Q3.
+#[test]
+fn a_title_posts_again_after_a_cut_subject_took_its_slot_psiblast() {
+    let zero = "GGGGAGGGGGGDIV";
+    let mut subjects = subjects(
+        "GG",
+        (ZERO, "GGGGGSGGGGKKIHGLDDDG"),
+        (CLEAN, "HCDWNNHCWKDE"),
+    );
+    subjects[5].1 = "HCDWNNHCWKDEHC";
+    Case {
+        program: "psiblast",
+        options: &[
+            "-evalue",
+            "1e4",
+            "-seg",
+            "no",
+            "-max_target_seqs",
+            "1",
+            "-num_iterations",
+            "1",
+        ],
+        outfmt: "6",
+        environment: &[],
+        subjects,
+        queries: vec![zero.into(), "HCDWNNHCWKDEHC".into(), zero.into()],
+    }
+    .check("psiblast_m1_3", &["Q2 x5"], x1_posts(2));
+}
+
+// Where the load of x257 is open, the last batch still ends as NCBI's (`unsA_lo`), and a batch
+// that then reads the title is refused: NCBI's data source holds x257 from Q1's batch or not, by
+// the addresses of its objects (`uns_lo`: 2 posts, and 1 where x258 to x266 take the place of x2
+// to x10).
+#[test]
+fn a_title_whose_slot_an_open_load_may_take_is_refused_blastn() {
+    let meets_both = format!("{STORED}{Z}");
     // Q1's batch loads x257 and x2 to x10, and Q2's x100 to x104: 15 released sequences, more than
     // the 10 that NCBI's data source keeps.
     let (w, v) = ("GATTACAGGCTCAATGCCTG", "CCAGTGTCATTCGGACTTGA");
@@ -314,6 +387,7 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
     let batches = |last: &[&str]| Case {
         program: "blastn",
         options: BLASTN,
+        outfmt: "6",
         environment: &[],
         subjects: many.clone(),
         queries: [format!("{Z}{w}"), v.into(), meets_both.clone()]
@@ -323,11 +397,4 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
     };
     batches(&[]).check("unsA_lo", &rows, x1_posts(1));
     batches(&[STORED]).check_end("uns_lo", &rows, x1_posts(1), Some(HELD_OR_NOT));
-
-    two_batches(&[("PRE_FETCH_SEQS_LIMIT", "1000")]).check_end(
-        "pfl_1000",
-        &["Q1 x257"],
-        x1_posts(1),
-        Some(NOT_MODELLED),
-    );
 }

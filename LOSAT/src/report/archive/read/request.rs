@@ -597,6 +597,11 @@ impl<'a> Bioseq<'a> {
             .map(|length| length.int())
     }
 
+    /// Whether `other` holds the same sequence (`inst`) as read.
+    pub(crate) fn same_inst(self, other: Bioseq<'_>) -> bool {
+        self.0.field(member::bioseq::INST).value == other.0.field(member::bioseq::INST).value
+    }
+
     /// `inst.seq-data` as read (a `Seq-data` CHOICE of any coding).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn seq_data(self) -> Option<V<'a>> {

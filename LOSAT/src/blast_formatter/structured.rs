@@ -1134,13 +1134,20 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let next = unscoped.len();
-                        let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
-                            // No length, or the 0 of a server's answer that does not come.
-                            let length = if asks_no_server(sid) { -1 } else { 0 };
-                            unscoped.push((fasta_id.clone(), length));
-                            next
-                        });
+                        let at = match unscoped_at.get(&fasta_id) {
+                            Some(&at) => at,
+                            None => {
+                                let own = match source {
+                                    Some(at) => subjects.text_length(&inputs, &scope, at, sid)?,
+                                    None => None,
+                                };
+                                // No length, or the 0 of a server's answer that does not come.
+                                let none = if asks_no_server(sid) { -1 } else { 0 };
+                                unscoped.push((fasta_id.clone(), own.unwrap_or(none)));
+                                unscoped_at.insert(fasta_id, unscoped.len() - 1);
+                                unscoped.len() - 1
+                            }
+                        };
                         HitSubject::Unscoped(at)
                     };
                     groups.push(HitGroup {
@@ -1238,7 +1245,8 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
         // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:754-765
         // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
-        // id: `kInvalidSeqPos` as NCBI's `int` where NCBI asks no server, else its offline 0
+        // id: the one that the id's text finds in the database (`Subjects::text_length`), else
+        // `kInvalidSeqPos` as NCBI's `int` where NCBI asks no server, else its offline 0
         // (the GenBank loader's `GetSequenceLength`).
         for (fasta_id, length) in unscoped {
             subject_names.push(SubjectNames::of_unloaded(fasta_id));

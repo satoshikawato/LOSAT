@@ -308,6 +308,8 @@ pub(super) fn print_object(
         }
     }
 
+    slots.refuse_names_of_others(&subjects, &scope, spec)?;
+
     // The texts of the loads of the database subjects: the prefetch's (then its warning), then
     // those of the reads of the subjects that it does not load (all of them where it is off), all
     // before the records, which the formatter writes at its end (NCBI BLAST+ 2.17.0 with
@@ -438,6 +440,39 @@ impl<'a> Slots<'a> {
         )?);
         self.first_of_source[source].get_or_insert(slot);
         Ok(slot)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-245
+    /// Refuses a slot whose written name, not the Seq-align's id, finds another Bioseq
+    /// (`Subjects::name_finds_other`) of another length, or of other letters where the records
+    /// write them: NCBI reads both by the written name (rows `d75_xid2_17sq`, `d75_xl_17`). With
+    /// `SR` the subject's length is written in the `@SQ` line of the name's first slot alone. Asked
+    /// after the last Seq-align, as without the prefetch a later one can find the other Bioseq.
+    fn refuse_names_of_others(
+        &self,
+        subjects: &Subjects<'_>,
+        scope: &ScopeBioseqs<'_, '_>,
+        spec: SamSpec,
+    ) -> Result<()> {
+        let letters = spec.sequence && !spec.subject_as_reference;
+        for (&id, &slot) in &self.of_id {
+            let name = &self.names[slot];
+            if id != name
+                && subjects.name_finds_other(scope, self.sources[slot], name, |own, other| {
+                    own.length() != other.length() || (letters && !own.same_inst(other))
+                })
+                && !(spec.subject_as_reference
+                    && self.names[..slot]
+                        .iter()
+                        .any(|first| one_handle(first, name)))
+            {
+                return Err(refused(
+                    "a subject written under a Seq-id that another Bioseq of the request holds \
+                     too, whose length or letters NCBI BLAST+ reads",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The reference of the slot `slot` as the records read it: its name, its subject index and

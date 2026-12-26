@@ -83,7 +83,6 @@ use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
-use crate::seqid::id_scope::ScopeIndex;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
@@ -1036,7 +1035,7 @@ pub(super) fn print_object(
 
     let subject_bioseqs = request.subject.bioseqs();
     let (queries, subject_ids) =
-        indexed_queries(inputs, &request.queries, &subject_bioseqs, sets.len())?;
+        super::tabular::indexed_queries(inputs, &request.queries, &subject_bioseqs, sets.len())?;
     let scope = ScopeBioseqs::of_object(
         inputs,
         &queries,
@@ -3097,23 +3096,6 @@ fn write_query_range(
         crate::report::pairwise::FoundRecords::default(),
     )?;
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
-}
-
-/// The queries of an object of `sets` result sets (`object_queries`), with the index of the ids
-/// of its `-subject` Bioseqs `subjects` that their locations and the object's scope look up.
-fn indexed_queries<'r>(
-    inputs: &ObjectInputs<'_>,
-    queries: &'r Queries,
-    subjects: &[Bioseq<'r>],
-    sets: usize,
-) -> Result<(Vec<QueryEntry<'r>>, ScopeIndex)> {
-    let ids = super::tabular::scope_index(subjects, |_, _, _| {});
-    let queries =
-        super::tabular::object_queries(inputs, queries, subjects, &ids, PAIRWISE_FORMATS)?;
-    if sets > queries.len() {
-        return Err(refused("a result set without its query Bioseq"));
-    }
-    Ok((queries, ids))
 }
 
 /// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the

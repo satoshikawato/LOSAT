@@ -28,7 +28,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
-use super::refusals::{FormatsName, Refusal};
+use super::refusals::{FormatsName, Refusal, PAIRWISE_FORMATS};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -3612,6 +3612,68 @@ impl<'db> Subjects<'db> {
         kept_or_refused(self.source_of(inputs, scope, id)?, inputs.formats())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+    /// The length that NCBI's `sequence::GetLength` gives for the Seq-align subject id `id` of the
+    /// subject `s_idx` that no Bioseq holds, though the database has a sequence of this text: the
+    /// scope keeps the first text's answer for the handle (`text_key`), and asks the loader for a
+    /// length by the id's own text (rows `d75_lcrs_13`, `d75_lcrs_15`).
+    pub(super) fn text_length(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        s_idx: usize,
+        id: &ParsedSeqId,
+    ) -> Result<Option<i64>> {
+        match &self.sources[s_idx] {
+            SubjectSource::NoBioseq(subject) if subject.alignment_id() != id => {}
+            _ => return Ok(None),
+        }
+        let (source, _) = inputs
+            .loaders
+            .unregistered(|| self.source_of(inputs, scope, id))?;
+        match source {
+            SubjectSource::Database { .. } => Ok(Some(source_facts(inputs, scope, &source)?.1)),
+            _ => Ok(None),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-245
+    /// Whether NCBI's scope finds for `name`, an id of the Bioseq of the request that the subject
+    /// `s_idx` is, a Bioseq that `differs` from it: a query Bioseq, whose data source it asks
+    /// first, else the first added of the object's subjects that hold the name (a copy that no
+    /// Seq-align finds is not in the scope's places).
+    pub(super) fn name_finds_other(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        s_idx: usize,
+        name: &ParsedSeqId,
+        differs: impl Fn(Bioseq<'_>, Bioseq<'_>) -> bool,
+    ) -> bool {
+        let Some(key) = BioseqKey::of_subject(&self.sources[s_idx]) else {
+            return false;
+        };
+        let own = OwnKeys::of(name);
+        let first_found = |handle: &[u8]| {
+            scope
+                .subject_ids
+                .own_holders(&own)
+                .filter(|&at| {
+                    let source = SubjectSource::Bioseq(at);
+                    holds_handle(scope.subjects[at], handle)
+                        && self.by_sequence.contains_key(&source.sequence(scope))
+                })
+                .min()
+        };
+        let found = match scope.queries_holding_own(&own, name) {
+            Some(Finds::One(query)) => scope.queries[query].bioseq(),
+            Some(Finds::Several) => return true,
+            None => with_handle_key(name, first_found)
+                .flatten()
+                .map(|at| scope.subjects[at]),
+        };
+        found.is_some_and(|found| differs(key.bioseq(scope), found))
+    }
+
     /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a
     /// `-subject` Bioseq, or the database's loader's answer for the id (not yet loaded), and
     /// whether `x_GetOid` keeps that answer ([`database_sequence_of`]; true for the others).
@@ -5330,6 +5392,26 @@ pub(super) fn object_queries<'r>(
             .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
             .collect()),
     }
+}
+
+/// The queries of a pairwise report's object of `sets` result sets (`object_queries`), with the
+/// index of the ids of its `-subject` Bioseqs `subjects` that their locations and the object's
+/// scope look up.
+pub(super) fn indexed_queries<'r>(
+    inputs: &ObjectInputs<'_>,
+    queries: &'r Queries,
+    subjects: &[Bioseq<'r>],
+    sets: usize,
+) -> Result<(Vec<QueryEntry<'r>>, ScopeIndex)> {
+    let ids = scope_index(subjects, |_, _, _| {});
+    let queries = object_queries(inputs, queries, subjects, &ids, PAIRWISE_FORMATS)?;
+    if sets > queries.len() {
+        return Err(refused_in(
+            PAIRWISE_FORMATS,
+            "a result set without its query Bioseq",
+        ));
+    }
+    Ok((queries, ids))
 }
 
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).

@@ -105,6 +105,29 @@ pub(super) trait XWaitingBytes {
     fn x_waiting_bytes(&self) -> usize;
 }
 
+/// No NCBI counterpart (where LOSAT keeps a result until the hand-over): what the preliminary
+/// stage of a database search keeps of a sequence searched on a scratch `T`.
+pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
+    /// What a worker's scratch still holds for the hand-over in ordinal order after the last
+    /// sequence of a block, if anything: it is handed over as that sequence's result.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    fn end_of_block(_scratch: &mut T) -> Option<Self> {
+        None
+    }
+}
+
+#[cfg(test)]
+impl<T> KeptResult<T> for u32 {}
+
+#[cfg(test)]
+impl<T> KeptResult<T> for u64 {}
+
 impl<T> XWaitingBytes for Vec<T> {
     fn x_waiting_bytes(&self) -> usize {
         self.capacity().saturating_mul(std::mem::size_of::<T>())
@@ -205,21 +228,25 @@ pub(super) enum ScratchUse {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
-/// Sequence `ordinal` of the block `range` read again and given to `search`, as the preliminary
+/// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
 /// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on
 /// the one-thread diagonal table when a worker's search of it made other decisions
 /// (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again.
 pub(super) fn search_again<T>(
     database: &BlastnDatabase,
-    range: BlockRange,
     ordinal: u32,
     bytes: &mut Vec<u8>,
     search: impl FnOnce(BlastnSubjectRef<'_>) -> T,
 ) -> Result<T> {
     let program = database.program;
+    let range = (database.db)
+        .x_block_range(ordinal, ordinal.saturating_add(1))
+        .ok_or_else(|| {
+            anyhow::anyhow!("LOSAT internal error: sequence {ordinal} is not in the database")
+        })?;
     let block = x_read_block(&database.db, range, bytes)
         .map_err(|error| search_read_error(error, program))?;
-    let found = block_subject(&block, &range, (ordinal - range.first_ordinal) as usize)
+    let found = block_subject(&block, &range, 0)
         .map_err(|error| search_read_error(error, program))
         .map(search);
     x_done_kept_block(block, bytes);
@@ -1420,7 +1447,7 @@ pub(super) fn search_blocks<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
@@ -1470,6 +1497,25 @@ where
     )
 }
 
+/// No NCBI counterpart (where LOSAT keeps a result until the hand-over): `KeptResult::end_of_block`
+/// after the `searched` sequences of the block `range`, at the end of what the block keeps.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[inline]
+fn keep_end_of_block<T, R: KeptResult<T>>(
+    kept: &mut Vec<(u32, R)>,
+    scratch: &mut T,
+    range: &BlockRange,
+    searched: usize,
+) {
+    if let Some(result) = R::end_of_block(scratch) {
+        let last = range.first_ordinal + (searched as u32).saturating_sub(1);
+        kept.push((last, result));
+    }
+}
+
 // No NCBI counterpart (scheduling only): the rounds of LOSAT's parallel stage; the merges in
 // ordinal order are NCBI's one-thread order (blast_engine.c:1553-1554, cited above
 // `search_blocks`).
@@ -1492,7 +1538,7 @@ fn search_rounds<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R),
@@ -1535,6 +1581,7 @@ where
                                 kept.push((ordinal, result));
                             }
                         }
+                        keep_end_of_block(&mut kept, &mut worker.scratch, &range, block.len());
                         x_done_kept_block(block, &mut worker.bytes);
                         Ok((kept, stopped))
                     },
@@ -1572,7 +1619,7 @@ fn search_blocks_of<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,

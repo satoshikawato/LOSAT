@@ -33,7 +33,6 @@ use super::{
     SubjectScratch, SubjectSource,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
-use crate::seqdb::BlockRange;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -50,28 +49,31 @@ type SubjectState = (GapAlignScratch, SubjectScratch);
 /// No NCBI counterpart (where LOSAT keeps a result until the hand-over): what the preliminary stage
 /// of a database search keeps of a sequence until its hand-over in ordinal order: its preliminary
 /// HSPs and, searched on a diagonal hash without the one-thread history (`diag_spec.rs`), what the
-/// check of its chunks needs and its block, from which it is read again when it is searched again.
+/// check of its chunks needs.
 struct DbSequence {
     hits: Vec<PrelimHit>,
     chunks: diag_spec::HandOver,
-    block: Option<BlockRange>,
 }
 
 impl DbSequence {
     /// The sequence's HSPs and what its search on `scratch` hands over (`known`: `begin_first`
-    /// gave its table; no chunks on another table with the history); nothing when it has neither,
-    /// as a sequence that keeps nothing changes no hit list and no table.
-    fn of(
-        hits: Vec<PrelimHit>,
-        scratch: &mut SubjectScratch,
-        known: bool,
-        block: Option<BlockRange>,
-    ) -> Option<Self> {
-        let chunks = scratch.diag_hash.hand_over(known);
-        (!hits.is_empty() || !chunks.is_empty()).then_some(Self {
-            hits,
+    /// gave its table; no chunks on another table with the history); nothing when it has neither
+    /// an HSP nor a hit, as it then changes no hit list and only moves the table's offset
+    /// (`DiagHashTable::hand_over_kept`).
+    #[inline]
+    fn of(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
+        let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
+        Some(Self { hits, chunks })
+    }
+}
+
+impl database::KeptResult<SubjectState> for DbSequence {
+    /// The lengths of the block's last sequences without a hit.
+    fn end_of_block((_, scratch): &mut SubjectState) -> Option<Self> {
+        let chunks = scratch.diag_hash.end_of_block()?;
+        Some(Self {
+            hits: Vec::new(),
             chunks,
-            block,
         })
     }
 }
@@ -94,7 +96,7 @@ struct OrdinalOwner {
     handed_over: Arc<diag_spec::HandedOver>,
     /// The scratch a sequence is searched again on, made at the first one.
     state: Option<SubjectState>,
-    /// Its block buffer (a database's sequences are read again from their block).
+    /// Its block buffer (a database's sequences are read again).
     bytes: Vec<u8>,
     /// The first sequence that could not be read again.
     error: Option<anyhow::Error>,
@@ -125,8 +127,8 @@ impl OrdinalOwner {
         let mut check = self.handed_over.check();
         let again = match check.accepts(chunks) {
             Ok(()) => None,
-            Err(chunks) => check.search_again(
-                chunks,
+            Err(found) => check.search_again(
+                found,
                 self.state.get_or_insert_with(new_state),
                 |state| &mut state.1.diag_hash,
                 |counts| diag_spec::take_back(counts, batch),
@@ -140,7 +142,7 @@ impl OrdinalOwner {
 
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
     /// or those of its search again (`search_again`; `search`, the stage's kernel) on the sequence
-    /// read again from its block (`database::search_again`).
+    /// read again (`database::search_again`).
     fn hand_over<F>(
         &mut self,
         ordinal: u32,
@@ -157,19 +159,13 @@ impl OrdinalOwner {
             // After a read error the search fails: what follows reports nothing.
             return found.hits;
         }
-        let block = found.block;
         let again = self.search_again(
             ordinal as usize,
             found.chunks,
             batch,
             new_state,
             |state, bytes| {
-                let range = block.ok_or_else(|| {
-                    anyhow::anyhow!(
-                    "LOSAT internal error: sequence {ordinal} has no block to read it again from"
-                )
-                })?;
-                database::search_again(database, range, ordinal, bytes, |subject| {
+                database::search_again(database, ordinal, bytes, |subject| {
                     search(state, ordinal, subject)
                 })
             },
@@ -827,10 +823,9 @@ impl SubjectPasses<'_> {
                             &|$state: &mut SubjectState,
                               $ordinal: u32,
                               $subject: BlastnSubjectRef<'_>| {
-                                let block = $subject.block.copied();
                                 let known = is_first($ordinal) && $state.1.diag_hash.begin_first();
                                 let (_, prelim_hits) = $search;
-                                DbSequence::of(prelim_hits, &mut $state.1, known, block)
+                                DbSequence::of(prelim_hits, &mut $state.1, known)
                             },
                             &mut |ordinal: u32, found: DbSequence| {
                                 let prelim_hits = owner.hand_over(

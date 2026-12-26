@@ -98,8 +98,9 @@
 //! table, and buckets are independent (item 1), so when all the decisions are equal the first
 //! search made the one-thread decisions in these buckets, and `reach <= L` shows it for the others:
 //! what the first search found stands, and the followed chains give their buckets' lengths. At the
-//! first difference the second scan ends, and the sequence is searched again on the one-thread
-//! table (`begin_exact`: `L` dead cells per bucket, NCBI's form), which gives the lengths after it.
+//! first difference the second scan leaves out every later hit, and the sequence is searched again
+//! on the one-thread table (`begin_exact`: `L` dead cells per bucket, NCBI's form), which gives the
+//! lengths after it.
 //! The second scan saves no hit and runs no gapped stage. It exists because a sequence searched
 //! again runs every ungapped and gapped extension again, on the one thread that hands over, while
 //! most buckets with a large reach (repeats on many diagonals) turn out to decide alike.
@@ -117,9 +118,13 @@
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
 //! decisions are the one-thread ones either way.
 //!
-//! The memory it takes, beside the chains: what waits for the hand-over is a record of 12 bytes for
-//! each bucket that a chunk's hits touched (at most 512, 6 KiB per chunk), and nothing per hit. The
-//! blocks of a database count it within their bound (`x_waiting_bytes`).
+//! The memory it takes, beside the chains (`Searched`): a sequence with a hit hands over one record
+//! of about 110 bytes, 8 bytes for each of its chunks (a hard range is one) and 12 for each bucket
+//! that a chunk's hits touched (at most 512, 6 KiB per chunk); nothing per hit. A chunk without a
+//! hit passes with any length and only moves the offset, so of the sequences without a hit only the
+//! chunks' lengths are kept, 4 bytes each, with the next record of the same worker's block or, after
+//! the last one, with the block (`Searched::before`, `end_of_block`). The blocks of a database count
+//! all of it within their bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -245,8 +250,8 @@ pub(super) struct Spec {
     /// What the chunk added to the search's counters, which a search again would count a second
     /// time.
     counts: ChunkCounts,
-    /// What each chunk searched since the last hand-over hands over, in the order of the search.
-    chunks: Vec<ChunkEnd>,
+    /// What was searched since the last hand-over.
+    found: Searched,
     /// The second scan of a sequence (module doc); none for a first search.
     verify: Option<Box<Verify>>,
 }
@@ -259,7 +264,7 @@ impl Spec {
             word: 0,
             closed_level: i32::MIN,
             counts: ChunkCounts::default(),
-            chunks: Vec::new(),
+            found: Searched::default(),
             verify: None,
         }
     }
@@ -338,8 +343,8 @@ impl OneThreadChain {
 /// that comes next, what the first search handed over, and the followed buckets of that chunk.
 struct Verify {
     lengths: ChainLengths,
-    chunks: Vec<ChunkEnd>,
-    /// The chunk that comes next, in `chunks`.
+    first: Box<Searched>,
+    /// The chunk that comes next, in `first`.
     next: usize,
     chains: Vec<OneThreadChain>,
     /// The followed buckets, and whether each bucket is one whose hits are looked at (none once a
@@ -355,10 +360,10 @@ struct Verify {
 }
 
 impl Verify {
-    fn new(lengths: ChainLengths, chunks: Vec<ChunkEnd>) -> Self {
+    fn new(lengths: ChainLengths, first: Box<Searched>) -> Self {
         let mut verify = Self {
             lengths,
-            chunks,
+            first,
             next: 0,
             chains: vec![OneThreadChain::default(); DIAGHASH_NUM_BUCKETS],
             followed: Vec::new(),
@@ -383,11 +388,7 @@ impl Verify {
         if self.refused {
             return;
         }
-        for b in self
-            .chunks
-            .get(self.next)
-            .map_or(&[][..], |chunk| &chunk.history.buckets)
-        {
+        for b in self.first.buckets_of(self.next) {
             let dead = self.lengths.len[b.bucket as usize];
             if b.reach > dead {
                 let chain = &mut self.chains[b.bucket as usize];
@@ -402,9 +403,9 @@ impl Verify {
     /// The end of a chunk of `subject_len` letters, scanned or not: the lengths after it. A chunk
     /// that the first search did not hand over refuses the sequence.
     fn end_chunk(&mut self, subject_len: usize) {
-        match self.chunks.get(self.next) {
-            Some(chunk) if chunk.len == subject_len => {
-                for b in &chunk.history.buckets {
+        match self.first.chunks.get(self.next) {
+            Some(chunk) if chunk.len as usize == subject_len => {
+                for b in self.first.buckets_of(self.next) {
                     let (chain, len) = (
                         &self.chains[b.bucket as usize],
                         &mut self.lengths.len[b.bucket as usize],
@@ -451,14 +452,7 @@ pub(super) struct BucketHistory {
     pub(super) reach: u32,
 }
 
-/// What a chunk searched without the history hands over for the check in ordinal order: every
-/// bucket it touched.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ChunkHistory {
-    pub(super) buckets: Vec<BucketHistory>,
-}
-
-/// What a chunk added to the search's counters: its ungapped extensions (one per insert in a
+/// What chunks added to the search's counters: its ungapped extensions (one per insert in a
 /// one-hit search, module doc), its scans and its gapped extensions (LOSAT_TIMING's counts), and
 /// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -478,50 +472,136 @@ impl std::ops::AddAssign for ChunkCounts {
     }
 }
 
-/// A chunk searched without the history, in the order of the search: its length (which moves the
-/// one-thread offset, `ChainLengths::end_chunk`), what its check needs (empty for a chunk
-/// shorter than a word, which no hit reaches), and what it added to the search's counters.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The end of a chunk searched without the history: its length, which moves the one-thread offset
+/// (`ChainLengths::end_chunk`; a subject's length is a 4-byte integer), and where its buckets end
+/// in `Searched::buckets` (none for a chunk that no hit reaches).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ChunkEnd {
-    pub(super) len: usize,
-    pub(super) history: ChunkHistory,
-    pub(super) counts: ChunkCounts,
+    len: u32,
+    buckets_end: u32,
 }
 
-/// The heap bytes it holds.
-impl super::database::XWaitingBytes for ChunkEnd {
-    fn x_waiting_bytes(&self) -> usize {
-        self.history
-            .buckets
-            .capacity()
-            .saturating_mul(std::mem::size_of::<BucketHistory>())
+/// What the chunks of a sequence searched without the history hand over for the check in ordinal
+/// order (module doc, on the memory it takes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Searched {
+    /// The lengths of the chunks before the sequence whose sequences had no hit and were not handed
+    /// over, in the order of the search.
+    before: Vec<u32>,
+    /// The sequence's chunks, in the order of the search.
+    chunks: Vec<ChunkEnd>,
+    /// The buckets each chunk touched, chunk after chunk.
+    buckets: Vec<BucketHistory>,
+    /// What the sequence's chunks added to the search's counters.
+    counts: ChunkCounts,
+}
+
+impl Searched {
+    /// The buckets that the sequence's chunk `i` touched; none for a chunk it does not have.
+    fn buckets_of(&self, i: usize) -> &[BucketHistory] {
+        let end = |i: usize| self.chunks[i].buckets_end as usize;
+        if i >= self.chunks.len() {
+            return &[];
+        }
+        &self.buckets[if i == 0 { 0 } else { end(i - 1) }..end(i)]
+    }
+
+    /// The end of a chunk of `len` letters whose buckets were put at the end of `buckets`.
+    #[inline]
+    fn end_chunk(&mut self, len: u32, counts: ChunkCounts) {
+        self.chunks.push(ChunkEnd {
+            len,
+            buckets_end: self.buckets.len() as u32,
+        });
+        self.counts += counts;
+    }
+
+    /// The end of a sequence without a hit: its chunks pass with any lengths and are never searched
+    /// again, so their lengths alone wait for the next hand-over.
+    #[inline]
+    fn end_quiet_sequence(&mut self) {
+        debug_assert!(self.buckets.is_empty());
+        self.before
+            .extend(self.chunks.drain(..).map(|chunk| chunk.len));
+        self.counts = ChunkCounts::default();
+    }
+
+    /// Whether nothing waits for a hand-over.
+    fn is_empty(&self) -> bool {
+        self.before.is_empty() && self.chunks.is_empty()
+    }
+
+    /// All of it, to hand over; one chunk without a hit takes no heap.
+    fn hand_over(&mut self) -> HandOver {
+        if self.is_empty() {
+            return HandOver::Nothing;
+        }
+        if let ([], [chunk], []) = (&self.before[..], &self.chunks[..], &self.buckets[..]) {
+            let (len, scans) = (chunk.len, self.counts.scans as u32);
+            self.chunks.clear();
+            self.counts = ChunkCounts::default();
+            return HandOver::Quiet { len, scans };
+        }
+        HandOver::Searched(Box::new(std::mem::take(self)))
+    }
+
+    /// What another table searched right after this one's last chunk.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn append(&mut self, found: HandOver) {
+        match found {
+            HandOver::Quiet { len, scans } => {
+                let scans = u64::from(scans);
+                self.end_chunk(
+                    len,
+                    ChunkCounts {
+                        scans,
+                        ..ChunkCounts::default()
+                    },
+                );
+            }
+            HandOver::Searched(other) => {
+                debug_assert!(other.before.is_empty(), "a chunk's table keeps no sequence");
+                let base = self.buckets.len() as u32;
+                self.chunks
+                    .extend(other.chunks.iter().map(|chunk| ChunkEnd {
+                        buckets_end: base + chunk.buckets_end,
+                        ..*chunk
+                    }));
+                self.buckets.extend(other.buckets);
+                self.counts += other.counts;
+            }
+            HandOver::Nothing | HandOver::After(_) => {}
+        }
     }
 }
 
 /// What the search of a sequence, or of a chunk of a long subject, hands over in ordinal order.
 #[derive(Debug)]
 pub(super) enum HandOver {
-    /// Searched without the history: its chunks, to check. None on a table that needs no check.
-    Chunks(Vec<ChunkEnd>),
+    /// Nothing to do: a table that needs no check, or a sequence without a chunk.
+    Nothing,
+    /// One chunk of `len` letters searched without the history that no hit reached, scanned `scans`
+    /// times (0 or 1): it passes.
+    Quiet { len: u32, scans: u32 },
+    /// Searched without the history: its chunks, to check.
+    Searched(Box<Searched>),
     /// Searched or merged on the one-thread table (`begin_first`, `OrdinalCheck::begin_again`,
     /// `take_over`): the lengths after it.
     After(Box<ChainLengths>),
 }
 
-impl HandOver {
-    /// Whether the hand-over has nothing to do for it.
-    pub(super) fn is_empty(&self) -> bool {
-        matches!(self, Self::Chunks(chunks) if chunks.is_empty())
-    }
-}
-
+/// The heap bytes it holds.
 impl super::database::XWaitingBytes for HandOver {
     fn x_waiting_bytes(&self) -> usize {
         match self {
-            Self::Chunks(chunks) => chunks
-                .iter()
-                .map(super::database::XWaitingBytes::x_waiting_bytes)
-                .fold(chunks.x_waiting_bytes(), usize::saturating_add),
+            Self::Nothing | Self::Quiet { .. } => 0,
+            Self::Searched(found) => std::mem::size_of::<Searched>()
+                .saturating_add(found.before.x_waiting_bytes())
+                .saturating_add(found.chunks.x_waiting_bytes())
+                .saturating_add(found.buckets.x_waiting_bytes()),
             Self::After(lengths) => std::mem::size_of::<ChainLengths>()
                 .saturating_add(std::mem::size_of_val(lengths.len.as_slice())),
         }
@@ -567,12 +647,12 @@ impl ChainLengths {
     /// The check of a chunk searched without the history (module doc): `true` when every bucket's
     /// reach is at most its length, with the lengths after it; `false` (lengths unchanged) when
     /// not. The caller then ends the chunk (`end_chunk`) with its length.
-    pub(super) fn take(&mut self, history: &ChunkHistory) -> bool {
+    fn take(&mut self, buckets: &[BucketHistory]) -> bool {
         let passes = |b: &BucketHistory| b.reach <= self.len[b.bucket as usize];
-        if !history.buckets.iter().all(passes) {
+        if !buckets.iter().all(passes) {
             return false;
         }
-        for b in &history.buckets {
+        for b in buckets {
             let len = &mut self.len[b.bucket as usize];
             *len = (*len).max(b.made);
         }
@@ -640,35 +720,43 @@ impl OrdinalCheck {
 
     /// What a search handed over, in ordinal order: `Ok` when nothing more is to do, with the
     /// lengths after it: it was searched on the one-thread table, or every bucket of its chunks
-    /// passes. Else its chunks, with the lengths at its start, for `search_again`.
-    pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), Vec<ChunkEnd>> {
-        let chunks = match found {
+    /// passes. Else what it handed over, with the lengths at its start, for `search_again`.
+    pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), Box<Searched>> {
+        let found = match found {
+            HandOver::Nothing => return Ok(()),
+            HandOver::Quiet { len, .. } => {
+                self.lengths.end_chunk(len as usize);
+                return Ok(());
+            }
             HandOver::After(lengths) => {
                 self.lengths = *lengths;
                 return Ok(());
             }
-            HandOver::Chunks(chunks) => chunks,
+            HandOver::Searched(found) => found,
         };
+        for &len in &found.before {
+            self.lengths.end_chunk(len as usize);
+        }
         // A chunk that does not pass leaves the lengths as they were at its start, so only a
         // sequence of more than one chunk needs the lengths before it.
-        if chunks.len() > 1 {
+        if found.chunks.len() > 1 {
             self.before.len.copy_from_slice(&self.lengths.len);
             self.before.offset = self.lengths.offset;
         }
-        for (i, chunk) in chunks.iter().enumerate() {
-            if !self.lengths.take(&chunk.history) {
+        for (i, chunk) in found.chunks.iter().enumerate() {
+            if !self.lengths.take(found.buckets_of(i)) {
                 if i > 0 {
                     self.lengths.len.copy_from_slice(&self.before.len);
                     self.lengths.offset = self.before.offset;
                 }
-                return Err(chunks);
+                return Err(found);
             }
-            self.lengths.end_chunk(chunk.len);
+            self.lengths.end_chunk(chunk.len as usize);
         }
         Ok(())
     }
 
-    /// The second scan of a sequence whose `chunks` did not pass (`accepts`), by `search` on the
+    /// The second scan of the sequence of `found`, which did not pass (`accepts`), by `search` on the
     /// table that `table` gives of `state` (module doc): `None` when every decision was the
     /// one-thread one. Else what `search` gives on the one-thread table at the sequence's start.
     /// Either way the lengths move past the sequence. `take_back` takes the counts of what does not
@@ -676,14 +764,14 @@ impl OrdinalCheck {
     /// sequence is searched again. An error of `search` is returned at once.
     pub(super) fn search_again<S, R, E>(
         &mut self,
-        chunks: Vec<ChunkEnd>,
+        found: Box<Searched>,
         state: &mut S,
         table: impl Fn(&mut S) -> &mut DiagHashTable,
         take_back: impl Fn(ChunkCounts),
         mut search: impl FnMut(&mut S) -> Result<R, E>,
     ) -> Result<Option<R>, E> {
-        let first_search = chunk_counts(&chunks);
-        table(state).begin_verify(self.lengths.clone(), chunks);
+        let first_search = found.counts;
+        table(state).begin_verify(self.lengths.clone(), found);
         let scanned = search(state);
         let (after, second_scan) = table(state).end_verify();
         take_back(second_scan);
@@ -704,15 +792,6 @@ impl OrdinalCheck {
     pub(super) fn begin_again(&self, table: &mut DiagHashTable) {
         table.begin_exact(&self.lengths);
     }
-}
-
-/// What `chunks` added to the search's counters.
-fn chunk_counts(chunks: &[ChunkEnd]) -> ChunkCounts {
-    let mut sum = ChunkCounts::default();
-    for chunk in chunks {
-        sum += chunk.counts;
-    }
-    sum
 }
 
 /// Takes `counts`, of a search whose results do not stand, out of the batch's counters.
@@ -784,7 +863,7 @@ impl DiagHashTable {
         let handed_over = self.handed_over.as_ref()?;
         let spec = self.spec.as_deref()?;
         if spec.verify.is_some()
-            || !spec.chunks.is_empty()
+            || !spec.found.is_empty()
             || handed_over.next.load(Ordering::Acquire) != ordinal
         {
             return None;
@@ -847,15 +926,15 @@ impl DiagHashTable {
         first
     }
 
-    /// The start of the second scan (module doc) of the sequence that handed over `chunks`, with
+    /// The start of the second scan (module doc) of the sequence that handed over `first`, with
     /// the one-thread `lengths` at its start.
-    fn begin_verify(&mut self, lengths: ChainLengths, chunks: Vec<ChunkEnd>) {
+    fn begin_verify(&mut self, lengths: ChainLengths, first: Box<Searched>) {
         self.spec = None;
         self.begin_spec();
         // The offset decides nothing here, but the levels must not overflow.
         self.offset = lengths.offset;
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.verify = Some(Box::new(Verify::new(lengths, chunks)));
+            spec.verify = Some(Box::new(Verify::new(lengths, first)));
         }
     }
 
@@ -868,7 +947,7 @@ impl DiagHashTable {
             .take()
             .and_then(|spec| spec.verify)
             .expect("end_verify on a table without a second scan");
-        let accepted = !verify.refused && verify.next == verify.chunks.len();
+        let accepted = !verify.refused && verify.next == verify.first.chunks.len();
         (accepted.then_some(verify.lengths), verify.counts)
     }
 
@@ -920,18 +999,19 @@ impl DiagHashTable {
         }
     }
 
-    /// The end of a chunk searched without the history: what the check needs (`ChunkHistory`);
-    /// the chains it touched are empty again.
-    pub(super) fn end_spec(&mut self) -> ChunkHistory {
+    /// The end of the hits of a chunk searched without the history: what the check needs of each
+    /// bucket it touched is put at the end of `Searched::buckets`, and their chains are empty again.
+    #[inline(never)]
+    fn end_spec(&mut self) {
         let spec = self
             .spec
             .as_deref_mut()
             .expect("end_spec on a table that is not searched without the history");
-        let mut buckets = Vec::with_capacity(spec.touched.len());
+        spec.found.buckets.reserve(spec.touched.len());
         for bucket in spec.touched.drain(..) {
             let b = &mut spec.buckets[bucket as usize];
             b.close_run();
-            buckets.push(BucketHistory {
+            spec.found.buckets.push(BucketHistory {
                 bucket,
                 made: b.made,
                 reach: b.reach,
@@ -941,28 +1021,25 @@ impl DiagHashTable {
         }
         spec.closed_level = i32::MIN;
         self.occupancy = 1;
-        ChunkHistory { buckets }
     }
 
     /// The end of a chunk of `subject_len` letters on a table searched without the history
-    /// (`advance_diag_table_offset`, before the offset moves): its `ChunkEnd` is kept for
-    /// `hand_over`, or the second scan goes on to its next chunk. Nothing on any other table.
+    /// (`advance_diag_table_offset`, before the offset moves): what it hands over is kept for the
+    /// next hand-over, or the second scan goes on to its next chunk. Nothing on any other table.
     #[inline]
     pub(super) fn spec_chunk_end(&mut self, subject_len: usize) {
-        if self.spec.is_some() {
-            let history = self.end_spec();
-            if let Some(spec) = self.spec.as_deref_mut() {
-                let counts = std::mem::take(&mut spec.counts);
-                if let Some(verify) = spec.verify.as_deref_mut() {
-                    verify.counts += counts;
-                    verify.end_chunk(subject_len);
-                } else {
-                    spec.chunks.push(ChunkEnd {
-                        len: subject_len,
-                        history,
-                        counts,
-                    });
-                }
+        if self.spec.as_ref().is_some_and(|s| !s.touched.is_empty()) {
+            self.end_spec();
+        }
+        if let Some(spec) = self.spec.as_deref_mut() {
+            let counts = std::mem::take(&mut spec.counts);
+            if let Some(verify) = spec.verify.as_deref_mut() {
+                // (The first search's record stands: `Verify::first`.)
+                spec.found.buckets.clear();
+                verify.counts += counts;
+                verify.end_chunk(subject_len);
+            } else {
+                spec.found.end_chunk(subject_len as u32, counts);
             }
         }
     }
@@ -976,12 +1053,34 @@ impl DiagHashTable {
             self.begin_spec();
             return HandOver::After(Box::new(after));
         }
-        HandOver::Chunks(
-            self.spec
-                .as_deref_mut()
-                .map(|spec| std::mem::take(&mut spec.chunks))
-                .unwrap_or_default(),
-        )
+        self.spec
+            .as_deref_mut()
+            .map_or(HandOver::Nothing, |spec| spec.found.hand_over())
+    }
+
+    /// `hand_over` of a database's sequence, `kept` when it has preliminary HSPs: `None` for one
+    /// with neither those nor a hit, whose chunks' lengths wait for the next hand-over (at the
+    /// latest `end_of_block`).
+    #[inline]
+    pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
+        if !kept && !known {
+            match self.spec.as_deref_mut() {
+                Some(spec) if spec.found.buckets.is_empty() => {
+                    spec.found.end_quiet_sequence();
+                    return None;
+                }
+                None if self.handed_over.is_none() => return None,
+                _ => {}
+            }
+        }
+        Some(self.hand_over(known))
+    }
+
+    /// The end of a worker's block of sequences: the lengths of the chunks after its last hand-over
+    /// (`Searched::before`), if any.
+    pub(super) fn end_of_block(&mut self) -> Option<HandOver> {
+        let found = &mut self.spec.as_deref_mut()?.found;
+        (!found.is_empty()).then(|| found.hand_over())
     }
 
     /// Whether the table is searched without the history (`begin_spec`).
@@ -1002,14 +1101,14 @@ impl DiagHashTable {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(super) fn append_spec_chunks(&mut self, found: HandOver) {
-        if let (Some(spec), HandOver::Chunks(chunks)) = (self.spec.as_deref_mut(), found) {
-            spec.chunks.extend(chunks);
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.found.append(found);
         }
     }
 
     /// The end of a chunk that never reads the table and is never searched again (one that a
     /// megablast index covers, `mb_index_seeds.rs`), on a table searched without the history: what
-    /// it noted (`note_saved`, `note_gapped`) belongs to no `ChunkEnd`. Nothing on any other table.
+    /// it noted (`note_saved`, `note_gapped`) belongs to no chunk of `Searched`. Nothing on any other table.
     #[inline]
     pub(super) fn drop_counts(&mut self) {
         if let Some(spec) = self.spec.as_deref_mut() {

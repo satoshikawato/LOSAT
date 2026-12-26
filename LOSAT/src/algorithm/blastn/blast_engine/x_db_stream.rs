@@ -85,8 +85,8 @@ use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
 use super::{
-    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, ScratchUse, XWaitingBytes,
-    XWorker, BLOCK_BYTES,
+    block_subject, keep_end_of_block, search_read_error, BlastnDatabase, BlastnSubjectRef,
+    KeptResult, ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,
 };
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
@@ -177,7 +177,7 @@ fn stream_blocks<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
@@ -216,7 +216,7 @@ pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
@@ -246,7 +246,7 @@ fn search_window<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<bool>
 where
-    R: Send + XWaitingBytes,
+    R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
@@ -276,6 +276,7 @@ where
                 kept.push((ordinal, result));
             }
         }
+        keep_end_of_block(&mut kept, &mut worker.scratch, &range, block.len());
         super::x_done_kept_block(block, &mut worker.bytes);
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
         Ok((kept, stopped))

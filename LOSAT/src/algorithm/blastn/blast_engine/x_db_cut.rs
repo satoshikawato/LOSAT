@@ -214,7 +214,7 @@ pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<()>
 where
-    R: Send + super::XWaitingBytes,
+    R: Send + super::KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,

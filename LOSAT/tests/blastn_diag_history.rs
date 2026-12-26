@@ -1,6 +1,6 @@
-//! Megablast on a database, a subject set or one long subject at every thread count gives the report of one thread, which is NCBI
-//! BLAST+ 2.17.0's report with `-num_threads 1` (Owner decision DB-3, 2026-10-13,
-//! `docs/decisions/OWNER_DECISIONS.md`).
+//! Megablast on a database, a subject set or one long subject at every thread count gives the
+//! report of one thread, which is NCBI BLAST+ 2.17.0's report with `-num_threads 1` (Owner decision
+//! DB-3, 2026-10-13, `docs/decisions/OWNER_DECISIONS.md`).
 //!
 //! In one-hit mode the diagonal hash (`DiagHashTable`, `src/algorithm/blastn/blast_engine/run.rs`;
 //! na_ungapped.c:361-449) keeps the cells of the sequences searched before on its chains: between

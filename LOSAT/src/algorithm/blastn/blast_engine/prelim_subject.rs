@@ -1203,7 +1203,8 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
 /// chunk order. Each chunk's list is merged into the subject's (`merge_prelim_hit_lists`, with the
 /// chunk's offset and overlap), then the subject best-hit filter (`-subject_besthit`). Returns the
-/// subject's list.
+/// subject's list. On a one-hit diagonal hash the merge of a batch also makes each chunk's decisions
+/// those of the one-thread table, or keeps what their check needs (`diag_spec.rs`).
 /// `HARD`: the chunks come from the subject's hard ranges (a database sequence of a search with
 /// `-db_hard_mask`, `HardSplitState` in the worker's scratch; series NP, M4a-2b decision H1), else
 /// from `split_state` (`next_subject_chunk`); an instance of its own, so the other subjects' loops
@@ -1458,9 +1459,9 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         match check.as_mut() {
                             None => subject_scratch.diag_hash.append_spec_chunks(found),
                             Some(check) => {
-                                if let Err(ends) = check.accepts(found) {
+                                if let Err(found) = check.accepts(found) {
                                     let Ok(again) = check.search_again(
-                                        ends,
+                                        found,
                                         &mut *subject_scratch,
                                         |scratch| &mut scratch.diag_hash,
                                         |counts| diag_spec::take_back(counts, batch),

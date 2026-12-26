@@ -7,8 +7,8 @@
 //! of the diagonal hash's chains from the calls before when one hit is enough: `diag_spec.rs`.)
 //! With a window below 0 the table's offset starts at the window and its cells start at 0 (the
 //! array's and the hash's missing record), so a word with `s_off + window < 0` on an untouched
-//! diagonal is never extended, and what an earlier chunk or subject stored (`last_hit`) blocks words of the next:
-//! the table is one per search thread and its state carries (`Blast_ExtendWordExit`, which also
+//! diagonal is never extended, and what an earlier chunk or subject stored (`last_hit`) blocks
+//! words of the next: the table is one per search thread and its state carries (`Blast_ExtendWordExit`, which also
 //! clears it once the offset passes a quarter of `INT4_MAX`). The search runs on one thread for such a
 //! window (`run.rs` `search`), the subjects in NCBI's one-thread order on one table.
 //!

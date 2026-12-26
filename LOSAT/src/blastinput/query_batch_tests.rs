@@ -1117,6 +1117,26 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     assert_eq!(setup_records("BLASTP", &[batch]), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+/// Rows `db.ppn.*.gisplit.*` (line RG-XT item pp-names-distinct-bioseq): NCBI's reader and set-up
+/// look a record up by its Seq-loc id alone, the best of its ids. So a record whose gi is the first
+/// record's repeats that one, also where a record between them holds its other id (its handle, a
+/// name of the first's accession or another accession), in the first's letters.
+#[test]
+fn a_repeat_is_of_the_record_of_its_seq_loc_id() {
+    for (second, third) in [
+        ("gi|78|gb|KCW99999.1|KCNB", "gi|77|gb|KCW99999.1|KCNB"),
+        ("gi|77|gb|KCW99999.1|KCNB", "gi|77|gb|KCW99999.1|KCNB"),
+        ("gb|KCW99998.1|", "gi|77|gb|KCW99998.1|"),
+    ] {
+        let first: &[u8] = b">gi|77|gb|KCW99999.1|KCNA a\nMKVL\n";
+        let second = format!(">{second} b\nMKV\n");
+        let third = format!(">{third} c\nMK\n");
+        let repeats = batch_repeats("BLASTP", &[first, second.as_bytes(), third.as_bytes()]);
+        assert_eq!(repeats.last(), Some(&repeat_of(2, None, 0, 4)), "{third}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155

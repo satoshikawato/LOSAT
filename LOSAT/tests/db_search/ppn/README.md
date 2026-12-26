@@ -64,6 +64,10 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gb|KCW91010.1|LOCX` with those masked letters; NCBI BLAST+ 2.17.0 `makeblastdb -in loc.fna -dbtype nucl
   -parse_seqids -blastdb_version 4 -title "ppn loc" -out loc`): record 2 is read as record 1, and is still a Bioseq
   with a handle of its own.
+- Added 2026-12-27 (review RVPPOC N1 and the fuzz of ws run 23), the letters of `dbgi`'s records: `ginameoff`
+  (`qp_ginameoff.faa`) `gi|77|gb|KCW91010.1|KCNA`, `gi|77|gb|KCW91010.1|`; `gisplit` (`qp_gisplit.faa`)
+  `gi|77|gb|KCW99999.1|KCNA`, `gi|78|gb|KCW99999.1|KCNB`, `gi|77|gb|KCW99999.1|KCNB`. The last record of each
+  repeats record 1: the reader looks up its Seq-loc id alone, the gi, whatever record holds its other id.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

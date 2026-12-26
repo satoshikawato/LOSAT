@@ -108,6 +108,30 @@ fn the_batches_of_both_readings_of_a_run_are_searched_together() {
     }
 }
 
+// Review RVPPOC N1 (rows `db.ppn.*.ginameoff.*`): a query that repeats the first by its Seq-loc id,
+// the gi, and is the first with the handle of its other id. The first query's report looks that id
+// up, so its find is expected, by the query's own ids and not by those of the record that its view
+// shows; read by it, the run is the same, and nothing more is searched.
+#[test]
+fn a_find_of_an_id_beside_a_repeated_gi_is_expected() {
+    let records = records(
+        ">gi|77|gb|KCX00001.1|NAME a\nMKVLWDERSTMKVLWD\n>gi|77|gb|KCX00001.1| b\nMKVLWDERST\n",
+    );
+    let base = read_run(&records, 1, &[]);
+    let finds = expected(&base, base.searched());
+    assert_eq!(finds.len(), 1);
+    assert_eq!(finds[0].query, 0);
+    let ahead = read_run(&records, 1, &finds);
+    let scopes = ahead.batches.query_scopes.as_ref().unwrap();
+    assert!(scopes.reads_by(&finds) && expected(&ahead, ahead.searched()).is_empty());
+    for (read, again) in base.searched().iter().zip(ahead.searched()) {
+        assert_eq!(read.seq(), again.seq());
+        assert_eq!(read.title, again.title);
+    }
+    let together = Together::of((&base, &ahead), (0, usize::MAX), 1);
+    assert_eq!(together.starts.len(), 2);
+}
+
 // The redo and the query split read all of a batch's queries: a query read otherwise makes its
 // batch another one.
 #[test]

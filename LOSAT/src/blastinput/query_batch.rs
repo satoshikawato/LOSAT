@@ -966,7 +966,10 @@ enum Meets {
     /// earlier record by the id. Its reader counts the record into its batch by the earlier
     /// record's length (`GetLength` of the id in the scope, `BatchCount`), and its set-up reads the
     /// record's interval in the earlier record's letters. `first`: that record (its number in the
-    /// scope) and its length, where the ids find one earlier record; `None` where they find two.
+    /// scope) and its length, by the record's Seq-loc id (`BelievedIds::best`), the one id that
+    /// NCBI's reader and set-up look up: `gi|1|gb|Y.1|` after `gi|1|gb|X.1|` and `gi|2|gb|Y.1|`
+    /// repeats the first (NCBI BLAST+ 2.17.0, 2026-12-27, six programs); `None` where the keys of
+    /// that id find two.
     /// NCBI BLAST+ 2.17.0 (`r5r/probe` of line WQA D10, 2026-11-20): with `BATCH_SIZE=210`, a `q1`
     /// of 300 `X` (or `N`), then `q1` of 200 letters, `q4` of 200 `X`, `q2` of 400 letters and
     /// subjects too short for `-searchsp 1000`, every program writes `q1`'s Karlin-Altschul warning
@@ -1186,7 +1189,8 @@ impl QueryScope {
     /// single-id caller can pass `&keys` to `add_single_with_keys`). An id meets an earlier record
     /// by its handle (`handles`, where its own key holds other handles too): one held by its own
     /// key alone is the id of a record of its own to NCBI's reader where it is the record's Seq-loc
-    /// id (`BelievedIds::best`, by which the reader reads the record), else neither new nor met. A
+    /// id (`BelievedIds::best`, by which the reader reads the record), else neither new nor met.
+    /// The earlier record of a repeat is that of the Seq-loc id, whatever its other ids find. A
     /// Seq-loc id that the run's scope keeps as an earlier record (`kept_query`) meets that one;
     /// another id of the record that it keeps so is neither (the reader does not look it up).
     fn meets_with_keys(
@@ -1200,7 +1204,7 @@ impl QueryScope {
         let (mut known, mut new, mut other) = (false, false, false);
         // Whether the record's Seq-loc id is held by its own key alone.
         let mut best_alone = false;
-        // The earlier record of the scope that the ids find, while they find one only.
+        // The earlier record of the scope that the Seq-loc id finds, while its keys find one only.
         let mut first: Option<Option<usize>> = None;
         let met = |first: Option<Option<usize>>, found: usize| match first {
             None => Some(Some(found)),
@@ -1229,7 +1233,9 @@ impl QueryScope {
                     continue;
                 };
                 known = true;
-                first = met(first, found);
+                if *id == believed.best {
+                    first = met(first, found);
+                }
             }
             other |= self.holds_other_name_kind(earlier, id);
             other |= program == "BLASTN"
@@ -2713,8 +2719,8 @@ impl SetUpReading {
     /// (`Meets::New` for one without ids of its own) and that is searched (`is_searched`: not
     /// skipped by a `-query_loc` range): its interval of the record (`x_FastaToSeqLoc`), read in the
     /// record's own letters or in its earlier record's (`CBlastSeqVectorOM`). `None` for a record
-    /// that LOSAT does not follow there (`Meets::Other`, or a repeat whose ids find two earlier
-    /// records).
+    /// that LOSAT does not follow there (`Meets::Other`, or a repeat whose Seq-loc id finds two
+    /// earlier records).
     fn read(self, meets: Meets, length: usize, is_searched: bool) -> Option<SetUpRead> {
         if !is_searched {
             return Some(SetUpRead::Skipped);
@@ -3488,7 +3494,9 @@ impl QueryScopes {
             }
             let (Some(batch), Some(believed)) = (
                 self.batch_records_of(holder),
-                records.get(holder).and_then(FastaRecord::believed),
+                // Its own ids: a query that repeats an earlier one by its Seq-loc id may be the first
+                // with the handle of another id, which a later query then reads.
+                records.get(holder).and_then(FastaRecord::seq_loc_believed),
             ) else {
                 continue;
             };

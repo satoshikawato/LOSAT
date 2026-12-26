@@ -5,6 +5,7 @@ use crate::blastinput::fasta_reader::{FastaRecord, ReadError};
 use crate::report::blast_xml::matrix::XmlMatrixFailure;
 
 mod dust_binds;
+pub(crate) use dust_binds::DustAsks;
 
 /// The query batch size from the environment variable `BATCH_SIZE` (`value`; 0 when it is not
 /// set: blastn then uses `CBatchSizeMixer`, the other programs their default). `Err` is the
@@ -2225,6 +2226,9 @@ pub(crate) struct QueryScopes {
     /// By handle, what BLASTN's DUST bound it to in the batches whose records share an accession
     /// under two handles (`bind_dusted`); empty in every other run.
     dust_bound: rustc_hash::FxHashMap<Vec<u8>, Vec<dust_binds::Bound>>,
+    /// The warnings of the run's scope at the set-up of the call's one batch, in place of those of
+    /// the call's own scope (`BatchScope::Dusted`).
+    dust_warnings: Option<Vec<u8>>,
     /// The count of the batches with records that come without what a count read of them
     /// (`add_batch_records` of `None`: the tests' batches), made at the first such batch with the
     /// scopes' span, program and name (`BatchCount::of`), which asks the run's scope as a loop's
@@ -3255,6 +3259,9 @@ pub(crate) fn refused_batch_error(
 pub(crate) enum BatchScope {
     Refusal(ScopeRefusal),
     Repeats(Vec<(usize, RepeatQuery)>),
+    /// `Repeats` of a BLASTN batch, empty where none refers to an earlier batch, with the warnings
+    /// that NCBI's scope of the run writes at its set-up (`QueryScopes::bind_dusted`).
+    Dusted(Vec<(usize, RepeatQuery)>, Vec<u8>),
 }
 
 impl QueryScopes {
@@ -3286,6 +3293,7 @@ impl QueryScopes {
             after_calls: false,
             repeats: Vec::new(),
             dust_bound: rustc_hash::FxHashMap::default(),
+            dust_warnings: None,
             own_count: None,
         }
     }
@@ -3325,6 +3333,13 @@ impl QueryScopes {
     /// referencing an earlier batch outside the single-batch call, whose views are already set on
     /// the batch's records).
     pub(crate) fn with_batch_scope(mut self, scope: Option<BatchScope>) -> Self {
+        let scope = match scope {
+            Some(BatchScope::Dusted(repeats, warnings)) => {
+                self.dust_warnings = Some(warnings);
+                Some(BatchScope::Repeats(repeats))
+            }
+            scope => scope,
+        };
         match scope {
             Some(BatchScope::Refusal(refusal)) => {
                 self.refusals_ahead = std::iter::once((0, refusal.into())).collect();
@@ -3334,7 +3349,7 @@ impl QueryScopes {
                 self.views_applied = true;
                 self.read_ahead = true;
             }
-            Some(BatchScope::Repeats(_)) | None => {}
+            Some(BatchScope::Repeats(_) | BatchScope::Dusted(..)) | None => {}
         }
         self
     }

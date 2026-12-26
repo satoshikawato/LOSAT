@@ -669,6 +669,7 @@ impl Batches<'_> {
             .filter(|&&skipped| !skipped)
             .count();
         // The batch joins the run's scope of the queries before its call (`run_scopes`).
+        let mut dust_warnings = Vec::new();
         let scope_refusal = if batch_reader_error {
             None
         } else {
@@ -679,10 +680,15 @@ impl Batches<'_> {
                 // A PSSM or an alignment query has no records, and no scope of the run.
                 let batch = &self.inputs.query[range.clone()];
                 let skipped = &self.skipped[range.clone()];
-                let masks = |letters: &[u8]| dust.masks(letters);
-                // A call of the library's batches writes no request (`-export_search_strategy`).
-                let read = (&masks as &dyn Fn(&[u8]) -> bool, false);
-                scopes.bind_dusted(counted, batch, skipped, first_searched, read);
+                // A call of the library's batches writes no request (`-export_search_strategy`)
+                // and no archive.
+                let asks = crate::blastinput::query_batch::DustAsks {
+                    masks: &|letters| dust.masks(letters),
+                    requested: false,
+                    archive: false,
+                    earlier: &|record| self.inputs.query.get(record)?.believed_shared(),
+                };
+                dust_warnings = scopes.bind_dusted(counted, batch, skipped, first_searched, &asks);
             }
             let refusal = match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_records(
@@ -708,7 +714,10 @@ impl Batches<'_> {
                 note_dusted(
                     scopes,
                     dust,
-                    (batch, skipped),
+                    (
+                        &self.inputs.query[range.clone()],
+                        &self.skipped[range.clone()],
+                    ),
                     (range.start, first_searched),
                 );
             }
@@ -745,6 +754,9 @@ impl Batches<'_> {
         };
         let batch_scope = match scope_refusal {
             Some(refusal) => Some(BatchScope::Refusal(refusal)),
+            None if !dust_warnings.is_empty() => {
+                Some(BatchScope::Dusted(scope_repeats, dust_warnings))
+            }
             None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
             None => None,
         };

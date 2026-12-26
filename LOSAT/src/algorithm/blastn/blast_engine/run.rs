@@ -9463,7 +9463,8 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 /// is returned with no repeats (the batch is not searched). `count`: the run's count of the
 /// records into the batches (`BatchCount`), what it read of the batch's records the add takes
 /// (`BatchCount::take_counted`: they are read once), with or without scopes. `dust`: the DUST of
-/// the search (`QueryScopes::bind_dusted`).
+/// the search (`QueryScopes::bind_dusted`), whose warnings of NCBI's scope go to `warnings`, with
+/// whether the run writes the BLAST archive.
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -9471,10 +9472,14 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
-    (request, count, dust): (
+    (request, count, (dust, warnings, archive)): (
         bool,
         Option<&mut BatchCount>,
-        Option<super::super::coordination::DustReading>,
+        (
+            Option<super::super::coordination::DustReading>,
+            &mut Vec<u8>,
+            bool,
+        ),
     ),
 ) -> (
     Option<anyhow::Error>,
@@ -9487,9 +9492,13 @@ fn add_batch_to_scopes<'a>(
     };
     // The queries that DUST binds to another of their scope are repeats of that one too.
     if let (Some(counted), Some(dust)) = (counted.as_mut(), dust) {
-        let masks = |letters: &[u8]| dust.masks(letters);
-        let read = (&masks as &dyn Fn(&[u8]) -> bool, request);
-        scopes.bind_dusted(counted, batch.input(), skipped, searched.start, read);
+        let asks = crate::blastinput::query_batch::DustAsks {
+            masks: &|letters| dust.masks(letters),
+            requested: request,
+            archive,
+            earlier: &|record| queries.believed(record),
+        };
+        *warnings = scopes.bind_dusted(counted, batch.input(), skipped, searched.start, &asks);
     }
     if let Err(refusal) = scopes.add_counted_batch(batch.input(), skipped, searched.start, counted)
     {
@@ -10829,6 +10838,7 @@ fn run_in_pool(
         // the batch's `-export_search_strategy` request (`early_refusal`), else after the batch's
         // checks before its set-up, which gives NCBI's error of the subjects first, before the
         // search. The batch's repeats (line RG-KB item 7d): `add_batch_to_scopes`.
+        let mut scope_warnings = Vec::new();
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -10836,7 +10846,11 @@ fn run_in_pool(
             &mut kept,
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
-            (args.strategy.is_some(), batch_count.as_mut(), dust),
+            (
+                args.strategy.is_some(),
+                batch_count.as_mut(),
+                (dust, &mut scope_warnings, outputs.writes_archive()),
+            ),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a
@@ -10882,6 +10896,9 @@ fn run_in_pool(
                 return Err(error);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:193-224
+        // DUST is the first of the batch's masks: the warnings of its scope come before them.
+        batch_title_warnings.lines(&scope_warnings);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:518-530
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-152
         // With `-window_masker_db` the masks come first in each query's set-up: a counts

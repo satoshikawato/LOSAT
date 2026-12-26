@@ -528,6 +528,11 @@ impl<'f> AccessionForm<'f> {
         (self.tree, self.accession.to_vec())
     }
 
+    /// Whether the handle packs (`m_Packed`), so that its form keeps no alternative.
+    pub(crate) fn packs(&self) -> bool {
+        self.alternative.is_none()
+    }
+
     /// Whether `FindReverseMatch` of this id gives the handle `held`: one of the same tree with
     /// the accession, whatever its name, release and alternative, and with the version or none.
     pub(crate) fn reverse_matches(&self, held: &AccessionForm<'_>) -> bool {

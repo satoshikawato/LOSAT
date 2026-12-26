@@ -1,0 +1,21 @@
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f00 famé
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f01 famé
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f02 famé
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f03 famé
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f04 famé
+Error: (803.7) [tblastn] Blast-def-line-set.E.title
+Bad char [0xE9] in string at byte 16
+f05 famé
+Error: [tblastn] DB contains no accession info.NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp", line 142: Error: (CSeqDBException::eInvalid) BLASTDB::ncbi::CBlastLMDBManager::CBlastEnv::GetDbi() - DB contains no accession info.
+

@@ -1198,7 +1198,6 @@ pub struct Xml2Writer<F: SideFiles = NoSideFiles> {
     document: Xml2Document<F>,
     params: Xml2Run,
     scratch: Scratch,
-    report: Vec<u8>,
     /// The caller's output buffer between its calls (`StructuredXml::take_out`).
     out: Vec<u8>,
 }
@@ -1235,7 +1234,6 @@ impl<F: SideFiles> Xml2Writer<F> {
             document,
             params,
             scratch: Scratch::default(),
-            report: Vec::new(),
             out: Vec::new(),
         }
     }
@@ -1287,8 +1285,8 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         if !self.document.holds_back() {
             self.document.start_report_in_parts(out)?;
             let start = out.len();
-            let report = &mut self.report;
-            report.clear();
+            let mut room = self.document.take_room();
+            let report = &mut room;
             let mut parts = ReportParts::new(&mut self.document, out, run.app, kind);
             let result = if kind.is_xml() {
                 let mut enc = if kind == Xml2Kind::Single16 {
@@ -1334,63 +1332,61 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 let thrown = enc.take_thrown().map(StreamThrow::Json);
                 parts.end(enc.report_held(), result, Vec::new(), thrown)
             };
-            self.report.clear();
+            self.document.keep_room(room);
             return result;
         }
         let mut threw = false;
         // The report is made after the framing's separator, where the `Hit`s load their subjects
         // (`HitSink::position`: the start of the report written now).
-        let made = self
-            .document
-            .report(&mut self.report, out, |start, report| match kind {
-                Xml2Kind::Single16 | Xml2Kind::Files14 => {
-                    let mut enc = if kind == Xml2Kind::Single16 {
-                        XmlEncoder::xml2_report(report)
-                    } else {
-                        XmlEncoder::xml2_document(report)
-                    };
-                    let result = write_report(
-                        &mut enc,
-                        run,
-                        params,
-                        query,
-                        masks,
-                        1,
-                        scratch,
-                        start,
-                        &mut search,
-                        None,
-                        hits,
-                    );
-                    let posts = enc.take_posts();
-                    let thrown = enc.take_thrown();
-                    threw = thrown.is_some();
-                    xml_report_made(report, kind, run.app, result, posts, thrown)
-                }
-                Xml2Kind::Single15 | Xml2Kind::Files13 => {
-                    let mut enc = if kind == Xml2Kind::Single15 {
-                        JsonEncoder::array_element(report)
-                    } else {
-                        JsonEncoder::new(report)
-                    };
-                    let result = write_report(
-                        &mut enc,
-                        run,
-                        params,
-                        query,
-                        masks,
-                        1,
-                        scratch,
-                        start,
-                        &mut search,
-                        None,
-                        hits,
-                    );
-                    let thrown = enc.take_thrown();
-                    threw = thrown.is_some();
-                    json_report_made(report, kind, run.app, result, thrown)
-                }
-            });
+        let made = self.document.report(out, |start, report| match kind {
+            Xml2Kind::Single16 | Xml2Kind::Files14 => {
+                let mut enc = if kind == Xml2Kind::Single16 {
+                    XmlEncoder::xml2_report(report)
+                } else {
+                    XmlEncoder::xml2_document(report)
+                };
+                let result = write_report(
+                    &mut enc,
+                    run,
+                    params,
+                    query,
+                    masks,
+                    1,
+                    scratch,
+                    start,
+                    &mut search,
+                    None,
+                    hits,
+                );
+                let posts = enc.take_posts();
+                let thrown = enc.take_thrown();
+                threw = thrown.is_some();
+                xml_report_made(report, kind, run.app, result, posts, thrown)
+            }
+            Xml2Kind::Single15 | Xml2Kind::Files13 => {
+                let mut enc = if kind == Xml2Kind::Single15 {
+                    JsonEncoder::array_element(report)
+                } else {
+                    JsonEncoder::new(report)
+                };
+                let result = write_report(
+                    &mut enc,
+                    run,
+                    params,
+                    query,
+                    masks,
+                    1,
+                    scratch,
+                    start,
+                    &mut search,
+                    None,
+                    hits,
+                );
+                let thrown = enc.take_thrown();
+                threw = thrown.is_some();
+                json_report_made(report, kind, run.app, result, thrown)
+            }
+        });
         // The report just made is held: what the results that join it show (`join_search`).
         if self.document.holds_back() {
             let held = self.document.held_searches_mut();
@@ -1422,12 +1418,12 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
     }
 
     fn buffer_sizes(&self) -> BufferSizes {
-        BufferSizes::of(&self.out, &self.scratch, self.report.capacity())
+        BufferSizes::of(&self.out, &self.scratch, self.document.room_size())
     }
 
     fn allocate(&mut self, sizes: BufferSizes) {
         self.out = Vec::with_capacity(sizes.out);
-        self.report = Vec::with_capacity(sizes.report);
+        self.document.keep_room(Vec::with_capacity(sizes.report));
         self.scratch = sizes.scratch();
     }
 
@@ -1445,12 +1441,9 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        // No report is made after the document's end: the buffer that the reports were made in is
-        // freed before the epilog writes the held report. It is empty, with the room of the report
-        // that `Xml2Document::report` wrote last where that report was copied after the output
-        // (`framing::take_report`), or with the output's old room where the report's buffer
-        // became the output.
-        self.report = Vec::new();
+        // No report is made after the document's end: the room for the next one is freed before the
+        // epilog writes the held report.
+        drop(self.document.take_room());
         self.document.epilog(out)
     }
 

@@ -34,7 +34,7 @@ fn report_with<F: SideFiles>(
     make: impl FnOnce(usize, &mut Vec<u8>) -> anyhow::Result<framing::MadeReport>,
 ) -> anyhow::Result<()> {
     if doc.holds_back() {
-        return doc.report(&mut Vec::new(), out, make);
+        return doc.report(out, make);
     }
     doc.start_report_in_parts(out)?;
     let mut report = Vec::new();
@@ -742,6 +742,56 @@ fn a_delayed_document_writes_one_report_late_and_drops_the_last_on_a_failure() {
     assert_eq!(out, b"{\n\"BlastOutput2\": [\n{1}\n,\n{2}\n,\n{3}\n]\n}\n");
 }
 
+/// Each report is made in the buffer of the one written before it, in the caller's emptied output
+/// or, for a side file, in the document's room: written one by one (`Xml2Document::write_made`,
+/// an archive's reports) all are made in one buffer; where a report is made while the one before it
+/// is held (a `-subject` run), two take turns. A held report keeps no more room than twice its
+/// bytes, however large the report was whose buffer it was made in.
+#[test]
+fn a_report_is_made_in_the_buffer_of_the_report_written_before_it() {
+    let bytes = |len: usize| vec![b'x'; len];
+    for kind in [
+        Xml2Kind::Single16,
+        Xml2Kind::Single15,
+        Xml2Kind::Files14,
+        Xml2Kind::Files13,
+    ] {
+        for (one_by_one, buffers) in [(true, 1), (false, 2)] {
+            let mut doc = Xml2Document::with_files(kind, true, MemoryFiles::default());
+            let mut out = Vec::new();
+            let mut made_in = std::collections::BTreeSet::new();
+            for n in 0..8 {
+                report_with(&mut doc, &mut out, |_, report| {
+                    if n >= buffers {
+                        assert!(report.capacity() >= 5000, "{kind:?} {one_by_one} {n}");
+                    }
+                    report.reserve(6000);
+                    made_in.insert(report.as_ptr() as usize);
+                    report.extend_from_slice(&bytes(5000));
+                    Ok(framing::MadeReport::default())
+                })
+                .unwrap();
+                if one_by_one {
+                    doc.write_made(&mut out).unwrap();
+                }
+                out.clear();
+                let _ = doc.take_posts();
+            }
+            assert_eq!(made_in.len(), buffers, "{kind:?} {one_by_one}");
+        }
+        let mut doc = Xml2Document::with_files(kind, true, MemoryFiles::default());
+        let mut out = Vec::new();
+        for len in [100_000, 100] {
+            put(&mut doc, &bytes(len), &mut out).unwrap();
+            let held = doc.held_report().expect("a held report").report;
+            assert!(held.capacity() <= 2 * len, "{kind:?} {len}");
+            doc.write_made(&mut out).unwrap();
+            out.clear();
+            let _ = doc.take_posts();
+        }
+    }
+}
+
 /// The held report that the epilog writes goes into the output from its own buffer
 /// (`framing::take_report`): where the output holds no more bytes than the report (the caller has
 /// written what it held: nothing, or outfmt 15's separator, is there), the report's buffer becomes
@@ -1110,7 +1160,7 @@ fn a_refusal_after_a_held_report_that_fails_is_held_where_ncbi_makes_it() {
     for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
         let mut doc = Xml2Document::new(kind, true);
         let mut out = Vec::new();
-        doc.report(&mut Vec::new(), &mut out, |_, _| {
+        doc.report(&mut out, |_, _| {
             Err(
                 crate::report::blast_xml::CaughtException(NcbiException::new(
                     ThrowSite {
@@ -1810,7 +1860,7 @@ fn a_held_report_that_failed_ends_a_run_of_side_files_before_the_next_report_is_
         let mut master = Vec::new();
         put(&mut document, b"q1\n", &mut master).unwrap();
         document
-            .report(&mut Vec::new(), &mut master, |_, _| {
+            .report(&mut master, |_, _| {
                 Err(crate::report::blast_xml::CaughtException(exception()).into())
             })
             .unwrap();
@@ -1818,7 +1868,7 @@ fn a_held_report_that_failed_ends_a_run_of_side_files_before_the_next_report_is_
         // run; the arriving report, whose subjects the run never loads, is not made.
         let mut made = false;
         document
-            .report(&mut Vec::new(), &mut master, |_, _| {
+            .report(&mut master, |_, _| {
                 made = true;
                 anyhow::bail!("a report whose subjects the run does not load")
             })
@@ -1837,12 +1887,12 @@ fn a_held_report_that_failed_ends_a_run_of_side_files_before_the_next_report_is_
     let mut document = Xml2Document::new(Xml2Kind::Single16, true);
     let mut out = Vec::new();
     document
-        .report(&mut Vec::new(), &mut out, |_, _| {
+        .report(&mut out, |_, _| {
             Err(crate::report::blast_xml::CaughtException(exception()).into())
         })
         .unwrap();
     let mut made = false;
-    let failed = document.report(&mut Vec::new(), &mut out, |_, report| {
+    let failed = document.report(&mut out, |_, report| {
         made = true;
         report.extend_from_slice(b"q2\n");
         Ok(crate::report::blast_xml2::framing::MadeReport::default())

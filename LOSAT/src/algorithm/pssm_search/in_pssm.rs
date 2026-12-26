@@ -833,10 +833,10 @@ pub(crate) fn psi_search_and_object_of(
     // status 255: LOSAT refuses the file after the prolog, before it writes any of it, line WQA D48
     // review r4), for empty letters or a `length` of 0 (NCBI converts nothing and goes on), and for
     // psiblast's ASCII PSSM of a coding that NCBI's query source does not convert at all
-    // (`SeqData::Other`, whose query NCBI's set-up stops, `query_error`), but ncbi8aa: the ASCII PSSM converts its codes
-    // (`SeqData::ncbi8aa`; NCBI BLAST+ 2.17.0, line WQA D48 probe I-D48w6b1 `wa.8aa`: the file,
-    // then the set-up's error) where ncbi8na, ncbipna and ncbipaa end in NCBI's own error and gap
-    // reads past NCBI's table (no ASCII PSSM of theirs).
+    // (`SeqData::Other`, whose query NCBI's set-up stops, `query_error`), but ncbi8aa: the ASCII
+    // PSSM converts its codes (`SeqData::ncbi8aa`; NCBI BLAST+ 2.17.0, line WQA D48 probe
+    // I-D48w6b1 `wa.8aa`: the file, then the set-up's error) where ncbi8na, ncbipna and ncbipaa end
+    // in NCBI's own error and gap reads past NCBI's table (no ASCII PSSM of theirs).
     if let Some(
         data
         @ (SeqData::Iupacna(_) | SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Other(_)),

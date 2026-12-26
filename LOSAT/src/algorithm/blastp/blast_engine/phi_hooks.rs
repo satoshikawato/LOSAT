@@ -9,8 +9,9 @@
 //! `finish_hit_lists` and `report_values`, `PhiCall::split_occurrences` splits them by query
 //! occurrence (`PHIBlast_HSPResultsSplit`, `split_hit_list_by_occurrence`) using the typed
 //! occurrence index (`PhiOccurrenceIndex`) carried on `BlastpHsp` without growing `BlastpHsp`
-//! (168 B). Every function is out of line and cold: blastp's default path only tests
-//! `ResolvedBlastpArgs::phi`.
+//! (168 B). The searches' functions are out of line and cold: blastp's default path only tests
+//! `ResolvedBlastpArgs::phi` (`ends_before_round_files` is asked only where LOSAT refuses a PSSM
+//! file).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1775-1778
 

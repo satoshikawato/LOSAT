@@ -40,8 +40,8 @@ pub(crate) struct InPssmRounds {
 /// The input PSSM of a run of psiblast's rounds or PSSM files with `-in_pssm` (`request`: the
 /// files), with LOSAT's refusal of a file NCBI would write back in a way LOSAT does not, which the
 /// run makes where NCBI writes the file, after its formatter, its prolog and the refusal of the
-/// search strategy's file (`InPssmRounds::refuse_written_back`: NCBI's errors before round 1 come first,
-/// `PsiSearch::stop_before_search`):
+/// search strategy's file (`InPssmRounds::refuse_written_back`: NCBI's errors before round 1 come
+/// first, `PsiSearch::stop_before_search`):
 /// - with `-out_pssm`, a PSSM of frequency ratios only without `rpsdbparams` (NCBI writes part of
 ///   the file, then stops with a C++ exception: "cannot write unassigned member matrixName",
 ///   rc 255); every member that the file holds is written back (`report::serial::pssm`);

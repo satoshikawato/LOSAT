@@ -543,6 +543,36 @@ fn reaches_read(
     split_batch_reaches_read(&mut steps, chunks, |chunk| Ok(valid(chunk)))
 }
 
+/// The subjects that `SetupFailures` reads: the records of `-subject`, none with a database.
+fn setup_subjects(
+    database: Option<&BlastpDatabase>,
+    subject_records: &[FastaRecord],
+) -> Vec<EncodedProtein> {
+    match database {
+        Some(_) => Vec::new(),
+        None => subject_records
+            .iter()
+            .map(|record| crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq()))
+            .collect(),
+    }
+}
+
+/// Whether the set-up of a batch with a valid context fails for the subjects alone
+/// (`SetupFailures`: NCBI's errors, or LOSAT's refusal of a count of 0), which the search of the
+/// run's first batch then gives (`first_batch_setup`): psiblast and deltablast ask it where LOSAT
+/// refuses a PSSM file, which NCBI writes after that search
+/// (`blast_engine::check_psiblast_pssm_files`).
+#[cold]
+#[inline(never)]
+pub(super) fn subjects_fail_set_up(
+    args: &ResolvedBlastpArgs,
+    database: Option<&BlastpDatabase>,
+    subject_records: &[FastaRecord],
+) -> bool {
+    let subjects = setup_subjects(database, subject_records);
+    SetupFailures::of(args, database, &subjects, true).pending()
+}
+
 /// A chunk stop of the set-up of a refused batch (`refused_batch_setup_error`), which keeps the
 /// refusal.
 #[derive(Debug)]
@@ -593,13 +623,7 @@ pub(super) fn refused_batch_setup_error(
     let chunks = splits_batches(args)
         .then(|| split_protein_batch(&lengths, sizes))
         .flatten();
-    let encoded: Vec<EncodedProtein> = match database {
-        Some(_) => Vec::new(),
-        None => subject_records
-            .iter()
-            .map(|record| crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq()))
-            .collect(),
-    };
+    let encoded = setup_subjects(database, subject_records);
     let own: Vec<FastaRecord> = records
         .iter()
         .filter(|(_, whole)| whole.is_some())

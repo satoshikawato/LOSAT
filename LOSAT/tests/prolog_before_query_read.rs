@@ -660,8 +660,9 @@ fn psiblast_in_pssm_ends_at_its_formatter_before_its_refusals() {
 /// The options of a run of two rounds, whose batches hold one query each.
 const TWO_ROUNDS: [&str; 2] = ["-num_iterations", "2"];
 
-/// `program` of the queries `query` and the database `database` (deltablast's domain database is
-/// `delta/deltatest`), with `-out_pssm <name>` and the options `extra`.
+/// `program` of the queries `query` and the database `database`, or the subjects of a file named
+/// `*.fa` (deltablast's domain database is `delta/deltatest`), with `-out_pssm <name>` and the
+/// options `extra`.
 fn run_with_pssm_file(
     program: &str,
     (query, database): (&str, &str),
@@ -670,7 +671,12 @@ fn run_with_pssm_file(
 ) -> Vec<String> {
     let database = fixture(database);
     let domains = fixture("delta/deltatest");
-    let mut args = vec![program, "-query", query, "-db", &database];
+    let subjects = if database.ends_with(".fa") {
+        "-subject"
+    } else {
+        "-db"
+    };
+    let mut args = vec![program, "-query", query, subjects, &database];
     args.extend(["-outfmt", "0", "-out_pssm", name]);
     if program == "deltablast" {
         args.extend(["-rpsdb", &domains]);
@@ -761,8 +767,9 @@ fn the_first_batchs_read_error_comes_before_the_pssm_file_refusal() {
 /// deltablast's domain stage of it (`CDeltaBlast::Run`, before `SavePssmToFile`; probes
 /// `ps.allx.nodir`, `dl.allx.nodir`); with `-phi_pattern` and rounds, the second `SetOptions`'
 /// error (`-word_size 5`, which PHI-BLAST's options take) and the pattern that round 1 does not
-/// find in the query (probes `n.phi.ws5.*`, `n.nopat.*`). Before lines D35-E1-READERR and
-/// D35-E1-INPSSM the refusal came first.
+/// find in the query (probes `n.phi.ws5.*`, `n.nopat.*`); and round 1's set-up for subjects with
+/// fewer letters than sequences without the Gumbel block (`-searchsp`; probes `ps.short`, `ps.al`,
+/// `dl.al`). Before lines D35-E1-READERR and D35-E1-INPSSM the refusal came first.
 #[test]
 fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
     let all_x = format!(">x\n{}\n", "X".repeat(30));
@@ -776,6 +783,26 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
     let (serpin_text, kinase_text) = (read(&serpin), read(kinase));
     let phi = [&TWO_ROUNDS[..], &["-phi_pattern", pattern]].concat();
     let phi_of_5 = [&phi[..], &["-word_size", "5"]].concat();
+    let dir = unique_dir("losat_prolog_before_query_read_short_subjects");
+    let short_file = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).expect("write the subjects");
+        path.to_str().expect("temporary path is UTF-8").to_string()
+    };
+    let short_subjects = short_file("short.fa", ">a\nM\n>b\n\n>c\n\n");
+    let alias = format!("TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n", fixture("paja"));
+    let short_alias = short_file("short.pal", &alias);
+    let short_alias = short_alias.trim_end_matches(".pal");
+    let without_gumbel = [&TWO_ROUNDS[..], &["-searchsp", "1000"]].concat();
+    let too_short = |program, subjects| {
+        (
+            program,
+            subjects,
+            (serpin_text.as_str(), &without_gumbel[..]),
+            (3, "The average subject length is too short"),
+            (&*serpin, &TWO_ROUNDS[..]),
+        )
+    };
     for (program, database, ended, end, whole) in [
         (
             "psiblast",
@@ -808,6 +835,9 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
             ),
             (kinase, &phi[..]),
         ),
+        too_short("psiblast", short_subjects.as_str()),
+        too_short("psiblast", short_alias),
+        too_short("deltablast", short_alias),
     ] {
         assert_ends_at_its_first_batch_before_its_pssm_file(program, database, ended, end, whole);
     }

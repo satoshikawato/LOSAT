@@ -6043,30 +6043,34 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// PSSM file before the request of its first batch (`SaveSearchStrategy`, whose own refusal
 /// `check_first_request_stream` makes just before), so a run that ends earlier ends with NCBI's
 /// error: at the formatter (`make_formatter`), at the prolog, at the read of its first batch, at
-/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search; with
-/// `-phi_pattern` and rounds, `phi_hooks::ends_before_round_files` of `searched_queries`' first), or
-/// in deltablast's domain stage, before its call of this check (`psi_round::search_delta_batch`). A
-/// PSSM query's run writes its input PSSM's files before the query's set-up, and none where the
-/// object manager or the request ends it (`PsiSearch::writes_round_files`). `scope` says how many
-/// queries the names of `-save_each_pssm` count: the call's `records`, or the run's in the first of
-/// the library's query batches (none in the later ones, whose first batch made the check).
+/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search, or, asked only
+/// where a file is refused, `first_batch_fails_set_up`), or in deltablast's domain stage, before its
+/// call of this check (`psi_round::search_delta_batch`). A PSSM query's run writes its input PSSM's
+/// files before the query's set-up, so that a set-up that fails for the subjects comes after them
+/// (NCBI 2.17.0 probes `in.*` of line WQA-LOG D35-E1-INPSSM), and none where the object manager or
+/// the request ends it (`PsiSearch::writes_round_files`). `scope` says how many queries the names of
+/// `-save_each_pssm` count: the call's `records`, or the run's in the first of the library's query
+/// batches (none in the later ones, whose first batch made the check). `subjects` are the database,
+/// or the records of `-subject` as searched.
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     (records, searched_queries): (&[FastaRecord], &[FastaRecord]),
     batches: &crate::blastinput::query_batch::QueryBatches,
-    database: bool,
+    subjects: (Option<&database::BlastpDatabase>, &[FastaRecord]),
     scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
-    let reached = match resolved.psi_search.as_deref() {
-        Some(psi) => psi.writes_round_files(resolved.strategy.is_some(), database),
-        None => batches.starts.first().is_some_and(|&(_, first)| {
-            !phi_hooks::ends_before_round_files(resolved, &searched_queries[first])
-        }),
+    // The first query of a FASTA run's first batch, `None` for a PSSM's.
+    let first_query = match resolved.psi_search.as_deref() {
+        Some(psi) if psi.writes_round_files(resolved.strategy.is_some(), subjects.0.is_some()) => {
+            None
+        }
+        Some(_) => return Ok(()),
+        None => match batches.starts.first() {
+            Some(&(_, first)) => Some(&searched_queries[first]),
+            None => return Ok(()),
+        },
     };
-    if !reached {
-        return Ok(());
-    }
     if let Some(input) = resolved
         .psi_rounds
         .as_deref()
@@ -6085,13 +6089,37 @@ fn check_psiblast_pssm_files(
             .as_deref()
             .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
     }) {
-        crate::algorithm::psiblast::pssm::check_pssm_files(
+        let checked = crate::algorithm::psiblast::pssm::check_pssm_files(
             request,
             queries,
             resolved.app.ncbi_name(),
-        )?;
+        );
+        if checked.is_err()
+            && first_query.is_some_and(|query| first_batch_fails_set_up(resolved, query, subjects))
+        {
+            return Ok(());
+        }
+        checked?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229, 246-258, 320
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
+/// Whether the first batch of a FASTA run of psiblast or deltablast ends the run in its set-up,
+/// before NCBI writes a PSSM file, with an error that the search gives: with `-phi_pattern` and
+/// rounds an error of its first query `query` (`phi_hooks::ends_before_round_files`), or the
+/// subjects' (`split_steps::subjects_fail_set_up`; NCBI 2.17.0 probes `ps.short`, `ps.al`,
+/// `dl.short` and `dl.al` of line WQA-LOG D35-E1-READERR: exit 3, no PSSM file).
+#[cold]
+#[inline(never)]
+fn first_batch_fails_set_up(
+    resolved: &ResolvedBlastpArgs,
+    query: &FastaRecord,
+    (database, subject_records): (Option<&database::BlastpDatabase>, &[FastaRecord]),
+) -> bool {
+    phi_hooks::ends_before_round_files(resolved, query)
+        || split_steps::subjects_fail_set_up(resolved, database, subject_records)
 }
 
 /// The queries that the call's checks of its PSSM files cover (`PsiblastArgs::pssm_check`).
@@ -8133,7 +8161,7 @@ fn search_after_formatter(
             &args,
             (query_records, &searched_queries),
             &batches,
-            database.is_some(),
+            (database, &subjects.records),
             pssm_scope,
         )?;
     }

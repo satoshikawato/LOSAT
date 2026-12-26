@@ -1943,15 +1943,16 @@ fn search_delta_batch(
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
         // NCBI saves the first batch's PSSM once `CDeltaBlast::Run` has returned, so its errors of
-        // the first query's domain stage (`NULL alignments` of a query of X alone) and PSSM and of
-        // `-db` come before LOSAT's refusals of the files; a batch that stops saves none. (The
-        // refusals come before an error of a later query's PSSM or of round 1's search.)
+        // the first query's domain stage (`NULL alignments` of a query of X alone) and PSSM, of
+        // `-db` and of round 1's set-up for the subjects (`first_batch_fails_set_up`) come before
+        // LOSAT's refusals of the files; a batch that stops saves none. (The refusals come before
+        // an error of a later query's PSSM or of round 1's search after its set-up.)
         if index == 0 && *calls == 0 && stop_at.is_none() {
             super::check_psiblast_pssm_files(
                 args,
                 (query_records, searched_queries),
                 batches,
-                subject_source.database().is_some(),
+                (subject_source.database(), &subjects.records),
                 pssm_scope,
             )?;
         }

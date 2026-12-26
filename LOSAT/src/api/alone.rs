@@ -1188,12 +1188,12 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// A format's own error (`AloneExact`, or a failed write of its writer) ended the shared
     /// search at once. A format that fails the call, that the call has before that one and that
-    /// the search takes after it (`search_order`) takes its run alone, whose error comes first,
-    /// whatever the search had written of it in earlier batches. One that the search takes before
-    /// it, and was writing without an error, does not: where its run alone would fail only later
-    /// (in a later query batch or round), the call's error is the own error (L2 of
-    /// `docs/decisions/OWNER_DECISIONS.d/2285.md`). A format that fails alone, and one that the
-    /// call has after the own error, is left as the search left it.
+    /// the search takes after it (`search_order`) takes its run alone, in the call's order up to
+    /// the first that fails, whose error comes first, whatever the search had written of it in
+    /// earlier batches. One that the search takes before it, and was writing without an error, does
+    /// not: where its run alone would fail only later (in a later query batch or round), the call's
+    /// error is the own error (L2 of `docs/decisions/OWNER_DECISIONS.d/2285.md`). A format that
+    /// fails alone, and one that the call has after the own error, is left as the search left it.
     fn end_alone(
         &mut self,
         mut shared: Vec<Shared>,

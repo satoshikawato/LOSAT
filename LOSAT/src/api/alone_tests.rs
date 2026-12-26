@@ -1231,6 +1231,7 @@ fn strategy_batches(
             title,
             letters: b"MWCHWCMWCHWC",
             protein: true,
+            hist: false,
         }];
         let request = RequestInputs {
             queries: RequestQueries::Bioseqs(&queries),

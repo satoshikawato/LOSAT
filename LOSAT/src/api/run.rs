@@ -1944,13 +1944,13 @@ pub(super) fn records(
 /// command line's run of its format alone posts.
 ///
 /// Any failure fails the call with the command line's message of one format alone: that of the
-/// first format, in the call's order, that fails alone (`call_steps`). One limit: an error
-/// of a format's own document (such as outfmt 5's at a query title that its XML cannot hold) ends
-/// the search at once. A format that the search takes before that one, and that it was writing
-/// without an error, is not searched again, so an error that it would alone meet only later (in a
-/// later query batch, for example) does not come before it (`PD-LOSAT-DATABASE-SEARCH #2285`). A
-/// `-outfmt` value that the command line rejects, and a call without formats, fail before any
-/// search (`Error::Argv`).
+/// first format, in the call's order, that fails alone (`call_steps`). One limit: some errors of
+/// a format's own document (such as outfmt 5's at the first query's title, where its XML cannot
+/// hold it) end the search at once. A format that the search takes before the one that failed so,
+/// and that it was writing without an error, is not searched again, so an error that it would
+/// alone meet only later (in a later query batch, for example) does not come before that format's
+/// (`PD-LOSAT-DATABASE-SEARCH #2285`). A `-outfmt` value that the command line rejects, and a call
+/// without formats, fail before any search (`Error::Argv`).
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,

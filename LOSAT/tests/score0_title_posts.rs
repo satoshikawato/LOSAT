@@ -56,7 +56,7 @@ fn subjects(
 
 impl Case {
     fn write(&self, dir: &Path) -> (PathBuf, PathBuf) {
-        let nucleotide = !matches!(self.program, "blastp" | "psiblast");
+        let nucleotide = !matches!(self.program, "blastp" | "psiblast" | "blastx");
         let mut fasta = String::new();
         for (title, letters) in &self.subjects {
             fasta.push_str(&format!(">{title}\n{letters}\n"));
@@ -328,6 +328,35 @@ fn a_title_posts_once_where_no_batch_loads_a_subject_blastn() {
         &["2.08e-08 37.4"],
         x1_posts(1),
     );
+}
+
+// The same with a reported subject whose own title posts: the Seq-align of the first batch reads
+// it, in the five programs.
+#[test]
+fn a_reported_title_posts_once_where_no_batch_loads_a_subject() {
+    const P: &str = "MKWVTFISLLFLFSSAYSRGVFRRDAHKSEVAHRFKDLGEENFKALVLIAFAQYLQQCPFEDHVKLVNEV";
+    const N: &str = "ATGAAATGGGTGACCTTCATCTCTCTGCTGTTCCTGTTCTCTTCTGCTTACTCTCGTGGTGTGTTCCGTCGTGACGCTCACAAATCTGAAGTGGCTCACCGTTTCAAAGACCTGGGTGAAGAAAACTTCAAAGCTCTGGTGCTGATCGCTTTCGCTCAGTACCTGCAGCAGTGCCCGTTCGAAGACCACGTGAAACTGGTGAACGAAGTG";
+    for (program, subject, query, row) in [
+        ("blastp", P, P, "3.20e-53 145"),
+        ("blastx", P, N, "3.56e-53 145"),
+        ("tblastn", N, P, "3.46e-53 145"),
+        ("tblastx", N, N, "8.72e-48 168"),
+        ("blastn", N, N, "3.28e-113 388"),
+    ] {
+        Case {
+            program,
+            options: &["-max_hsps", "1"],
+            outfmt: "6 evalue bitscore",
+            environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
+            subjects: vec![("x0 QZQZ a".into(), subject), ("x1 b".into(), "GG")],
+            queries: vec![query.into(), query.into()],
+        }
+        .check(
+            &format!("reported_0_{program}"),
+            &[row, row],
+            (1, 17, "x0 Q?QZ a"),
+        );
+    }
 }
 
 // PSIBLAST makes the Seq-aligns before its formatter's cut: x257, which `-max_target_seqs` cuts

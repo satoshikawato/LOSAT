@@ -18,7 +18,7 @@
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
-import { queryRound, querySpan } from '../domain/result-index';
+import { querySpan } from '../domain/result-index';
 import { runInputRecords } from '../domain/run';
 import {
   clipToBox,
@@ -105,11 +105,7 @@ const queryId = computed(() => query.value?.id ?? '');
 const subjectId = computed(() => subject.value?.first.sseqid ?? '');
 const units = computed(() => loaded.value?.units ?? { query: '', subject: '' });
 /** The query axis is as long as the Graphic Summary's bar (`querySpan`: a query without letters has its HSPs' positions). */
-const querySpanned = computed(() => {
-  const index = loaded.value?.index;
-  if (index === undefined) return Math.max(1, queryLength.value);
-  return querySpan(index.table, queryRound(index.queries.get(props.state.qIdx ?? -1), props.state.round), queryLength.value);
-});
+const querySpanned = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, queryLength.value));
 const extent = computed(() => ({ x: querySpanned.value, y: Math.max(1, subjectLength.value) }));
 
 const weights = computed(() => (loaded.value === undefined ? undefined : codonWeights(loaded.value.kinds.query, loaded.value.kinds.subject)));

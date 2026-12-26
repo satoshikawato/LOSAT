@@ -221,7 +221,9 @@ impl HspRecord {
 /// follow from them and the raw scores, so they say what an E-value of this search means. Where
 /// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
 /// are the statistics of the latter formats' search, whose HSP records they come with, and
-/// outfmt 5 may show others.
+/// outfmt 5 may show others. In psiblast's PHI-BLAST round, the HSPs of a query that is searched
+/// with records without residues before it are under the first of these (`HspRecord::q_idx`),
+/// which has no statistics: those of their search are the searched query's, which has no HSPs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {
@@ -1850,8 +1852,8 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
-/// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`) and
-/// whose pattern occurrence is its `occurrence`; `None` in every other search.
+/// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
+/// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -1940,8 +1942,11 @@ pub(super) fn records(
                     .subject_frame
                     .filter(|_| translated_subject)
                     .map(i32::from),
-                query_length: query_range
-                    .map_or_else(|| length(inputs.query, q_idx), |range| range.length()),
+                query_length: match (occurrence, query_range) {
+                    (Some(occurrence), _) => occurrence.query_length,
+                    (None, Some(range)) => range.length(),
+                    (None, None) => length(inputs.query, q_idx),
+                },
                 subject_length,
                 length: counts.length,
                 num_ident: hit.num_ident,

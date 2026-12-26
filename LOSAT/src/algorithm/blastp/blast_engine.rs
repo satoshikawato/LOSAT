@@ -14589,7 +14589,7 @@ fn prefetch_call<'a>(
         Some(phi) => {
             let (rows, occurrences) = phi.library_rows(
                 &rows_of_lists,
-                Some((&query_lengths, outputs.observer.as_deref_mut())),
+                Some((&query_lengths, ranges, outputs.observer.as_deref_mut())),
             )?;
             phi_occurrences = Some(occurrences);
             Some(rows)

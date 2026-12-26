@@ -291,13 +291,14 @@ impl PhiCall {
     /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
     /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
     /// (`report::phi_round`), each row of its searched query (`Hit::q_idx`), whose letters it
-    /// reads. With `results` (`query_lengths` and the observer), also the result that reports each
-    /// row, by its index (`FormatObserver::phi_occurrences`), for the tables' values
-    /// (`SubjectScores::of_occurrences`): the query that the reports name for the result
-    /// (`result_queries`: the batch's first), the length that the tables' `qlen` writes for it
-    /// (`query_lengths` of that query, as `report_write`'s tabular result does), and the pattern
-    /// occurrence (1-based); before them the observer receives the positions of each searched
-    /// batch's occurrences, all of them, under the query that heads the batch's report
+    /// reads. With `results` (the searched `query_lengths`, their ranges and the observer), also
+    /// the result that reports each row, by its index (`FormatObserver::phi_occurrences`), for the
+    /// tables' values (`SubjectScores::of_occurrences`): the query that the reports name for the
+    /// result (`result_queries`: the batch's first), its length (`PhiOccurrence::query_length`:
+    /// with `-query_loc` that of the range as given, `QueryInput::range_length`, else its
+    /// `query_lengths`, as `write_tabular_rows` takes `qlen`), and the pattern occurrence
+    /// (1-based); before them the observer receives the positions of each searched batch's
+    /// occurrences, all of them, under the query that heads the batch's report
     /// (`FormatObserver::phi_pattern_positions`). One walk gives both, so that row `i` is reported
     /// by result `i`.
     #[cold]
@@ -311,17 +312,22 @@ impl PhiCall {
         ) -> Result<Vec<crate::report::PairwiseHit>>,
         results: Option<(
             &[usize],
+            &super::BlastpRanges<'_>,
             Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
         )>,
     ) -> Result<(Vec<crate::report::PairwiseHit>, Vec<PhiOccurrence>)> {
-        let (query_lengths, observer) = results.unzip();
+        let (lengths, observer) = results
+            .map(|(searched, ranges, observer)| {
+                ((searched, ranges.query_input.range_length), observer)
+            })
+            .unzip();
         let (mut rows, mut occurrences, mut positions) = (Vec::new(), Vec::new(), Vec::new());
         for batch in self.batches.iter() {
             let Some(search) = self.search_of(batch) else {
                 continue;
             };
-            let result_queries = query_lengths.map(|_| self.result_queries(batch));
-            if query_lengths.is_some() {
+            let result_queries = lengths.map(|_| self.result_queries(batch));
+            if lengths.is_some() {
                 // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
                 positions.push((
                     batch.first(),
@@ -338,13 +344,14 @@ impl PhiCall {
                 }
                 let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
                 debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
-                if let (Some(query_lengths), Some(result_queries)) =
-                    (query_lengths, result_queries.as_ref())
+                if let (Some((searched, range_length)), Some(result_queries)) =
+                    (lengths, result_queries.as_ref())
                 {
                     let query = result_queries[occurrence];
                     let result = PhiOccurrence {
                         query: u32::try_from(query).unwrap_or(u32::MAX),
-                        query_length: query_lengths[query],
+                        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+                        query_length: range_length.unwrap_or(searched[query]),
                         number: u32::try_from(occurrence + 1).unwrap_or(u32::MAX),
                     };
                     occurrences.extend(std::iter::repeat_n(result, part.len()));

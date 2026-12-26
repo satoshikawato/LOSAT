@@ -316,7 +316,8 @@ fn each_phi_result_carries_the_messages_of_the_batch_query_of_its_index() {
 // Line WUX's WUX-PHI-QIDX (decision D-78-Q1): each row of the library's hit list is reported in a
 // result of its batch's first query, as NCBI's reports name it (`PhiBlastResults2SeqAlign_OMF`;
 // rows `db.phi.e1.*`: `Query= e1 empty`, `Length=0`), with the length that the tables' `qlen`
-// writes for it, and the positions of the batch's occurrences come under that query.
+// writes for it (with `-query_loc` that of the interval as given: NCBI writes 99900 for
+// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's occurrences come under that query.
 #[test]
 fn each_library_row_is_reported_under_its_batch_s_first_query() {
     #[derive(Default)]
@@ -399,6 +400,9 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         vec![list(1, 2)],
     ];
     let mut seen = Seen::default();
+    let whole = seq_range::QueryInput::default();
+    let subject_placements = seq_range::Placements::default();
+    let ranges = super::super::BlastpRanges::searched(&[], &whole, &subject_placements, 0);
     // One row per HSP, of the searched query (`first`), as the engine's `row_inputs.build` gives them.
     let rows_of_lists = |lists: &[Option<BlastpHitList>],
                          first: usize|
@@ -431,7 +435,10 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         Ok(vec![row; lists.iter().map(list_hsps).sum()])
     };
     let (rows, results) = call
-        .library_rows(&rows_of_lists, Some((&[0, 15, 9], Some(&mut seen))))
+        .library_rows(
+            &rows_of_lists,
+            Some((&[0, 15, 9], &ranges, Some(&mut seen))),
+        )
         .unwrap();
     // The rows keep their searched query, whose letters they read; their results name the batch's
     // first.
@@ -453,6 +460,21 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
     );
     assert_eq!(seen.occurrences, results);
     assert_eq!(seen.positions, [(0, vec![2, 6, 10]), (2, vec![4])]);
+    for range_length in [100, 99_900] {
+        let ranged = seq_range::QueryInput {
+            range_length: Some(range_length),
+            ..Default::default()
+        };
+        let ranges = super::super::BlastpRanges::searched(&[], &ranged, &subject_placements, 0);
+        let (_, results) = call
+            .library_rows(&rows_of_lists, Some((&[0, 15, 9], &ranges, None)))
+            .unwrap();
+        let given: Vec<(u32, usize)> = results
+            .iter()
+            .map(|result| (result.query, result.query_length))
+            .collect();
+        assert_eq!(given, [0, 0, 0, 2].map(|query| (query, range_length)));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300

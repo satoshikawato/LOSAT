@@ -1017,8 +1017,9 @@ pub struct PhiOccurrence {
     /// letters before a query joins its batch, so the rows of that query (their `Hit::q_idx`) are
     /// reported under the record without letters.
     pub query: u32,
-    /// The length of `query` as the reports' `qlen` writes it for the result (0 for a record
-    /// without letters, whose report is headed `Length=0`).
+    /// The length of `query` as the tables' `qlen` counts it: with `-query_loc` that of the
+    /// interval as given, whatever the record holds, else the record's (0 for a record without
+    /// letters). Outfmt 0 heads the result with the record's own length (`Length=`) in both.
     pub query_length: usize,
     /// The pattern occurrence (1-based) whose result holds the HSP (`Significant alignments for
     /// pattern occurrence N`).

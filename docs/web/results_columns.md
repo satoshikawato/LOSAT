@@ -8,7 +8,7 @@
 
 ## Subject 一覧（選んだ query の subject ごとに 1 行）
 
-列と並びは NCBI Web BLAST の説明表のもの（「#」と「Subject ID」のほか）：#、Description、Max Score、Total Score、Query Cover、E value、Per. Ident、Length、Subject ID。値の文字はエンジンが書いた `text` のまま示す。`text` が null の subject（NCBI の表に行が無いもの）は空の欄で、どちら向きの並べ替えでも最後に置く。長さ 0 の query の subject（psiblast の PHI-BLAST で、文字の無い query 記録の下に出る結果）は Query Cover だけ数が無く（null）、`text` の `N/A`（NCBI の tabular が `qcovs` に書くもの）を示し、Query Cover の並べ替えではどちら向きでも数のある subject の後に、エンジンの順のまま置く。HSP の数の列は無い（保守者 2026-12-22）。数は Alignments の「Number of Matches」にあり、`-max_hsps` の数に達した subject にはそこに「max」の印が付く。
+列と並びは NCBI Web BLAST の説明表のもの（「#」と「Subject ID」のほか）：#、Description、Max Score、Total Score、Query Cover、E value、Per. Ident、Length、Subject ID。値の文字はエンジンが書いた `text` のまま示す。`text` が null の subject（NCBI の表に行が無いもの）は空の欄で、どちら向きの並べ替えでも最後に置く。長さ 0 の query の subject（psiblast の PHI-BLAST で、文字の無い query 記録の下に出る結果）は Query Cover だけ数が無く（null）、`text` の `N/A`（`-query_loc` が無いときに NCBI の tabular が `qcovs` に書くもの）を示し、Query Cover の並べ替えではどちら向きでも数のある subject の後に、エンジンの順のまま置く。HSP の数の列は無い（保守者 2026-12-22）。数は Alignments の「Number of Matches」にあり、`-max_hsps` の数に達した subject にはそこに「max」の印が付く。
 
 | 列 | 単位 | program | 値の出どころ | 集約の単位 | 並べ替え | 状態 |
 |---|---|---|---|---|---|---|
@@ -18,7 +18,7 @@
 | Length | nt / aa | 全部 | Run の subject のレコードの長さ（エンジンの `register` が読んだもの、RunSnapshot） | subject | 原値 | 採用 |
 | Max Score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用 |
 | Total Score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用 |
-| Query Cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99。query 長が 0 なら無し（`N/A`、NCBI の tabular の `qcovs` と同じ。`blastfmtutil.cpp:596-610`）） | subject の全 HSP | 原値 | 採用 |
+| Query Cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99。query 長が 0 なら無し（`N/A`、`-query_loc` が無いときの NCBI の tabular の `qcovs` と同じ。`blastfmtutil.cpp:596-610`）） | subject の全 HSP | 原値 | 採用 |
 | Per. Ident | % | 全部 | 同 `percent_identity`（bit score が最も高い HSP の identity、WB-1175）。小数 2 桁（`99.90%`、NCBI Web の表と同じ）。`-sorthits` の文字は同じ数を整数に丸めたもの。TBLASTX は BLAST+ と同じく核酸の長さで割るので、同一の配列でも `33.33%` になる | bit score が最も高い HSP | 原値 | 採用 |
 | E value | — | 全部 | 同 `lowest_evalue`（bit score が最も高い HSP の E 値） | bit score が最も高い HSP | 原値 | 採用 |
 | Scientific name、Common name、Taxid、Accession | — | — | NCBI Web の BLAST DB の taxonomy と accession。ローカルの FASTA には無い | — | — | 不採用（情報が無い。設計書 §11.2「存在しない情報を推測して列を埋めない」） |

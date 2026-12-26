@@ -17,7 +17,7 @@ import type { HspId, ResultsBrowser, ResultsState, SubjectEntry } from '../appli
 import { headingTitle } from '../domain/outfmt0';
 import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
-import { queryRound, querySpan } from '../domain/result-index';
+import { querySpan } from '../domain/result-index';
 import { runInputRecords } from '../domain/run';
 import { formatCount } from './format';
 
@@ -74,11 +74,7 @@ const subjects = computed(() => props.state.subjects);
 const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
 const record = computed(() => (loaded.value === undefined ? undefined : runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]));
 /** The query positions of the bar: the query's length, or its HSPs' where it has no letters (`querySpan`). */
-const queryLength = computed(() => {
-  const index = loaded.value?.index;
-  if (index === undefined) return 1;
-  return querySpan(index.table, queryRound(index.queries.get(props.state.qIdx ?? -1), props.state.round), record.value?.length ?? query.value?.length ?? 1);
-});
+const queryLength = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, record.value?.length ?? query.value?.length ?? 1));
 const drawnSubjects = computed(() => (showAll.value ? subjects.value : subjects.value.slice(0, FIRST_SUBJECTS)));
 
 /**

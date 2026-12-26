@@ -2,7 +2,8 @@ import type { SequenceKind } from 'losat/domain';
 // Geometry of the dot plot (S13b; docs/web/ncbi_ui_mapping.md, "Dot Plot"), after the Owner's
 // blast2dotplot.py: X is the query and Y the subject, the origin at the top left with subject
 // positions growing downward, and the same scale on both axes. Positions run from 0 to the
-// record's length, and an HSP is drawn from (qstart, sstart) to (qend, send) of its record, as the
+// record's length (for a query of length 0, to the last query position of the round's HSPs:
+// `querySpan` of result-index.ts), and an HSP is drawn from (qstart, sstart) to (qend, send) of its record, as the
 // script draws it. The view is the visible range; zoom keeps the two axes' spans in the ratio of
 // the whole plot, so that the scale stays the same on both axes at every zoom. Where one axis is
 // protein and the other nucleotide (TBLASTN, BLASTX), a residue counts as 3 letters for the

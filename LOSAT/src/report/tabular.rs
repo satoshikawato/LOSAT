@@ -2313,7 +2313,8 @@ fn write_quoted(out: &mut Vec<u8>, text: &[u8]) {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:57
 /// What NCBI's tabular writes for a field without a value (`NA`); also the Query Cover of LOSAT
-/// Web's description table where the query has no letters (`pairwise::query_cover_text`).
+/// Web's description table where the query has no letters (`pairwise::query_cover_text`; the
+/// tabular's own `qcovs` is that only without `-query_loc`).
 pub(crate) const NA_TEXT: &str = "N/A";
 const NA: &[u8] = NA_TEXT.as_bytes();
 

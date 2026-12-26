@@ -21,7 +21,6 @@ import {
   flagGiven,
   hitLimits,
   orientation,
-  queryRound,
   querySpan,
   sortHsps,
   sortSubjects,
@@ -1927,9 +1926,11 @@ describe('ResultsBrowser', () => {
       { q: 0, s: 1, round: 2, bits: 50, e: 1e-16, coords: [5, 380, 1, 41] },
     ];
     const index = buildResultIndex(hspTable(makeRun(specs).records));
-    const round = (n: number) => queryRound(index.queries.get(0), n);
-    expect([querySpan(index.table, round(1), 0), querySpan(index.table, round(2), 0)]).toEqual([230, 380]);
-    expect([querySpan(index.table, round(1), 398), querySpan(index.table, undefined, 0)]).toEqual([398, 1]);
+    // The arguments that the Graphic Summary and the Dot Plot give: the state's query and round, the last round without one.
+    expect([querySpan(index, 0, 1, 0), querySpan(index, 0, 2, 0), querySpan(index, 0, undefined, 0)]).toEqual([230, 380, 380]);
+    expect([querySpan(index, 0, 1, 398), querySpan(undefined, 0, 1, 398)]).toEqual([398, 398]);
+    // A query without HSPs, no selected query, and results that are not loaded.
+    expect([querySpan(index, 1, 1, 0), querySpan(index, undefined, 1, 0), querySpan(undefined, 0, 1, 0)]).toEqual([1, 1, 1]);
   });
 
   it('keeps the engine order by Query Cover in both directions where the query has no letters', async () => {

@@ -1110,6 +1110,26 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
             .collect();
         assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
     }
+    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`: 100
+    // for e1 too, which has no letters (NCBI BLAST+ 2.17.0 writes 100).
+    let search = validate(
+        Program::Psiblast,
+        &["-num_iterations", "1", "-query_loc", "1-100"],
+    )
+    .unwrap();
+    let outcome = run_collect(&search, inputs, &["6 qseqid qlen"]).unwrap();
+    let rows = std::str::from_utf8(&outcome.reports[0].bytes).unwrap();
+    let records: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|record| {
+            let id = String::from_utf8_lossy(record.query_id.as_bytes());
+            format!("{id}\t{}", record.query_length)
+        })
+        .collect();
+    assert_eq!(rows.lines().collect::<Vec<_>>(), records);
+    assert!(outcome.hsps.iter().any(|record| record.q_idx == 0));
+    assert!(outcome.hsps.iter().all(|record| record.query_length == 100));
 }
 
 #[test]

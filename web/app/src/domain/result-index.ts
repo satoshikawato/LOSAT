@@ -64,14 +64,17 @@ export function queryRound(query: QueryGroup | undefined, round?: number): Round
 }
 
 /**
- * The query positions that the pictures of a round span: `length`, the query's; for a query without letters (psiblast's
- * PHI-BLAST results under a record of length 0, whose HSPs lie on the query searched with it), up to the last position of
- * the round's HSPs, so that they are drawn inside the picture. At least 1.
+ * The query positions that the pictures (the Graphic Summary's bar, the Dot Plot's query axis) of the query `qIdx` in its
+ * round `round` (`queryRound`) span: `length`, the query's; for a query without letters (psiblast's PHI-BLAST results under
+ * a record of length 0, whose HSPs lie on the query searched with it), up to the last position of the round's HSPs, so that
+ * they are drawn inside the picture. At least 1.
  */
-export function querySpan(table: HspTable, round: RoundGroup | undefined, length: number): number {
+export function querySpan(index: ResultIndex | undefined, qIdx: number | undefined, round: number | undefined, length: number): number {
   if (length > 0) return length;
+  if (index === undefined || qIdx === undefined) return 1;
+  const { table } = index;
   let last = 1;
-  for (const subject of round?.subjects ?? []) for (const row of subject.rows) last = Math.max(last, table.qStart[row]!, table.qEnd[row]!);
+  for (const subject of queryRound(index.queries.get(qIdx), round)?.subjects ?? []) for (const row of subject.rows) last = Math.max(last, table.qStart[row]!, table.qEnd[row]!);
   return last;
 }
 

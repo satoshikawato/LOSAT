@@ -181,7 +181,7 @@ export interface SubjectScores {
   readonly total_score: number | null;
   /**
    * The part of the query that they cover together, in percent. Also null, alone, for a query without letters (psiblast's
-   * PHI-BLAST results under a record of length 0): NCBI's tabular writes its qcovs `N/A`, and so does `text`.
+   * PHI-BLAST results under a record of length 0): `text` has `N/A`, as NCBI's tabular writes its qcovs without `-query_loc`.
    */
   readonly query_cover: number | null;
   /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */

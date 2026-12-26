@@ -223,6 +223,8 @@ mod rpsblast_long_query;
 mod rpsbproc_fixtures;
 #[path = "../rpstblastn_long_query.rs"]
 mod rpstblastn_long_query;
+#[path = "../run_end_batch_refusals.rs"]
+mod run_end_batch_refusals;
 #[path = "../scan_byte_copy_hold.rs"]
 mod scan_byte_copy_hold;
 #[path = "../search_environment.rs"]

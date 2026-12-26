@@ -116,6 +116,11 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// What NCBI's run reads of each reported subject of the format's throw answer, by rank
+    /// (`report_prep::AnswerRecords::reads_of`, of the walk `hit_loads`): the pairwise
+    /// reports check the titles of the subjects that a report the run makes shows
+    /// (`check_pairwise_shown_titles`); `None` where every subject is loaded.
+    pub(super) rank_reads: Option<&'a [crate::algorithm::common::database::RankReads]>,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
     /// (`held_report::KeptRecords`).
@@ -624,6 +629,14 @@ fn write_xml_of<const PHI: bool>(
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     // The messages of each query's result: the same ones the warnings of the other
     // formats write (`query_warning_lines`).
+    let warned = reports.identity_warned_in_call();
+    let identity = crate::report::query_warnings::IdentityReset::of_call(
+        warned,
+        query_valid,
+        query_batch_skipped.first() == Some(&true),
+        reports.query_scopes,
+        |query| query_records[query].seq().is_empty(),
+    );
     let xml_messages: Vec<Vec<String>> = query_records
         .iter()
         .enumerate()
@@ -639,22 +652,18 @@ fn write_xml_of<const PHI: bool>(
                 reports.psi_round,
                 record.seq(),
             );
-            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let identity = identity.filter(|_| q_idx < warned);
             let empty_database = filtered_empty && !query_batch_skipped[q_idx];
             let mut messages = match reports.query_scopes {
                 None => crate::report::query_warnings::query_messages(
                     seq,
                     query_valid[q_idx],
-                    identity_cbs_reset,
+                    identity.is_some(),
                     empty_database,
                 ),
-                Some(scopes) => scopes.query_messages(
-                    seq,
-                    q_idx,
-                    query_valid[q_idx],
-                    identity_cbs_reset,
-                    empty_database,
-                ),
+                Some(scopes) => {
+                    scopes.query_messages(seq, q_idx, query_valid[q_idx], identity, empty_database)
+                }
             };
             // A PSSM search's (psiblast `-in_pssm`, a later round): those of
             // `PsiBlastSetupScoreBlock` too, as its warning line (`pssm_query_warning`).

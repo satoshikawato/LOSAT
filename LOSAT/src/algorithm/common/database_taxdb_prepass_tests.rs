@@ -4615,6 +4615,61 @@ fn a_load_that_may_not_be_made_is_refused_where_it_would_post_the_utf8_warning()
     .is_ok());
 }
 
+/// `asks_first` (line DBID item pdbblank, review 10 S1): which load of unknown place may write a
+/// text of the taxonomy database, by what the loads surely before it asked. The states are those of
+/// tests/db_search/kb12i/make_pv9.py, whose rows `db.kb12i.blastp.pv9*` hold n0, o and o2.
+#[test]
+fn a_load_asks_first_what_no_load_before_it_asked() {
+    use crate::report::query_warnings::ReadLoad;
+    let run = TaxdbRun::default();
+    // A load in `volume` that looks a positive taxid up or not, and the offset error's or not.
+    let load = |volume: u32, looks_up: bool, offset: bool| ReadLoad {
+        volume,
+        looks_up,
+        offset,
+        scope_utf8: false,
+        ..ReadLoad::of_scope_utf8(run.ledger())
+    };
+    let nothing = load(0, false, false);
+    let (taxid, taxid_1) = (load(0, true, false), load(1, true, false));
+    let (last, last_1) = (load(0, true, true), load(1, true, true));
+    let cwd = empty_cwd("asks_first");
+    // tm_cache151: no volume where another taxid takes the slot of the offset error's taxid.
+    let taxdb = variant("offset_last_past_end");
+    let db = db_search("tm_cache151", Some(&taxdb), &cwd);
+    assert!(run.cache_collision(&db).is_none());
+    for (state, load, before, want) in [
+        ("a load without a taxid", &nothing, &[][..], false),
+        ("nothing before", &taxid, &[], true),
+        (
+            "n0: the load before asks nothing",
+            &taxid,
+            &[&nothing],
+            true,
+        ),
+        (
+            "n: the database is open",
+            &taxid,
+            &[&nothing, &taxid],
+            false,
+        ),
+        ("open by another volume's load", &taxid_1, &[&taxid], false),
+        ("o1: the offset taxid first", &last, &[&taxid], true),
+        ("o: the offset taxid again", &last, &[&last], false),
+        ("o2: in another volume", &last_1, &[&last], true),
+        ("in both volumes before", &last_1, &[&last, &last_1], false),
+    ] {
+        assert_eq!(asks_first(&db, &run, load, before), want, "{state}");
+    }
+    // tm_cache150: the volume holds taxid 150 of the same slot, so a load before does not answer
+    // for the offset error's taxid; it does for the opening.
+    let db = db_search("tm_cache150", Some(&taxdb), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    assert!(asks_first(&db, &run, &last, &[&last]));
+    assert!(!asks_first(&db, &run, &taxid, &[&last]));
+}
+
 /// NCBI's `CATCH_ALL` takes the `CEofException` of a record that ends before its read enters
 /// the set's elements as a `CIOException` other than `eFlush`: no post, exit status 0 (RG-T5d
 /// fix 1, probe le8); the `CSerialException` of a record cut inside is `Error: what()`, 255.

@@ -7555,21 +7555,97 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
     assert_eq!(dusted_sam_references(&[own], &queries, true), "!");
 }
 
+/// What the resolution of the finds of the `-subject` record `gi|91011|gb|KCW91004|` gives for the
+/// report `writer` alone after each batch of `batches` (separated by `|` between spaces, the ids of
+/// its queries by spaces) is read: `=` no find, `f` a find, `!` LOSAT's refusal, which ends the
+/// run. `ahead`: every batch is read before the one resolution.
+fn finds_by_batch(batches: &str, writer: FoundWriter<'static>, ahead: bool) -> String {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let scope = IdScope::new();
+    scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+    let batches: Vec<Vec<&str>> = (batches.split(" | "))
+        .map(|batch| batch.split(' ').collect())
+        .collect();
+    let fasta: String = (batches.iter().flatten())
+        .map(|id| format!(">{id} q\nACGTACGT\n"))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let writers = blastn_writers(writer);
+    let (mut start, mut shown) = (0, String::new());
+    for (batch, ids) in batches.iter().enumerate() {
+        let records = &read[start..start + ids.len()];
+        for record in records {
+            scope.add_record(&record.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+        }
+        scopes
+            .add_batch(records, &vec![false; records.len()], start)
+            .unwrap();
+        let first = if ahead { 0 } else { start };
+        start += ids.len();
+        if ahead && batch + 1 < batches.len() {
+            continue;
+        }
+        let record = |h: usize| read.get(h).filter(|_| h < start).map(QueryRecordRef::of);
+        let finds = SubjectFinds::resolve(
+            &scope,
+            scopes.of_query(first),
+            (scopes.read_items(), scopes.repeats_read(!ahead)),
+            [(0, &sequence)],
+            &record,
+            &writers,
+            "BLASTN",
+        );
+        match finds {
+            Ok(finds) if finds.finds().is_empty() => shown.push('='),
+            Ok(_) => shown.push('f'),
+            Err(_) => return shown + "!",
+        }
+    }
+    shown
+}
+
 // Line RG-XT item qloc-ownid, review RVQLQ S1: a query that repeats an earlier one's accession and
-// version under another handle is a sequence of its own to NCBI, and shows the first's title and
-// letters in LOSAT. A record whose display id it matches is refused, also where the lookup takes the
-// first, told from the records as they were read; a repeat of the same handle is written.
+// version under another handle is a sequence of its own to NCBI; LOSAT searches it in the first's
+// letters and shows it with the first's title. A record whose display id it matches is refused with
+// the pairwise reports, whichever of the two a lookup takes and whether a report makes one, and with
+// a table where the run of a later batch's find of one query was refused before (NCBI BLAST+ 2.17.0
+// and LOSAT v0.2.0, probes `a1.py` and `a2.py` of h/lead139/QLU). A repeat of one handle is no such
+// query.
 #[test]
 fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
-    let own = "gi|91011|gb|KCW91004|";
-    for (first, second, wanted) in [
-        ("gb|KCW91004.1|NMX", "gb|KCW91004.1|", "!"),
-        ("gb|KCW91004.1|", "gb|KCW91004.1|NMX", "!"),
-        ("gb|KCW91004.1|", "ref|KCW91004.1|", "!"),
-        ("gb|KCW91004.1|", "gb|KCW91004.1|", "0"),
+    let table = || FoundWriter::Table(None);
+    for (batches, tables, pairwise) in [
+        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "=f!", "=f!"),
+        ("lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "=f!", "=f!"),
+        (
+            "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX | lcl|s",
+            "=ff",
+            "=!",
+        ),
+        ("gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX", "fff", "ff!"),
+        ("gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
+        ("ref|KCW91004.1| | gb|KCW91004.1|", "=!", "=!"),
+        ("ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
+        ("lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=ff", "=ff"),
+        ("gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
     ] {
-        let shown = dusted_sam_references(&[own], &[first, second, "lcl|r"], false);
-        assert_eq!(shown, wanted, "{first} then {second}");
+        assert_eq!(finds_by_batch(batches, table(), false), tables, "{batches}");
+        let shown = finds_by_batch(batches, FoundWriter::Pairwise, false);
+        assert_eq!(shown, pairwise, "{batches}");
+    }
+    // Read before the search, the batches are resolved at once.
+    for (batches, tables, pairwise) in [
+        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),
+        ("ref|KCW91004.1| | gb|KCW91004.1|", "!", "!"),
+        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "f", "f"),
+    ] {
+        assert_eq!(finds_by_batch(batches, table(), true), tables, "{batches}");
+        let shown = finds_by_batch(batches, FoundWriter::Pairwise, true);
+        assert_eq!(shown, pairwise, "{batches}");
     }
 }
 
@@ -7731,7 +7807,7 @@ fn resolve_subject_finds_with(
     SubjectFinds::resolve(
         &scope,
         crate::seqid::relation::QueryFinds::Index(&index),
-        first..queries.len(),
+        (first..queries.len(), Default::default()),
         [(4, &reported)],
         &record,
         &writers,
@@ -8015,7 +8091,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
             // The run's first batch holds both.
-            queries.len()..queries.len(),
+            (queries.len()..queries.len(), Default::default()),
             [(4, &reported)],
             &record,
             &writers,

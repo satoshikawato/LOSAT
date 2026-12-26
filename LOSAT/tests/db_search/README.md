@@ -4174,6 +4174,14 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
   1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
   which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.
+- `sp_sevd.fa`, `sn_sevd.fa` (`-subject`): `>gi|91011|gb|KCW91004| subject own title` (160 random letters) and
+  `>gi|91011|gb|AAQ00004| subject own title` (480 random bases). `qpp_sevd_<order>.faa`, `qnn_sevd_<order>.fna`: queries
+  that match its display id `gb|KCW91004|` (`gb|AAQ00004|`), in the order of the name: `s` a `short` record of 50 other
+  letters, which `-query_loc 60-130` (`60-400`) skips, `l` a `long` one of the subject's letters, `1` and `2` the version
+  of its ID; `rep` is `>lcl|rep reports`, of the subject's letters. NCBI's description line writes the title of version 2
+  where both are there (rows `db.qlo.{bp,bn}.sub.sevd.*`).
+- The rows `db.qlo.dl.thr.{ta,tb}.f0` (DELTABLAST) take `../dlz/qta.faa` and `../dlz/qtb.faa` against `../idlist/pw`,
+  with `-query_loc 1-40`.
 - The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query
   ../x7r/dom_qpd.fa -rpsdb ../x7r/domqid -show_domain_hits -query_loc 1-17`, whose domain section reports the profile
   `lcl|myprof`, found as the query `lcl|myprof` (18 letters) by its own id: NCBI shows its whole record (`Length=18`).

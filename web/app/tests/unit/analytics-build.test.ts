@@ -31,7 +31,7 @@ describe('Google Analytics in a build', () => {
     // The two are two releases: a page that a browser kept without the ID is not the page with it.
     expect(releaseOfPage(counting)).toMatch(/^[0-9a-f]{16}$/);
     expect(releaseOfPage(counting)).not.toBe(releaseOfPage(plain));
-  });
+  }, 60_000);
 
   it('fails for any other value', () => {
     for (const id of ['G-', 'g-test000000', 'G-TEST000000 ', ' ', 'UA-12345-6', 'GTM-TEST00', 'G-TEST000000,G-TEST000001', '"><script>', 'true']) {

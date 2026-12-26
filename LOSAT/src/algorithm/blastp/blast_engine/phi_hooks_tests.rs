@@ -317,7 +317,8 @@ fn each_phi_result_carries_the_messages_of_the_batch_query_of_its_index() {
 // result of its batch's first query, as NCBI's reports name it (`PhiBlastResults2SeqAlign_OMF`;
 // rows `db.phi.e1.*`: `Query= e1 empty`, `Length=0`), with the length that the tables' `qlen`
 // writes for it (with `-query_loc` that of the interval as given: NCBI writes 99900 for
-// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's occurrences come under that query.
+// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's
+// occurrences come under that query.
 #[test]
 fn each_library_row_is_reported_under_its_batch_s_first_query() {
     #[derive(Default)]

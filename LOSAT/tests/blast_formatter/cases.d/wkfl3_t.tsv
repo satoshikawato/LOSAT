@@ -1,0 +1,54 @@
+# Rows of several Bioseqs that hold one Seq-id (agent WKFL3-INT2, line RG-F3, ad-RG-F3-110, 2026-12-27): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, and the same bytes with three settings of the allocator (tcache_count=0, tcache_max=64, mmap_threshold=2000). Only cells whose bytes no setting changed are here.
+# wkfl3_Z*: two query Bioseqs of object 2, A titled "tie one" and B titled "tie two"; the results' query id matches both weakly, and NCBI's walk over the held handles ends at one that A alone holds, so nothing is tied. Asked without a version, gb|AB000021|: Z1 A = [gb|AB000099.1|, gb|AB000021.1|, gb|AB000021.2|], B = [gb|AB000098.1|, gb|AB000021.1|]; Z1r the same with B first; Z2 A without gb|AB000021.1|. Z3, asked with a name too: A = [gb|AB000099.1|, gb|AB000021.1|, gb|AB000021|], B = [gb|AB000098.1|, gb|AB000021|].
+wkfl3_Z1_13	-archive in/wkfl3_Z1.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z1_15	-archive in/wkfl3_Z1.asn -outfmt 15
+wkfl3_Z1_16	-archive in/wkfl3_Z1.asn -outfmt 16
+wkfl3_Z1r_13	-archive in/wkfl3_Z1r.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z1r_15	-archive in/wkfl3_Z1r.asn -outfmt 15
+wkfl3_Z1r_16	-archive in/wkfl3_Z1r.asn -outfmt 16
+wkfl3_Z3_13	-archive in/wkfl3_Z3.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z3_15	-archive in/wkfl3_Z3.asn -outfmt 15
+wkfl3_Z3_16	-archive in/wkfl3_Z3.asn -outfmt 16
+wkfl3_Z2_13	-archive in/wkfl3_Z2.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z2_15	-archive in/wkfl3_Z2.asn -outfmt 15
+wkfl3_Z2_16	-archive in/wkfl3_Z2.asn -outfmt 16
+# The rows below: -subject Bioseqs that share gb|AB000021.1|. The setup of the subjects reads the letters of the first added Bioseq that holds a subject's best id, over the subject's own length: a first one that is shorter ends the run (rc 3), and the warning of a subject of no letters has the first one's title. empty1: the first is empty; empty1nohit: the same, the hits on another subject; empty2: the second is empty. k2len and k3len: two and three of them, a later one longer; k2lennohit: the hits on another subject; k2lenr: the longer one first; k2lenOG: each has an id of its own before the shared one; len_after: other subjects before and after. len_only2: the short first one is in object 2 alone, whose subjects only a format with a formatter of its own per object sets up (0 and 6, not 5 and 16). touch3: four subjects, the first two with gb|AB700001.1| and the last three with gb|AB000021.1|.
+wkfl3_empty1_0	-archive in/wkfl3_empty1.asn -outfmt 0
+wkfl3_empty1_5	-archive in/wkfl3_empty1.asn -outfmt 5
+wkfl3_empty1_6	-archive in/wkfl3_empty1.asn -outfmt 6
+wkfl3_empty1_16	-archive in/wkfl3_empty1.asn -outfmt 16
+wkfl3_empty1nohit_0	-archive in/wkfl3_empty1nohit.asn -outfmt 0
+wkfl3_empty1nohit_5	-archive in/wkfl3_empty1nohit.asn -outfmt 5
+wkfl3_empty1nohit_6	-archive in/wkfl3_empty1nohit.asn -outfmt 6
+wkfl3_empty1nohit_16	-archive in/wkfl3_empty1nohit.asn -outfmt 16
+wkfl3_empty2_0	-archive in/wkfl3_empty2.asn -outfmt 0
+wkfl3_k2len_0	-archive in/wkfl3_k2len.asn -outfmt 0
+wkfl3_k2len_6	-archive in/wkfl3_k2len.asn -outfmt 6
+wkfl3_k2len_16	-archive in/wkfl3_k2len.asn -outfmt 16
+wkfl3_k2lennohit_0	-archive in/wkfl3_k2lennohit.asn -outfmt 0
+wkfl3_k2lennohit_6	-archive in/wkfl3_k2lennohit.asn -outfmt 6
+wkfl3_k2lennohit_16	-archive in/wkfl3_k2lennohit.asn -outfmt 16
+wkfl3_len_after_0	-archive in/wkfl3_len_after.asn -outfmt 0
+wkfl3_len_after_5	-archive in/wkfl3_len_after.asn -outfmt 5
+wkfl3_len_after_6	-archive in/wkfl3_len_after.asn -outfmt 6
+wkfl3_len_after_16	-archive in/wkfl3_len_after.asn -outfmt 16
+wkfl3_len_only2_0	-archive in/wkfl3_len_only2.asn -outfmt 0
+wkfl3_len_only2_5	-archive in/wkfl3_len_only2.asn -outfmt 5
+wkfl3_len_only2_6	-archive in/wkfl3_len_only2.asn -outfmt 6
+wkfl3_len_only2_16	-archive in/wkfl3_len_only2.asn -outfmt 16
+wkfl3_touch3_0	-archive in/wkfl3_touch3.asn -outfmt 0
+wkfl3_k3len_0	-archive in/wkfl3_k3len.asn -outfmt 0
+wkfl3_k3len_6	-archive in/wkfl3_k3len.asn -outfmt 6
+wkfl3_k3len_15	-archive in/wkfl3_k3len.asn -outfmt 15
+wkfl3_k3len_16	-archive in/wkfl3_k3len.asn -outfmt 16
+wkfl3_k2lenr_0	-archive in/wkfl3_k2lenr.asn -outfmt 0
+wkfl3_k2lenr_16	-archive in/wkfl3_k2lenr.asn -outfmt 16
+wkfl3_k2lenOG_0	-archive in/wkfl3_k2lenOG.asn -outfmt 0
+wkfl3_k2lenOG_16	-archive in/wkfl3_k2lenOG.asn -outfmt 16
+# -subject Bioseqs of object 2 that a report shows the same (idhS2: other further Seq-ids; eqhS2: equal ones): whichever NCBI takes, the bytes are these.
+wkfl3_idhS2_14_6_0	-archive in/wkfl3_idhS2_14_6.asn -outfmt 0
+wkfl3_idhS2_14_6_6	-archive in/wkfl3_idhS2_14_6.asn -outfmt 6
+wkfl3_idhS2_14_6_7	-archive in/wkfl3_idhS2_14_6.asn -outfmt 7
+wkfl3_eqhS2_14_6_0	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 0
+wkfl3_eqhS2_14_6_6	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 6
+wkfl3_eqhS2_14_6_7	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 7

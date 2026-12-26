@@ -5,7 +5,8 @@
 // - `proxy`: the context goes through an HTTP proxy that the test starts (`NetworkLog.start`), localhost included. It
 //   passes a request for the site on to `vite preview`, or to a site that the test serves (`serveFrom`), and keeps its
 //   method, URL, headers and whole body as they were on the wire, also when that site is down; it refuses anything else,
-//   a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
+//   a tunnel (CONNECT: what https and WebSocket ask of a proxy) included. A request that is not addressed to a proxy is
+//   not the context's: it is for a stopped site of another test, whose port the proxy got, and finds that site down.
 // - `events`: Playwright's request and websocket events. A request to another site that a test expects is answered by a
 //   stand-in in the browser (`standIn`), so only the events see it, and none may reach the proxy.
 // - `policy`: the reports of the site's Content-Security-Policy, for the requests that it stops in the browser. They
@@ -214,6 +215,12 @@ export class NetworkLog {
   private constructor(private readonly markers: Markers) {
     this.server = createServer((request, response) => {
       const url = request.url ?? '';
+      // A browser asks a proxy with the whole address (RFC 9112, 3.2.2), also for a page's request to the proxy's own port. A
+      // path alone is what a site is asked: by the proxy or the browser of another test, for a site that it has stopped.
+      if (url.startsWith('/')) {
+        request.socket.destroy();
+        return;
+      }
       const body: Buffer[] = [];
       request.on('data', (chunk: Buffer) => body.push(chunk));
       request.on('error', () => this.keep(request, url, Buffer.concat(body)));

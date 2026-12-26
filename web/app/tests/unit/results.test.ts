@@ -2745,7 +2745,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('cancelAnimationFrame', () => {});
-    vi.stubGlobal('document', { fonts: { addEventListener() {}, removeEventListener() {} } });
+    vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, fonts: { addEventListener() {}, removeEventListener() {} } });
     try {
       const { results } = setup();
       await results.open('r1');

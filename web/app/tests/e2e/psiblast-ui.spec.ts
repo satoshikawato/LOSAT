@@ -229,6 +229,19 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         ['BDT63556.1', '5.8', '10.3', '20%', '0.11', '0.00%'],
         ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '0.00%'],
       ]);
+
+      // Each table has marks and a Download of its own, made from its occurrence's HSPs alone (three here, of the round's six).
+      const table = (occurrence: number) => page.locator(`[data-testid="subject-table"][data-occurrence="${occurrence}"]`);
+      await table(2).getByTestId('subject-mark-all').check();
+      await expect(table(2).getByTestId('subject-marked')).toHaveText('2 sequences selected');
+      await expect(table(1).getByTestId('subject-marked')).toHaveText('0 sequences selected');
+      await table(2).getByTestId('subject-download').click();
+      const saving = page.waitForEvent('download');
+      await table(2).getByTestId('subject-download-aligned').click();
+      const headers = readFileSync((await (await saving).path())!, 'utf8').match(/^>[^:\s]+/gm);
+      expect(headers).toEqual(['>BDT63556.1', '>BDT63556.1', '>BDT63550.1']);
+      await expect(table(2).getByTestId('fasta-saved')).toContainText('3\u00a0sequences');
+      await expect(table(1).getByTestId('fasta-saved')).toHaveCount(0);
     }
 
     // The Outputs: what the run wrote and its -outfmt 11 can be had; a format that blast_formatter would make cannot, and

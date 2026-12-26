@@ -1,1 +1,1 @@
-- BLASTP and BLASTX: the left walk of the ungapped extension of two hits starts before the word, from the sums of the word's scores, with the same reports.
+- BLASTP and BLASTX: the ungapped extension of two hits takes up its left walk before the word, from the sums of the word's scores, instead of reading the word again, with the same reports and the same memory. On one thread, a `blastp` search of 660 proteins against 6,600 takes 3.4 % less time, and a `blastx -word_size 2` search of a 20 kb query 6 %.

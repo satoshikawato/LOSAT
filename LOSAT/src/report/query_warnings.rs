@@ -2139,10 +2139,10 @@ pub(crate) fn messages_of(
 
 /// The messages of a query in the order of its warning: sorted without repeats (see
 /// `query_warning`), `EMPTY_DATABASE_MESSAGE` last. The messages of a query read past its earlier
-/// record's end stay as they are: `messages_of` gives them in NCBI's order, which is no order of
-/// the texts and can hold the read's message twice (`IdentityReset`; a translated query of a batch
-/// that NCBI did not search: `INVALID_QUERY_MESSAGE`, whose message has no query, then the
-/// read's).
+/// record's end stay as they are: their producers (`messages_of`; BLASTN's writers, which have this
+/// message and `EMPTY_DATABASE_MESSAGE` only) give them in NCBI's order, which is no order of the
+/// texts and can hold the read's message twice (`IdentityReset`; a translated query of a batch that
+/// NCBI did not search: `INVALID_QUERY_MESSAGE`, whose message has no query, then the read's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1043-1054
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
 pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {

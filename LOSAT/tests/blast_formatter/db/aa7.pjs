@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "aa7",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "aa7",
+  "number-of-letters": 798,
+  "number-of-sequences": 6,
+  "last-updated": "2026-12-26T09:26:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50731,
+  "bytes-to-cache": 933,
+  "files": [
+    "aa7.pdb",
+    "aa7.phr",
+    "aa7.pin",
+    "aa7.pog",
+    "aa7.pos",
+    "aa7.pot",
+    "aa7.psq",
+    "aa7.ptf",
+    "aa7.pto"
+  ]
+}

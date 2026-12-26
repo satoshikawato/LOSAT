@@ -1,0 +1,291 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/aa7"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "AB000011.1",
+              "query_title": "o1 first",
+              "query_len": 80,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB000001.1|",
+                      "accession": "AB000001",
+                      "title": "dB"
+                    }
+                  ],
+                  "len": 133,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 167.933,
+                      "score": 424,
+                      "evalue": 5.47594e-60,
+                      "identity": 80,
+                      "positive": 80,
+                      "query_from": 1,
+                      "query_to": 80,
+                      "hit_from": 21,
+                      "hit_to": 100,
+                      "align_len": 80,
+                      "gaps": 0,
+                      "qseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "hseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "midline": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 798,
+                "hsp_len": 22,
+                "eff_space": 38628,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/aa7"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "5",
+              "query_title": "o2 first",
+              "query_len": 80,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB000001.1|",
+                      "accession": "AB000001",
+                      "title": "dB"
+                    }
+                  ],
+                  "len": 133,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 167.933,
+                      "score": 424,
+                      "evalue": 5.47594e-60,
+                      "identity": 80,
+                      "positive": 80,
+                      "query_from": 1,
+                      "query_to": 80,
+                      "hit_from": 21,
+                      "hit_to": 100,
+                      "align_len": 80,
+                      "gaps": 0,
+                      "qseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "hseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "midline": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 798,
+                "hsp_len": 22,
+                "eff_space": 38628,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/aa7"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "AB000021.1",
+              "query_title": "o2 second",
+              "query_len": 80,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB000001.1|",
+                      "accession": "AB000001",
+                      "title": "dB"
+                    }
+                  ],
+                  "len": 133,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 167.933,
+                      "score": 424,
+                      "evalue": 5.47594e-60,
+                      "identity": 80,
+                      "positive": 80,
+                      "query_from": 1,
+                      "query_to": 80,
+                      "hit_from": 21,
+                      "hit_to": 100,
+                      "align_len": 80,
+                      "gaps": 0,
+                      "qseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "hseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "midline": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 798,
+                "hsp_len": 22,
+                "eff_space": 38628,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "db/aa7"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "5",
+              "query_title": "o2 first",
+              "query_len": 80,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB000001.1|",
+                      "accession": "AB000001",
+                      "title": "dB"
+                    }
+                  ],
+                  "len": 133,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 167.933,
+                      "score": 424,
+                      "evalue": 5.47594e-60,
+                      "identity": 80,
+                      "positive": 80,
+                      "query_from": 1,
+                      "query_to": 80,
+                      "hit_from": 21,
+                      "hit_to": 100,
+                      "align_len": 80,
+                      "gaps": 0,
+                      "qseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "hseq": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR",
+                      "midline": "NETKSRQDHCGKSSQLGIVRAIRYPLVDTVSCPPYTVMRHWICQQCLAPPFLEILVGGGGRRLWLVVALAPNWRCSLPKR"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 798,
+                "hsp_len": 22,
+                "eff_space": 38628,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

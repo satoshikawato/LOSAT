@@ -1,0 +1,39 @@
+# Rows wkfl3_d1_15 to wkfl3_ds7_16 (agents WKFL3-17k7, WKFL3-17k7b and WKFL3-17k8r, items WKF-L3 and 17k8, line RG-F3, ad-RG-F3-106 and -107, 2026-12-26): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0 (cells of remaining-gaps-20261112/F/f3/tmp/s106/17k7/cells, made by its tools/mk_cells.py; archives in/wkfl3_*.asn in the layout of NCBI's text writer; databases db/nt7 and db/aa7). What they show, about the one scope across the XML2/JSON objects: wkfl3_d1, d2 and d5 (runs with a database): the rows of a Seq-align are looked up too and a query Bioseq stays bound to their ids. wkfl3_j1 and j2 (-subject): only the first held report's query id is looked up; j3 is its control. wkfl3_e1, e2, e3, e5p0 and e6: an Error object adds the previous object's query Bioseqs once more as a data source, so an id of theirs that nothing bound conflicts (e2 and e6: the held report loses its title and HSP rows); wkfl3_e4 and e5 (with the default prefetch) are controls. wkfl3_ds1 to ds4 (-subject): an id that a -subject Bioseq answered stays bound to it; ds6 is a control; ds7: a lookup that finds nothing binds nothing. In the names, the suffix p0 = PRE_FETCH_SEQS_LIMIT=0.
+wkfl3_d1_15	-archive in/wkfl3_d1.asn -outfmt 15
+wkfl3_d1_16	-archive in/wkfl3_d1.asn -outfmt 16
+wkfl3_d2_15	-archive in/wkfl3_d2.asn -outfmt 15
+wkfl3_d2_16	-archive in/wkfl3_d2.asn -outfmt 16
+wkfl3_d5_15	-archive in/wkfl3_d5.asn -outfmt 15
+wkfl3_d5_16	-archive in/wkfl3_d5.asn -outfmt 16
+wkfl3_j1_15	-archive in/wkfl3_j1.asn -outfmt 15
+wkfl3_j1_16	-archive in/wkfl3_j1.asn -outfmt 16
+wkfl3_j2_15	-archive in/wkfl3_j2.asn -outfmt 15
+wkfl3_j2_16	-archive in/wkfl3_j2.asn -outfmt 16
+wkfl3_j3_15	-archive in/wkfl3_j3.asn -outfmt 15
+wkfl3_j3_16	-archive in/wkfl3_j3.asn -outfmt 16
+wkfl3_e1_15	-archive in/wkfl3_e1.asn -outfmt 15
+wkfl3_e1_16	-archive in/wkfl3_e1.asn -outfmt 16
+wkfl3_e2_15	-archive in/wkfl3_e2.asn -outfmt 15
+wkfl3_e2_16	-archive in/wkfl3_e2.asn -outfmt 16
+wkfl3_e3_15	-archive in/wkfl3_e3.asn -outfmt 15
+wkfl3_e3_16	-archive in/wkfl3_e3.asn -outfmt 16
+wkfl3_e4_15	-archive in/wkfl3_e4.asn -outfmt 15
+wkfl3_e4_16	-archive in/wkfl3_e4.asn -outfmt 16
+wkfl3_e5_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_e5.asn -outfmt 15
+wkfl3_e5_16p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_e5.asn -outfmt 16
+wkfl3_e5_15	-archive in/wkfl3_e5.asn -outfmt 15
+wkfl3_e5_16	-archive in/wkfl3_e5.asn -outfmt 16
+wkfl3_ds1_15	-archive in/wkfl3_ds1.asn -outfmt 15
+wkfl3_ds1_16	-archive in/wkfl3_ds1.asn -outfmt 16
+wkfl3_ds2_15	-archive in/wkfl3_ds2.asn -outfmt 15
+wkfl3_ds2_16	-archive in/wkfl3_ds2.asn -outfmt 16
+wkfl3_e6_15	-archive in/wkfl3_e6.asn -outfmt 15
+wkfl3_e6_16	-archive in/wkfl3_e6.asn -outfmt 16
+wkfl3_ds3_15	-archive in/wkfl3_ds3.asn -outfmt 15
+wkfl3_ds3_16	-archive in/wkfl3_ds3.asn -outfmt 16
+wkfl3_ds4_15	-archive in/wkfl3_ds4.asn -outfmt 15
+wkfl3_ds4_16	-archive in/wkfl3_ds4.asn -outfmt 16
+wkfl3_ds6_15	-archive in/wkfl3_ds6.asn -outfmt 15
+wkfl3_ds6_16	-archive in/wkfl3_ds6.asn -outfmt 16
+wkfl3_ds7_15	-archive in/wkfl3_ds7.asn -outfmt 15
+wkfl3_ds7_16	-archive in/wkfl3_ds7.asn -outfmt 16

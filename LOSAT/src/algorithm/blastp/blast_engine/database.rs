@@ -4929,6 +4929,10 @@ impl ListedTitles<'_> {
     /// (`HitLoads::reaches_batch`).
     /// `delta_loads`: a call of deltablast's round 1, whose batch's loads come after the reads of
     /// all of its calls, adds its subjects there (`DeltaResult::title_loads`).
+    /// `run_reads`: what the run reads of each subject by rank, with the walk of the call's reports
+    /// that answers it, for the loads that LOSAT does not model (`shared::narrow_title_loads`);
+    /// `None` for an app whose loads after its reports the walk does not hold (psiblast,
+    /// deltablast, rpsblast).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
@@ -4936,6 +4940,10 @@ impl ListedTitles<'_> {
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         (title_reads, run_ends): (shared::TitleReads, bool),
         delta_loads: Option<&std::sync::Mutex<Vec<u32>>>,
+        mut run_reads: Option<(
+            &crate::report::db_subject::HitLoads,
+            &mut dyn FnMut(usize) -> shared::RankReads,
+        )>,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -5001,6 +5009,16 @@ impl ListedTitles<'_> {
                 (title_reads, subjects.listed()),
                 self.program,
             )?;
+            // Before the next batch's reads.
+            if let Some((loads, reads)) = &mut run_reads {
+                let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
+                shared::narrow_title_loads(
+                    db,
+                    loads,
+                    |ordinal| self.parsed.get(rank(ordinal)?)?.as_deref(),
+                    |ordinal| rank(ordinal).map_or(shared::RankReads::Loaded, &mut **reads),
+                );
+            }
             if !batch_posts.is_empty() {
                 posts.push((batch.start, batch_posts));
             }

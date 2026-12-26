@@ -1581,6 +1581,20 @@ pub(crate) fn reported_subjects(
             .iter()
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
     };
+    // Before the next batch's Seq-aligns, where the call's reports are one batch's: the loads of
+    // the last batch, whose posts were taken before this walk.
+    shared::narrow_title_loads(
+        &database.db,
+        &loads,
+        |ordinal| titled_parsed(titles, ordinal as usize),
+        |ordinal| {
+            ordinals
+                .binary_search(&ordinal)
+                .map_or(shared::RankReads::Loaded, |rank| {
+                    run_reads.of(rank, reports)
+                })
+        },
+    );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;

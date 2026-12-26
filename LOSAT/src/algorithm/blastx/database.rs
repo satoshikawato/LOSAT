@@ -1073,11 +1073,20 @@ impl ReportedSubjects {
         // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
         // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
         // run.
-        let pairwise_shows = |oid: usize| {
-            reports
-                && pairwise
-                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
-        };
+        let run_read =
+            |oid: usize| shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid));
+        let pairwise_shows = |oid: usize| reports && pairwise && run_read(oid).shows();
+        // Before the next batch's Seq-aligns: the loads of this one, which `native::batch_titles`
+        // took before this walk. Not RPSTBLASTN's, whose caches NCBI makes for each batch and
+        // volume (`shared::TitleReads::of_outfmts`).
+        if database.program != super::args::ProgramName::RPSTBLASTN.refusal {
+            shared::narrow_title_loads(
+                &database.db,
+                &loads,
+                |ordinal| parsed.get(&(ordinal as usize)).map(Arc::as_ref),
+                |ordinal| run_read(ordinal as usize),
+            );
+        }
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();

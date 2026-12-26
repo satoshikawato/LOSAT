@@ -7632,8 +7632,11 @@ fn seq_align_title_posts(
 /// loads them ([`TitleReads::Prefetched`]), the posts of those loads ([`prefetch_title_posts`]),
 /// with the run's taxonomy database and the record of its lookups that the batch's prefetch meets
 /// (`lookups`: [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
-/// after it); [`TitleReads::Reports`]: LOSAT does not model whether they are loaded
-/// (`SeqDb::header_load_unsure`), and refused their titles that post ([`check_reported_title`]).
+/// after it); [`TitleReads::Reports`]: LOSAT does not model the order and number of their loads,
+/// so each may leave its header record in its slot or not from the next read on
+/// (`SeqDb::pend_header_loads`), but those that the walk of the batch's reports then finds that no
+/// load reads ([`narrow_title_loads`]); the titles that post of the loaded ones are refused
+/// ([`check_reported_title`]), of the others not ([`RankReads::SeqAligns`]).
 /// With that warning, LOSAT's refusal, which names the first of `reads` whose title posts (the
 /// order of that warning among the Seq-aligns' or the loads' posts is not modelled,
 /// [`utf8_title_order_refusal`]).
@@ -7803,15 +7806,52 @@ fn batch_title_loads(
 
 /// The loads of a batch's subjects `subjects`, which LOSAT does not model
 /// ([`TitleReads::Reports`]), after the reads of its Seq-aligns: each may leave its header record
-/// in its slot of NCBI's cache or not (`SeqDb::header_load_unsure`).
+/// in its slot of NCBI's cache or not (`SeqDb::header_load_unsure`), from the next read of a
+/// header record on (`SeqDb::pend_header_loads`), but those that [`narrow_title_loads`] leaves out.
 #[cold]
 pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
-    for at in subjects
-        .iter()
-        .filter_map(|&ordinal| db.location_of(ordinal))
-    {
-        db.header_load_unsure(at, false);
+    db.pend_header_loads(subjects);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1460
+// A lookup of a Seq-align id reads the headers of the sequences that hold its accession
+// (`x_CheckVersions`), and the load reads that of the sequence it gives, which may be another one
+// of the batch: a load of one subject may read the record of another with parsed Seq-ids. A
+// sequence without them has the id `gnl|BL_ORD_ID|n` alone, which no other lookup takes but that
+// of a parsed id of this form.
+/// Leaves out, of the loads of the last batch that LOSAT does not model ([`unsure_title_loads`]),
+/// those of the subjects that no load of the batch reads: `reads` (what the run reads of the
+/// subject of an ordinal id, by the walk of that batch's reports: [`RunReads`]) is not
+/// [`RankReads::Loaded`]. Their slots of NCBI's cache then hold what the Seq-aligns' reads left,
+/// so a later title that posts there is written. Asked before the next batch's Seq-aligns, of a
+/// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
+/// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
+/// another subject's id may read, and every one where such a subject has an id of the ordinal form.
+/// `loads`, the walk, tells whether a subject may be read by no load; nothing is done otherwise,
+/// nor where no title of the run posts.
+pub(crate) fn narrow_title_loads<'p>(
+    db: &SeqDb,
+    loads: &crate::report::db_subject::HitLoads,
+    parsed: impl Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    mut reads: impl FnMut(u32) -> RankReads,
+) {
+    if !db.replaced_titles() || !loads.leaves_unread() {
+        return;
     }
+    let ordinal_form = |ordinal: u32| {
+        parsed(ordinal).is_some_and(|subject| {
+            let mut lines = subject.deflines().iter();
+            lines.any(|line| crate::seqid::defline_set::replaces_an_id(&line.ids))
+        })
+    };
+    db.narrow_header_loads(|pending| {
+        if !pending.iter().any(|&ordinal| ordinal_form(ordinal)) {
+            pending.retain(|&ordinal| {
+                parsed(ordinal).is_some() || reads(ordinal) == RankReads::Loaded
+            });
+        }
+    });
 }
 
 /// LOSAT's refusal of a batch whose reads post NCBI's warning of a UTF8String header (803.10) and

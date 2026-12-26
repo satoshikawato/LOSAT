@@ -2268,6 +2268,16 @@ pub(super) fn prefetch_reported_subjects(
     let reaches = |batch: &&RangedBatch| hit_loads.reaches_batch(batch.searched.start, None);
     let reached = query_batches.iter().filter(reaches);
     let run_ends = !query_batches.iter().all(|batch| reaches(&batch));
+    // What the run reads of each subject (`shared::RunReads`, as `check_answer_reports` asks it),
+    // for the title posts of a search whose loads are all its reports' (`title_posts`).
+    let mut run_reads = crate::algorithm::common::database::RunReads::new(
+        hit_loads,
+        batch_prefetch,
+        batch_ranges,
+        |rank: usize| rank,
+        listed_titles.as_ref().map_or(0, |titles| titles.ranks()),
+    );
+    let mut run_read = |rank| run_reads.of(rank, || database::report_pairs(hit_lists));
     let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
             titles.title_posts(
@@ -2283,6 +2293,10 @@ pub(super) fn prefetch_reported_subjects(
                 }),
                 (title_reads, run_ends),
                 reports.delta_result.map(|result| result.title_loads),
+                (!args.app.prunes_after_traceback()).then_some((
+                    hit_loads,
+                    &mut run_read as &mut dyn FnMut(usize) -> RankReads,
+                )),
             )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).

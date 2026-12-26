@@ -3011,6 +3011,18 @@ pub(super) fn reported_subjects(
             .as_ref()
             .map_or(shared::RankReads::Loaded, |reads| reads[rank as usize])
     };
+    // Before the next batch's Seq-aligns, where the call's reports are one batch's (the report
+    // stream's): the loads of the last batch, which `batch_titles` took before this walk.
+    shared::narrow_title_loads(
+        &database.db,
+        &loads,
+        |ordinal| titled_parsed(titles, ordinal as usize),
+        |ordinal| {
+            ordinals
+                .binary_search(&ordinal)
+                .map_or(shared::RankReads::Loaded, |rank| read_of(rank as u32))
+        },
+    );
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();

@@ -3883,7 +3883,8 @@ fn a_part_without_page_returns_holds_at_most_twice_its_chunks() {
     }
 }
 
-/// Bucket 0 fills `units` units of `chunks`; every append after them meets the refusal.
+/// Bucket 0 fills `units` units of `chunks`; the first append after them meets the refusal, which
+/// the later ones keep.
 fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
     let buckets = chunks.next.len() as u32;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
@@ -3900,6 +3901,8 @@ fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
     for i in 0..500u32 {
         chunks.one(cell(if i == 0 { 0 } else { i % buckets }, i));
         assert!(chunks.store.refused, "the next slab is refused");
+        // The allocator would serve it again: a refused part asks no more.
+        X_TEST_REFUSED_BYTES.set(usize::MAX);
         assert_eq!(chunks.store.arena.slabs.len(), slabs, "no allocation");
         assert_eq!(counts(&chunks), [filled, 0, 0, 0]);
     }

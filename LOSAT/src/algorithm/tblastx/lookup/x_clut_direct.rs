@@ -5533,7 +5533,8 @@ const X_BX_RUN: usize = 16;
 
 const _: () = assert!(X_BX_SLAB_UNITS * X_BX_UNIT + 4096 == X_MAPPED_BYTES);
 // Homes and growth runs end where a slab does.
-const _: () = assert!(X_BX_SLAB_UNITS % X_BX_RUN == 0 && X_BX_GROUPS % X_BX_RUN == 0);
+const _: () =
+    assert!(X_BX_SLAB_UNITS.is_multiple_of(X_BX_RUN) && X_BX_GROUPS.is_multiple_of(X_BX_RUN));
 
 // No NCBI counterpart: memory only (`X_BX_GROUPS`).
 /// How BLASTX's bucket fill (`x_bx_buckets_with`) cuts its parts' chunks (`XBucketChunks`), decided

@@ -4810,25 +4810,23 @@ impl ListedTitles<'_> {
         (hit_lists, batch): (&[Option<BlastpHitList>], std::ops::Range<usize>),
         traceback: Option<&[TracebackTitles]>,
     ) -> anyhow::Error {
-        let Some(traceback) = traceback else {
-            return ErrorAfterBatchReports::of_seq_aligns(
-                error,
-                self.seq_align_reads(hit_lists, batch),
-            );
-        };
-        let queries = traceback.get(batch).unwrap_or_default().iter();
-        if error.is::<ErrorAfterBatchReports>() {
-            if let Some(refusal) = queries.clone().find_map(|titles| {
-                self.check_rank_title(database, titles.replaced?, shared::TitleReads::Reports)
-                    .err()
-            }) {
-                return refusal;
+        let reads: Vec<u32> = if let Some(traceback) = traceback {
+            let queries = traceback.get(batch).unwrap_or_default().iter();
+            if error.is::<ErrorAfterBatchReports>() {
+                if let Some(refusal) = queries.clone().find_map(|titles| {
+                    self.check_rank_title(database, titles.replaced?, shared::TitleReads::Reports)
+                        .err()
+                }) {
+                    return refusal;
+                }
             }
-        }
-        ErrorAfterBatchReports::of_seq_aligns(
-            error,
-            queries.flat_map(|titles| titles.reads.iter().copied()),
-        )
+            queries
+                .flat_map(|titles| titles.reads.iter().copied())
+                .collect()
+        } else {
+            self.seq_align_reads(hit_lists, batch)
+        };
+        ErrorAfterBatchReports::of_seq_aligns(error, reads)
     }
 
     /// NCBI's posts of the titles that each batch of `batches` (the queries of each, with the

@@ -1,4 +1,5 @@
 use super::super::build_two_stage_lookup;
+use super::super::x_mb_lookup_once::Kept;
 use super::*;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
@@ -76,7 +77,7 @@ pub(crate) fn random_case(
 /// loop's statements, part by part; checked against the loop below), for the tests of
 /// `x_mb_lookup_once.rs`.
 pub(crate) fn fill_old(parts: usize, words: &Words<'_>, tables: Tables<'_>) {
-    fill_mode(false, false, parts, words, None, tables, false, false);
+    fill_mode(false, false, parts, words, None, tables, false, Kept::No);
 }
 
 // The fill of this module without the read-once fill refuses the database word counts of
@@ -115,7 +116,7 @@ fn pairpar_fill_takes_no_word_counts() {
             x_h24: false,
         },
         false,
-        false,
+        Kept::No,
     );
 }
 
@@ -176,7 +177,7 @@ fn partitioned_fill_builds_the_same_tables() {
                     x_h24: false,
                 },
                 false,
-                false,
+                Kept::No,
             );
             let mut longest_chain = 2usize;
             for &value in &helper_array {
@@ -250,7 +251,7 @@ pub(crate) fn fill_h24(
             x_h24: true,
         },
         in_pool,
-        false,
+        Kept::No,
     );
     (
         widen(&hashtable, cells),
@@ -353,7 +354,7 @@ fn partitioned_fill_on_a_pool_builds_the_same_tables() {
                         x_h24: false,
                     },
                     true,
-                    false,
+                    Kept::No,
                 );
                 (hashtable, next_pos, pv_array)
             });
@@ -415,7 +416,7 @@ fn build_with(
             x_h24: false,
         },
         in_pool,
-        false,
+        Kept::No,
     );
     b
 }

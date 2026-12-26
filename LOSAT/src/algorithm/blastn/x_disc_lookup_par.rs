@@ -2009,9 +2009,9 @@ fn csr_on_pool_steps(
 /// region), and only the marked pages of the regions of `2^region_shift` pages (by address) whose
 /// pages in the array the first chunk all writes (`select_pages`).
 #[derive(Clone, Copy, Debug)]
-struct PrefaultRule {
+pub(super) struct PrefaultRule {
     min_words_per_page: usize,
-    region_shift: u32,
+    pub(super) region_shift: u32,
 }
 
 /// No NCBI counterpart (scheduling only): the rule of `fill`. Regions of 512 pages, the 2 MiB of a
@@ -2023,8 +2023,14 @@ struct PrefaultRule {
 /// size 12 with 160 positions per page; with these regions max RSS was #263's at every size
 /// measured. And at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per page of the cells in the
 /// first chunk: below 8 no region was complete in any case measured (the round touched nothing),
-/// and the marks and the round's own allocations are skipped there.
-const PREFAULT_RULE: PrefaultRule = PrefaultRule {
+/// and the marks and the round's own allocations are skipped there. LOSAT_X_MBLUTPREFAULT's round
+/// (`x_mb_lookup_once.rs`) takes these regions (`region_shift`, `full_regions`, `each_region`) on
+/// the marks of its whole fill, without the first-chunk gate, and touches every marked page after
+/// advising off huge pages each region of which it marks fewer than half of the table's pages and
+/// at least one (`select_advice`; the regions at the table's ends too, judged on the table's own
+/// pages in them; none in a fresh table that LOSAT_X_MBLUTKEEP may give a later build of the batch
+/// loop, `x_mb_lookup_once::Kept::Later`).
+pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,
 };
@@ -2055,24 +2061,71 @@ unsafe fn select_pages(faults: &Faults, parts: usize, bases: [usize; 3], region_
                 *word |= unsafe { faults.marks[k].word(r, w) };
             }
         }
-        let marked = |p: usize| all[p >> 6] & (1u64 << (p & 63)) != 0;
-        let base = bases[k] / PAGE_BYTES;
-        let mut p0 = 0;
-        while p0 < pages {
-            let region = (base + p0) >> region_shift;
-            let p1 = (((region + 1) << region_shift) - base).min(pages);
-            // A region qualifies when all its pages are pages of the array (none beyond its first
-            // or last page, which may be another allocation's) and all are marked.
-            let inside =
-                region << region_shift >= base && (region + 1) << region_shift <= base + pages;
-            if inside && (p0..p1).all(marked) {
+        full_regions(
+            &all,
+            pages,
+            bases[k] / PAGE_BYTES,
+            region_shift,
+            |p0, p1| {
                 for p in p0..p1 {
                     // SAFETY: no job is running; row 0 of the fill's own bits.
                     unsafe { faults.touch[k].mark(0, p) };
                 }
+            },
+        );
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the regions of `2^region_shift` pages (by address: the
+/// page number of an address, shifted) of an array of `pages` pages whose first page is the
+/// address's page `base`, and their pages set in `marked` (one bit per page of the array, page 0
+/// first): calls `keep(p0, p1)`, in rising order, for the pages `p0 .. p1` of each region that lies
+/// within the array's pages and whose pages are all set, and returns the number of regions within
+/// the array's pages that have a page not set. A region qualifies when all its pages are pages of
+/// the array (none beyond its first or last page, which may be another allocation's) and all are
+/// set (`each_region`). (`select_pages`, and LOSAT_X_MBLUTPREFAULT's round in
+/// `x_mb_lookup_once.rs`.)
+pub(super) fn full_regions(
+    marked: &[u64],
+    pages: usize,
+    base: usize,
+    region_shift: u32,
+    mut keep: impl FnMut(usize, usize),
+) -> usize {
+    let set = |p: usize| marked[p >> 6] & (1u64 << (p & 63)) != 0;
+    let mut partial = 0;
+    each_region(pages, base, region_shift, |p0, p1, inside| {
+        if inside {
+            if (p0..p1).all(set) {
+                keep(p0, p1);
+            } else {
+                partial += 1;
             }
-            p0 = p1;
         }
+    });
+    partial
+}
+
+/// No NCBI counterpart (scheduling only): the regions of `2^region_shift` pages (by address, as
+/// `full_regions`) that hold a page of an array of `pages` pages whose first page is the
+/// address's page `base`: calls `each(p0, p1, inside)`, in rising order, for the array's pages
+/// `p0 .. p1` of each, with `inside` when all the region's pages are pages of the array (the
+/// region at either end of the array may reach beyond it, into pages that may be another
+/// allocation's). (`full_regions`, and LOSAT_X_MBLUTPREFAULT's round in `x_mb_lookup_once.rs`,
+/// which also takes the regions at the ends.)
+pub(super) fn each_region(
+    pages: usize,
+    base: usize,
+    region_shift: u32,
+    mut each: impl FnMut(usize, usize, bool),
+) {
+    let mut p0 = 0;
+    while p0 < pages {
+        let region = (base + p0) >> region_shift;
+        let p1 = (((region + 1) << region_shift) - base).min(pages);
+        let inside = region << region_shift >= base && (region + 1) << region_shift <= base + pages;
+        each(p0, p1, inside);
+        p0 = p1;
     }
 }
 

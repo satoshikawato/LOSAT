@@ -1580,6 +1580,7 @@ fn build_mb_lookup(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> MbLookupTable {
     debug_assert_eq!(queries_blastna.len(), query_offsets.len());
@@ -1654,6 +1655,16 @@ fn build_mb_lookup(
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, 0),
         None => (vec![0u32; x_table_words], false, x_table_words),
+    };
+    // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the read-once
+    // fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no advice on a fresh
+    // one that the keep may give a later build of the loop (`x_kept_later`).
+    let x_kept = if x_resident {
+        x_mb_lookup_once::Kept::Resident
+    } else if x_kept_later && x_keep.is_some() {
+        x_mb_lookup_once::Kept::Later
+    } else {
+        x_mb_lookup_once::Kept::No
     };
     let mut next_pos = if x_csr_layout {
         Vec::new()
@@ -1735,7 +1746,7 @@ fn build_mb_lookup(
                 x_h24,
             },
             true,
-            x_resident,
+            x_kept,
         );
     } else {
         let x_tables = &mut XMbTables {
@@ -1870,13 +1881,16 @@ pub(crate) fn build_two_stage_lookup(
         approx_table_entries,
         ascending_cells,
         None,
+        false,
         None,
     )
 }
 
 /// `build_two_stage_lookup` with the batch loop's keep of LOSAT_X_MBLUTKEEP (`x_keep`: the
-/// table is built on the kept one when it has the size, and goes back to it when dropped) and the
-/// letters the search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
+/// table is built on the kept one when it has the size, and goes back to it when dropped), whether
+/// a later build of the loop may take the table from it (`x_kept_later`: a fresh table then
+/// gets no advice in the prefault round, `x_mb_lookup_once::Kept::Later`) and the letters the
+/// search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
 pub(crate) fn build_two_stage_lookup_kept(
     queries_blastna: &[&[u8]],
     query_offsets: &[i32],
@@ -1888,6 +1902,7 @@ pub(crate) fn build_two_stage_lookup_kept(
     approx_table_entries: usize,
     ascending_cells: bool,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
+    x_kept_later: bool,
     x_scan_letters: Option<u64>,
 ) -> TwoStageLookup {
     let debug_mode = crate::utils::xdiag::var("BLEMIR_DEBUG").is_ok();
@@ -1911,6 +1926,7 @@ pub(crate) fn build_two_stage_lookup_kept(
         approx_table_entries,
         ascending_cells,
         x_keep,
+        x_kept_later,
         x_scan_letters,
     );
 

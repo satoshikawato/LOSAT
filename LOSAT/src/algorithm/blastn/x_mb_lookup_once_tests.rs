@@ -1,7 +1,8 @@
-use super::super::x_disc_lookup_par::PAGE_BYTES;
+use super::super::x_disc_lookup_par::{nonzero_pages, PAGE_BYTES};
 use super::super::x_mb_lookup_par::tests::{random_case, repeat_case, Lcg};
 use super::super::{build_two_stage_lookup, MaskedInterval};
 use super::*;
+use std::collections::BTreeSet;
 
 /// The tables of one fill.
 #[derive(Debug, PartialEq, Eq)]
@@ -149,7 +150,7 @@ impl Case {
         pv0: &[PvArrayType],
     ) -> (Built, OnceStats) {
         let (b, stats) = self.once_mode(shape, parts, in_pool, chunk, helper0, pv0, true, true);
-        check_prefault(&b.hashtable, &stats, self.first_chunk(chunk), true);
+        check_prefault(&b.hashtable, None, &stats, self.positions(), true);
         (b, stats)
     }
 
@@ -165,6 +166,25 @@ impl Case {
         helper0: &[u32],
         pv0: &[PvArrayType],
         prefault: bool,
+        bar: bool,
+    ) -> (Built, OnceStats) {
+        self.once_kept(
+            shape, parts, in_pool, chunk, helper0, pv0, prefault, false, bar,
+        )
+    }
+
+    /// `once_mode` with `fill_chunked`'s `kept_later` given (`Kept::Later`: no advice).
+    #[allow(clippy::too_many_arguments)]
+    fn once_kept(
+        &self,
+        shape: (usize, usize),
+        parts: usize,
+        in_pool: bool,
+        chunk: usize,
+        helper0: &[u32],
+        pv0: &[PvArrayType],
+        prefault: bool,
+        kept_later: bool,
         bar: bool,
     ) -> (Built, OnceStats) {
         let (cells, bts) = shape;
@@ -192,6 +212,7 @@ impl Case {
             false,
             chunk,
             prefault,
+            kept_later,
             bar,
         );
         (b, stats)
@@ -200,7 +221,7 @@ impl Case {
     /// LOSAT_X_MB24: the read-once fill from zero start values into 3-byte elements of `cells`
     /// cells (newest first), with LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
     /// given and the round checked on the words of the heads (`check_prefault`); the tables
-    /// widened, and the pages touched.
+    /// widened, and the pages touched (in the regions the fill writes in full, in the others).
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -215,7 +236,7 @@ impl Case {
         chunk: usize,
         prefault: bool,
         bar: bool,
-    ) -> (Built, OnceStats, usize) {
+    ) -> (Built, OnceStats, (usize, usize, usize)) {
         use super::super::x_mb_narrow::{widen, words_for};
         assert!(!self.ascending);
         let cells = reference.hashtable.len();
@@ -245,9 +266,10 @@ impl Case {
             false,
             chunk,
             prefault,
+            false,
             bar,
         );
-        let pages = check_prefault(&hashtable, &stats, self.first_chunk(chunk), prefault);
+        let pages = check_prefault(&hashtable, Some(cells), &stats, self.positions(), prefault);
         b.hashtable = widen(&hashtable, cells);
         b.next_pos = widen(&next_pos, self.next_len());
         (b, stats, pages)
@@ -345,9 +367,10 @@ impl Case {
             false,
             chunk,
             true,
+            false,
             true,
         );
-        check_prefault(&b.hashtable, &stats, self.first_chunk(chunk), true);
+        check_prefault(&b.hashtable, None, &stats, self.positions(), true);
         (b, stats)
     }
 
@@ -356,33 +379,64 @@ impl Case {
         let refs = self.refs();
         segments(&self.words(&refs)).1
     }
-
-    /// The positions of the first chunk of the processing order for chunks of `chunk` (the
-    /// last stream chunk for `ascending_cells`).
-    fn first_chunk(&self, chunk: usize) -> usize {
-        let (total, chunk) = (self.positions(), chunk.max(1));
-        if self.ascending && total > 0 {
-            total - (total.div_ceil(chunk) - 1) * chunk
-        } else {
-            chunk.min(total)
-        }
-    }
 }
 
-/// The prefault round of a fill of `v` (`hashtable` as filled in place) with
-/// LOSAT_X_MBLUTPREFAULT `prefault` and a first chunk of `first` positions, from its log of
-/// writes (`OnceStats::touch_log`): each wrote 0 over 0; the round ran once exactly when the
-/// switch is on and the first chunk has at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per
-/// 1,024 cells of `hashtable`, never otherwise; and the pages it wrote to are exactly the pages
-/// the first chunk wrote (`OnceStats::first_pages`), each once, when it ran. So it maps no page
-/// the fill does not write, and misses none of the first chunk's. Returns the number of pages
-/// touched.
-fn check_prefault(v: &[u32], stats: &OnceStats, first: usize, prefault: bool) -> usize {
-    let per_page = PREFAULT_MIN_WORDS_PER_PAGE * (v.len() / 1024).max(1);
-    let round = prefault && first > 0 && first >= per_page;
+/// The prefault round of a fill of `v` (`hashtable` as filled in place; with `cells3`, the
+/// words of that many 3-byte cells of LOSAT_X_MB24) of `positions` stream positions with
+/// LOSAT_X_MBLUTPREFAULT `prefault`, from its log of writes (`OnceStats::touch_log`) and of advice
+/// (`OnceStats::advised`), by address in pages of `PAGE_BYTES` and regions of 512, each region
+/// judged on the pages of `v` in it (the regions at `v`'s ends too): each write put 0 over 0 in an
+/// element of `hashtable`, each page once, and only on a page the finished fill wrote
+/// (`nonzero_pages`, or for 3-byte cells `x_mb_narrow::written_pages`, the pages of the words of
+/// their first and last bytes: a cell's last byte may be 0 on a page of its own); the round ran
+/// once exactly when the switch is on, the fill has a position and `v` holds a whole region (2 MiB
+/// by address), never otherwise; it touched whole every region within `v` whose 512 pages the fill
+/// all wrote, and every region at an end whose pages in `v` the fill all wrote when the marks took
+/// every chunk. A region touched whole is not advised. Where the round advises (`x_is_mapped`),
+/// the advised ranges are whole pages inside `v`, page-aligned, rising, with no two adjacent
+/// (coalesced), and their pages are exactly the pages whole inside `v` of the regions touched
+/// below half (fewer than half of their pages in `v` touched, and at least one), each of which has
+/// such a page; on Linux with glibc, where the kernel has transparent huge pages, the first
+/// advised page is in a mapping with the `nh` flag. Elsewhere nothing is advised. When the marks
+/// took every chunk, the pages touched in a region touched in part are exactly those the fill
+/// wrote there. So a huge page the round can map in a region within `v` holds no more pages the
+/// fill does not write than pages it writes (in a region at an end of `v`, pages beyond it too),
+/// and it misses no region within `v` the fill writes in full. Returns the pages touched in the
+/// regions within `v` touched whole, in the regions at its ends touched whole and in the regions
+/// touched in part.
+fn check_prefault(
+    v: &[u32],
+    cells3: Option<usize>,
+    stats: &OnceStats,
+    positions: usize,
+    prefault: bool,
+) -> (usize, usize, usize) {
+    check_prefault_advice(v, cells3, stats, positions, prefault, true)
+}
+
+/// `check_prefault` of a fill whose round may advise (`advice`) or not (`fill_chunked`'s
+/// `kept_later`, `Kept::Later`: nothing advised, every region touched as where the round does not
+/// advise).
+fn check_prefault_advice(
+    v: &[u32],
+    cells3: Option<usize>,
+    stats: &OnceStats,
+    positions: usize,
+    prefault: bool,
+    advice: bool,
+) -> (usize, usize, usize) {
+    let written = match cells3 {
+        Some(cells) => super::super::x_mb_narrow::written_pages(v, cells),
+        None => nonzero_pages(v),
+    };
+    let address = v.as_ptr() as usize;
+    let end = address + 4 * v.len();
+    let (b, e) = (address / PAGE_BYTES, end.div_ceil(PAGE_BYTES));
+    let whole = address.div_ceil(PAGE_BYTES)..end / PAGE_BYTES;
+    let round = prefault && positions > 0 && b.div_ceil(512) < e / 512;
     assert_eq!(stats.prefault_rounds, usize::from(round), "{stats:?}");
     assert_eq!(stats.touches, stats.touch_log.len());
-    let mut touched = std::collections::BTreeSet::new();
+    let mut touched = BTreeSet::new();
     for t in &stats.touch_log {
         assert!(
             t.array == HASHTABLE && t.before == 0 && t.after == 0 && t.index < v.len(),
@@ -392,18 +446,114 @@ fn check_prefault(v: &[u32], stats: &OnceStats, first: usize, prefault: bool) ->
             t.index,
             t.array
         );
-        let page = (v.as_ptr() as usize + 4 * t.index) / PAGE_BYTES;
+        let page = (address + 4 * t.index) / PAGE_BYTES;
         assert!(touched.insert(page), "page {page} touched twice");
+        assert!(written.contains(&page), "page {page} touched, not written");
     }
-    if round {
-        assert_eq!(
-            touched, stats.first_pages,
-            "touched / the first chunk's pages"
+    let advise = round && advice && crate::utils::x_mapped::x_is_mapped(4 * v.len());
+    let mut advised = BTreeSet::new();
+    let mut last = None;
+    for &(start, bytes) in &stats.advised {
+        assert!(advise, "advised {start:#x} +{bytes} without the advice");
+        assert!(
+            start.is_multiple_of(PAGE_BYTES) && bytes.is_multiple_of(PAGE_BYTES) && bytes > 0,
+            "advised {start:#x} +{bytes}"
         );
-    } else {
-        assert!(touched.is_empty());
+        let (p0, p1) = (start / PAGE_BYTES, (start + bytes) / PAGE_BYTES);
+        assert!(
+            whole.start <= p0 && p1 <= whole.end,
+            "advised pages {p0}..{p1} outside the table's whole pages {whole:?}"
+        );
+        assert!(
+            last.is_none_or(|last| last < p0),
+            "advised ranges not rising or not coalesced: {:?}",
+            stats.advised
+        );
+        last = Some(p1);
+        advised.extend(p0..p1);
     }
-    touched.len()
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some(&(start, _)) = stats.advised.first() {
+        if std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+            assert!(
+                crate::utils::x_mapped::x_vm_flags_at(start)
+                    .iter()
+                    .any(|flag| flag == "nh"),
+                "no nh flag at {start:#x}"
+            );
+        }
+    }
+    let all_marks = stats.marked_chunks == stats.chunks;
+    let (mut full, mut ends, mut part) = (0usize, 0usize, 0usize);
+    let mut expected = BTreeSet::new();
+    for r in (b >> 9)..e.div_ceil(512) {
+        let (p0, p1) = ((r << 9).max(b), ((r + 1) << 9).min(e));
+        let here: BTreeSet<usize> = touched.range(p0..p1).copied().collect();
+        let inside = r << 9 >= b && (r + 1) << 9 <= e;
+        if round && (inside || all_marks) && (p0..p1).all(|p| written.contains(&p)) {
+            assert_eq!(
+                here.len(),
+                p1 - p0,
+                "region {r} written in full, not touched whole"
+            );
+        }
+        if here.len() == p1 - p0 {
+            assert!(
+                advised.range(p0..p1).next().is_none(),
+                "region {r} touched whole and advised"
+            );
+            if inside {
+                full += here.len();
+            } else {
+                ends += here.len();
+            }
+        } else {
+            // Advised: a region of whose `p1 - p0` pages in `v` fewer than half are touched (the
+            // marks) and at least one; one touched at half or more is not.
+            let inner = p0.max(whole.start)..p1.min(whole.end);
+            if advise && !here.is_empty() && here.len() < (p1 - p0) - here.len() {
+                assert!(
+                    !inner.is_empty(),
+                    "region {r} touched below half, no advice reaches it"
+                );
+                expected.extend(inner);
+            }
+            if round && all_marks {
+                let want: BTreeSet<usize> = (p0..p1).filter(|p| written.contains(p)).collect();
+                assert_eq!(
+                    here, want,
+                    "region {r}: touched / written (every chunk marked)"
+                );
+            }
+            part += here.len();
+        }
+    }
+    assert_eq!(
+        advised, expected,
+        "advised / the regions touched below half"
+    );
+    (full, ends, part)
+}
+
+/// A tandem repeat of `len` letters: copies of one random 60-mer, each with 0 to 2 letters set at
+/// random (a 60 bp unit). Its few distinct words leave most pages of a 4^11 or 4^12 table
+/// unwritten, so the fill writes no 2 MiB region in full.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn unit_repeat(rng: &mut Lcg, len: usize) -> Vec<u8> {
+    let unit: Vec<u8> = (0..60).map(|_| rng.below(4) as u8).collect();
+    let mut q = Vec::with_capacity(len + 60);
+    while q.len() < len {
+        let mut copy = unit.clone();
+        for _ in 0..rng.below(3) {
+            copy[rng.below(60) as usize] = rng.below(4) as u8;
+        }
+        q.extend_from_slice(&copy);
+    }
+    q.truncate(len);
+    q
 }
 
 /// The counters of `build_mb_lookup` from its chains (`hashtable` heads, `next_pos` links to 0):
@@ -494,10 +644,10 @@ fn once_fill_builds_the_loops_tables() {
 // and 16 parts and chunks of 7, 1000 positions and the default, with random 4-bit counts and a
 // limit of 8 (about half the words left out) over every cell and over the first half of the cells
 // only: every element of the four arrays and the longest chain equal the loop's with the same
-// counts (`reference_counted`), the prefault round touches exactly the pages of the words kept
-// in the first chunk (`check_prefault`), and words were left out and kept. Without counts the
-// counters from the chains (`chains`) are the loop's (`helper_of`), so the counted reference's
-// are too.
+// counts (`reference_counted`), the prefault round touches exactly the regions of 512 pages
+// that the kept words write in full (`check_prefault`), and words were left out and kept. Without
+// counts the counters from the chains (`chains`) are the loop's (`helper_of`), so the counted
+// reference's are too.
 #[test]
 fn once_fill_with_word_counts_builds_the_loops_tables() {
     let mut rng = Lcg(0x0C0_17ED);
@@ -865,18 +1015,22 @@ fn chain_order_and_longest_chain() {
     }
 }
 
-// LOSAT_X_MBLUTPREFAULT on pools of 2, 5 and 16 threads and off the pool: long repeats and
-// random letters at `lut_word_length` 8, 11 and 12, both `ascending_cells`, first chunks on
-// both sides of `PREFAULT_MIN_WORDS_PER_PAGE` positions per page: the tables are the loop's
-// with the round and without it, the round touches exactly the first chunk's pages
-// (`check_prefault`) and nothing without the switch; some rounds touched thousands of pages,
-// and some fills ran without a round because their first chunk was too short.
+// LOSAT_X_MBLUTPREFAULT on pools of 2, 5 and 16 threads and off the pool: long repeats, a 60 bp
+// tandem repeat (`unit_repeat`) and random letters at `lut_word_length` 8, 11 and 12, both
+// `ascending_cells`, chunks of 4,096 and 70,000 positions and the default: the tables are the
+// loop's with the round and without it, the round touches whole the regions of 512 pages the fill
+// writes in full (one at an end of the table, judged on the table's pages in it, where the marks
+// took every chunk) and, under the advice, the written pages of the others (`check_prefault`),
+// and nothing without the switch; some rounds touched thousands of pages of regions within the
+// table written in full (random letters write every page of most regions), some fills ran no
+// round (a 4^8 table holds no whole region) and some rounds touched only pages of regions written
+// in part (the tandem repeat writes no region in full).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
+fn prefault_touches_the_written_pages_and_changes_no_table() {
     let mut rng = Lcg(0x9F_A017_0003);
     let random = |rng: &mut Lcg, len: usize| (0..len).map(|_| rng.below(4) as u8).collect();
     let mut cases = Vec::new();
@@ -886,10 +1040,15 @@ fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
             Case::one(repeat_case(&mut rng, 40_000), lut + 4, lut, asc),
             lut,
         ));
+        cases.push((
+            Case::one(unit_repeat(&mut rng, 40_000), lut + 4, lut, asc),
+            lut,
+        ));
     }
-    let (mut most, mut skipped) = (0usize, 0usize);
+    let (mut most, mut skipped, mut in_part) = (0usize, 0usize, 0usize);
     for (i, (c, lut)) in cases.iter().enumerate() {
         let (reference, bts, chain) = c.reference(if *lut == 8 { 30_000 } else { 1_000_000 });
+        let positions = c.positions();
         let shape = (reference.hashtable.len(), bts);
         let zeros = (
             vec![0u32; reference.helper_array.len()],
@@ -916,26 +1075,32 @@ fn prefault_touches_the_first_chunks_pages_and_changes_no_table() {
                         )
                     });
                     assert_built(&reference, chain, &b, &format!("{what} {prefault}"));
-                    let pages =
-                        check_prefault(&b.hashtable, &stats, c.first_chunk(chunk), prefault);
+                    let (full, ends, part) =
+                        check_prefault(&b.hashtable, None, &stats, positions, prefault);
                     if prefault {
-                        most = most.max(pages);
+                        most = most.max(full);
                         skipped += usize::from(stats.prefault_rounds == 0);
+                        in_part +=
+                            usize::from(stats.prefault_rounds == 1 && full + ends == 0 && part > 0);
                     }
                 }
             }
         }
     }
     assert!(most > 4_000, "{most}");
-    assert!(skipped > 0);
+    assert!(skipped > 0 && in_part > 0, "{skipped} {in_part}");
 }
 
 // LOSAT_X_MB24: the read-once fill into 3-byte elements, newest first: random cases (`lut_word_length`
 // 4 to 12) off the pool with 1..8 parts and chunks of 7, 1000 positions and the default, then
 // long repeats and random letters at 11 and 12 on pools of 2, 5 and 16 threads (with
-// LOSAT_X_MBLUTPREFAULT and without; first chunks on both sides of the gate): every element of
-// the four arrays and the longest chain equal the loop's, and the round touches exactly the
-// pages of the words that the first chunk wrote (`check_prefault` on the words of the heads).
+// LOSAT_X_MBLUTPREFAULT and without): every element of the four arrays and the longest chain
+// equal the loop's, and the round touches whole the regions of 512 pages whose words the fill
+// writes in full (one at an end of the table, judged on the table's pages in it, where the marks
+// took every chunk) and, under the advice, the written words' pages of the others
+// (`check_prefault` on the words of the heads): thousands of pages of regions within the table
+// written in full for random letters, only pages of regions written in part for the long repeats
+// at 12 (whose words leave pages of every region unwritten).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -966,7 +1131,7 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
             false,
         ));
     }
-    let (mut most, mut skipped) = (0usize, 0usize);
+    let (mut most, mut in_part) = (0usize, 0usize);
     for (i, c) in cases.iter().enumerate() {
         let (reference, bts, chain) = c.reference(1_000_000);
         for threads in [2usize, 5, 16] {
@@ -977,13 +1142,14 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
             for chunk in [4_096usize, 70_000, CHUNK_POSITIONS] {
                 for prefault in [true, false] {
                     let what = format!("case {i} pool {threads} chunk {chunk} {prefault}");
-                    let (b, stats, pages) = pool.install(|| {
+                    let (b, stats, (full, ends, part)) = pool.install(|| {
                         c.once_h24(&reference, bts, threads, true, chunk, prefault, true)
                     });
                     assert_built(&reference, chain, &b, &what);
                     if prefault {
-                        most = most.max(pages);
-                        skipped += usize::from(stats.prefault_rounds == 0);
+                        most = most.max(full);
+                        in_part +=
+                            usize::from(stats.prefault_rounds == 1 && full + ends == 0 && part > 0);
                     }
                     if threads >= 5 && c.positions() >= 40_000 {
                         assert!(stats.owners_with_values >= 2, "{what}: {stats:?}");
@@ -993,14 +1159,21 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
         }
     }
     assert!(most > 4_000, "{most}");
-    assert!(skipped > 0);
+    assert!(in_part > 0);
 }
 
 // LOSAT_X_MBLUTPREFAULT with `hashtable` at element offsets 0, 4 (glibc's mapped blocks) and
-// 1,023 (a first page of one element) in its first page, at `lut_word_length` 11 and 12, on a
-// pool of 5 threads, with a first chunk just at the gate (8 positions per 1,024 cells) and one
-// below it: the tables are the loop's, the round touches exactly the first chunk's pages, and it
-// runs on both sides of the gate as `prefault_gate` says, whatever the offset.
+// 1,023 (a first page of one element) in its first page, at `lut_word_length` 11 and 12, for
+// random letters and a 60 bp tandem repeat (`unit_repeat`), on pools of 2, 5 and 16 threads in
+// chunks of 70,000 positions: the tables are the loop's, every fill runs the round (each table
+// holds a whole region of 512 pages), it touches whole the regions the fill writes in full and,
+// under the advice, the written pages of the others (`check_prefault`, by address: every touched
+// page written, the advised ranges whole pages of the table, coalesced, exactly the regions
+// touched in part, none touched whole), whatever the offset: all but the regions that hold an
+// unwritten page for random letters, among them the region at the table's start where it reaches
+// before the table (judged on the table's pages in it, which the first chunk all marks at
+// `lut_word_length` 11 and offsets 0 and 4), none within the table for the repeat, whose written
+// pages there are all touched in regions written in part.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1013,59 +1186,343 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
         (v, skip + offset)
     }
     let mut rng = Lcg(0x9F_A017_0004);
+    let pools: Vec<_> = [2usize, 5, 16]
+        .into_iter()
+        .map(|threads| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            (threads, pool)
+        })
+        .collect();
+    let (mut fills, mut random_pages, mut repeat_pages, mut heads) =
+        (0usize, 0usize, 0usize, 0usize);
+    for lut in [11usize, 12] {
+        let q: Vec<u8> = (0..200_000).map(|_| rng.below(4) as u8).collect();
+        for (repeat, q) in [(false, q), (true, unit_repeat(&mut rng, 40_000))] {
+            let c = Case::one(q, lut + 4, lut, false);
+            let (reference, bts, chain) = c.reference(1_000_000);
+            let positions = c.positions();
+            let cells = reference.hashtable.len();
+            for (threads, pool) in &pools {
+                for offset in [0usize, 4, 1023] {
+                    let refs = c.refs();
+                    let words = c.words(&refs);
+                    let (mut cells_v, c0) = aligned(cells, offset);
+                    let mut b = Built {
+                        hashtable: Vec::new(),
+                        next_pos: vec![0u32; c.next_len()],
+                        pv_array: vec![0 as PvArrayType; reference.pv_array.len()],
+                        helper_array: vec![0u32; reference.helper_array.len()],
+                    };
+                    let stats = pool.install(|| {
+                        fill_chunked(
+                            *threads,
+                            &words,
+                            None,
+                            Tables {
+                                hashtable: &mut cells_v[c0..c0 + cells],
+                                next_pos: &mut b.next_pos,
+                                pv_array: &mut b.pv_array,
+                                pv_array_bts: bts,
+                                helper_array: &mut b.helper_array,
+                                x_h24: false,
+                            },
+                            true,
+                            false,
+                            70_000,
+                            true,
+                            false,
+                            true,
+                        )
+                    });
+                    let what = format!("lut {lut} repeat {repeat} pool {threads} offset {offset}");
+                    let table = &cells_v[c0..c0 + cells];
+                    let (full, ends, part) = check_prefault(table, None, &stats, positions, true);
+                    assert_eq!(stats.prefault_rounds, 1, "{what}");
+                    fills += 1;
+                    if repeat {
+                        repeat_pages += full;
+                        assert!(part > 0, "{what}");
+                    } else {
+                        random_pages = random_pages.max(full);
+                        // The region at the table's start where it reaches before the table: at
+                        // `lut_word_length` 11 the first chunk marks every page of the table in it
+                        // (some 17 words a page, and the first page holds 1,020 cells or more at
+                        // offsets 0 and 4), so it is touched whole and not advised.
+                        let b0 = table.as_ptr() as usize / PAGE_BYTES;
+                        if lut == 11 && offset < 1023 && !b0.is_multiple_of(512) {
+                            let head = 512 - b0 % 512;
+                            assert!(ends >= head, "{what}: {ends} < {head}");
+                            heads += 1;
+                        }
+                    }
+                    b.hashtable = table.to_vec();
+                    assert_built(&reference, chain, &b, &what);
+                }
+            }
+        }
+    }
+    assert_eq!(fills, 36);
+    assert!(
+        random_pages > 4_000 && repeat_pages == 0 && heads > 0,
+        "{random_pages} {repeat_pages} {heads}"
+    );
+}
+
+// LOSAT_X_MBLUTPREFAULT's marks stop early: random letters at `lut_word_length` 11 (newest
+// first, 150,000 positions in chunks of 70,000: three chunks, the first in stream order) write
+// every page of the 4^11 table in the first chunk, so the marks take that chunk only and the
+// round touches all 512 pages of each region within the table (and, in a region at an end of the
+// table, all its pages in the table where that chunk marks them all, else under the advice the
+// pages it marks); a 60 bp tandem repeat in chunks of 4,096 writes no region in full, so the
+// marks take every chunk and the round touches no region within the table whole, and pages of
+// regions written in part. On a pool of 5 threads (the broadcast) and with 5 parts off the pool
+// (the scopes).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn prefault_marks_stop_once_every_region_is_marked() {
+    let mut rng = Lcg(0x9F_A017_0005);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(5)
         .build()
         .unwrap();
-    let mut rounds = 0;
-    for lut in [11usize, 12] {
-        let q: Vec<u8> = (0..200_000).map(|_| rng.below(4) as u8).collect();
-        let c = Case::one(q, lut + 4, lut, false);
+    let random: Vec<u8> = (0..150_000).map(|_| rng.below(4) as u8).collect();
+    for (repeat, q, chunk) in [
+        (false, random, 70_000usize),
+        (true, unit_repeat(&mut rng, 40_000), 4_096),
+    ] {
+        let c = Case::one(q, 15, 11, false);
         let (reference, bts, chain) = c.reference(1_000_000);
-        let cells = reference.hashtable.len();
-        let gate = PREFAULT_MIN_WORDS_PER_PAGE * (cells >> 10);
-        for chunk in [gate, gate - 1] {
-            for offset in [0usize, 4, 1023] {
-                let refs = c.refs();
-                let words = c.words(&refs);
-                let (mut cells_v, c0) = aligned(cells, offset);
-                let mut b = Built {
-                    hashtable: Vec::new(),
-                    next_pos: vec![0u32; c.next_len()],
-                    pv_array: vec![0 as PvArrayType; reference.pv_array.len()],
-                    helper_array: vec![0u32; reference.helper_array.len()],
-                };
-                let stats = pool.install(|| {
-                    fill_chunked(
-                        5,
-                        &words,
-                        None,
-                        Tables {
-                            hashtable: &mut cells_v[c0..c0 + cells],
-                            next_pos: &mut b.next_pos,
-                            pv_array: &mut b.pv_array,
-                            pv_array_bts: bts,
-                            helper_array: &mut b.helper_array,
-                            x_h24: false,
-                        },
-                        true,
-                        false,
-                        chunk,
-                        true,
-                        true,
-                    )
-                });
-                let what = format!("lut {lut} chunk {chunk} offset {offset}");
-                let table = &cells_v[c0..c0 + cells];
-                check_prefault(table, &stats, c.first_chunk(chunk), true);
-                assert_eq!(stats.prefault_rounds, usize::from(chunk == gate), "{what}");
-                rounds += stats.prefault_rounds;
-                b.hashtable = table.to_vec();
-                assert_built(&reference, chain, &b, &what);
+        let positions = c.positions();
+        let shape = (reference.hashtable.len(), bts);
+        let zeros = (
+            vec![0u32; reference.helper_array.len()],
+            vec![0 as PvArrayType; reference.pv_array.len()],
+        );
+        for in_pool in [true, false] {
+            let what = format!("repeat {repeat} in_pool {in_pool}");
+            let (b, stats) = pool
+                .install(|| c.once_mode(shape, 5, in_pool, chunk, &zeros.0, &zeros.1, true, true));
+            assert_built(&reference, chain, &b, &what);
+            assert_eq!(stats.broadcast, in_pool, "{what}");
+            let (pages, _, part) = check_prefault(&b.hashtable, None, &stats, positions, true);
+            let chunks = positions.div_ceil(chunk);
+            if repeat {
+                assert!(chunks > 2, "{what}: {chunks}");
+                assert_eq!((stats.marked_chunks, pages), (chunks, 0), "{what}");
+                assert!(part > 0, "{what}");
+            } else {
+                assert_eq!(chunks, 3, "{what}");
+                let address = b.hashtable.as_ptr() as usize;
+                let (b0, e) = (
+                    address / PAGE_BYTES,
+                    (address + 4 * b.hashtable.len()).div_ceil(PAGE_BYTES),
+                );
+                let regions = (e / 512).saturating_sub(b0.div_ceil(512));
+                assert!(regions >= 7, "{what}: {regions}");
+                assert_eq!((stats.marked_chunks, pages), (1, 512 * regions), "{what}");
             }
         }
     }
-    assert_eq!(rounds, 6);
+}
+
+// LOSAT_X_MBLUTPREFAULT's advice in whole fills: random letters at `lut_word_length` 12 (4^12
+// cells of 4 bytes, 16,384 pages) in one chunk, 8,000 positions (about 0.49 words a page, so about
+// 39 % of each region's pages written) and 24,000 (1.46 a page, about 77 %), on a pool of 5
+// threads (the broadcast) and with 5 parts off the pool (the scopes): the tables are the loop's,
+// `check_prefault` holds (no region within the table written in full), and where the round
+// advises (`x_is_mapped`) every region within the table is advised at 39 % and none at 77 %, whose
+// regions the round touches in part at half or more. A table the keep may give a later build
+// (`kept_later`, `Kept::Later`) is not advised at either: its tables are the loop's, nothing is
+// advised, and the round touches exactly the pages the fill writes (`check_prefault_advice`
+// without the advice; one chunk, so the marks took every chunk).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn prefault_advises_the_regions_written_below_half() {
+    let mut rng = Lcg(0x9F_A017_0006);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(5)
+        .build()
+        .unwrap();
+    for (len, below) in [(8_000usize, true), (24_000, false)] {
+        let q: Vec<u8> = (0..len).map(|_| rng.below(4) as u8).collect();
+        let c = Case::one(q, 16, 12, false);
+        let (reference, bts, chain) = c.reference(1_000_000);
+        let positions = c.positions();
+        let shape = (reference.hashtable.len(), bts);
+        let zeros = (
+            vec![0u32; reference.helper_array.len()],
+            vec![0 as PvArrayType; reference.pv_array.len()],
+        );
+        for (in_pool, kept_later) in [(true, false), (false, false), (true, true), (false, true)] {
+            let what = format!("{len} letters in_pool {in_pool} kept_later {kept_later}");
+            let (b, stats) = pool.install(|| {
+                c.once_kept(
+                    shape,
+                    5,
+                    in_pool,
+                    CHUNK_POSITIONS,
+                    &zeros.0,
+                    &zeros.1,
+                    true,
+                    kept_later,
+                    true,
+                )
+            });
+            assert_built(&reference, chain, &b, &what);
+            assert_eq!(stats.marked_chunks, stats.chunks, "{what}");
+            let (full, _, part) =
+                check_prefault_advice(&b.hashtable, None, &stats, positions, true, !kept_later);
+            assert!(full == 0 && part > 0, "{what}: {full} {part}");
+            let address = b.hashtable.as_ptr() as usize;
+            let (b0, e) = (
+                address / PAGE_BYTES,
+                (address + 4 * b.hashtable.len()).div_ceil(PAGE_BYTES),
+            );
+            let advised: BTreeSet<usize> = stats
+                .advised
+                .iter()
+                .flat_map(|&(start, bytes)| start / PAGE_BYTES..(start + bytes) / PAGE_BYTES)
+                .collect();
+            let advise = crate::utils::x_mapped::x_is_mapped(4 * b.hashtable.len());
+            let regions = b0.div_ceil(512)..e / 512;
+            assert!(regions.len() >= 31, "{what}: {regions:?}");
+            for r in regions {
+                assert_eq!(
+                    advised.range(r << 9..(r + 1) << 9).next().is_some(),
+                    advise && below && !kept_later,
+                    "{what}: region {r} advised"
+                );
+            }
+        }
+    }
+}
+
+// LOSAT_X_MBLUTPREFAULT's advice (`select_advice`) on marks built by hand, each region judged on
+// the table's own pages in it (the regions at its ends too): advised where fewer than half of them
+// are marked and at least one. A table on a 2 MiB boundary (offset 0) of 2,600 pages: regions
+// 0..512 and 2,048..2,560 marked in full are not advised; pages 600 and 700 of 512..1,024 and
+// 1,100 of 1,024..1,536 mark their two regions below half, advised as one range (adjacent);
+// 1,536..2,048 holds no mark and is not advised; page 2,599 marks the end region 2,560..2,600
+// (which reaches beyond the table) below half, and its 40 pages are advised, and with all 40
+// marked it is not advised. The same table with 256 pages of 512..1,024 marked (half: not
+// advised), 255 of 1,024..1,536 (just below: advised) and 20 of the end region's 40 (half of its
+// own pages, though far below half of 512: not advised), then with 19 of the 40 (advised). A table
+// 16 bytes into a page (offset 4) whose first page is the last of a region: its page 0 and its
+// last page 1,025 (neither whole inside the table) are each the table's only page in an end
+// region, which their mark fills, so neither is advised; 1..513 marked in full is not advised,
+// and page 600 marks 513..1,025 below half, advised whole. A table at offset 4 whose first region
+// holds its pages 0..12 (page 0 not whole inside it) and whose last, 524..1,026, holds 502 (page
+// 1,025 not whole inside it), 12..524 marked in full: 5 of the 12 marked are advised (pages
+// 1..12), 6 are not, and 251 of the 502 are not, 250 are (pages 524..1,025). A table of three
+// pages in one region (offset 4, its first and last not whole inside it): one marked page is below
+// half, and its middle page is advised; two are not. A table of two pages: one marked page is
+// half, not advised. With no mark, or every page marked, nothing is advised.
+#[test]
+fn select_advice_advises_the_regions_marked_below_half() {
+    let at =
+        |base: usize, page: usize, pages: usize| ((base + page) * PAGE_BYTES, pages * PAGE_BYTES);
+    let base = 512 * 1000;
+    let marks = || (0..512usize).chain([600, 700, 1100]).chain(2048..2560);
+    check_select_advice(
+        0,
+        2600 * 1024,
+        base,
+        marks().chain([2599]).collect(),
+        vec![at(base, 512, 1024), at(base, 2560, 40)],
+    );
+    check_select_advice(
+        0,
+        2600 * 1024,
+        base,
+        marks().chain(2560..2600).collect(),
+        vec![at(base, 512, 1024)],
+    );
+    let halves = |end: usize| {
+        (0..512usize)
+            .chain(512..512 + 256)
+            .chain(1024..1024 + 255)
+            .chain(2048..2560 + end)
+            .collect::<BTreeSet<usize>>()
+    };
+    check_select_advice(0, 2600 * 1024, base, halves(20), vec![at(base, 1024, 512)]);
+    check_select_advice(
+        0,
+        2600 * 1024,
+        base,
+        halves(19),
+        vec![at(base, 1024, 512), at(base, 2560, 40)],
+    );
+    let base = 512 * 1000 + 511;
+    check_select_advice(
+        4,
+        1026 * 1024 - 14,
+        base,
+        [0].into_iter().chain(1..513).chain([600, 1025]).collect(),
+        vec![at(base, 513, 512)],
+    );
+    let base = 512 * 1000 + 500;
+    let ends = |head: usize, tail: usize| {
+        (0..head)
+            .chain(12..524)
+            .chain(524..524 + tail)
+            .collect::<BTreeSet<usize>>()
+    };
+    check_select_advice(
+        4,
+        1026 * 1024 - 14,
+        base,
+        ends(5, 251),
+        vec![at(base, 1, 11)],
+    );
+    check_select_advice(
+        4,
+        1026 * 1024 - 14,
+        base,
+        ends(6, 250),
+        vec![at(base, 524, 501)],
+    );
+    let base = 512 * 1000;
+    check_select_advice(4, 2148, base, BTreeSet::from([0]), vec![at(base, 1, 1)]);
+    check_select_advice(4, 2148, base, BTreeSet::from([0, 2]), Vec::new());
+    check_select_advice(4, 1124, base, BTreeSet::from([0]), Vec::new());
+}
+
+/// `select_advice` on a table of `len` elements from page offset `offset` whose first page is the
+/// address's page `base`, marked on the pages `marks`: it returns `ranges`; with no mark, and with
+/// every page marked, it returns none.
+fn check_select_advice(
+    offset: usize,
+    len: usize,
+    base: usize,
+    marks: BTreeSet<usize>,
+    ranges: Vec<(usize, usize)>,
+) {
+    let pages = pages_of(offset, len);
+    assert!(marks.iter().all(|&p| p < pages));
+    let row = |set: &BTreeSet<usize>| {
+        let mut bits = vec![0u64; pages.div_ceil(64)];
+        for &p in set {
+            bits[p >> 6] |= 1u64 << (p & 63);
+        }
+        bits
+    };
+    let what = format!("offset {offset} len {len} base {base}");
+    let got = select_advice(&row(&marks), offset, len, base);
+    assert_eq!(got, ranges, "{what}");
+    let none = select_advice(&row(&BTreeSet::new()), offset, len, base);
+    assert!(none.is_empty(), "{what}: no mark: {none:?}");
+    let every: BTreeSet<usize> = (0..pages).collect();
+    let every = select_advice(&row(&every), offset, len, base);
+    assert!(every.is_empty(), "{what}: every page marked: {every:?}");
 }
 
 // The arena: each reader's region and row on lines of their own, the regions within
@@ -1260,8 +1717,8 @@ fn csr_on_a_pool_is_the_serial_build() {
 // orders (`ascending_cells`), long repeats (many words per cell), all-N queries (chunks whose spans
 // hold no word) and no position at all; chunks of 1 position (small cases, small pools), 7 (words
 // across chunk ends), 1000 and the default (one chunk); with and without the prefault round
-// (`check_prefault`: the broadcast's round touches the first chunk's pages too). The broadcast ran
-// exactly where the switch is on and the fill has a position.
+// (`check_prefault`: the broadcast's round touches the regions the fill writes in full too). The
+// broadcast ran exactly where the switch is on and the fill has a position.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1315,7 +1772,7 @@ fn broadcast_and_scopes_build_the_loops_tables() {
                         assert_eq!(stats.broadcast, bar && positions > 0, "{what}");
                         assert_eq!(stats.chunks, positions.div_ceil(chunk), "{what}");
                         assert_eq!(stats.subranges, stats.subranges_in_order, "{what}");
-                        check_prefault(&b.hashtable, &stats, c.first_chunk(chunk), prefault);
+                        check_prefault(&b.hashtable, None, &stats, positions, prefault);
                         multi_chunk += usize::from(bar && stats.chunks >= 2);
                         rounds += usize::from(bar && stats.prefault_rounds > 0);
                     }

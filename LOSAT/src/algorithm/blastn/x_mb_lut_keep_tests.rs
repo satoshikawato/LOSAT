@@ -297,6 +297,7 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
             1_000_000,
             false,
             keep,
+            keep.is_some(),
             letters,
         )
     };
@@ -322,8 +323,8 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
 // Random queries (ambiguity codes, masks, both cell orders) of tables of 4^4 to 4^12 cells in
 // a row through one keep, one after another and on pools of 2 and 5 threads (the pool fill
-// with the `resident` flag; these queries are too short for the prefault round, which the
-// whole-search tests cover): every build equals the same build on a fresh table, every build
+// with `Kept::Resident` or, on a fresh table, `Kept::Later`; these queries are too short for the
+// prefault round, which the whole-search tests cover): every build equals the same build on a fresh table, every build
 // of no more cells than the kept table takes it (filled by earlier builds), and the elements
 // past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of 4^12
 // cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
@@ -363,6 +364,7 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                     1_000_000,
                     ascending,
                     None,
+                    false,
                     None,
                 );
                 let next_pos_len = queries
@@ -399,6 +401,7 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                     1_000_000,
                     ascending,
                     Some(&keep),
+                    true,
                     None,
                 );
                 let dirty = match before {

@@ -1646,10 +1646,12 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // the preliminary greedy alignment instead: a window around each call's ungapped hit, and
     // the whole subject once a call reads past its window (made then, shared by every chunk
     // and worker of this subject). Off unless the search uses the greedy aligner.
-    // With `-db_hard_mask` a chunk is as long as its range, which can end past the sequence.
+    // With `-db_hard_mask` a chunk is as long as its range (the worker's `db_hard_split` holds
+    // them), which can end past the sequence.
     let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
     let x_letters = if hard {
-        hard_letters(s_seq_packed_full, s_len_full, &soft_ranges)
+        let ranges = &subject_scratch.db_hard_split.ranges;
+        hard_letters(s_seq_packed_full, s_len_full, ranges)
     } else {
         s_len_full
     };

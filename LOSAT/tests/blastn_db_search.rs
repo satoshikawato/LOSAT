@@ -283,6 +283,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
         );
         output.stdout
     };
+    let mut reports = Vec::new();
     for whole in [&[][..], &[("LOSAT_X_BNTBRANGE", "0")][..]] {
         let by_byte = search(whole);
         let rows = String::from_utf8(by_byte.clone()).unwrap();
@@ -301,7 +302,14 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
             search(&off) == by_byte,
             "{whole:?}: LOSAT_X_BNDECODE=0 differs"
         );
+        reports.push(by_byte);
     }
+    // The ranges (the default: EDL933 is longer than the 1 Mi bases of `x_tb_range_min`) decode
+    // the runs already read; the whole decode of `LOSAT_X_BNTBRANGE=0` gives the same report.
+    assert!(
+        reports[0] == reports[1],
+        "the traceback on the ranges differs from LOSAT_X_BNTBRANGE=0's"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

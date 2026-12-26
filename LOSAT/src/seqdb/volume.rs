@@ -3891,6 +3891,34 @@ impl SequenceBlock {
         ranges: &[(usize, usize)],
         slices: bool,
     ) -> Result<Vec<u8>, SeqDbError> {
+        self.x_nucleotide_blastna_ranges_in(i, ranges, slices, None)
+    }
+
+    /// `x_nucleotide_blastna_ranges` with the runs of the whole sequence (`whole_runs`: those of
+    /// `nucleotide_stored_reach` without a reach) where they do not descend (`na8_runs_descend`
+    /// false), for a reader that has them already (the traceback of BLASTN, EXPERIMENT
+    /// LOSAT_X_BNTBRANGE): the same bytes. Where `slices` the runs read up to the last range's end
+    /// are the first of them, the one that crosses that end cut there; the later ones start at or
+    /// past it, where `x_overlay_runs_in_ranges` stops, and the crossing one writes the same bases
+    /// of the ranges, which end there or before. Without `slices` the runs are the same.
+    pub fn x_nucleotide_blastna_ranges_of(
+        &self,
+        i: usize,
+        ranges: &[(usize, usize)],
+        slices: bool,
+        whole_runs: &[AmbiguityRun],
+    ) -> Result<Vec<u8>, SeqDbError> {
+        debug_assert!(!na8_runs_descend(whole_runs));
+        self.x_nucleotide_blastna_ranges_in(i, ranges, slices, Some(whole_runs))
+    }
+
+    fn x_nucleotide_blastna_ranges_in(
+        &self,
+        i: usize,
+        ranges: &[(usize, usize)],
+        slices: bool,
+        whole_runs: Option<&[AmbiguityRun]>,
+    ) -> Result<Vec<u8>, SeqDbError> {
         debug_assert!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         let packed = self.nucleotide_packed(i);
         let base_length = self.nucleotide_len(i)?;
@@ -3919,11 +3947,18 @@ impl SequenceBlock {
                 false => base_length,
             };
             let ranges: Vec<(usize, usize)> = ranges.filter(|r| r.0 < r.1).collect();
-            let runs = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
+            let decoded;
+            let runs = match whole_runs {
+                Some(runs) => runs,
+                None => {
+                    decoded = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
+                    &decoded[..]
+                }
+            };
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &ranges, seq, slices);
+                x_blastna_by_byte(packed, runs, &ranges, seq, slices);
             } else {
-                x_blastna_by_base_ranges(packed, &runs, &ranges, seq, slices);
+                x_blastna_by_base_ranges(packed, runs, &ranges, seq, slices);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;

@@ -3353,9 +3353,9 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
     /// query-anchored formats of BLASTX, RPSTBLASTN and TBLASTN, which read their walk's load
     /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
-    /// `PAIRWISE_EFFECT`), until line
-    /// DBID's item dlz-thr-f0 passes the finds of BLASTX, RPSTBLASTN and TBLASTN to their walks and
-    /// removes this guard.
+    /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX,
+    /// RPSTBLASTN and TBLASTN to their walks and removes this guard
+    /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,

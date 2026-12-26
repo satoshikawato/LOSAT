@@ -2437,15 +2437,15 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
 
     // The description line: neither the titles nor the other members of the lines.
     let (s1, s2) = (["lcl|s1"], ["lcl|s2"]);
-    let full = BlastDefline {
+    let full = [BlastDefline {
         memberships: Some(vec![1]),
         links: Some(vec![9606]),
         ..titled(Some(b"another title"), taxid(9606, line(&s1)))
-    };
+    }];
     for shown in [text, gis, html, other_url] {
-        assert!(describes(&[full.clone()], "lcl|s1", &s1, shown));
+        assert!(describes(&full, "lcl|s1", &s1, shown));
     }
-    assert!(!describes(&[full.clone()], "lcl|s1", &s1, taxid_url));
+    assert!(!describes(&full, "lcl|s1", &s1, taxid_url));
     assert!(describes(&[taxid(0, line(&s1))], "lcl|s1", &s1, taxid_url));
     // The first taxid of the lines enters the link, whichever line is shown.
     let lines = [line(&s1), taxid(9606, line(&s2))];
@@ -2506,7 +2506,7 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     };
     let (set, bioseq) = (DeflineSet::from(vec![line(&s2)]), line(&s1));
     for read in [&LinesRead::default(), &merged] {
-        assert!(gives(&[full.clone(), line(&s2)], read, &s1, taxid_url));
+        assert!(gives(&[full[0].clone(), line(&s2)], read, &s1, taxid_url));
         assert!(deflines_give_the_bioseqs_bytes(
             &set,
             read,

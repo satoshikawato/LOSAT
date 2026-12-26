@@ -2109,6 +2109,15 @@ fn rows_unread_is_false_where_every_row_reads() {
 /// A Seq-align with the scores `scores` after its `e_value` and `bit_score` and, where `seqid` is
 /// not empty, a `use_this_seqid` list of that id.
 fn listed_align(scores: &str, seqid: &str) -> crate::report::serial::asn_types::Value {
+    align_of(("local str \"s\"", 20), scores, seqid)
+}
+
+/// `listed_align` with the subject id `subject` (its text) and the bit score `bits`.
+fn align_of(
+    (subject, bits): (&str, u32),
+    scores: &str,
+    seqid: &str,
+) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::read_document;
     use crate::report::serial::asn_types::table::named;
@@ -2122,13 +2131,152 @@ fn listed_align(scores: &str, seqid: &str) -> crate::report::serial::asn_types::
     let text = format!(
         "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 10 }}, \
          {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
-         {{ id str \"bit_score\", value real {{ 20, 10, 0 }} }}{scores} }}, segs denseg {{ dim 2, \
-         numseg 1, ids {{ local str \"q1\", local str \"s\" }}, starts {{ 0, 0 }}, \
+         {{ id str \"bit_score\", value real {{ {bits}, 10, 0 }} }}{scores} }}, segs denseg {{ dim 2, \
+         numseg 1, ids {{ local str \"q1\", {subject} }}, starts {{ 0, 0 }}, \
          lens {{ 10 }}, strands {{ plus, plus }} }}{ext} }}"
     );
     let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     value.unwrap()
+}
+
+/// `shown_lines` of a query with the hits `hits` (each the Seq-aligns of one subject) under the
+/// sort `sort`, `-num_descriptions` and `-num_alignments` (`counts`), the view and `-html`.
+fn lines_read_of<'a>(
+    hits: &'a [Vec<crate::report::serial::asn_types::Value>],
+    sort: ReportSort,
+    counts: (usize, usize),
+    (view, html): (PairwiseView, bool),
+) -> Vec<LinesRead<'a>> {
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    let set: Vec<V<'a>> = (hits.iter().flatten())
+        .map(|align| V::new(named::SEQ_ALIGN, align))
+        .collect();
+    let aligns = read_set(&set, false);
+    let runs = 0..u32::try_from(hits.len()).unwrap();
+    let align_s_idx: Vec<u32> = (runs.clone().zip(hits))
+        .flat_map(|(run, aligns)| aligns.iter().map(move |_| run))
+        .collect();
+    let id = |i: usize| aligns[i].seq_id(1).unwrap();
+    let is_first = |i: usize| i == 0 || align_s_idx[i] != align_s_idx[i - 1];
+    let pq = PlannedQuery {
+        run_ids: (0..aligns.len()).filter(|&i| is_first(i)).map(id).collect(),
+        ids_differ: (0..aligns.len()).any(|i| !is_first(i) && id(i) != id(i - 1)),
+        table_rows: if sort.sorts() { 0 } else { counts.0 },
+        sorted_table: sort.sorts() && counts.0 > 0,
+        ..plan_of(align_s_idx.clone(), runs.collect(), hits.len(), Vec::new())
+    };
+    let pq = PlannedQuery { aligns, ..pq };
+    shown_lines(
+        &[pq],
+        hits.len(),
+        ((sort, false, counts.0), (counts.1, view, html)),
+        false,
+    )
+}
+
+/// `LinesRead` of a description line by the ids `ids`.
+fn described<'a>(ids: &[&'a ParsedSeqId]) -> LinesRead<'a> {
+    LinesRead {
+        described: ids.to_vec(),
+        ..LinesRead::default()
+    }
+}
+
+/// `shown_lines` by the Seq-aligns of the hits: under a sort the shown hits are those after it
+/// and a description line may show each id of its hit (`ids_differ`); one that reads a
+/// `use_this_seqid` list counts by the list alone (`listed`); the merged view under `-html` reads
+/// the lines of a shown hit whose row has a local id.
+#[test]
+fn a_shown_subject_s_lines_are_read_by_the_ids_and_lists_of_its_seq_aligns() {
+    use crate::seqid::model::ObjectId;
+    const S: &str = "local str \"s\"";
+    const T: &str = "local str \"t\"";
+    let local = |name: &str| ParsedSeqId::Local(ObjectId::Str(name.as_bytes().to_vec()));
+    let (s, t) = (local("s"), local("t"));
+    let not = LinesRead::default();
+    let merged = ReportFormat::from_number(3)
+        .and_then(PairwiseView::of)
+        .expect("outfmt 3's view");
+    let by_total_score = ReportSort {
+        hits: Some(2),
+        hsps: None,
+    };
+    let unsorted = ReportSort::default();
+
+    // The sort puts the second hit first; the first one's Seq-aligns have two ids.
+    let plain = |subject: &str, bits: u32| align_of((subject, bits), "", "");
+    let hits = [
+        vec![plain(S, 10), plain(T, 10), plain(S, 10)],
+        vec![plain("gi 5", 90)],
+    ];
+    let gi = ParsedSeqId::Gi(5);
+    let lines = |sort, descriptions| lines_read_of(&hits, sort, (descriptions, 0), (merged, false));
+    assert_eq!(lines(unsorted, 2), [described(&[&s]), described(&[&gi])]);
+    assert_eq!(lines(unsorted, 1), [described(&[&s]), not.clone()]);
+    assert_eq!(
+        lines(by_total_score, 2),
+        [described(&[&s, &t]), described(&[&gi])]
+    );
+    assert_eq!(lines(by_total_score, 1), [not.clone(), described(&[&gi])]);
+
+    // A list is the description line's where the scores give an `hspNum`: the first Seq-align's,
+    // under a sort only where each one has a list.
+    let hsp_num = ", { id str \"seq_hspnum\", value int 1 }";
+    let listed = || align_of((S, 10), hsp_num, "A00002.1");
+    let unnumbered = align_of((S, 10), "", "A00002.1");
+    let hits = [
+        vec![listed(), listed()],
+        vec![listed(), plain(T, 10)],
+        vec![plain(S, 10), listed()],
+        vec![unnumbered],
+    ];
+    let by_list = LinesRead {
+        listed: true,
+        ..LinesRead::default()
+    };
+    let lines = |sort| lines_read_of(&hits, sort, (4, 0), (merged, false));
+    let by_s = described(&[&s]);
+    assert_eq!(
+        lines(unsorted),
+        [by_list.clone(), by_list.clone(), by_s.clone(), by_s.clone()]
+    );
+    assert_eq!(
+        lines(by_total_score),
+        [by_list, described(&[&s, &t]), by_s.clone(), by_s]
+    );
+
+    // The rows of the merged view: a local id, a GI, a local id with the best score.
+    let hits = [
+        vec![plain(S, 10)],
+        vec![plain("gi 5", 20)],
+        vec![plain(T, 90)],
+    ];
+    let lines = |sort, view| lines_read_of(&hits, sort, (0, 2), view);
+    let row = LinesRead {
+        merged: true,
+        ..LinesRead::default()
+    };
+    let heading = LinesRead {
+        heading: true,
+        ..LinesRead::default()
+    };
+    let none = [not.clone(), not.clone(), not.clone()];
+    assert_eq!(
+        lines(unsorted, (merged, true)),
+        [row.clone(), not.clone(), not.clone()]
+    );
+    assert_eq!(
+        lines(by_total_score, (merged, true)),
+        [not.clone(), not.clone(), row]
+    );
+    assert_eq!(lines(unsorted, (merged, false)), none);
+    assert_eq!(
+        lines(unsorted, (PairwiseView::Pairwise, true)),
+        [heading.clone(), heading, not]
+    );
 }
 
 /// A database sequence of the lines `A00001.1 a` and `A00002.1 b`, as a source and as shown.

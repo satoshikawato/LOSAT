@@ -30,9 +30,9 @@ use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LinesRead,
-    LoadsAt, ObjectInputs, OwnLines, QueryEntry, QueryLetters, QueryLookups, ReportSink,
-    ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects, TitlesRead,
-    UNREAD_DEFLINES,
+    ListedLines, LoadsAt, ObjectInputs, OwnLines, QueryEntry, QueryLetters, QueryLookups,
+    ReportSink, ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects,
+    TitlesRead, UNREAD_DEFLINES,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1000,8 +1000,8 @@ impl PlannedQuery<'_> {
     }
 
     /// Whether the description line of the hit `run` reads a "use this seqid" list, which
-    /// `lists_choose_lines` then asks: that of the hit's first Seq-align, under a sort (`sorts`)
-    /// any of its Seq-aligns'.
+    /// `lists_choose_lines` then asks: the hit's first Seq-align has one, under a sort (`sorts`),
+    /// which may put any of them first, each of its Seq-aligns.
     fn lists_description(&self, run: usize, sorts: bool) -> bool {
         let start = self.align_s_idx.partition_point(|&at| (at as usize) < run);
         let mut hit = (self.aligns.iter().zip(&self.align_s_idx).skip(start))

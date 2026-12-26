@@ -1690,7 +1690,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     assert_eq!(gated.find_after_queries(queried, s2), Err(Finds::One(0)));
     assert_eq!(gated.find_after_queries(queried, s1), Ok(one(0)));
     assert_eq!(
-        gated.lookup(held, &OwnKeys::of(s2), s2, NameBlockers::Unknown),
+        gated.lookup(held, &gated.entry(s2), s2, NameBlockers::Unknown),
         one(1)
     );
 }
@@ -3294,6 +3294,7 @@ fn a_tabular_row_looks_up_its_ids_then_its_letters_then_its_frames() {
 /// `gb|X.1|NAME`); a Seq-id's entry is made at its first ask alone.
 #[test]
 fn a_table_numbers_handles_by_their_key_and_makes_each_entry_once() {
+    use crate::seqid::model::{GiimportId, TextseqId};
     let text = |accession: &[u8], name: Option<&[u8]>, version| TextseqId {
         accession: Some(accession.to_vec()),
         name: name.map(<[u8]>::to_vec),
@@ -3318,7 +3319,7 @@ fn a_table_numbers_handles_by_their_key_and_makes_each_entry_once() {
         ParsedSeqId::Gi(i64::from(u32::MAX) + 5),
         named(&[b'L'; 300]),
         // Without a handle: each lookup is made again.
-        ParsedSeqId::Giim(crate::seqid::GiimportId {
+        ParsedSeqId::Giim(GiimportId {
             id: 5,
             db: None,
             release: None,

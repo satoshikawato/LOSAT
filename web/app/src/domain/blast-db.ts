@@ -756,6 +756,8 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
  *   same `BLASTDB` (EngineRunRequest.blastdb)
  * - all picked files of BLASTN's `-filtering_db` repeats DB
  * - all picked DB filter list files (`-seqidlist`, `-taxidlist`, etc.), mounted at root by `file.name`
+ * - the files of the form's options of the kind `file` that the run reads from its directory (PSIBLAST's
+ *   `-phi_pattern`), mounted at root by `file.name` as the filter list files are
  *
  * Refuses with `duplicateRunFileMessage` whenever two different files claim the same mount path
  * or collide as file vs. directory. The same `File` reference or a second pick of the same disk
@@ -765,6 +767,8 @@ export function assembleSearchDirectory(parts: {
   /** The database of `-db`: its pick, its name and its molecule type (whose alias file `-db` names: `.nal` or `.pal`). */
   readonly subjectDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string; readonly kind: SequenceKind };
   readonly filterFiles?: Readonly<Record<string, File>>;
+  /** The files of the form's `file` options that the run reads from its directory, by flag (`-phi_pattern`). */
+  readonly optionFiles?: Readonly<Record<string, File>>;
   readonly filteringDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string };
   /** File-based query (`-in_pssm` or `-in_msa`) mounted at root by `file.name`. */
   readonly queryFile?: File;
@@ -784,12 +788,10 @@ export function assembleSearchDirectory(parts: {
     for (const entry of parts.filteringDb.discovery.files) dir.add(entry.name, entry.file);
   }
 
-  if (parts.filterFiles !== undefined) {
-    for (const file of Object.values(parts.filterFiles)) {
-      const name = normalizeRunPath(file.name);
-      if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
-      dir.add(name, file);
-    }
+  for (const file of [...Object.values(parts.filterFiles ?? {}), ...Object.values(parts.optionFiles ?? {})]) {
+    const name = normalizeRunPath(file.name);
+    if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
+    dir.add(name, file);
   }
 
   if (parts.queryFile !== undefined) {

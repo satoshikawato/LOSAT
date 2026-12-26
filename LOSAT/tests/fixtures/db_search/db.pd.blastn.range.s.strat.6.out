@@ -1,0 +1,226 @@
+Blast4-request ::= {
+  body queue-search {
+    program "blastn",
+    service "megablast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">rq:10-40 t"
+                }
+              }
+            },
+            title "t"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 300,
+            seq-data ncbi2na '3C33CFD30EBCFBC5CCFCFCEFCECCECF4F04F47C1C6FE5A03
+34C71C17D43FC2CF722AC45CED8E010EEFCF6933F242C8702F81E04C12C5F8213DFCF680BA80FA
+D9EACFFDF7FF7347070E28FD'H,
+            hist {
+              assembly {
+                {
+                  type partial,
+                  dim 2,
+                  segs denseg {
+                    dim 2,
+                    numseg 1,
+                    ids {
+                      local str "Query_1",
+                      local str "rq"
+                    },
+                    starts {
+                      0,
+                      9
+                    },
+                    lens {
+                      31
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        seq {
+          id {
+            local str "Query_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">r2:11-41 u"
+                }
+              }
+            },
+            title "u"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 300,
+            seq-data ncbi2na '3C33CFD30EBCFBC5CCFCFCEFCECCECF4F04F47C1C6FE5A03
+34C71C17D43FC2CF722AC45CED8E010EEFCF6933F242C8702F81E04C12C5F8213DFCF680BA80FA
+D9EACFFDF7FF7347070E28FD'H,
+            hist {
+              assembly {
+                {
+                  type partial,
+                  dim 2,
+                  segs denseg {
+                    dim 2,
+                    numseg 1,
+                    ids {
+                      local str "Query_2",
+                      local str "r2"
+                    },
+                    starts {
+                      0,
+                      10
+                    },
+                    lens {
+                      31
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    subject sequences {
+      {
+        id {
+          local str "Subject_1"
+        },
+        descr {
+          user {
+            type str "CFastaReader",
+            data {
+              {
+                label str "DefLine",
+                data str ">rq:10-40 t"
+              }
+            }
+          },
+          title "t"
+        },
+        inst {
+          repr raw,
+          mol na,
+          length 300,
+          seq-data ncbi2na '3C33CFD30EBCFBC5CCFCFCEFCECCECF4F04F47C1C6FE5A0334
+C71C17D43FC2CF722AC45CED8E010EEFCF6933F242C8702F81E04C12C5F8213DFCF680BA80FAD9
+EACFFDF7FF7347070E28FD'H,
+          hist {
+            assembly {
+              {
+                type partial,
+                dim 2,
+                segs denseg {
+                  dim 2,
+                  numseg 1,
+                  ids {
+                    local str "Subject_1",
+                    local str "rq"
+                  },
+                  starts {
+                    0,
+                    9
+                  },
+                  lens {
+                    31
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        id {
+          local str "Subject_2"
+        },
+        descr {
+          user {
+            type str "CFastaReader",
+            data {
+              {
+                label str "DefLine",
+                data str ">r2:11-41 u"
+              }
+            }
+          },
+          title "u"
+        },
+        inst {
+          repr raw,
+          mol na,
+          length 300,
+          seq-data ncbi2na '3C33CFD30EBCFBC5CCFCFCEFCECCECF4F04F47C1C6FE5A0334
+C71C17D43FC2CF722AC45CED8E010EEFCF6933F242C8702F81E04C12C5F8213DFCF680BA80FAD9
+EACFFDF7FF7347070E28FD'H,
+          hist {
+            assembly {
+              {
+                type partial,
+                dim 2,
+                segs denseg {
+                  dim 2,
+                  numseg 1,
+                  ids {
+                    local str "Subject_2",
+                    local str "r2"
+                  },
+                  starts {
+                    0,
+                    10
+                  },
+                  lens {
+                    31
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "MaskAtHash",
+        value boolean TRUE
+      },
+      {
+        name "UngappedMode",
+        value boolean FALSE
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      }
+    }
+  }
+}
+Query_1	u	100.000	300	0	0	1	300	1	300	1.31e-162	555
+Query_1	t	100.000	300	0	0	1	300	1	300	1.31e-162	555
+Query_2	u	100.000	300	0	0	1	300	1	300	1.31e-162	555
+Query_2	t	100.000	300	0	0	1	300	1	300	1.31e-162	555

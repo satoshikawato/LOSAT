@@ -34,9 +34,7 @@ pub mod writer;
 #[cfg(test)]
 mod option_walk_tests;
 
-use crate::wording::{
-    DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_ERROR, QUERY_OPTIONS_ERROR,
-};
+use crate::wording::{ERROR_PREFIXES, OUT_OF_MEMORY};
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::Write;
@@ -361,7 +359,9 @@ impl OptionsHandle {
     /// `rps_search::volumes::search_sets`), and `after_batch` after each batch (psiblast's reset of
     /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`, and
     /// deltablast's reset of modes 2 and 3 to 1, `delta_hooks::note_handle_sets`).
-    /// Set once per run, where the database is opened; a second setting is LOSAT's internal error.
+    /// Set once per run, where the database is opened (rpsblast and rpstblastn: after their
+    /// formatter has read the database, whose search units give the length: `make_formatter`,
+    /// `blastx::native`); a second setting is LOSAT's internal error.
     pub fn set_search_sets(
         &self,
         before_batches: Vec<options::Param>,
@@ -1134,7 +1134,8 @@ pub(crate) fn pssm_unwritten(
 /// The error lines of a run that stopped with `error`, when NCBI writes an error archive for
 /// it (`PrintErrorArchive` after its `CATCH_ALL`): the errors of the application's `Run`,
 /// i.e. NCBI's own error texts, one message per diagnostic, severity `eDiag_Error`. LOSAT's own
-/// refusals (and the argument errors raised before the application runs) write none.
+/// refusals (and the argument errors raised before the application runs) write none, but for its
+/// report of a failed allocation (`NativeError::out_of_memory`), whose text is NCBI's.
 /// `subject_file` is whether the error came before the output was opened (the taxid or seqid
 /// list, opening the `-query` file, reading the `-subject` file); NCBI raises the "Command line
 /// argument error" of those files inside `Run`.
@@ -1142,22 +1143,17 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     let native = error.downcast_ref::<crate::cli::NativeError>()?;
     // The text in LOSAT's words, as the standard error has it (`cli::NativeError::text`).
     let message = native.text();
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // `Error: NCBI C++ Exception:` is that report of an exception of NCBI's C++ Toolkit
-    // (BLASTN's `-window_masker_db` file that cannot be opened).
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-220
-    // `BLAST options error:` is that report of an options error that the search raises inside
-    // `Run`: BLASTN's database mask that the database lacks (`DbMaskOption::validate_at_open`,
-    // review 1 F1 of M4a-2a) and PSIBLAST's PSSM options (`IPssmInputData`).
-    // (An exception report, `Error: ` and NCBI's `what()` in LOSAT's words, has exit status 255:
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:167-229
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
+    // Heads of texts that `CATCH_ALL` posts for the exceptions it names: the `... error:` prefixes
+    // that LOSAT rewords (`wording::ERROR_PREFIXES`) and a failed allocation's text. (An
+    // exception report, `Error: ` and NCBI's `what()` in LOSAT's words, has exit status 255:
     // `catch_all` below, `cli::NativeError::exception`.)
-    const PREFIXES: [&[u8]; 5] = [
-        QUERY_ERROR.as_bytes(),
-        DATABASE_ERROR.as_bytes(),
-        ENGINE_ERROR.as_bytes(),
-        OPTIONS_ERROR.as_bytes(),
-        QUERY_OPTIONS_ERROR.as_bytes(),
-    ];
+    let named = ERROR_PREFIXES
+        .iter()
+        .map(|(_, losat)| *losat)
+        .chain([OUT_OF_MEMORY])
+        .any(|head| message.starts_with(head.as_bytes()));
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     // The report stream's failure (`ostream::ReportStream::finish`): NCBI's handler saves the
     // posts of the exception's region (802.4 of `~CObjectOStream`) and that post, one message
@@ -1191,7 +1187,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
         native.exit == 6 && crate::ncbi_exception::main_diag_failbit();
     let known = catch_all
         || failed_write_after_failed_stream
-        || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        || named
         || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
         return None;

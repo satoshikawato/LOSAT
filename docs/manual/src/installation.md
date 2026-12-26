@@ -1,6 +1,6 @@
 # Installation
 
-LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI BLAST+ or extra libraries. `rpsbproc` annotates `-outfmt 11` archives from LOSAT's `rpsblast` and `rpstblastn` (or NCBI BLAST+); prebuilt databases such as CDD come from NCBI.
+LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI BLAST+; [System requirements](#system-requirements) lists the OS and runtime libraries that each native download needs. `rpsbproc` annotates `-outfmt 11` archives from LOSAT's `rpsblast` and `rpstblastn` (or NCBI BLAST+); prebuilt databases such as CDD come from NCBI.
 
 ## Channels
 
@@ -13,6 +13,20 @@ LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI 
 | Repository | Source builds; browser WebAssembly engine in `web/packages/losat` ([WebAssembly](libraries/webassembly.md)) |
 
 Not published on Homebrew, Docker Hub, or npm.
+
+## System requirements
+
+Requirements of the published v0.2.0 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
+
+| Download | Requirements |
+|:---|:---|
+| Linux archives (`x86_64`, `aarch64`) | glibc 2.34 or later and `libgcc_s.so.1` |
+| macOS archives (`x86_64`, `arm64`) | macOS 10.12 or later (`x86_64`), macOS 11.0 or later (`arm64`) |
+| Windows archive (`x86_64`) | Windows 10 or Windows Server 2016, or later (Universal CRT), and `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) |
+| Bioconda | Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.13 or later (`x86_64`), 11.0 or later (`arm64`) |
+| `pylosat` wheels | CPython 3.10 or later (not free-threaded); Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.12 or later (`x86_64`), 11.0 or later (`arm64`); Windows 10 or Windows Server 2016, or later (`x64`; Python brings `VCRUNTIME140.dll`, so no separate redistributable is needed) |
+
+LOSAT's `x86_64` downloads run on every x86-64 CPU; faster code is chosen at run time where the CPU has it. If `losat` does not start or `pip install pylosat` fails, see [`losat` does not start](troubleshooting.md#losat-does-not-start) and [`pip install pylosat` fails](troubleshooting.md#pip-install-pylosat-fails).
 
 ## Bioconda
 
@@ -79,7 +93,7 @@ gh attestation verify LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz --repo satoshi
 
 ## Build from source
 
-Requires [Rust](https://rustup.rs/) (Rust 1.92 or later; repository pins `1.92.0`; no C/C++ compiler).
+Requires [Rust](https://rustup.rs/) (Rust 1.92 or later; repository pins `1.92.0`) and the linker that Rust uses: `cc` of GCC or Clang on Linux (Debian and Ubuntu: `sudo apt install build-essential`), the Xcode command line tools on macOS (`xcode-select --install`), or [Visual Studio's C++ build tools](https://rust-lang.github.io/rustup/installation/windows-msvc.html) on Windows. LOSAT itself has no C or C++ code to compile.
 
 From crates.io (`--locked` uses the release build's dependency versions; without it Cargo picks the newest compatible ones; installs to `~/.cargo/bin`):
 

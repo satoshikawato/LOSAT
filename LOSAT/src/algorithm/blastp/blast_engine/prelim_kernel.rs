@@ -270,6 +270,10 @@ impl BlastpPrelimKernel<'_> {
             None => scratch.diag_offset,
         };
 
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+        // Local count of actual extension calls, including those below cutoff.
+        #[cfg(feature = "experimental-session")]
+        let mut session_ungapped = 0u64;
         let scan_ungapped_start = blastp_timing_start(timing_enabled);
         // The scan ranges (`-lcase_masking`, `-db_soft_mask`), and those of a search on `tables`
         // (the whole subject where the caller gives none).
@@ -320,6 +324,11 @@ impl BlastpPrelimKernel<'_> {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1109-1112
                     // The first hit's end is signed: negative where that hit lies before the hard
                     // chunk's start (series NP, M4b-3b).
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606,783-800
+                    #[cfg(feature = "experimental-session")]
+                    {
+                        session_ungapped += 1;
+                    }
                     let Some(ungapped_hit) = $extend(
                         $($lead,)?
                         concatenated_query.as_slice(),
@@ -386,6 +395,11 @@ impl BlastpPrelimKernel<'_> {
                     let cutoff = word_cutoff_scores[ctx_idx];
 
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1039-1042
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606,783-800
+                    #[cfg(feature = "experimental-session")]
+                    {
+                        session_ungapped += 1;
+                    }
                     let Some(ungapped_hit) = $extend(
                         $($lead,)?
                         concatenated_query.as_slice(),
@@ -494,6 +508,11 @@ impl BlastpPrelimKernel<'_> {
                         .expect("NCBI BLAST two-hit query offset must be non-negative");
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
                     // (`x_ungapped_sent::two_hit`)
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+                    #[cfg(feature = "experimental-session")]
+                    {
+                        session_ungapped += 1;
+                    }
                     // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` (or `new_of`)
                     // checked.
                     let extended = unsafe {
@@ -867,6 +886,13 @@ impl BlastpPrelimKernel<'_> {
             subject.aa_len as i32 + 1,
             x_bp_tree_max_cells(),
         );
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,794-800
+        // Saved initial hits before chaining, not raw word matches.
+        #[cfg(feature = "experimental-session")]
+        {
+            scratch.extensions.ungapped += session_ungapped;
+            scratch.extensions.saved += init_hsps.len() as u64;
+        }
         if let Some(timing) = timing.as_ref() {
             BlastpTiming::record_call(
                 &timing.scan_ungapped_ns,
@@ -981,6 +1007,10 @@ impl BlastpPrelimKernel<'_> {
         };
         let neg_batches = &mut scratch.neg_batches;
 
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+        // Local count of actual extension calls, including those below cutoff.
+        #[cfg(feature = "experimental-session")]
+        let mut session_ungapped = 0u64;
         let scan_ungapped_start = blastp_timing_start(timing_enabled);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:772-802
         let mut one_hit = |pair: OffsetPair| {
@@ -1002,6 +1032,11 @@ impl BlastpPrelimKernel<'_> {
             );
             let x_drop = x_dropoff_per_context[ctx_idx];
             let cutoff = word_cutoff_scores[ctx_idx];
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:783-800
+            #[cfg(feature = "experimental-session")]
+            {
+                session_ungapped += 1;
+            }
             let Some(ungapped_hit) = extend_one_hit_for(
                 matrix,
                 concatenated_query.as_slice(),
@@ -1072,6 +1107,13 @@ impl BlastpPrelimKernel<'_> {
             subject.aa_len as i32 + 1,
             x_bp_tree_max_cells(),
         );
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,794-800
+        // Saved initial hits before chaining, not raw word matches.
+        #[cfg(feature = "experimental-session")]
+        {
+            scratch.extensions.ungapped += session_ungapped;
+            scratch.extensions.saved += init_hsps.len() as u64;
+        }
         if let Some(timing) = timing.as_ref() {
             BlastpTiming::record_call(
                 &timing.scan_ungapped_ns,
@@ -1664,6 +1706,12 @@ impl BlastpPrelimKernel<'_> {
             } else {
                 BlastpGappedAlignmentMode::Exact
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3860-3945
+            // Count calls after interval filtering, including exact retries.
+            #[cfg(feature = "experimental-session")]
+            {
+                scratch.extensions.gapped += 1;
+            }
             let preliminary_hsp = extend_preliminary_blastp_hit(
                 &mut init_hsp,
                 s_idx as u32,

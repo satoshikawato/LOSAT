@@ -215,3 +215,8 @@ mod tests;
 // Optional client scheduling around the same BLASTP search and formatter.
 #[path = "session_stream.rs"]
 pub mod stream;
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-219,257-288
+// Optional scheduling around the local BLASTP input and output boundaries.
+#[path = "adaptive.rs"]
+pub mod adaptive;

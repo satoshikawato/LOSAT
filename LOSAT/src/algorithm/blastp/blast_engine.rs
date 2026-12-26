@@ -294,7 +294,29 @@ struct BlastpPrelimValues<'a> {
     sum_stats: Option<&'a BlastpSumStats>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3860-3945
+// Experimental telemetry only. A worker reports its totals when releasing
+// its scratch, so neither the seed scan nor extension needs a shared counter.
+#[cfg(feature = "experimental-session")]
+#[derive(Default)]
+struct SessionExtensions {
+    saved: u64,
+    ungapped: u64,
+    gapped: u64,
+}
+
+#[cfg(feature = "experimental-session")]
+impl Drop for SessionExtensions {
+    fn drop(&mut self) {
+        crate::api::session::adaptive::record(0, self.saved, self.ungapped, self.gapped, 0, 0);
+    }
+}
+
 struct BlastpSubjectScratch {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+    #[cfg(feature = "experimental-session")]
+    extensions: SessionExtensions,
     offset_pairs: Vec<OffsetPair>,
     diag_array: Vec<DiagStruct>,
     diag_offset: i32,
@@ -517,6 +539,9 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
 impl BlastpSubjectScratch {
     fn new(offset_array_size: i32, diag_array_size: i32, window: i32, query_span: i32) -> Self {
         Self {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:566-606
+            #[cfg(feature = "experimental-session")]
+            extensions: SessionExtensions::default(),
             offset_pairs: vec![
                 OffsetPair::default();
                 usize::try_from(offset_array_size)
@@ -13411,6 +13436,11 @@ fn search_call<'a>(
     // subjects' encoding (and their titles). No NCBI counterpart.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, subject_encoding_start);
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-149
+    // Foreground scoring and lookup setup. A table built ahead of time
+    // contributes only the time to acquire it here.
+    #[cfg(feature = "experimental-session")]
+    let session_lookup = Instant::now();
     let lookup_start = blastp_timing_start(timing_enabled);
     let call_setup::BlastpScoring {
         ideal_ungapped_lambda,
@@ -13435,6 +13465,9 @@ fn search_call<'a>(
         &mut x_prebuilt,
         &x_ahead,
     )?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-149
+    #[cfg(feature = "experimental-session")]
+    crate::api::session::adaptive::record(0, 0, 0, 0, session_lookup.elapsed().as_nanos() as u64, 0);
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.lookup_ns, lookup_start);
     }
@@ -13695,6 +13728,11 @@ fn search_call<'a>(
         ))]
         blastp_num_threads,
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:242-262
+    // Time the whole preliminary pass including DB access, kernel
+    // extensions and worker merges. Do not add individual thread times.
+    #[cfg(feature = "experimental-session")]
+    let session_prelim = Instant::now();
     let prelim_run::PrelimOutcome {
         rps_gapped_k,
         rps_multi_volume,
@@ -13733,6 +13771,19 @@ fn search_call<'a>(
             outputs,
         )?,
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:242-262
+    #[cfg(feature = "experimental-session")]
+    if x_blocks.is_none() {
+        // The wrapper of nested query blocks has no scan of its own.
+        crate::api::session::adaptive::record(
+            session_prelim.elapsed().as_nanos() as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+    }
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
@@ -13892,6 +13943,10 @@ fn search_call<'a>(
     // split, the call's table went before the chunks and the last chunk's goes to that build).
     let lookup =
         lookup.and_then(|lookup| x_lookup_after_prelim(lookup, blastp_parallel_pool, &x_ahead));
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334
+    // Composition redo or ordinary traceback through final hit-list processing.
+    #[cfg(feature = "experimental-session")]
+    let session_trace = Instant::now();
     let kappa_redo_start = blastp_timing_start(timing_enabled);
     let fetch_notes = database::FetchNotes::new(
         listed_subjects.as_ref(),
@@ -14024,6 +14079,9 @@ fn search_call<'a>(
         rps_multi_volume,
         sorts_results,
     );
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
+    #[cfg(feature = "experimental-session")]
+    crate::api::session::adaptive::record(0, 0, 0, 0, 0, session_trace.elapsed().as_nanos() as u64);
     // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
     // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
     // also under a negative list). psiblast's lists are cut to the preliminary size here; the

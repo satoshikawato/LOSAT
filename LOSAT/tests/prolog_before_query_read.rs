@@ -767,9 +767,10 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
     }
 }
 
-/// The read error of a later record does not come first: NCBI has written the first query's PSSM
-/// file by then, so LOSAT's refusal of that file ends the run after the prolog (unchanged by line
-/// D35-E1-READERR, whose rule is the first batch's).
+/// The read error of a later batch (here the second record: a batch of `-num_iterations 2` holds one
+/// query) does not come first: NCBI has written the first query's PSSM file by then, so LOSAT's
+/// refusal of that file ends the run after the prolog (unchanged by line D35-E1-READERR, whose rule
+/// is the first batch's).
 #[test]
 fn a_later_records_read_error_comes_after_the_pssm_file_refusal() {
     let dir = unique_dir("losat_prolog_before_query_read_later_record");

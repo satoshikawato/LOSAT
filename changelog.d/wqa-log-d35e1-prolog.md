@@ -6,9 +6,8 @@
   without `BATCH_SIZE` or with a `CHUNK_SIZE` or `BATCH_SIZE` that it cannot take, `tblastx` with `BATCH_SIZE=0`, and
   `blastn` running a `tblastx` search strategy with such a value. LOSAT's refusal of an `-out_pssm`
   file that it cannot write as NCBI does in `psiblast` with `-query` and in `deltablast` (such as a
-  named pipe, or in LOSAT Web a file of the run's database; a `psiblast` run of `-in_pssm` or
-  `-in_msa` still refuses it before its prolog), and `tblastx`'s refusals of an `IDENTITY` matrix
-  without its statistics and of a `BLASTMAT` matrix file, now come after the prolog, on the command
-  line and in the library, which LOSAT Web runs; in LOSAT Web, so does the refusal of an
+  named pipe, or in LOSAT Web a file of the run's database), and `tblastx`'s refusals of an
+  `IDENTITY` matrix without its statistics and of a `BLASTMAT` matrix file, now come after the
+  prolog, on the command line and in the library, which LOSAT Web runs; in LOSAT Web, so does the refusal of an
   `-export_search_strategy` file in a `psiblast` run with `-query` or a `deltablast` run, either of
   which writes a PSSM file. A search that goes on gives the same output.

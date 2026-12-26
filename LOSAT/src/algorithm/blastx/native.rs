@@ -686,11 +686,6 @@ fn run_inner(
         }
         options.rpstblastn = Some(search);
     }
-    // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked where a
-    // volume is opened (`seqdb::Volume::open`).
-    if database.is_none() && crate::seqdb::x_dbidxread() != crate::seqdb::XDbIdxRead::Off {
-        crate::utils::xreach::x_reach!("LOSAT_X_DBIDXREAD", false);
-    }
     let pairwise_database = database
         .as_ref()
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));
@@ -1514,12 +1509,13 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
         let run = SeenRun {
-            shows: super::report::shows_query_bioseqs_in(writers, ranged),
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // No record is loaded.
             loads_found: false,
@@ -1937,13 +1933,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: super::report::shows_query_bioseqs_in(writers, ranged)
-                    && !database.loads_write_texts(),
+                can_show: !ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: false,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,

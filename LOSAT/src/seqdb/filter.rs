@@ -1705,11 +1705,11 @@ impl SeqDb {
         if let Some(failure) = &self.oid_list_error {
             return Err(failure.to_error());
         }
-        let set_up = self.oid_list_set_up.is_built();
-        if !set_up {
-            self.oid_list_set_up.build();
+        if self.oid_list_set_up.is_built() {
+            return Ok(true);
         }
-        Ok(set_up)
+        self.oid_list_set_up.build();
+        Ok(self.header_read_failed())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
@@ -1719,9 +1719,9 @@ impl SeqDb {
     // 2.17.0, probes of line DBID dlz-alias-sl: blastp, psiblast, deltablast and tblastn on a
     // first-use alias file over a volume without its sequence file).
     /// NCBI's build of the OID list at a search's first request of OIDs: marks the list built
-    /// (`oid_list_set_up`, which [`SeqDb::take_failed_search_cerr`] reads), unless an alias file's OID list
-    /// file fails (`oid_list_error`: NCBI's build throws there, and the search's reads meet that
-    /// failure, [`SeqDb::fail_search_reads_with_oid_list`]). The one mark of a search that starts
+    /// (`oid_list_set_up`, which [`SeqDb::take_failed_search_cerr`] reads), unless an alias
+    /// file's OID list file fails (`oid_list_error`: NCBI's build throws there, and the search's
+    /// reads meet that failure, [`SeqDb::fail_search_reads_with_oid_list`]). The one mark of a search that starts
     /// ([`SeqDb::start_search_scan`]) and of the stop of one that NCBI meets after its request.
     pub fn set_up_search_oid_list(&self) {
         if self.oid_list_error.is_none() {

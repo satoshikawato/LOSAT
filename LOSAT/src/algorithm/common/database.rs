@@ -501,6 +501,8 @@ pub(crate) fn search_start_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
 /// of the set-up before (`SeqDb::take_failed_search_cerr`). The one writer of every program's
 /// failure end, after the failed batch's messages and request posts; an RPS search's batch has
 /// [`failed_rps_read_posts`].
+#[cold]
+#[inline(never)]
 pub(crate) fn failed_search_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
     crate::report::diag_log::Posts::cerr(db.take_failed_search_cerr())
 }
@@ -512,6 +514,8 @@ pub(crate) fn failed_search_posts(db: &SeqDb) -> crate::report::diag_log::Posts 
 /// after a batch whose reads built the list of the run's database (NCBI 2.17.0, `BATCH_SIZE=1`
 /// rpsblast and rpstblastn with a hit, then an empty query: line DBID dlz-alias-sl, case B1 of
 /// review 1).
+#[cold]
+#[inline(never)]
 pub(crate) fn failed_rps_read_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
     match db.take_failed_header_read() {
         true => rps_batch_posts(db, true, false).read,

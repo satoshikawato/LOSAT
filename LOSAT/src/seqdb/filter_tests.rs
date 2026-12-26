@@ -1353,7 +1353,7 @@ fn approx_nucleotide_length_is_ncbis_narrowing_in_64_bits_and_totals_add_it() {
 /// (`GetHdr`, `GetSeqIDs`): where the list's test of a Seq-id throws (`gnl|PIG|abc` of
 /// `tests/db_search/dlz/dpig` under `dpigsl.txt`, `CObject_id::GetId`'s exception), the lines of
 /// the list's build come before the error (`SeqDb::take_cerr`, once); none before the read, the
-/// alias file's `NSEQ` and `LENGTH` covering its list (`Volume::set_oid_list_mark`; rows of line
+/// alias file's `NSEQ` and `LENGTH` covering its list (`Volume::failed_header_read`; rows of line
 /// DBID dlz-alias-sl).
 #[test]
 fn a_failed_header_read_marks_the_oid_list_of_the_search() {
@@ -1374,8 +1374,11 @@ fn a_failed_header_read_marks_the_oid_list_of_the_search() {
         matches!(error, crate::seqdb::SeqDbError::Ncbi(_)),
         "{error:?}"
     );
+    assert!(db.search_built_oid_list());
     assert!(db.take_failed_header_read());
     assert!(!db.take_failed_header_read(), "once per failed read");
+    assert!(db.search_built_oid_list(), "the list stays built");
+    assert!(db.build_oid_list().unwrap());
     assert_eq!(db.take_failed_search_cerr(), lines);
     assert!(db.take_cerr().is_empty());
 }

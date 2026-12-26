@@ -2896,13 +2896,13 @@ impl<'a> BatchTake<'a> {
         self.write_search_start(diagnostics, search_start)
     }
 
-    /// The search of a batch (or of one of its units) taken (`take`) has ended with `results`:
-    /// the search's first request of the database's OIDs, where NCBI searches the batch (a unit
-    /// with a valid context; a failed one where it made the request, `search::search_core`, which
-    /// marks it after the set-up's checks: `common::database::failed_search_posts`): NCBI's lines of the alias files' id lists
-    /// where it builds the OID list there (the run's first searched batch; none after,
-    /// `common::database::batch_search_start`), after the batch's request and the wait, before
-    /// the batch's reports or its error. rpstblastn's come with the take (`take`).
+    /// The search of a batch (or of one of its units) taken (`take`) has ended with `results`: the
+    /// search's first request of the database's OIDs, where NCBI searches the batch (a unit with a
+    /// valid context; a failed one where it made the request, `search::search_core`, which marks it
+    /// after the set-up's checks: `common::database::failed_search_posts`): NCBI's lines of the
+    /// alias files' id lists where it builds the OID list there (the run's first searched batch;
+    /// none after, `common::database::batch_search_start`), after the batch's request and the wait,
+    /// before the batch's reports or its error. rpstblastn's come with the take (`take`).
     pub(super) fn search_started(
         &self,
         diagnostics: &mut dyn Write,

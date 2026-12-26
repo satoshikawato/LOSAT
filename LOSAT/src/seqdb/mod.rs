@@ -83,7 +83,6 @@ mod x_dbidxread_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8};
-use std::sync::Arc;
 use std::sync::OnceLock;
 
 use crate::ncbi_exception::ThrowSite;
@@ -1768,10 +1767,9 @@ pub struct SeqDb {
     /// clears bits (`SeqDb::apply_filter`).
     all_bits_shape: alias::BitSetShape,
     /// NCBI's `m_OidListSetup`: whether its OID list was built, which a database opened
-    /// without a list does at its first use (`SeqDb::check_or_find_oid`), a filtered header
-    /// read among them: the volumes of the alias files hold it too, and mark it where such a
-    /// read fails (`Volume::set_oid_list_mark`, `SeqDb::take_cerr`).
-    oid_list_set_up: Arc<oid_list::OidListMark>,
+    /// without a list does at its first use (`SeqDb::check_or_find_oid`). A read of a header
+    /// that fails builds it too, and marks its volume (`SeqDb::header_read_failed`).
+    oid_list_set_up: oid_list::OidListMark,
     /// Whether a list was applied (`SeqDb::restrict`): NCBI's `CSeqDB` then scans the totals.
     list_applied: bool,
     /// Whether the alias files make NCBI's `CSeqDB` scan the totals without a list (an
@@ -2495,10 +2493,11 @@ impl SeqDb {
     /// The lines (standard error) that NCBI's build of this database's OID list has written by now and
     /// that were not taken yet: where its constructor built the list or a reader built it
     /// ([`SeqDb::build_oid_list`]), a read of a sequence's header that the alias files filter
-    /// and that failed among them (`Volume::set_oid_list_mark`: NCBI's `GetHdr` and `GetSeqIDs`
+    /// and that failed among them (`SeqDb::header_read_failed`: NCBI's `GetHdr` and `GetSeqIDs`
     /// build the list before they filter the lines, so its lines come before the read's error).
     pub fn take_cerr(&self) -> Vec<Vec<u8>> {
-        if self.oid_list_set_up.is_built() || self.oid_list_fails_scan {
+        if self.oid_list_set_up.is_built() || self.oid_list_fails_scan || self.header_read_failed()
+        {
             self.take_all_cerr()
         } else {
             Vec::new()
@@ -2509,7 +2508,14 @@ impl SeqDb {
     /// first request of OIDs ([`SeqDb::set_up_search_oid_list`]) or a read of a header that
     /// failed; not a build that LOSAT's own lookups made ([`SeqDb::build_oid_list`]).
     pub fn search_built_oid_list(&self) -> bool {
-        self.oid_list_set_up.is_searched() || self.oid_list_fails_scan
+        self.oid_list_set_up.is_searched() || self.oid_list_fails_scan || self.header_read_failed()
+    }
+
+    /// Whether a read of a header of a volume failed, and no failed RPS batch took it yet: NCBI
+    /// built the OID list before it (`Volume::failed_header_read`). Asked after the database's
+    /// own marks, which a run sets at its first use of the list.
+    pub(super) fn header_read_failed(&self) -> bool {
+        self.volumes.iter().any(Volume::header_read_failed)
     }
 
     /// The lines of a search that failed, before its error: every line not taken yet where NCBI's
@@ -2527,7 +2533,15 @@ impl SeqDb {
     /// fails for it built the list of its own opening of the database there
     /// (`common::database::failed_rps_read_posts`).
     pub fn take_failed_header_read(&self) -> bool {
-        self.oid_list_set_up.take_failed_read()
+        let mut failed = false;
+        for volume in &self.volumes {
+            failed |= volume.take_header_read_failed();
+        }
+        if failed {
+            // The list stays built for the database's other readers.
+            self.oid_list_set_up.search();
+        }
+        failed
     }
 
     /// [`SeqDb::take_cerr`] of a search's database, which builds its OID list at its first
@@ -3347,7 +3361,7 @@ impl SeqDb {
                 u64::from(num_oids),
                 alias::BitSetSpecial::None,
             ),
-            oid_list_set_up: Arc::default(),
+            oid_list_set_up: oid_list::OidListMark::default(),
             list_applied: false,
             alias_scanned: false,
             alias_range: (0, num_oids),
@@ -3545,16 +3559,11 @@ impl SeqDb {
         )
     }
 
-    /// Gives the volumes their `OID_MASK_TYPE`, `MEMB_BIT` and the id lists of `oids` and the
-    /// mark of the database's OID list (`oid_list_set_up`), and the database the shape of NCBI's
-    /// bit set; returns `oids` without them.
+    /// Gives the volumes their `OID_MASK_TYPE`, `MEMB_BIT` and the id lists of `oids`, and the
+    /// database the shape of NCBI's bit set; returns `oids` without them.
     fn set_tree_oids(&mut self, mut oids: alias::AliasOids) -> alias::AliasOids {
         for (volume, &mask_type) in self.volumes.iter_mut().zip(&oids.mask_types) {
             volume.set_oid_mask_type(mask_type);
-        }
-        let mark = &self.oid_list_set_up;
-        for volume in &mut self.volumes {
-            volume.set_oid_list_mark(Arc::clone(mark));
         }
         for (volume, &memb_bit) in self.volumes.iter_mut().zip(&oids.memb_bits) {
             volume.set_memb_bit(memb_bit);

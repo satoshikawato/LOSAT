@@ -2,6 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use super::column::{self, Column, MASK_DATA_TITLE};
@@ -42,10 +43,16 @@ pub struct Volume {
     /// The failure of NCBI's OID list that a search meets at its first read of a sequence
     /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
-    /// The database's mark of NCBI's OID list (`SeqDb::oid_list_set_up`, `m_OidListSetup`),
-    /// which a volume of alias files holds (`Volume::set_oid_list_mark`), none elsewhere.
-    oid_list_mark: Option<std::sync::Arc<super::oid_list::OidListMark>>,
+    /// Whether a read of a header of the volume failed, and no failed RPS batch took it yet
+    /// (`Volume::failed_header_read`, `Volume::take_header_read_failed`): NCBI built its OID list
+    /// before it.
+    header_read_failed: AtomicBool,
 }
+
+// Every read of a sequence or header indexes the volumes, one multiplication by this size:
+// a field that takes the size past it costs each of them another instruction.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Volume>() == 568);
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
@@ -216,7 +223,7 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
-            oid_list_mark: None,
+            header_read_failed: AtomicBool::new(false),
         })
     }
 
@@ -1596,22 +1603,25 @@ impl Volume {
     // list's test of a Seq-id, `filter::line_mask`): the lines of the alias files' id lists come
     // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
     // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
-    /// Gives the volume the database's mark of its OID list (`SeqDb::set_tree_oids`), which a
-    /// failed read of a header sets (`Volume::failed_header_read`).
-    pub(super) fn set_oid_list_mark(&mut self, mark: std::sync::Arc<super::oid_list::OidListMark>) {
-        self.oid_list_mark = Some(mark);
+    /// The `error` of a read of a header (one that cannot be read or decoded, or whose lines the
+    /// volume cannot filter), after the mark that NCBI built the OID list before it, which the
+    /// database asks its volumes for (`SeqDb::take_cerr`). Only a failed read comes here: a read
+    /// that succeeds tests nothing for the mark.
+    #[cold]
+    #[inline(never)]
+    fn failed_header_read(&self, error: SeqDbError) -> SeqDbError {
+        self.header_read_failed.store(true, Ordering::Relaxed);
+        error
     }
 
-    /// The `error` of a read of a header (one that cannot be read or decoded, or whose lines the
-    /// volume cannot filter), after the mark that NCBI built the OID list before it
-    /// (`set_oid_list_mark`). Only a failed read comes here: a read that succeeds tests nothing
-    /// for the mark.
-    #[cold]
-    fn failed_header_read(&self, error: SeqDbError) -> SeqDbError {
-        if let Some(mark) = &self.oid_list_mark {
-            mark.fail_read();
-        }
-        error
+    /// Whether a read of a header of the volume failed since the last `take_header_read_failed`.
+    pub(super) fn header_read_failed(&self) -> bool {
+        self.header_read_failed.load(Ordering::Relaxed)
+    }
+
+    /// `header_read_failed`, cleared.
+    pub(super) fn take_header_read_failed(&self) -> bool {
+        self.header_read_failed.swap(false, Ordering::Relaxed)
     }
 
     /// Whether the alias files attached id lists to this volume (`m_VolumeGiLists` not empty).

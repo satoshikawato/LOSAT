@@ -9529,11 +9529,24 @@ fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) 
 /// (`SeqDb::set_up_search_oid_list`), so a batch that fails from there on has the lines of the
 /// alias files' id lists before its error (`batch_search_start`), and one whose set-up fails
 /// has none (NCBI 2.17.0, probe `bn.nsh` of line DBID dlz-alias-sl: the average subject length).
-/// Nothing for a prepared subject set.
+/// Nothing for a prepared subject set. Out of line: a call per batch, and no code of it in the
+/// very large functions that search a batch.
+#[inline(never)]
 fn request_search_oids(subjects: SubjectSource<'_>) {
     if let SubjectSource::Database(database) = subjects {
         database.db.set_up_search_oid_list();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171
+/// LOSAT's refusal of the gaps of a negative CHUNK_SIZE (decision D13 of PD-LOSAT-NCBI-DEFECTS,
+/// `query_split::negative_split_refusal`), where the chunk's search would read its first subject:
+/// after its first request of OIDs (`request_search_oids`).
+#[cold]
+#[inline(never)]
+fn negative_split_error(program: &str, subjects: SubjectSource<'_>) -> anyhow::Error {
+    request_search_oids(subjects);
+    anyhow::Error::msg(crate::algorithm::blastn::query_split::negative_split_refusal(program))
 }
 
 /// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
@@ -13664,9 +13677,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             && subjects.num_subjects() > 0
             && readable(subjects)
         {
-            request_search_oids(subjects);
-            return Err(after_batch_reports(anyhow::Error::msg(
-                crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),
+            return Err(after_batch_reports(negative_split_error(
+                args.app().name(),
+                subjects,
             )));
         }
     }
@@ -14116,11 +14129,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         fetched_utf8: fetched_utf8.first().map(|note| note.at),
     };
     // The preliminary pass over the subjects (`SubjectPasses::prelim_pass`); its error is the database's
-    // read error as it is, reported before the masks' read errors below. It makes the search's
-    // first request of OIDs where the batch has a valid context (`request_search_oids`).
-    if any_valid_context {
-        request_search_oids(subjects);
-    }
+    // read error as it is, reported before the masks' read errors below.
     let prelim_lists = passes
         .prelim_pass::<UNGAPPED>(split_prelim_lists, &lookup_tables)
         .map_err(|error| {

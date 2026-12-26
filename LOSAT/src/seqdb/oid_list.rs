@@ -241,12 +241,10 @@ mod tests;
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-803
-/// NCBI's `m_OidListSetup` of one database, held by the database and its volumes, with what built
-/// the list: LOSAT also builds it for lookups that NCBI's search does not make there, so the
-/// writer of a failed search asks for NCBI's own builds (`searched`), and the writer of a failed
-/// RPS batch, whose search opens the database again, for the batch's failed read
-/// (`take_failed_read`). Each bit is written where a list is set up or a read fails, never by a
-/// read that succeeds.
+/// NCBI's `m_OidListSetup` of one database, with what built the list: LOSAT also builds it for
+/// lookups that NCBI's search does not make there, so the writer of a failed search asks for
+/// NCBI's own builds (`is_searched`). A read of a header that fails marks its volume instead
+/// (`Volume::failed_header_read`), and `SeqDb` asks both (`SeqDb::take_cerr`).
 #[derive(Debug, Default)]
 pub(super) struct OidListMark(AtomicU8);
 
@@ -254,10 +252,8 @@ impl OidListMark {
     /// The list was built, by any reader.
     const BUILT: u8 = 1;
     /// NCBI's search built it: its constructor's scan, its first request of OIDs, a failed read
-    /// of a header.
+    /// of a header that its RPS batch took (`SeqDb::take_failed_header_read`).
     const SEARCH: u8 = 2;
-    /// A read of a header failed, and no failed batch took it yet.
-    const FAILED_READ: u8 = 4;
 
     fn has(&self, bit: u8) -> bool {
         self.0.load(Ordering::Relaxed) & bit != 0
@@ -288,16 +284,5 @@ impl OidListMark {
     /// NCBI's search, or its constructor, builds the list.
     pub(super) fn search(&self) {
         self.set(Self::BUILT | Self::SEARCH);
-    }
-
-    /// A read of a header failed: NCBI built the list before it.
-    #[cold]
-    pub(super) fn fail_read(&self) {
-        self.set(Self::BUILT | Self::SEARCH | Self::FAILED_READ);
-    }
-
-    /// Whether a read of a header failed since the last call.
-    pub(super) fn take_failed_read(&self) -> bool {
-        self.0.fetch_and(!Self::FAILED_READ, Ordering::Relaxed) & Self::FAILED_READ != 0
     }
 }

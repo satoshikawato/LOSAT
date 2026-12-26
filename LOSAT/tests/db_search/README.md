@@ -3942,6 +3942,16 @@ request of OIDs, so `db.dlz.npigsl.bn.kn.f6` and `db.dlz.npigsl.tx.kn.f6` have t
 list warning (exit status 0). Probes in `blastdb-ids-20261021/R/ad129/dlzal/f4/p7/`, `R/ad131/dlzal/f7/`,
 `R/ad133/dlzal/f8/` and `R/ad134/dlzal/f9/`.
 
+Rows `db.dlz.fs.*` (2026-12-26, 12 rows, frozen from NCBI 2.17.0): searches that fail after or before the build of the
+OID list, one for each way to fail. `dm1.pal` (`DBLIST dm2`, `SEQIDLIST dm1.txt`: a line of two form feeds and `dm2`'s
+three ids; `NSEQ 3`, `LENGTH 60`) with `qabe.faa` and `qne.fna` (a query with a hit, then a query without letters) at
+`BATCH_SIZE=1`: the RPS search of the empty query's batch adds no warning. `dmh` is `dm2` and `nph` is `npig` with every
+byte of the `.phr` or `.nhr` set to 0xff, a header that does not decode, under the first-use alias files `dmh1.pal` (`dm1.txt`)
+and `nph1.nal` (`dpigsl.txt`): the warning, then the exception. `nqs.pal` is `nqa.pal` without `NSEQ` and `LENGTH`
+(`rpsblast`, no RPS files: three warnings, then the error of the auxiliary file). `psh.pal` (over `dpig`) and `pqh.pal`
+(over `dnq`) have `NSEQ 100` and `LENGTH 22`: `blastx -searchsp 1000` stops in its set-up, no warning. `qxab.faa` (40
+`X`, then `qab.faa`'s first query) at `BATCH_SIZE=1` on `nqa`: the first batch is not searched, the second has the warning.
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

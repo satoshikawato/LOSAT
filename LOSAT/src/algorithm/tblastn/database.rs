@@ -943,9 +943,10 @@ impl<'a> CallReads<'a> {
     /// messages and request posts: the lines of the database's OID list where the batch of the
     /// queries `range` built it before its failure, at its search's first request of OIDs
     /// (`tblastn_app::request_search_oids`) or at a read of a header
-    /// (`common::database::failed_search_posts`; none for a set-up error; probes of line DBID dlz-alias-sl); NCBI's warning of that read where the
-    /// batch made it with its Seq-aligns, before the failure; then the posts of the titles that
-    /// those Seq-aligns read before the failure (`titles`).
+    /// (`common::database::failed_search_posts`; none for a set-up error; probes of line DBID
+    /// dlz-alias-sl); NCBI's warning of that read where the batch made it with its Seq-aligns,
+    /// before the failure; then the posts of the titles that those Seq-aligns read before the
+    /// failure (`titles`).
     pub(super) fn write_failed(
         &self,
         range: &std::ops::Range<usize>,

@@ -985,6 +985,54 @@ fn round_call_error(
     Ok(failure.error)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+/// The error of a query's search of a deltablast batch whose database cannot be read (`failure`),
+/// after the lines of the alias files' id lists: the read of a sequence file that cannot be opened
+/// follows the search's first request of OIDs, which builds the OID list (`start_posts` where
+/// `-show_domain_hits` took the lines, else `search_start_posts`); the setup's read of OID 0 comes
+/// before the request, without the lines (NCBI 2.17.0, probes of line DBID dlz-alias-sl).
+#[cold]
+#[inline(never)]
+fn unreadable_delta_search(
+    failure: crate::algorithm::common::database::PsiSearchReadFailure,
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    start_posts: Option<crate::report::diag_log::Posts>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if let (false, Some(database)) = (failure.precedes_setup_checks(), subject_source.database()) {
+        start_posts
+            .unwrap_or_else(|| {
+                crate::algorithm::common::database::search_start_posts(database.seqdb())
+            })
+            .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
+    Ok(failure.error(args.app.name()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// Writes the lines `start_posts` that `-show_domain_hits` took from the first query's search,
+/// which makes the first request of OIDs, after that search: before the later queries' profile
+/// inputs and before the search's error; none where the search failed (not `searched`) before the
+/// request (`SeqDb::search_built_oid_list`; NCBI 2.17.0, case B2 of review 1 of line DBID
+/// dlz-alias-sl). Once: `start_posts` is none after.
+#[inline(never)]
+fn write_delta_start(
+    start_posts: &mut Option<crate::report::diag_log::Posts>,
+    searched: bool,
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let requested = searched
+        || (subject_source.database())
+            .is_some_and(|database| database.seqdb().search_built_oid_list());
+    if let Some(posts) = start_posts.take().filter(|_| requested) {
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
+    Ok(())
+}
+
 /// Round 1 of a query of a deltablast batch (`search_delta_batch`), for the query's later rounds
 /// (`run_queries`): the outcome of its first result, and the query of its PSSM's Bioseq
 /// (`CddPssm::query`).
@@ -1935,25 +1983,18 @@ fn search_delta_batch(
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
         // search and CDD PSSM, and before `SavePssmToFile` or report formatting.
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
-        // The read of a sequence file that cannot be opened follows the search's first request
-        // of OIDs, which builds the OID list: the alias files' lines (`start_posts` where
-        // `-show_domain_hits` took them, else `search_start_posts`) come before the error; the
-        // setup's read of OID 0 comes before the request (NCBI 2.17.0, probes of line DBID
-        // dlz-alias-sl).
-        if let Some((database, failure)) = call.call_source.database().and_then(|database| {
-            crate::algorithm::common::database::PsiSearchReadFailure::of(database.seqdb())
-                .map(|failure| (database, failure))
-        }) {
-            if !failure.precedes_setup_checks() {
-                start_posts
-                    .take()
-                    .unwrap_or_else(|| {
-                        crate::algorithm::common::database::search_start_posts(database.seqdb())
-                    })
-                    .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-            return Err(failure.error(args.app.name()));
+        if let Some(failure) = call
+            .call_source
+            .database()
+            .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
+        {
+            return Err(unreadable_delta_search(
+                failure,
+                args,
+                subject_source,
+                start_posts,
+                outputs,
+            )?);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // A batch that stops makes no report, which writes the posts of the search's first
@@ -1988,15 +2029,15 @@ fn search_delta_batch(
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
-        // The first query's search makes the first request: its lines (`start_posts`) come before
-        // the later queries' profile inputs and before the search's error, none where the search
-        // failed before the request (`SeqDb::search_built_oid_list`; NCBI 2.17.0, case B2 of
-        // review 1 of line DBID dlz-alias-sl).
-        let requested = searched.is_ok()
-            || (subject_source.database())
-                .is_some_and(|database| database.seqdb().search_built_oid_list());
-        if let Some(posts) = start_posts.take().filter(|_| requested) {
-            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        // The first query's search makes the first request of OIDs (`write_delta_start`).
+        if start_posts.is_some() {
+            write_delta_start(
+                &mut start_posts,
+                searched.is_ok(),
+                args,
+                subject_source,
+                outputs,
+            )?;
         }
         let searched = match searched {
             Ok(searched) => searched.expect("a round's call is not of the preliminary stage only"),

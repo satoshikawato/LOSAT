@@ -2600,13 +2600,18 @@ fn plan_std_align(
 /// source `shown` whose first Seq-align's subject id is `id`: the source's, but for a source that
 /// no Bioseq holds (`scope_finds_none`) whose parsed id is another text of `id` (`lcl|nowhere` of
 /// `lcl|NOWHERE`, one `FoundKey`), the subject of `id` alone: NCBI's description line and its
-/// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981).
+/// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981). A lookup
+/// that throws on the source's id throws on every text of it (`gnl|PIG|ABC` of `gnl|PIG|abc`).
 #[inline]
 fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {
     match &shown.parsed {
-        Some(parsed) if parsed.scope_finds_none() && !parsed.is_alignment_id(id) => Some(Arc::new(
-            ParsedSubject::no_bioseq(id.clone()).showing_gis(parsed.shows_gis()),
-        )),
+        Some(parsed) if parsed.scope_finds_none() && !parsed.is_alignment_id(id) => {
+            let own = match parsed.throws_on_id() {
+                Some(exception) => super::tabular::thrown_subject(id, exception.clone()),
+                None => ParsedSubject::no_bioseq(id.clone()),
+            };
+            Some(Arc::new(own.showing_gis(parsed.shows_gis())))
+        }
         parsed => parsed.clone(),
     }
 }
@@ -7713,6 +7718,16 @@ impl<'s> SinkCell<'s> {
 
     /// The run's error of a writer's `error`: the stream's where it failed.
     pub(super) fn error_of(&self, error: io::Error) -> anyhow::Error {
+        self.loop_error(error, crate::cli::NativeError::of_writer)
+    }
+
+    /// The run's error of a writer's `error`: the stream's where it failed, the archive loop's
+    /// `catch` of a serial exception, and `other`'s of every other error.
+    fn loop_error(
+        &self,
+        error: io::Error,
+        other: impl FnOnce(io::Error) -> anyhow::Error,
+    ) -> anyhow::Error {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-521
@@ -7722,26 +7737,23 @@ impl<'s> SinkCell<'s> {
                 Some(exception) if super::archive::is_serial_exception(exception) => {
                     super::archive::invalid_archive()
                 }
-                _ => crate::cli::NativeError::of_writer(error),
+                _ => other(error),
             },
         }
     }
 
     /// The run's error of the error `error` of the writer of the object's rows `rows`
-    /// (`write_query_range`): the stream's where it failed; BLASTX's and TBLASTN's in the one map
+    /// (`write_query_range`), as `error_of`'s, but BLASTX's and TBLASTN's other errors in the one map
     /// of their writers' stops that their searches use (`report::pairwise::empty_rows_stop`:
     /// NCBI's exception at an HSP with empty rows, LOSAT's refusal of a section whose merge NCBI
-    /// frees a segment in); any other program's as `error_of`'s.
+    /// frees a segment in).
     fn rows_error_of(&self, error: io::Error, rows: Option<Translated>) -> anyhow::Error {
         let program = match rows {
             Some(Translated::Blastx) => crate::blastinput::app::Program::Blastx,
             Some(Translated::Tblastn) => crate::blastinput::app::Program::Tblastn,
             _ => return self.error_of(error),
         };
-        match self.failed.borrow_mut().take() {
-            Some(failed) => failed,
-            None => empty_rows_stop(error, program.name()),
-        }
+        self.loop_error(error, |error| empty_rows_stop(error, program.name()))
     }
 }
 

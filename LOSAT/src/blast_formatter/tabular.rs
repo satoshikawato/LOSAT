@@ -2675,6 +2675,20 @@ pub(super) enum SubjectSource {
     NoBioseq(Arc<ParsedSubject>),
 }
 
+/// The subject of the Seq-align id `id` whose lookup throws `exception` on the id itself
+/// ([`SubjectSource::thrown`]; under another text of the id, `pairwise`'s `run_parsed`).
+pub(super) fn thrown_subject(
+    id: &ParsedSeqId,
+    exception: crate::ncbi_exception::NcbiException,
+) -> ParsedSubject {
+    ParsedSubject::no_bioseq(id.clone()).resolved(crate::report::db_subject::ScopeResolution {
+        found: Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
+            exception,
+        )),
+        ..Default::default()
+    })
+}
+
 impl SubjectSource {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:392-395
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:406
@@ -2735,14 +2749,7 @@ impl SubjectSource {
     /// (`sam_archive`'s `HandleThrows`), and the others write the empty handle (NCBI BLAST+
     /// 2.17.0, line DBID pig-bf-throws).
     fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
-        SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()).resolved(
-            crate::report::db_subject::ScopeResolution {
-                found: Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
-                    exception,
-                )),
-                ..Default::default()
-            },
-        )))
+        SubjectSource::NoBioseq(Arc::new(thrown_subject(id, exception)))
     }
 
     /// The exception that each load of the source throws (`SubjectSource::thrown`), `None` for

@@ -13969,16 +13969,17 @@ fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
 /// `batch_end`): the subjects of its reports (as a set), and its further subjects that no report
 /// of it shows (`call`, [`CallReads::prefetched`]); not those that the batch's scope finds as a
 /// query ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
-/// prefetch, which then neither looks them up nor loads them.
+/// prefetch, which then neither looks them up nor loads them. The set's order reaches nothing: the
+/// bulk sorts its subjects ([`ScopeWalk::bulk`]).
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
     batch: std::ops::Range<usize>,
     call: &CallReads,
-) -> (std::collections::HashSet<usize>, Vec<usize>) {
-    let mut shown = std::collections::HashSet::new();
+) -> (rustc_hash::FxHashSet<usize>, Vec<usize>) {
+    let mut shown = rustc_hash::FxHashSet::default();
     let mut further = Vec::new();
     let any_found = !call.found.is_empty();
-    let mut found = std::collections::HashSet::new();
+    let mut found = rustc_hash::FxHashSet::default();
     for report in batch {
         reserve_keys(&mut shown, reports[report].1.len_hint());
         for key in reports[report].1.keys() {

@@ -179,7 +179,7 @@ pub(super) fn evalue_adjust_contexts(
         .comp_based_stats
         .unified_p
         .then(|| kappa::UnifiedPRefusal {
-            program: args.app.name(),
+            program: args.program_name(),
             query_ids,
         });
     kappa::evalue_adjust_contexts(

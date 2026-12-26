@@ -1,0 +1,457 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/pdbchain/pdbdual"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qdn",
+              "query_title": "the letters of pdbdualdomn's dual record",
+              "query_len": 200,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "query title"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 404.482,
+                      "score": 1039,
+                      "evalue": 2.13517e-150,
+                      "identity": 10,
+                      "positive": 29,
+                      "query_from": 1,
+                      "query_to": 200,
+                      "hit_from": 1,
+                      "hit_to": 200,
+                      "align_len": 200,
+                      "gaps": 0,
+                      "qseq": "EWVHGKSQAKGQIILQKKPGDLECSYHGVHQYWAPQHYYDADGYSFREQWCKLHKKCAMDIAQLFCPMMISCCFAQFGQPLAMCYAQLAMHYVQAILVTCADNGFYRAHVWKLTGTTFMHFKACTWLNDSRWQVRIANIRPGANQHFHNGSGNNCYNNESRFLWKYWCHEDQWTCWAEPVACTGHYGCIPFHLPVFLDDC",
+                      "hseq": "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNK",
+                      "midline": "     +      +  +        S+     +               E+  +     A             C         A     ++                  A+        F           + +                               +  W  +  +  W   +        +P  +     + "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 880,
+                "hsp_len": 30,
+                "eff_space": 125800,
+                "kappa": 0.052904928,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "qdn",
+              "query_title": "the letters of pdbdualdomn's dual record",
+              "query_len": 200,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB600003.1|",
+                      "accession": "AB600003",
+                      "title": "dom after"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 17.4548,
+                      "score": 35,
+                      "evalue": 0.667231,
+                      "identity": 5,
+                      "positive": 6,
+                      "query_from": 25,
+                      "query_to": 32,
+                      "hit_from": 27,
+                      "hit_to": 34,
+                      "align_len": 8,
+                      "gaps": 0,
+                      "qseq": "SYHGVHQY",
+                      "hseq": "SFHGYHTY",
+                      "midline": "S+HG H Y"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "query title"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.6844,
+                      "score": 33,
+                      "evalue": 1.12314,
+                      "identity": 5,
+                      "positive": 6,
+                      "query_from": 25,
+                      "query_to": 32,
+                      "hit_from": 27,
+                      "hit_to": 34,
+                      "align_len": 8,
+                      "gaps": 0,
+                      "qseq": "SYHGVHQY",
+                      "hseq": "SFHGWHTY",
+                      "midline": "S+HG H Y"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gb|AB600001.1|",
+                      "accession": "AB600001",
+                      "title": "dom first"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.6844,
+                      "score": 33,
+                      "evalue": 1.12314,
+                      "identity": 5,
+                      "positive": 6,
+                      "query_from": 25,
+                      "query_to": 32,
+                      "hit_from": 27,
+                      "hit_to": 34,
+                      "align_len": 8,
+                      "gaps": 0,
+                      "qseq": "SYHGVHQY",
+                      "hseq": "SFHGWHTY",
+                      "midline": "S+HG H Y"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gb|AB600004.1|",
+                      "accession": "AB600004",
+                      "title": "dom alt"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 15.914,
+                      "score": 31,
+                      "evalue": 2.28082,
+                      "identity": 8,
+                      "positive": 10,
+                      "query_from": 156,
+                      "query_to": 171,
+                      "hit_from": 114,
+                      "hit_to": 130,
+                      "align_len": 19,
+                      "gaps": 5,
+                      "qseq": "YNNESRFLWKYWC---HED",
+                      "hseq": "YNNQDD--WPWWNFKRHED",
+                      "midline": "YNN+    W +W    HED"
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 14.7584,
+                      "score": 28,
+                      "evalue": 4.467,
+                      "identity": 6,
+                      "positive": 6,
+                      "query_from": 176,
+                      "query_to": 191,
+                      "hit_from": 13,
+                      "hit_to": 28,
+                      "align_len": 16,
+                      "gaps": 0,
+                      "qseq": "WAEPVACTGHYGCIPF",
+                      "hseq": "WISKQPCTNGNTCTPF",
+                      "midline": "W     CT    C PF"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 880,
+                "hsp_len": 30,
+                "eff_space": 129200,
+                "kappa": 0.0642058227589278,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/pdbchain/pdbdual"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "pdb|1AB1|A",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB600003.1|",
+                      "accession": "AB600003",
+                      "title": "dom after"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 438.746,
+                      "score": 1128,
+                      "evalue": 2.09632e-163,
+                      "identity": 219,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AB600001.1|",
+                      "accession": "AB600001",
+                      "title": "dom first"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 438.746,
+                      "score": 1128,
+                      "evalue": 2.09632e-163,
+                      "identity": 219,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 880,
+                "hsp_len": 31,
+                "eff_space": 139104,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "pdb|1AB1|A",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB600003.1|",
+                      "accession": "AB600003",
+                      "title": "dom after"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 648.886,
+                      "score": 1675,
+                      "evalue": 0,
+                      "identity": 219,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gb|AB600001.1|",
+                      "accession": "AB600001",
+                      "title": "dom first"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 647.73,
+                      "score": 1672,
+                      "evalue": 0,
+                      "identity": 219,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A"
+                    }
+                  ],
+                  "len": 200,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 641.567,
+                      "score": 1656,
+                      "evalue": 0,
+                      "identity": 219,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gb|AB600004.1|",
+                      "accession": "AB600004",
+                      "title": "dom alt"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 15.6176,
+                      "score": 31,
+                      "evalue": 3.04699,
+                      "identity": 4,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 14.8472,
+                      "score": 29,
+                      "evalue": 4.84666,
+                      "identity": 5,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 880,
+                "hsp_len": 31,
+                "eff_space": 142884,
+                "kappa": 0.0783621563342114,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

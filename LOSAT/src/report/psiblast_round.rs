@@ -162,10 +162,11 @@ struct RoundSections<'a> {
 
 impl<'a> RoundSections<'a> {
     /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`), of
-    /// the subjects `parsed` as the query's report reads them (`parsed_of`).
+    /// the subjects `parsed` as the report of `group`'s query reads them (`parsed_of`).
     fn html_rows<'p>(
         &self,
         parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        group: &QueryGroup<'_>,
     ) -> Option<HtmlRows<'p>>
     where
         'a: 'p,
@@ -175,6 +176,7 @@ impl<'a> RoundSections<'a> {
             after,
             parsed,
             loads: self.loads,
+            query: super::group_query(group),
         })
     }
 
@@ -266,7 +268,7 @@ impl<'a> RoundSections<'a> {
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let parsed = self.parsed_of(group);
-        let html = self.html_rows(&parsed);
+        let html = self.html_rows(&parsed, group);
         if html.is_some() {
             place.at(
                 ReportPlace::Html(crate::report::html_ids::HtmlPost::Ncbirc),
@@ -525,7 +527,7 @@ impl QuerySections for RoundSections<'_> {
                 self.config.sort_columns(query.query_length),
                 |s_idx| self.label(group, s_idx),
                 place,
-                self.html_rows(&self.parsed_of(group)),
+                self.html_rows(&self.parsed_of(group), group),
                 None,
             )?,
         }
@@ -578,8 +580,12 @@ impl QuerySections for RoundSections<'_> {
     }
 
     /// `BlastpSections::thrown`.
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        super::thrown_load(self.loads, self.parsed_subjects, s_idx)
+    fn thrown(
+        &self,
+        group: &QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        super::thrown_load(self.loads, self.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

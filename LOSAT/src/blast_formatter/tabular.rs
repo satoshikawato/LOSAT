@@ -4191,7 +4191,9 @@ fn subject_entries<'d>(
                         records: &records.records,
                         seen: Default::default(),
                     }
-                    .values(index, spec, PROGRAM)?,
+                    // The archive's records hold no search's loads and no found query (`seen`
+                    // empty): their values are the same in every query's report, the first's.
+                    .values(0, index, spec, PROGRAM)?,
                 }
             }
             (SubjectSource::Database { .. }, None) => {

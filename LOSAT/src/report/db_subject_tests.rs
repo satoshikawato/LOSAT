@@ -1585,6 +1585,33 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert!(early.made()[0].made_first && !loads.made()[0].made_first);
     assert!(!early.reaches(0) && !early.prefetches(0));
     assert_eq!(early.load(2), HitLoad::Unread);
+    // deltablast_app.cpp:405-423,489-490 (NCBI BLAST+ 2.17.0, rows `db.fqb.o3.dl.dom.pn.*` and
+    // `db.fqb.o3.dl.dom.pg.*`): where that batch's prefetch stops the run before any report
+    // (`CallReads::stop`, no report given), the walk still makes it as it enters the batch, before
+    // the stop's prefetch, which a load that ends the run there keeps from being reached.
+    let stopped = CallReads {
+        stop: Some((Some(1), vec![2])),
+        ..first.clone()
+    };
+    assert!(stopped.makes_carried(0) && !first.makes_carried(0));
+    let early = walk(Vec::new(), &stopped);
+    assert_eq!(early.made().len(), 1);
+    assert!(early.made()[0].made_first && early.made()[0].at == 0);
+    assert_eq!(early.carried(0), HitLoad::Throws);
+    assert!(!early.prefetches(0) && early.run_ended());
+    // No report names the stop's subject, so the walk's record of that prefetch alone tells that
+    // it did not load it (`HitLoads::load` answers for the subjects of the reports).
+    assert_eq!(early.prefetched((Some(1), 2)), None);
+    // Without a throw there the stop's prefetch follows the making.
+    let quiet = CallReads {
+        held_in: vec![carried(1)],
+        ..stopped.clone()
+    };
+    let calm = walk(Vec::new(), &quiet);
+    assert_eq!(calm.made().len(), 1);
+    assert!(calm.made()[0].made_first && calm.made()[0].thrown.is_none());
+    assert_eq!(calm.carried(0), HitLoad::Loaded);
+    assert!(calm.prefetches(0) && !calm.run_ended());
     // The query whose arrival threw makes no PSSM.
     assert!(loads.run_ended() && !loads.passes(0));
     // A report whose results join it (the query's next round) makes nothing; the epilog makes the
@@ -2138,6 +2165,61 @@ fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
     let (loads, passed) = handed(&failing);
     assert!(loads.throws.contains_key(&0) && loads.throws.contains_key(&1));
     assert!(!loads.throws.contains_key(&2) && passed.contains(&2));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line PS item PS-FQB-O3, row `db.fqb.o3.ps.pf0.np.it1.6` (NCBI BLAST+ 2.17.0, psiblast
+// `-parse_deflines`, the prefetch off, outfmt 6): psiblast reads one query per batch, and the
+// scope of the batch of the query that holds the dual record's Seq-align id finds it as a query
+// (`CallReads::found`) and asks no loader for it, while the other query's report loads it and its
+// Bioseq's build throws. The subject's throw (`HitLoads::thrown`, by subject alone) is that other
+// report's: the default table writes the catch's row there and the found query's rows in the
+// report whose scope finds it (`HitLoads::thrown_in`), in either order of the two queries.
+#[test]
+fn a_subject_found_in_one_report_throws_only_in_the_report_that_loads_it() {
+    let parsed = [sequence(
+        vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ],
+        0,
+    )];
+    assert!(parsed[0].bioseq_load_throws());
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    // The report (0 or 1) whose scope finds the subject.
+    for found in [0, 1] {
+        let call = CallReads {
+            found: [(found, 0)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::WritesRow)),
+            [(read(0), vec![Some(0)]), (read(1), vec![Some(0)])],
+            |key: usize| parsed.get(key),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        );
+        let loads_it = 1 - found;
+        assert!(loads.thrown(0).is_some(), "found in report {found}");
+        assert!(loads.found(found, 0) && !loads.found(loads_it, 0));
+        assert!(
+            loads.thrown_in(found, 0).is_none(),
+            "found in report {found}"
+        );
+        assert_eq!(
+            loads.thrown_in(loads_it, 0),
+            loads.thrown(0),
+            "found in report {found}"
+        );
+        assert!(!loads.run_ended(), "found in report {found}");
+    }
 }
 
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
@@ -7667,7 +7749,15 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, no_target)
     );
     assert_eq!(other.given_length(), Some(220));
-    assert_eq!(other.thrown_length(200), 220);
+    assert_eq!(other.thrown_length(200, None), 220);
+    // The domain database's length, where its loader gives a sequence for the id, comes first.
+    assert_eq!(
+        (
+            other.caught_length(Some(200)),
+            other.thrown_length(220, Some(200))
+        ),
+        (Some(200), 200)
+    );
     assert_eq!(other.fetched(false, HitLoad::Throws), Ok(()));
     let words = other.prefetch_stop_words().unwrap();
     assert!(
@@ -7689,12 +7779,20 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         pdb_id("1AB1", Some(65), None),
     ]]);
     assert!(own.bioseq_load_throws());
-    assert_eq!((own.given_length(), own.thrown_length(200)), (None, 200));
+    assert_eq!(
+        (own.given_length(), own.thrown_length(200, None)),
+        (None, 200)
+    );
+    assert_eq!(
+        (own.caught_length(None), own.thrown_length(220, Some(200))),
+        (None, 200)
+    );
     let failed = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Failed(LookupFailure::ncbi(no_target))),
         ..ScopeResolution::default()
     });
-    assert_eq!(failed.thrown_length(200), 0);
+    assert_eq!(failed.thrown_length(200, None), 0);
+    assert_eq!(failed.thrown_length(200, Some(180)), 0);
     let kept = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
         gives: Some(DbSequence::of_unrestricted(1)),

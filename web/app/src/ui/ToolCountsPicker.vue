@@ -9,6 +9,7 @@ import { COUNTS_HOST, countsName } from '../domain/counts';
 import type { SavedCountsEntry } from '../ports/counts';
 import { formatBytes } from './format';
 import OptionName from './OptionName.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   prefix: 'convert' | 'ustat';
@@ -26,8 +27,16 @@ const emit = defineEmits<{
   clear: [];
 }>();
 
+const pick = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+const select = ref<HTMLSelectElement | null>(null);
+const chooseButton = ref<HTMLButtonElement | null>(null);
 const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
+/**
+ * A control of the row that goes as it changes takes the focus with it: Clear as the choice goes, the select as the last
+ * counts go. The focus goes to the row's control (WA2-AX-04), not to the page, as the counts line hands it to its box.
+ */
+useKeepFocus(pick, () => (select.value ?? chooseButton.value)?.focus());
 
 function selectValue(choice: ToolCountsChoice): string {
   if (choice.kind === 'session') return `session:${choice.runId}:${choice.key}`;
@@ -60,10 +69,11 @@ function onFileChange(event: Event): void {
 <template>
   <label v-if="hasCounts" class="param-label" :for="`wm-${prefix}-select`">Counts file <OptionName class="flag" :name="flag" /></label>
   <span v-else :id="`wm-${prefix}-label`" class="param-label">Counts file <OptionName class="flag" :name="flag" /></span>
-  <div class="param-control wm-counts-pick">
+  <div ref="pick" class="param-control wm-counts-pick">
     <span v-if="hasCounts" class="select-clip">
       <select
         :id="`wm-${prefix}-select`"
+        ref="select"
         :value="selectValue(source)"
         :data-testid="`wm-${prefix}-select`"
         @change="onSelectChange(($event.target as HTMLSelectElement).value)"
@@ -79,6 +89,7 @@ function onFileChange(event: Event): void {
     </span>
     <button
       :id="`wm-${prefix}-choose`"
+      ref="chooseButton"
       type="button"
       :aria-labelledby="hasCounts ? undefined : `wm-${prefix}-choose wm-${prefix}-label`"
       :data-testid="`wm-${prefix}-choose`"

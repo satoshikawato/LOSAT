@@ -17,6 +17,7 @@ import DatabasePicker from './DatabasePicker.vue';
 import HelpTip from './HelpTip.vue';
 import OptionName from './OptionName.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ model: FormModel; field: ParameterField; inline?: boolean }>();
 
@@ -82,6 +83,7 @@ const shownFlag = computed(() => (taxidField.value !== undefined && countsBy.val
 /** The file chosen for the option, which the run reads under the option's value. */
 const chosenFile = computed(() => props.model.files[props.field.flag]);
 const fileInput = ref<HTMLInputElement | null>(null);
+const chooseButton = ref<HTMLButtonElement | null>(null);
 /**
  * The engine's options could not be read, as a part of LOSAT could not be loaded or stopped: the field says so, as an
  * input card does, where it showed a control with no choices or a blank box ("Optimize for" with no tasks; line WQA's
@@ -205,6 +207,20 @@ function toggleDatabase(on: boolean): void {
 /** The select of a row with a taxonomy ID: how the counts are named (a chosen file is let go). */
 function chooseCountsBy(next: string): void {
   props.model.setRepeats?.(next === 'file' ? 'file' : 'taxid');
+}
+
+const taxidInput = ref<HTMLInputElement | null>(null);
+const clearNoexpButton = ref<HTMLButtonElement | null>(null);
+/**
+ * "Clear -no_taxid_expansion" goes as it is pressed (the conflict's line with it): the focus on it moves to the row's
+ * Taxonomy ID box, which stays, and not to the page's body (WA2-AX-04). "Use Counts file" moves it itself (useCountsFile).
+ */
+useKeepFocus(clearNoexpButton, () => taxidInput.value?.focus());
+
+/** "Use Counts file" goes away when it is pressed: the focus moves to the button that chooses the counts file. */
+function useCountsFile(): void {
+  chooseCountsBy('file');
+  void nextTick(() => chooseButton.value?.focus());
 }
 
 /** Only the digits (and a minus sign) of a taxonomy ID are typed; the engine reads the rest as it is. */
@@ -344,6 +360,7 @@ function onList(next: string): void {
           <template v-else-if="field.kind === 'file'">
             <input
               v-if="fileOn && countsBy === 'taxid'"
+              ref="taxidInput"
               :id="`${id}-taxid`"
               type="text"
               inputmode="numeric"
@@ -358,7 +375,7 @@ function onList(next: string): void {
             />
             <!-- The file of the option, chosen beside the box as NCBI's "Species-specific repeats" has its select. -->
             <span v-else-if="fileOn" class="file-pick">
-              <button type="button" :data-testid="`${id}-choose`" @click="fileInput?.click()">{{ chosenFile ? 'Change file…' : 'Choose file…' }}</button>
+              <button ref="chooseButton" type="button" :data-testid="`${id}-choose`" @click="fileInput?.click()">{{ chosenFile ? 'Change file…' : 'Choose file…' }}</button>
               <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
               <input
                 ref="fileInput"
@@ -510,9 +527,10 @@ function onList(next: string): void {
         <!-- Incompatibility notice when BLASTN `-window_masker_taxid` meets `-no_taxid_expansion` in Database mode (WW4). -->
         <p v-if="taxidConflict" class="error db-conflict-note" role="alert" :data-testid="`${id}-no-taxid-conflict`">
           Incompatible with <code>-no_taxid_expansion</code> in Database masking and filters.
-          <button type="button" class="link" :data-testid="`${id}-use-file`" @click="chooseCountsBy('file')">Use Counts file</button>
+          <button type="button" class="link" :data-testid="`${id}-use-file`" @click="useCountsFile()">Use Counts file</button>
           <button
             v-if="model.clearNoTaxidExpansion"
+            ref="clearNoexpButton"
             type="button"
             class="link"
             :data-testid="`${id}-clear-noexp`"

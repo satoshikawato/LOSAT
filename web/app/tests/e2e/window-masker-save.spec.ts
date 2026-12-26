@@ -12,6 +12,8 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { reachByKeys, tabBack } from './support/keyboard';
+import { focused, focusedOnceRendered, ringed } from './support/live';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
@@ -316,6 +318,79 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   // With counts to pick, "Counts file" names the select.
   await expect(page.getByTestId('wm-convert-select')).toHaveAccessibleName(/^Counts file\s*-in$/);
   expect(site.away).toEqual([]);
+});
+
+/**
+ * Holds every message that the page sends to its workers (the Data worker keeps the run's files and the saved counts)
+ * until `releaseMessages`, then sends them in their order: a save that a press starts waits for the run's file, its Save
+ * saying "Saving…". The same in every browser, whether the counts are saved in this browser or kept in this tab only.
+ */
+async function holdMessages(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    const held: Array<{ readonly worker: Worker; readonly args: unknown[] }> = [];
+    (window as unknown as { releaseMessages: () => void }).releaseMessages = () => {
+      Worker.prototype.postMessage = send;
+      for (const { worker, args } of held.splice(0)) Reflect.apply(send, worker, args);
+    };
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
+      held.push({ worker: this, args });
+    };
+  });
+}
+
+async function releaseMessages(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { releaseMessages: () => void }).releaseMessages());
+}
+
+// Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): "Save for taxonomy ID"'s Save was disabled while it saved, and the
+// browser took the focus from it to the page's body a moment after the press (Chromium, Firefox and WebKit, by 100 ms);
+// it did not get it back as the save ended (WA2-AX-04). It is aria-disabled now, as Run LOSAT is while a search starts:
+// the focus stays on it, with the keyboard's ring, a press does nothing until the save ends, and the keys go on from
+// it. Save is reached by keys and pressed with Enter and with Space. On main, Save is the page's last control here: a Tab
+// from it leaves the page, which Firefox reports unevenly (the page's body or Save, step MAINCLEAR2, 2026-12-25), so the
+// test checks that Shift+Tab goes back to the control before Save, as it does in every browser.
+test('Save keeps the focus while it saves and after, and a press while it saves does nothing (WA2-AX-04)', async ({ page }) => {
+  await stubCountsSite(page);
+  await openSearch(page);
+  await showWmTab(page);
+  await page.getByTestId('wm-fasta-input').fill('>g1\nACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTA\n');
+  await submitWm(page);
+  await waitStatus(page, 1, 'completed', 120_000);
+  await pickRun(page, 1);
+  await page.getByTestId('tool-tab-file-0').click();
+  const save = page.getByTestId('tool-save-taxid-button');
+  await save.focus();
+  await tabBack(page);
+  const before = await focused(page);
+  for (const [taxid, key] of [
+    [TAXID, 'Enter'],
+    [TAXID + 1, 'Space'],
+  ] as const) {
+    await page.getByTestId('tool-save-taxid-input').fill(String(taxid));
+    await holdMessages(page);
+    await reachByKeys(page, save);
+    await page.keyboard.press(key);
+    // While it saves, it has the focus once the page has rendered (a disabled Save lost it to the page's body by then);
+    // it is unavailable, as a screen reader is told (aria-disabled, not disabled), and pressed then it starts nothing.
+    await expect(save, key).toHaveText('Saving…');
+    expect(await focusedOnceRendered(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
+    await expect(page.getByRole('button', { name: 'Saving…', disabled: true }), key).toBeVisible();
+    await expect(save, key).toHaveAttribute('aria-disabled', 'true');
+    await expect(save, key).not.toHaveAttribute('disabled');
+    await page.keyboard.press(key);
+    await releaseMessages(page);
+    // The save ends with no limit of its own (the test's): Save is no longer aria-disabled.
+    await save.and(page.locator(':not([aria-disabled])')).waitFor({ timeout: 0 });
+    await expect(page.getByTestId('tool-save-status'), key).toHaveText(new RegExp(`^(?:Saved|Kept in this tab only) for taxonomy ID ${taxid}\\.$`));
+    await expect(page.getByTestId('tool-save-error'), key).toHaveCount(0);
+    await expect(page.getByTestId('replace-counts-dialog'), key).not.toBeVisible();
+    await expect(save, key).toHaveText('Save');
+    expect(await focused(page), `${key}, after the save`).toBe('tool-save-taxid-button');
+    expect(await ringed(page), `${key}, the ring after the save`).toBe(true);
+    await tabBack(page);
+    expect(await focused(page), key).toBe(before);
+  }
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({

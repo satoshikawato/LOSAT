@@ -30,6 +30,7 @@ import OutputText from './OutputText.vue';
 import PrintedText from './PrintedText.vue';
 import RunFiles from './RunFiles.vue';
 import TabList from './TabList.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 /**
@@ -126,12 +127,15 @@ const exportButton = ref<HTMLButtonElement>();
 /**
  * The line of the output being made leaves with its Cancel (`FormatProgress`): the focus goes to Download, which made it,
  * or to the format's select where Download cannot be pressed (the archive lost, or the output refused as it was made).
- * The line leaves as the page is patched, before Download's `disabled`: its state decides.
+ * The line leaves as the page is patched, before Download's `disabled`: its state decides. Download itself, made disabled
+ * under the focus as blast_formatter refuses the format that its press made, gives it to the select too, where another
+ * format is picked (useKeepFocus: the browser takes the focus of a disabled button to the page's body).
  */
 function keepFocus(): void {
   if (lost.value === undefined && !refused.value) exportButton.value?.focus();
   else formatSelect.value?.focus();
 }
+useKeepFocus(exportButton, keepFocus);
 /** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
 const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);
 const binary = computed(() => isBinaryFormat(value.value));

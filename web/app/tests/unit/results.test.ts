@@ -11,7 +11,7 @@ import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
-import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
+import { MadeOutfmt0Indexer, withoutTags } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -1034,7 +1034,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
 
 /** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
 function shownText(html: string): string {
-  return unescapeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ''))
+  return unescapeHtml(withoutTags(html.split(/<!--[\s\S]*?-->/).join('')))
     .replace(/\s+/g, ' ')
     .trim();
 }

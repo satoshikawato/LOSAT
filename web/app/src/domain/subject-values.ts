@@ -8,6 +8,8 @@ export interface SubjectValues {
   readonly q_idx: number;
   readonly s_idx: number;
   readonly round?: number;
+  /** psiblast's PHI-BLAST round: the pattern occurrence (1-based) whose table the row is in (NCBI's outfmt 0 has one each). */
+  readonly occurrence?: number;
   readonly max_score: number | null;
   readonly total_score: number | null;
   readonly query_cover: number | null;
@@ -26,8 +28,8 @@ export interface SubjectValues {
 export interface SubjectTable {
   /** The whole of stream 15. */
   readonly bytes: Uint8Array;
-  /** The lines that stand together for one query and round (0 without rounds): bytes [start, end). */
-  readonly blocks: readonly { readonly qIdx: number; readonly round: number; readonly start: number; readonly end: number }[];
+  /** The lines that stand together for one query, round (0 without rounds) and pattern occurrence (0 outside PHI-BLAST's round): bytes [start, end). */
+  readonly blocks: readonly { readonly qIdx: number; readonly round: number; readonly occurrence: number; readonly start: number; readonly end: number }[];
 }
 
 const NEWLINE = 10;
@@ -35,27 +37,27 @@ const decoder = new TextDecoder();
 const parse = (line: string) => JSON.parse(line) as SubjectValues;
 
 export function subjectTable(bytes: Uint8Array): SubjectTable {
-  const blocks: { qIdx: number; round: number; start: number; end: number }[] = [];
+  const blocks: { qIdx: number; round: number; occurrence: number; start: number; end: number }[] = [];
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(NEWLINE, start);
     const end = newline < 0 ? bytes.length : newline + 1;
     const line = decoder.decode(bytes.subarray(start, end));
     if (line.trim() !== '') {
-      const { q_idx: qIdx, round = 0 } = parse(line);
+      const { q_idx: qIdx, round = 0, occurrence = 0 } = parse(line);
       const last = blocks[blocks.length - 1];
-      if (last !== undefined && last.qIdx === qIdx && last.round === round) last.end = end;
-      else blocks.push({ qIdx, round, start, end });
+      if (last !== undefined && last.qIdx === qIdx && last.round === round && last.occurrence === occurrence) last.end = end;
+      else blocks.push({ qIdx, round, occurrence, start, end });
     }
     start = end;
   }
   return { bytes, blocks };
 }
 
-/** The values of the subjects of a query (and round), by subject record index. */
-export function subjectValues(table: SubjectTable, qIdx: number, round: number): ReadonlyMap<number, SubjectValues> {
+/** The values of the subjects of a query (and round, and PHI-BLAST pattern occurrence), by subject record index. */
+export function subjectValues(table: SubjectTable, qIdx: number, round: number, occurrence = 0): ReadonlyMap<number, SubjectValues> {
   const values = new Map<number, SubjectValues>();
   for (const block of table.blocks) {
-    if (block.qIdx !== qIdx || block.round !== round) continue;
+    if (block.qIdx !== qIdx || block.round !== round || block.occurrence !== occurrence) continue;
     for (const line of decoder.decode(table.bytes.subarray(block.start, block.end)).split('\n')) {
       if (line.trim() === '') continue;
       const subject = parse(line);

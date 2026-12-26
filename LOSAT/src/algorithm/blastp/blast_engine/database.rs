@@ -4957,7 +4957,7 @@ impl ListedTitles<'_> {
                 #[cfg(debug_assertions)]
                 self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
                 for subjects in &self.seq_aligns.subjects {
-                    db.prefetch_blobs(shared::BatchLoads::of(db, subjects, &parsed).kept());
+                    db.prefetch_blobs(shared::LoadedRecords::of(db, subjects, &parsed).kept());
                 }
             }
             return Ok(posts);
@@ -4983,7 +4983,7 @@ impl ListedTitles<'_> {
             };
             let title_reads = match delta_loads {
                 Some(loads) => {
-                    let read = shared::BatchLoads::of(db, subjects.listed(), &parsed);
+                    let read = shared::LoadedRecords::of(db, subjects.listed(), &parsed);
                     read.check_titles(db, self.program)?;
                     let mut loads = loads.lock().expect("the batch's loads");
                     loads.extend_from_slice(subjects.listed());

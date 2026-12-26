@@ -7690,7 +7690,7 @@ fn seq_align_title_posts(
 /// UTF8String header or not (`utf8_posted`), followed by those of the batch's loads (`loads`: what
 /// the run's reports read, the distinct subjects with a Seq-align of `reads`,
 /// [`BatchSubjects`], which [`TitleReads::SeqAligns`] does not ask, and their records with parsed
-/// Seq-ids, by whose lookups the loads may read other sequences, [`BatchLoads`]): where the batch's prefetch
+/// Seq-ids, by whose lookups the loads may read other sequences, [`LoadedRecords`]): where the batch's prefetch
 /// loads them ([`TitleReads::Prefetched`]), the posts of those loads ([`prefetch_title_posts`]),
 /// with the run's taxonomy database and the record of its lookups that the batch's prefetch meets
 /// (`lookups`: [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
@@ -7845,7 +7845,7 @@ fn batch_title_loads(
         assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
     }
     let mut unasked = None;
-    let read = BatchLoads::of(db, subjects, parsed);
+    let read = LoadedRecords::of(db, subjects, parsed);
     if replaced && titles != TitleReads::SeqAligns {
         if let Err(refusal) = read.check_titles(db, program) {
             posts.loads = Err(refusal);
@@ -7878,7 +7878,7 @@ fn batch_title_loads(
 }
 
 /// The subject with parsed Seq-ids of an ordinal id (`None` without them), of the batch whose
-/// loads [`BatchLoads`] takes.
+/// loads [`LoadedRecords`] takes.
 pub(crate) type ParsedOf<'a, 'p> =
     &'a dyn Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>;
 
@@ -7904,7 +7904,7 @@ pub(crate) fn titled_parsed(
 /// The sequences whose header records the loads of a batch's subjects read, by ordinal id: each
 /// subject's own, or the other one that its lookup gives (`ParsedSubject::load_reads_other`).
 /// Not modelled: a load that NCBI's data loader answers by an id that another load registered.
-pub(crate) struct BatchLoads<'s> {
+pub(crate) struct LoadedRecords<'s> {
     /// The distinct sequences whose blobs the loads keep.
     kept: std::borrow::Cow<'s, [u32]>,
     /// The other sequences that lookups give.
@@ -7913,7 +7913,7 @@ pub(crate) struct BatchLoads<'s> {
     unkept: Vec<u32>,
 }
 
-impl<'s> BatchLoads<'s> {
+impl<'s> LoadedRecords<'s> {
     /// The loads of the distinct `subjects`; they are the subjects where no lookup of the run
     /// gave another sequence (`SeqDb::other_given`).
     pub(crate) fn of(db: &SeqDb, subjects: &'s [u32], parsed: ParsedOf<'_, '_>) -> Self {
@@ -7990,7 +7990,7 @@ pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
 /// so a later title that posts there is written. Asked before the next batch's Seq-aligns, of a
 /// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
 /// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
-/// another subject's id may read, a sequence that such a subject's lookup gives ([`BatchLoads`]),
+/// another subject's id may read, a sequence that such a subject's lookup gives ([`LoadedRecords`]),
 /// and every one where such a subject has an id of the ordinal form (`gnl|BL_ORD_ID|n`,
 /// `lcl|Subject_n`: `defline_set::replaces_an_id`). Nothing is done where no title of the run
 /// posts.

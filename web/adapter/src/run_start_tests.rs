@@ -3731,6 +3731,82 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
     }
 }
 
+// `-num_alignments` alone makes outfmt 0 a second search, which cuts the alignments of each pattern
+// occurrence on its own: a record has its section where outfmt 0 shows the subject under the record's
+// occurrence, whatever it shows of the subject under another (`link_format0`; review 8 of #2242, M2:
+// BDT63550.1, the best hit, had none). The rows are those of NCBI BLAST+ 2.17.0's outfmt 0 and 6.
+#[test]
+fn psiblast_phi_pattern_links_outfmt_0_per_occurrence() {
+    let expected: [(&str, &[(&str, &str, bool)]); 2] = [
+        (
+            "1",
+            &[("BDT63550.1", "116", true), ("BDT63550.1", "3.9", false)],
+        ),
+        (
+            "2",
+            &[
+                ("BDT63550.1", "116", true),
+                ("BDT63556.1", "3.6", true),
+                ("BDT63556.1", "1.3", true),
+                ("BDT63556.1", "5.8", true),
+                ("BDT63556.1", "4.5", true),
+                ("BDT63550.1", "3.9", false),
+            ],
+        ),
+    ];
+    for (alignments, rows) in expected {
+        let words = [
+            &["psiblast", "-db", "tests/db_search/paja", "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-num_alignments", alignments],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, "tests/fasta/psiblast/tk.faa");
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (records, out0) = (text(&streams[&STREAM_HITS]), text(&streams[&0]));
+        let part = |record: &str, name: &str, output: &str| {
+            let (_, rest) = record
+                .split_once(&format!("\"{name}\":["))
+                .unwrap_or(("", ""));
+            let (start, end) = rest.split_once(']')?.0.split_once(',')?;
+            let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+            Some(output[start..end].to_owned())
+        };
+        let out6 = text(&streams[&6]);
+        let second = out0
+            .find("Significant alignments for pattern occurrence 2 at")
+            .unwrap();
+        let mut given = Vec::new();
+        for record in records.lines() {
+            let row = part(record, "out6", &out6).unwrap();
+            let columns: Vec<&str> = row.trim_end().split('\t').collect();
+            let (subject, bits) = (columns[1].to_owned(), columns[11].trim().to_owned());
+            let section = part(record, "out0", &out0);
+            let heading = part(record, "out0_subject", &out0);
+            assert_eq!(section.is_some(), heading.is_some(), "{words:?}: {record}");
+            if let (Some(section), Some(heading)) = (&section, &heading) {
+                assert!(heading.contains(&subject), "{words:?}: {heading}");
+                let score = section.split_once("Score =").unwrap().1.trim_start();
+                assert!(
+                    score.starts_with(&format!("{bits} bits")),
+                    "{words:?}: {section}"
+                );
+                assert_eq!(
+                    out0.find(section.as_str()).unwrap() > second,
+                    record.contains("\"occurrence\":2"),
+                    "{words:?}: {record}"
+                );
+            }
+            given.push((subject, bits, section.is_some()));
+        }
+        let given: Vec<(&str, &str, bool)> = given
+            .iter()
+            .map(|(subject, bits, shown)| (subject.as_str(), bits.as_str(), *shown))
+            .collect();
+        assert_eq!(given, rows, "{words:?}");
+    }
+}
+
 // Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
 // then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
 // (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run

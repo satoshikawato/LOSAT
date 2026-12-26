@@ -1583,6 +1583,12 @@ impl RecordedPart {
         }
     }
 
+    /// The pattern occurrence (1-based) of the HSP `index` of the hit list; `None` outside a
+    /// PHI-BLAST round.
+    fn occurrence(&self, index: HspIndex) -> Option<u32> {
+        self.occurrences.as_ref()?.get(index).copied()
+    }
+
     fn subject_index(&self, hit_s_idx: u32) -> u32 {
         self.database_oids
             .as_deref()
@@ -2469,15 +2475,20 @@ fn search(
     })
 }
 
-/// The HSPs of one (query, subject) pair, in the list's order.
-type Pairs = std::collections::HashMap<(u32, u32), Vec<usize>>;
+/// The HSPs of one (query, subject) pair, in the list's order; in a PHI-BLAST round, of one (query,
+/// subject, pattern occurrence).
+type Pairs = std::collections::HashMap<(u32, u32, Option<u32>), Vec<usize>>;
 
 fn pairs(hits: &[PairwiseHit], part: &RecordedPart, only: impl Fn(usize) -> bool) -> Pairs {
     let mut pairs = Pairs::new();
     for (index, record) in hits.iter().enumerate() {
         if only(index) {
             pairs
-                .entry((record.hit.q_idx, part.subject_index(record.hit.s_idx)))
+                .entry((
+                    record.hit.q_idx,
+                    part.subject_index(record.hit.s_idx),
+                    part.occurrence(index),
+                ))
                 .or_default()
                 .push(index);
         }
@@ -2524,7 +2535,9 @@ fn same_hsp(a: &PairwiseHit, a_s_idx: u32, b: &PairwiseHit, b_s_idx: u32) -> boo
 /// (`same_hsp`). A format 0 hit list
 /// of another size can keep other subjects or other HSPs of a subject (the preliminary
 /// list evicts a subject before its alignment is extended), and such a pair stays without
-/// a section. Records, rows and sections that this leaves unlinked are still correct.
+/// a section. A PHI-BLAST round's format 0 is a report per pattern occurrence, whose
+/// `-num_alignments` cuts each on its own, so its HSPs are compared per occurrence. Records, rows
+/// and sections that this leaves unlinked are still correct.
 fn link_format0(
     first_parts: &[Arc<Vec<PairwiseHit>>],
     first_recorder: &mut RangeRecorder,
@@ -3465,11 +3478,7 @@ fn emit_hit_records(
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
             }
-            if let Some(occurrence) = part
-                .occurrences
-                .as_ref()
-                .and_then(|occurrences| occurrences.get(local_index))
-            {
+            if let Some(occurrence) = part.occurrence(local_index) {
                 let _ = write!(lines, ",\"occurrence\":{occurrence}");
                 if let Some((_, positions)) = part
                     .pattern_positions

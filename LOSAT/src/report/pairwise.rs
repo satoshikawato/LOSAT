@@ -1824,12 +1824,13 @@ fn write_heading_lines<W: Write>(
 /// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
 /// that alignment's own Seq-align (`GetSeqIdString`), which in an archive can be another text
 /// than its subject's parsed id (`lcl|AB` in a run of `lcl|ab`; `gi|900011` of a database
-/// sequence parsed as `gb|AB000011.1|`). None (`NONE`) for a search, whose Seq-aligns are made
+/// sequence parsed as `gb|AB000011.1|`). Empty for a search, whose Seq-aligns are made
 /// of their subjects' ids.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
 
 impl<'a> AlignIds<'a> {
+    #[cfg(test)]
     pub(crate) const NONE: AlignIds<'static> = AlignIds(&[]);
 
     /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.

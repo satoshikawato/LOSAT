@@ -3992,16 +3992,26 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   as `emb||LOCUSY x`, `lcl|rnd m` and `gb||LOCUSY y`, one name under two types; line DBID item s7v fix 9, review 5
   B1): `-sorthits 3` puts `y` (100 %) side by side with `x` (92 %), then `m`, and NCBI's pairwise report, which
   groups the sorted Seq-aligns again by their ids, shows `x` and `y` as one hit (`AAA00001.1 y 274 383 69%`, or
-  `LOCUSY y ...`), which LOSAT refuses by name (`db.x7.s7.v.bp.adj.s3.reject`, `.f1.reject`, `db.x7.s7.bp.adj.*`).
-  Probes in `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/` (`p_adj.fa`, `p_adjn.fa`).
+  `LOCUSY y ...`; `db.x7.s7.v.bp.adj.s3`, `.f1`, `db.x7.s7.bp.adj.s3`, `.f1`). With `-html` and a configuration file
+  that NCBI cannot read (`tests/db_search/html/rc/ncbibad`), the first link of the description table ends the run
+  after the table's header (`db.x7.s7.bp.adj.s3.bad`, `.f1bad`), also in an earlier query (`db.x7.s7.bp.adj.q1b.bad`:
+  `v_q1b.fa`, `only`, which hits `lcl|rnd` alone, then `v_q.fa`'s `qry`); with `-num_descriptions 0` there is no table
+  and each alignment is skipped under its own record's name (`.nd0bad`, and without a sort
+  `db.x7.s7.v.bp.t3.nd0bad`). `s_wd.fa` and its query `q_wd.fa` (800 letters): `emb||LOCUSY x`, `lcl|rnd m` and
+  `gb||LOCUSY y`, whose grouped hits set other column widths in that header (`db.x7.s7.bp.wd.s3.bad`). Probes in
+  `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/` (`p_adj.fa`, `p_adjn.fa`) and `R/ad137/s7v/f17/rv/`.
+- `v_sp.fa` (`gb|AAA00001.1| A`, the first 150 letters of `v_q.fa`; `gb|AAA00001| M`, its letters 121 to 235 with one
+  in six changed; `gb|AAA00001.2| B`, its letters 231 to 290 with one in twenty changed) and its nucleotide form
+  `v_nsp.fa` (line DBID item s7v fix 17): the hit list A, M, B is one hit, for an id without a version matches one
+  with any version, and `-sorthsps 3` orders its HSPs A, B, M, where two versions do not match: NCBI shows two hits,
+  `AAA00001.1 A`, and `AAA00001.2 B` with M's alignment (`db.x7.s7.v.*.sp.hs3`).
 - `s_xy.fa` (`emb||LOCUSY x`, 150 letters that are `v_q.fa`'s part A at 137 places; `gb||LOCUSY y`, part B's last
   50 letters), `s_xy_t.fa` (the same records, both titled `t`), `s_xyt.fa` (`s_xy_t.fa`'s, then `lcl|rnd m`, 30
   letters of part B with one change) and `v_xy.fa` (`s_xy.fa`'s letters as `gb|AAA00001| x` and
   `gb|AAA00001.1| y`); `ns_xy.fa`, `ns_xy_t.fa`, `ns_xyt.fa` and `v_nxy.fa` are their nucleotide forms, searched
   with `v_nq_bt.fa` (`v_q.fa` back-translated, `qry` 870 nt; line DBID item s7v fixes 10 and 11, rows
   `db.x7.s7.ld.*`): `-sorthsps 3` or `-sorthits 3` puts the second record's HSP (100 %) first in the one hit of the
-  two, and NCBI names the hit by that record, which LOSAT refuses by name where the two records read otherwise in
-  what the report shows of the hit (`db_subject::leads_read_alike`). Fix 12 (review 8 S1'), all with `s_xyt.fa`'s
+  two, and NCBI names the hit by that record, the subject of the hit's first HSP after the sort. Fix 12 (review 8 S1'), all with `s_xyt.fa`'s
   letters: `s_tpg.fa` (`emb||LOCUSY t`, `tpg||LOCUSY t`, `lcl|rnd m`: the headings differ, `>LOCUSY t` and
   `>LOCUSY TPA: t`), `s_tp3.fa` (`tpg||LOCUSY TPA: t`, `tpe||LOCUSY t`: the description lines differ), `s_tp2.fa`
   (`emb||LOCUSY TPA: t`, `tpg||LOCUSY t`: both differ) and `s_ltd.fa` (`emb||LOCUSY` and `gb||LOCUSY` with one
@@ -4014,11 +4024,11 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `lcl|rnd m`; `ns_up.fa` and `ns_eu.fa` are their nucleotide forms (line DBID item s7v fix 13). `-sorthits 3` puts
   `gb||LOCUSY`'s HSP first in the one hit of the two. NCBI shows an untitled protein as `unnamed protein product`, so
   `s_up.fa` reads alike under either record (`db.x7.s7.ld.p.bp.up.s3.f0`) and `ns_up.fa` does not
-  (`db.x7.s7.ld.p.tn.up.s3.f1.reject`). It shows a title that it cannot decode as `Unknown` in the description line
+  (`db.x7.s7.ld.p.tn.up.s3.f1`). It shows a title that it cannot decode as `Unknown` in the description line
   (`db.x7.s7.ld.p.tn.eu.s3.f1`, outfmt 1) and skips that record's alignments with their heading in outfmt 0
-  (`db.x7.s7.ld.p.bp.eu.s3.f0.reject`). `db.x7.s7.ld.p.bp.rc.s3.f0html` searches `s_xyt.fa` with a configuration file
-  that NCBI cannot read (`tests/db_search/html/rc/ncbibad`): the report ends at the hit's first link under either
-  record. Probes in `blastdb-ids-20261021/R/ad135/s7v/f13/probe/` (`a.tsv`, `bad.tsv`).
+  (`db.x7.s7.ld.p.bp.eu.s3.f0`; without a sort it skips `emb||LOCUSY`'s alignment and then writes `gb||LOCUSY`'s
+  heading, `db.x7.s7.ld.p.bp.eu.f0`). `db.x7.s7.ld.p.bp.rc.s3.f0html` searches `s_xyt.fa` with a configuration file that
+  NCBI cannot read (`tests/db_search/html/rc/ncbibad`): the report ends at the hit's first link under either record. Probes in `blastdb-ids-20261021/R/ad135/s7v/f13/probe/` (`a.tsv`, `bad.tsv`).
 - `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
   `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
   first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a

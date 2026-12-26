@@ -1573,7 +1573,7 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect::<Vec<_>>();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
     let mut records = BioseqRecords::of(
         &sources,
@@ -2148,7 +2148,7 @@ fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_
          seq-data iupacaa \"ACDE\" } }"
         .to_string()]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     let sources = [SubjectSource::Query(0)];
     let shown = [SourceShown {
         title: Arc::from(&b""[..]),

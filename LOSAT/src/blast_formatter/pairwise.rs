@@ -1410,17 +1410,12 @@ pub(super) fn print_object(
         // Under a sort the scores of the Seq-aligns are read later where nothing else asks the
         // sort's reads here (`PlannedQuery::sort_unchecked`).
         let sort_checked = sorted_unread_table || !failed.is_empty();
+        let described = if sorted_table { num_descriptions } else { 0 };
         if sort_checked {
             // The earlier queries' deferred tables come first (under a sort, the table of this
             // query is the sort's and `sorted_conversions`').
             catch_up_tables!(0);
-            match sorted_conversions(
-                sort_inputs,
-                (
-                    if sorted_table { num_descriptions } else { 0 },
-                    formatting.counts.num_alignments,
-                ),
-            )? {
+            match sorted_conversions(sort_inputs, (described, formatting.counts.num_alignments))? {
                 SortedConversions::Stop(stop) => unconverted = Some(stop),
                 SortedConversions::Display {
                     at,
@@ -1454,9 +1449,11 @@ pub(super) fn print_object(
         }
         let ended = end.is_some();
         let hits = runs.len();
+        let ids_shared = matching.take();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
-                sorted_hits_join(sort_inputs)
+                let shown = (described, formatting.counts.num_alignments);
+                ids_shared && sorted_join_shows(sort_inputs, shown)
             });
         let refusal = refusal
             .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
@@ -1485,7 +1482,7 @@ pub(super) fn print_object(
             placeholders,
             query_id: first_query_id,
             run_ids,
-            ids_shared: matching.take(),
+            ids_shared,
             ids_differ,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
@@ -3116,9 +3113,8 @@ fn write_query_range(
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
 /// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
-/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
-/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
+/// `sort` if so, else, under a sort, the join of two hits that `sorted_join` finds
+/// (`sorted_join_shows`). A subject that no sequence holds (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
@@ -3145,12 +3141,11 @@ fn hits_of_one_subject(
             refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
         );
     }
-    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+    if sort.sorts() && sorted_join() {
         return (
             false,
             Err(refused(
-                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
-                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
+                "a query with two hits of matching subject ids that the sort of -sorthits or \
                  -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
                  hit",
             )),
@@ -4561,7 +4556,7 @@ impl SortFailures {
 }
 
 /// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
-/// `front_global`, `sorted_hits_join`, `sorted_conversions`): its Seq-aligns `aligns` with
+/// `front_global`, `sorted_join_shows`, `sorted_conversions`): its Seq-aligns `aligns` with
 /// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
 /// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
 /// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
@@ -6924,18 +6919,29 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 /// Under `-sorthits` or `-sorthsps`, whether NCBI's description table and alignments join two of
-/// one query's hits after the sort (`sorted_order` of the same inputs): the last Seq-align of a
-/// hit in the sorted order and the first of the next have subject ids that match (`CSeq_id::Match`
-/// of the Seq-aligns that follow each other). NCBI BLAST+ 2.17.0 joins the two hits of
+/// one query's hits after the sort (`sorted_order` of the same inputs) where the report shows it:
+/// the last Seq-align of a hit in the sorted order and the first of the next have subject ids that
+/// match (`CSeq_id::Match` of the Seq-aligns that follow each other), whatever holds them. The
+/// first of the two is a hit of the table (`described`, the hits it shows), or one of the
+/// `num_alignments` whose alignments are shown where there are more: a hit more is then shown.
+/// Elsewhere the joined Seq-aligns show as two hits do (rows d75_held3_*). NCBI BLAST+ 2.17.0 joins the two hits of
 /// `lcl|nowhere` that a database holds none of, apart in the archive, where `-sorthits` 1 to 4
 /// puts them next to each other (review 15 B1 of line DBID ad-DBID-94). Where the sort does not
 /// reach its end, the report ends there, before any join.
-fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
+fn sorted_join_shows(
+    inputs: SortInputs<'_, '_>,
+    (described, num_alignments): (usize, usize),
+) -> bool {
     let Some(groups) = sorted_order(inputs) else {
         return false;
     };
     let subject_id = |at: Option<&usize>| at.and_then(|&at| inputs.aligns[at].seq_id(1).ok());
-    groups.windows(2).any(|pair| {
+    let cut = if groups.len() > num_alignments {
+        num_alignments
+    } else {
+        0
+    };
+    groups.windows(2).take(described.max(cut)).any(|pair| {
         matches!(
             (subject_id(pair[0].last()), subject_id(pair[1].first())),
             (Some(last), Some(first)) if compare(last, first) == Sic::Yes

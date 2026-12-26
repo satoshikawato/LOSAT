@@ -126,3 +126,12 @@ d75_lcr_5	-archive in/d75_lcr.asn -outfmt 5
 d75_lcr_15	-archive in/d75_lcr.asn -outfmt 15
 d75_lcr_6	-archive in/d75_lcr.asn -outfmt "6 sseqid stitle sseq"
 d75_gc_0	-archive in/d75_gc.asn -outfmt 0
+# Rows d75_azc_*, d75_neg3_*, d75_held3_*, d75_aba_0sh1d0 (line WQA-AR item D75, review round 10 of PR #2182, H2) and d75_lc_17 (H1), frozen by I-D75Z7v-b of ad-WQA-AR-65, 2026-12-26; the conditions of the rows d75_sra1_*. The archives are in/d75_sra1.asn with a hit of `lcl|zz` between the two Seq-aligns: d75_azc.asn (a Bioseq holds `tag id -5`, none `tag str "-5"`), d75_neg3.asn (a Bioseq of each), d75_held3.asn (`embl||LOCUSY` and `gb||LOCUSY`, a Bioseq of each). -sorthits 1 puts the two hits of matching ids next to each other and NCBI joins them: one line in the table, and one hit more within -num_alignments. The rows where that shows are refused (REFUSED_ROWS in masker_fixtures.rs); without the table and with every hit's alignments shown (*_0sh1d0, *_1sh1d0) the report is that of two hits.
+d75_azc_0sh1	-archive in/d75_azc.asn -outfmt 0 -sorthits 1
+d75_neg3_0sh1	-archive in/d75_neg3.asn -outfmt 0 -sorthits 1
+d75_neg3_0sh1d0	-archive in/d75_neg3.asn -outfmt 0 -sorthits 1 -num_descriptions 0
+d75_held3_0sh1d0	-archive in/d75_held3.asn -outfmt 0 -sorthits 1 -num_descriptions 0
+d75_held3_1sh1d0	-archive in/d75_held3.asn -outfmt 1 -sorthits 1 -num_descriptions 0
+d75_held3_0sh1d0a1	-archive in/d75_held3.asn -outfmt 0 -sorthits 1 -num_descriptions 0 -num_alignments 1
+d75_aba_0sh1d0	-archive in/nb_aba_db.asn -outfmt 0 -sorthits 1 -num_descriptions 0
+d75_lc_17	-archive in/d75_lc.asn -outfmt 17

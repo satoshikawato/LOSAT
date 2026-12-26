@@ -4,19 +4,24 @@ name: Dev head
 # after the merge: the checks are not strict (a pull request merges on checks of an older dev), and
 # a merge made with the default token, as Auto-merge's are (118 of 119 merges, 2026-11-01 to
 # 11-04), starts no push run of ci.yml. Until this workflow, only nightly.yml's job `dev` looked at
-# dev, once a day. So this workflow looks at dev's head twice over:
+# dev, once a day. So this workflow looks at dev's head three times over:
 #
 # - Every four hours (job `ci`) it starts ci.yml on dev (workflow_dispatch, which the default
 #   token may start) when dev's head has no run of ci.yml that passed or is still running, and
 #   fails when the last run of ci.yml on dev that ended did not pass: the scheduled run's mail
 #   reports it, as nightly.yml's job `dev` does. A head whose run failed is not started again: the
 #   job stays red until someone reruns that run or dev moves on.
+# - After that job, job `engine` starts web.yml on dev (the same way) when the release `web-engine`
+#   has no archive of the engine of dev's head and no run of web.yml on that head is under way. The
+#   build of https://losat.app needs that archive once the head is in main (web/deploy/README.md),
+#   and only a push run of web.yml makes it by itself. A head whose run failed is not started
+#   again: the job stays red until the archive is there (someone reran that run) or dev moves on.
 # - After each run of ci.yml that ends, on any branch (workflow_run), and every ten minutes as a
 #   backup (job `quick`), it starts dev-quick.yml on dev (the same way) when dev's head has no run
 #   of it, whatever that run's result, and fails for each run of dev-quick.yml on dev that ended
 #   without passing since the last look (the last look's end less 15 seconds, so that a run that
-#   ended in those seconds may be reported twice). The job runs after job `ci` of the same run
-#   (skipped on these two triggers) and is the last job of the run, so that the end of the run is
+#   ended in those seconds may be reported twice). The job runs after the two jobs above of the same
+#   run (skipped on these two triggers) and is the last job of the run, so that the end of the run is
 #   about the time of its list; it does not run for a run of ci.yml that Dependabot started.
 #   dev-quick.yml is the light check (clippy, formatting, the ratchets, a build without the default
 #   features and the function-size limit), so that a dev that two green pull requests broke
@@ -29,9 +34,9 @@ name: Dev head
 #
 # GitHub starts a schedule and a workflow_run only from the file on the default branch, main. main
 # and dev carry the same file; the copy on main is the one that runs, and it starts dev's own
-# copies of ci.yml and dev-quick.yml. The two new triggers therefore start when main has this file.
+# copies of ci.yml, web.yml and dev-quick.yml. A new trigger or job therefore starts when main has it.
 # A run started by hand (workflow_dispatch) runs the file of the branch it is started on, so a run
-# on dev does both jobs before main has this file; its `quick` job reports only runs of
+# on dev does all jobs before main has this file; its `quick` job reports only runs of
 # dev-quick.yml on dev's current head.
 on:
   schedule:
@@ -109,14 +114,43 @@ jobs:
           fi
           echo "The last run of ci.yml on dev (${sha:0:9}) passed: $url"
 
+  engine:
+    name: check the web engine of dev
+    # On the triggers of `ci`, whatever its result: only the `if:` of `ci` names them.
+    needs: ci
+    if: >-
+      ${{ !cancelled() && needs.ci.result != 'skipped' &&
+      github.repository == 'satoshikawato/LOSAT' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: dev-head-engine
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # dev's own copy of the script runs, on dev's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - name: Start web.yml on the head of dev if its engine is not in the release web-engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node web/deploy/engine.mjs request
+
   quick:
     name: check the head of dev, light
-    # The last job of the run: the end of the run is about the time of its list below. `ci` is
-    # skipped on a workflow_run and on the ten-minute tick, and may fail: `!cancelled()` runs
-    # this job in those cases. Not for a run of ci.yml that Dependabot started: GitHub may give
-    # such a workflow_run Dependabot's read-only token (not tested). A run whose jobs are all
-    # skipped ends `skipped` and is not a look, so the next look covers its window.
-    needs: ci
+    # The last job of the run: the end of the run is about the time of its list below. `ci` and
+    # `engine` are skipped on a workflow_run and on the ten-minute tick, and may fail:
+    # `!cancelled()` runs this job in those cases. Not for a run of ci.yml that Dependabot started:
+    # GitHub may give such a workflow_run Dependabot's read-only token (not tested). A run whose
+    # jobs are all skipped ends `skipped` and is not a look, so the next look covers its window.
+    needs: [ci, engine]
     if: >-
       ${{ !cancelled() &&
       !(github.event_name == 'workflow_run' &&

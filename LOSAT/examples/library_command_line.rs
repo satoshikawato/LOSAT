@@ -35,8 +35,10 @@
 //! `<out>.<n>`, which the caller drops. What the call posts for a format besides its standard
 //! error (the diagnostics, its first format's posts), the format's receiver
 //! (`ReportOutputs::later_warnings`, which LOSAT Web adds to stream 3 after the diagnostics), goes
-//! to `<out>.<n>.posts` where it is not empty. A failed call has its error also in `<out>.error`,
-//! and `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
+//! to `<out>.<n>.posts` where it is not empty. Where the archive's run alone wrote the rest of it
+//! (`rerun_archives`), all that this run posts goes to `<out>.<n>.rerun` and its receiver to
+//! `<out>.<n>.rerun_posts`, each also where it is empty. A failed call has its error also in
+//! `<out>.error`, and `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
 //! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
 //! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
 //! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
@@ -398,8 +400,9 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// alone then searches nothing), and where it shares psiblast's search of rounds
 /// (`joined_archives_of`) and the search stopped it (`joined_ends`), its run alone
 /// (`rerun_archives`, the run alone of a joined archive that `api::run` and the adapter use)
-/// writes the rest of it after the bytes the search wrote, that run's error failing it alone, and
-/// its posts being the archive's receiver. The reports go
+/// writes the rest of it after the bytes the search wrote, that run's error failing it alone; what
+/// that run posts goes to `<path>.<n>.rerun` and its receiver to `<path>.<n>.rerun_posts`
+/// (`Searched::rerun` of the adapter). The reports go
 /// to `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
 /// it), the error of each format that failed alone to `<path>.<n>.refused`, and each format's
 /// receiver (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error
@@ -607,9 +610,8 @@ fn web_call(
     drop(outputs);
     // The joined archive's end, as the adapter's `run::search` ends it (`joined_ends`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
-    // alone (`rerun_archives`) writing the rest of it into its file. What that run's reports write
-    // to its receiver replaces what the shared search's held of the archive (`Searched::later` of
-    // the adapter); the rest of its posts are lines that the shared search wrote.
+    // alone (`rerun_archives`) writing the rest of it into its file, what that run posts and its
+    // receiver into files of their own (`Searched::rerun` of the adapter).
     if let (Ok(()), Some((position, rerun))) = (&result, joined) {
         let written = files[position].metadata().map_or(0, |file| file.len());
         let ended = refused[position].take().map(|error| (0, error));
@@ -617,7 +619,7 @@ fn web_call(
             Err(error) => refused[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
             Ok(_) => {
-                let mut own = [Vec::new()];
+                let (mut posts, mut receiver) = (Vec::new(), [Vec::new()]);
                 let archive = (
                     call.formats[position].as_bytes(),
                     &mut files[position],
@@ -626,8 +628,8 @@ fn web_call(
                 let rerun = losat::web_adapter::rerun_archives(
                     rerun,
                     vec![archive],
-                    &mut std::io::sink(),
-                    Some(&mut own),
+                    &mut posts,
+                    Some(&mut receiver),
                     None,
                     |command, outputs| {
                         losat::web_adapter::with_run_pool(threads, name, || {
@@ -635,8 +637,9 @@ fn web_call(
                         })
                     },
                 );
-                let [own] = own;
-                later[position] = own;
+                let rerun_path = format!("{}.{}.rerun", call.path, position + 1);
+                write_file(&rerun_path, &posts)?;
+                write_file(&format!("{rerun_path}_posts"), &receiver[0])?;
                 refused[position] = rerun.err();
             }
         }

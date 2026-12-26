@@ -2045,6 +2045,21 @@ struct Searched {
     /// stream 3 where the run completes (`search_all`, `Diagnostics::format`), counted on top of
     /// the lines that the run of every format of the search writes (`Diagnostics::shared`).
     later: Vec<Vec<u8>>,
+    /// The run alone of the joined archive that the search stopped, where it had one.
+    rerun: Option<Rerun>,
+}
+
+/// What the run alone of a joined archive wrote to its standard error (`search`,
+/// `losat::web_adapter::rerun_archives`): the CLI's standard error of the archive's run up to its
+/// error, so stream 3 takes it in place of the archive's receiver of the shared search
+/// (`Diagnostics::rerun`).
+struct Rerun {
+    /// The archive's position among the search's formats.
+    position: usize,
+    /// All that the run wrote.
+    warnings: Vec<u8>,
+    /// The copy of what its reports wrote there (its receiver, `ReportOutputs::later_warnings`).
+    later: Vec<u8>,
 }
 
 impl Searched {
@@ -2308,14 +2323,11 @@ fn search(
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
     // run alone (`rerun_archives`: of no other format, with the command of the archive's rerun)
-    // writes the rest of it to the same stream. What that run's reports write to its standard error
-    // (its receiver: the archive is its first format, `ReportOutputs::later_warnings`) replaces
-    // what the shared search's receiver held of the archive, for stream 3 (`Searched::later`),
-    // which counts it on top of the lines that the run of every format writes: the rest of that
-    // run's standard error (the readers' warnings, the strategy's posts) is such lines, which the
-    // shared search wrote (line WQA's walk F2, plan C', 2026-12-24: the whole standard error
-    // counted from none dropped, as copies of them, the archive's lines that equal one of them).
-    // An error of that run fails the archive alone.
+    // writes the rest of it to the same stream. That run's standard error is kept for stream 3
+    // (`Searched::rerun`), also where the run fails: its reads may differ from the shared
+    // search's, so a warning of them may be one that the shared search did not write. An error of
+    // that run fails the archive alone.
+    let mut own_run = None;
     if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
         let written = writers[position]
             .position()
@@ -2325,7 +2337,7 @@ fn search(
             Err(error) => refusals[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
             Ok(_) => {
-                let mut own = [Vec::new()];
+                let (mut warnings, mut receiver) = (Vec::new(), [Vec::new()]);
                 let archive = (
                     formats[position].outfmt.as_bytes(),
                     &mut writers[position],
@@ -2334,13 +2346,17 @@ fn search(
                 let result = losat::web_adapter::rerun_archives(
                     rerun,
                     vec![archive],
-                    &mut std::io::sink(),
-                    Some(&mut own),
+                    &mut warnings,
+                    Some(&mut receiver),
                     None,
                     |command, outputs| run_search(command, outputs).0,
                 );
-                let [own] = own;
-                later[position] = own;
+                let [later] = receiver;
+                own_run = Some(Rerun {
+                    position,
+                    warnings,
+                    later,
+                });
                 refusals[position] = result.err();
             }
         }
@@ -2414,6 +2430,7 @@ fn search(
         ordinals,
         refused,
         later,
+        rerun: own_run,
     })
 }
 
@@ -3116,9 +3133,10 @@ fn search_all(
     // the search writes (`Diagnostics::shared`), the formatting handler's warnings of a format
     // after the first of the search (which the search does not write: `handler_warnings`), what
     // its reports write (`Searched::later`: the queries' warnings where it writes them, its
-    // writer's lines), and its refusal if it failed alone; a search that failed alone (its formats are empty) adds
-    // the handler's warnings and its error (line WQA's sweep, D3 review r2, 2026-11-19; the order by
-    // format: review r1 of the later formats' warnings, L1, 2026-11-20). Each stream that failed,
+    // writer's lines; of a joined archive that its run alone ended, the standard error of that
+    // run, `Diagnostics::rerun`), and its refusal if it failed alone; a search that failed alone
+    // (its formats are empty) adds the handler's warnings and its error (line WQA's sweep, D3
+    // review r2, 2026-11-19; the order by format: review r1 of the later formats' warnings, L1, 2026-11-20). Each stream that failed,
     // alone or with its search, is signalled with the place where the sink wrote its error (stream
     // 9, also where no chunk of it was sent: the host tells which outputs a run could not write,
     // and where their errors are, from these signals alone; line WQA's sweep, D7, 2026-11-19 and
@@ -3161,7 +3179,10 @@ fn search_all(
                         0 => &[][..],
                         _ => &handlers[position][index],
                     };
-                    texts.format(&shared, [handler, &done.later[index]], diagnostics);
+                    match done.rerun.as_ref().filter(|rerun| rerun.position == index) {
+                        Some(rerun) => texts.rerun(&shared, handler, rerun, diagnostics),
+                        None => texts.format(&shared, [handler, &done.later[index]], diagnostics),
+                    }
                     let refused = done
                         .refused
                         .iter()
@@ -3306,9 +3327,9 @@ type LineCounts<'t> = std::collections::HashMap<&'t [u8], usize>;
 /// search's order, the lines of the CLI's run of it that stream 3 does not hold
 /// (`Diagnostics::format`): the lines that the run of every format of the search writes
 /// (`Diagnostics::shared`), its formatting handler's lines, what its reports write
-/// (`Searched::later`: the queries' warnings where it writes them, its writer's lines), and then
-/// its refusal where it failed alone (every format of the other search fails alone); the error of
-/// a search that failed follows that search's warnings. An error or a refusal comes once as a
+/// (`Searched::later`: the queries' warnings where it writes them, its writer's lines; or what a
+/// joined archive's run alone wrote, `Diagnostics::rerun`), and then its refusal where it failed
+/// alone (every format of the other search fails alone); the error of a search that failed follows that search's warnings. An error or a refusal comes once as a
 /// whole text (streams 6 and 7 of a search stop at the same row). What is added goes where the
 /// sink writes it (`CallerSink::add`, `CallerSink::error`).
 struct Diagnostics<'t> {
@@ -3381,6 +3402,39 @@ impl<'t> Diagnostics<'t> {
         for line in self.added(shared, texts) {
             sink.add(line);
         }
+    }
+
+    /// What the run alone `rerun` of a search's joined archive adds to stream 3, `handler` being
+    /// the archive's formatting handler's lines: the run's whole text, in its order, counted after
+    /// the lines `shared` that it did not write itself (`Diagnostics::unwritten`).
+    fn rerun(
+        &mut self,
+        shared: &LineCounts<'t>,
+        handler: &[u8],
+        rerun: &'t Rerun,
+        sink: &mut CallerSink<'_>,
+    ) {
+        let unwritten = Self::unwritten(shared, handler, rerun);
+        self.format(&unwritten, [&rerun.warnings, &[]], sink);
+    }
+
+    /// The lines `shared` of a search (`Diagnostics::shared`) beyond those that the run alone
+    /// `rerun` of its joined archive wrote itself, its handler's lines `handler` and its reports'
+    /// left out. Counted after them, the run's text holds a line as many times as the archive's
+    /// own lines hold it on top of the most that the search or that run has of it: a warning that
+    /// both wrote comes once, one that the run alone wrote is added, and a line of the archive's
+    /// own that equals one of the search's is a further copy.
+    fn unwritten(shared: &LineCounts<'t>, handler: &[u8], rerun: &Rerun) -> LineCounts<'t> {
+        let own = Diagnostics::shared(&rerun.warnings, handler, [rerun.later.as_slice()]);
+        shared
+            .iter()
+            .map(|(&line, &count)| {
+                (
+                    line,
+                    count.saturating_sub(own.get(line).copied().unwrap_or(0)),
+                )
+            })
+            .collect()
     }
 
     /// The lines of `texts` that stream 3 does not hold yet, in their order, counted after the
@@ -8612,5 +8666,50 @@ pub(crate) mod tests {
             reader
         );
         assert_eq!(added(reader, b"", &[reader, reader], [b"", reader]), b"");
+    }
+
+    /// Stream 3's count of the run alone of a joined archive (`Diagnostics::rerun`): the lines
+    /// that it alone wrote, beside its reports too, are added once, in its order, and its reports'
+    /// lines count on top of the lines of every format's run (review of #2426, L2, 2026-12-27:
+    /// what the run wrote beside its reports was dropped).
+    #[test]
+    fn a_joined_archives_own_run_adds_the_lines_that_the_search_lacks() {
+        /// What the archive's own run adds, which wrote `text`, its handler `handler` and its
+        /// reports `later` of it, after a search that wrote `warnings`, all of them the lines of
+        /// every format's run.
+        fn added(warnings: &[u8], text: &[u8], handler: &[u8], later: &[u8]) -> Vec<u8> {
+            let rerun = Rerun {
+                position: 1,
+                warnings: text.to_vec(),
+                later: later.to_vec(),
+            };
+            let shared = Diagnostics::shared(warnings, b"", [&b""[..]]);
+            let mut start = start(
+                &["blastp", "-query", "q", "-subject", "s"],
+                &crate::files::registry_files(),
+                &RunFiles::receiver(Arc::new(NoFiles(SearchRunFiles::default()))),
+                &mut std::io::sink(),
+            )
+            .unwrap_or_else(|(message, _)| panic!("{message}"));
+            let mut stream_3 = Vec::new();
+            Diagnostics::after(warnings).rerun(
+                &shared,
+                handler,
+                &rerun,
+                &mut start.sink(&mut stream_3),
+            );
+            stream_3
+        }
+        // A warning of its reads that the search lacks, and one that the search wrote fewer times.
+        assert_eq!(added(b"a\n", b"a\nb\n", b"", b""), b"b\n");
+        assert_eq!(added(b"a\n", b"a\nb\na\n", b"", b""), b"b\na\n");
+        // One that the search wrote as many times or more adds nothing.
+        assert_eq!(added(b"a\na\n", b"a\n", b"", b""), b"");
+        // Its reports' and its handler's lines count on top of the search's, whether the run
+        // repeats those or not, and come at their places among the run's other lines.
+        assert_eq!(added(b"t\n", b"t\np\nt\n", b"", b"p\nt\n"), b"p\nt\n");
+        assert_eq!(added(b"t\n", b"b\nt\np\n", b"", b"t\np\n"), b"b\nt\np\n");
+        assert_eq!(added(b"t\nt\n", b"t\nt\n", b"", b"t\n"), b"t\n");
+        assert_eq!(added(b"t\n", b"t\nb\n", b"t\n", b""), b"t\nb\n");
     }
 }

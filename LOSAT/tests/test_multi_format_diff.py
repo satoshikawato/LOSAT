@@ -262,9 +262,9 @@ class PostsTests(unittest.TestCase):
     HANDLER = b"Warning: [blastp] The parameter -line_length is not applicable for output formats > 4 .\n"
 
     @staticmethod
-    def web(diagnostics, posts, streams, refused=None, rc=0):
+    def web(diagnostics, posts, streams, refused=None, rc=0, reruns=None):
         return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), b"e" if rc else diagnostics,
-                              diagnostics=diagnostics, posts=list(posts))
+                              diagnostics=diagnostics, posts=list(posts), reruns=dict(reruns or {}))
 
     @staticmethod
     def classes(call, alone, multi):
@@ -294,6 +294,25 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"r\n", b"q\n"], [b"a", b"b"]))[0],
                          "POSTS-DIFFER")
         self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"s\n", b"q\n"], [b"a", b"b"]))[0], "EQUAL")
+
+    def test_an_archive_that_its_run_alone_ended_posts_what_that_run_posted(self):
+        # Review of #2426, L2: what the run posts beside its reports (a warning of its own reads), in its order.
+        call = (W("6", True), W("11", False))
+        alone = {"6": result(0, b"a", stderr=b"s\n"), "11": result(0, b"c", stderr=b"s\nw\np\ns\n")}
+
+        def web(receiver, reruns):
+            return self.web(b"s\n", [b"", receiver], [b"a", b"c"], reruns=reruns)
+
+        self.assertEqual(self.classes(call, alone, web(b"p\ns\n", None)), ["EQUAL", "POSTS-DIFFER"])
+        multi = web(b"", {1: (b"s\nw\np\ns\n", b"p\ns\n")})
+        self.assertEqual(self.classes(call, alone, multi), ["EQUAL", "EQUAL"])
+        # The shared search's receiver is not the archive's then; it still tells that search's own lines.
+        self.assertEqual(diff.later_added(1, call, web(b"x\n", multi.reruns)), b"w\np\ns\n")
+        # The run's own lines count on top of the search's also where it does not repeat those, as `Diagnostics::rerun`.
+        self.assertEqual(diff.later_added(1, call, web(b"", {1: (b"s\np\n", b"s\np\n")})), b"s\np\n")
+        self.assertEqual(diff.later_added(1, call, web(b"", {1: (b"s\n", b"")})), b"")
+        handled = (call[0], W("11", False, self.HANDLER))
+        self.assertEqual(diff.later_added(1, handled, web(b"", {1: (self.HANDLER + b"s\n", b"")})), self.HANDLER)
 
     def test_a_later_format_posts_its_receiver(self):
         # RV-V1 findings 1 and 2: the archive's posts, or a later format's queries' warnings, that reach no receiver.
@@ -758,16 +777,21 @@ class PostsTests(unittest.TestCase):
                         report.write(b"report %d" % number)
                 with open(f"{out}.2.posts", "wb") as posts:
                     posts.write(b"q\\n")
+                for name, text in ((".rerun", b"s\\nq\\n"), (".rerun_posts", b"q\\n")):
+                    with open(f"{out}.2{name}", "wb") as posts:
+                        posts.write(text)
                 sys.stderr.write("s\\n")
                 """))
             fake.chmod(0o755)
             folder = Path(work) / "call"
             folder.mkdir()
             (folder / f"{diff.OUT_NAME}.1.posts").write_bytes(b"stale\n")
+            (folder / f"{diff.OUT_NAME}.1.rerun").write_bytes(b"stale\n")
             case = diff.Case("c", "blastp", ["-db", "d"], {}, [], owns=["6"])
             got = diff.run_web_call(fake, case, "6", (W("6", True), W("0", False)), folder)
         self.assertEqual((got.rc, got.streams, got.refused), (0, [b"report 1", b"report 2"], [None, None]))
         self.assertEqual((got.diagnostics, got.posts), (b"s\n", [b"", b"q\n"]))
+        self.assertEqual(got.reruns, {1: (b"s\nq\n", b"q\n")})
 
 
 class AdapterRuleTests(unittest.TestCase):
@@ -776,8 +800,8 @@ class AdapterRuleTests(unittest.TestCase):
     fails here until the copy follows it (the gate's rows would else be false or hide real ones without an error)."""
 
     ADAPTER = Path(__file__).resolve().parents[2] / "web" / "adapter" / "src" / "run.rs"
-    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold`, `warnings`, `shared` and `added`,
-    # and of `Searched::copied`.
+    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold`, `warnings`, `shared`, `rerun`,
+    # `unwritten` and `added`, and of `Searched::copied`.
     AFTER = ["fn after(first: &'t [u8]) -> Self {", "let mut texts = Diagnostics {",
              "lines: LineCounts::new(),", "errors: Vec::new(),", "};", "texts.hold(first);", "texts",
              "}"]
@@ -794,6 +818,13 @@ class AdapterRuleTests(unittest.TestCase):
               "for line in written.flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n')) {",
               "if let Some(count) = shared.get_mut(line) {", "*count = count.saturating_sub(1);", "}", "}", "shared",
               "}"]
+    RERUN = ["fn rerun(", "&mut self,", "shared: &LineCounts<'t>,", "handler: &[u8],", "rerun: &'t Rerun,",
+             "sink: &mut CallerSink<'_>,", ") {", "let unwritten = Self::unwritten(shared, handler, rerun);",
+             "self.format(&unwritten, [&rerun.warnings, &[]], sink);", "}"]
+    UNWRITTEN = ["fn unwritten(shared: &LineCounts<'t>, handler: &[u8], rerun: &Rerun) -> LineCounts<'t> {",
+                 "let own = Diagnostics::shared(&rerun.warnings, handler, [rerun.later.as_slice()]);", "shared",
+                 ".iter()", ".map(|(&line, &count)| {", "(", "line,",
+                 "count.saturating_sub(own.get(line).copied().unwrap_or(0)),", ")", "})", ".collect()", "}"]
     ADDED = ["fn added(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2]) -> Vec<&'t [u8]> {",
              "let mut copies = LineCounts::new();", "let mut added = Vec::new();", "let lines = texts", ".into_iter()",
              ".flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n'));", "for line in lines {",
@@ -819,7 +850,9 @@ class AdapterRuleTests(unittest.TestCase):
                   "let shared = Diagnostics::shared(", "warnings,", "&handlers[position][0],",
                   "done.copied(&groups[position]),", "let handler = match index {", "0 => &[][..],",
                   "_ => &handlers[position][index],",
-                  "texts.format(&shared, [handler, &done.later[index]], diagnostics);",
+                  "match done.rerun.as_ref().filter(|rerun| rerun.position == index) {",
+                  "Some(rerun) => texts.rerun(&shared, handler, rerun, diagnostics),",
+                  "None => texts.format(&shared, [handler, &done.later[index]], diagnostics),",
                   "let place = texts.error(refused, diagnostics);"]
 
     @staticmethod
@@ -843,6 +876,7 @@ class AdapterRuleTests(unittest.TestCase):
         text = self.ADAPTER.read_text()
         for head, pinned in (("    fn after(", self.AFTER), ("    fn hold(", self.HOLD),
                              ("    fn warnings(", self.WARNINGS), ("    fn shared<", self.SHARED),
+                             ("    fn rerun(", self.RERUN), ("    fn unwritten(", self.UNWRITTEN),
                              ("    fn added(", self.ADDED), ("    fn copied<", self.COPIED)):
             self.assertEqual(self.code_of(text, head), pinned,
                              f"{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "

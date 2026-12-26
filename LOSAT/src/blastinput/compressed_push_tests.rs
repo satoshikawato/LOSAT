@@ -1530,8 +1530,10 @@ fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
 // and refused (exit status 6) with an empty last block whose byte is cut off
 // (t1_ss100_lit103_tailcut), cut 50 bytes into the block (t1_ss100_lit103_cut), with empty blocks
 // to 16,387 bytes (t1_ss100_lit103_pad16387) and after empty blocks, its header within the first
-// 16 KiB and its end past them (t1_ss100_late_lit103). Each also as a later frame, after a frame of
-// 114 bytes, read from its own start (`StreamCalls`).
+// 16 KiB and its end past them (t1_ss100_late_lit103). Probes of 2026-12-27 (item
+// zstd-block-size-over-window) of p_lit1027 with empty blocks after it: to 16,383 bytes (exit
+// status 0), to 16,386 and with an empty last block whose byte is cut off (6). Each also as a
+// later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
 #[test]
 fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let magic = 0xFD2F_B528u32.to_le_bytes();
@@ -1589,6 +1591,16 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
         (pad16384.len(), pad16387.len(), late16387.len()),
         (16_384, 16_387, 16_387)
     );
+    let sized_lit1027 = |after: usize| {
+        let blocks: Vec<(u32, &[u8])> = [(0, &a1[..]), (2, &lb[..])]
+            .into_iter()
+            .chain(std::iter::repeat_n((0, empty), after))
+            .collect();
+        frame(&w10_sized(1129), &blocks)
+    };
+    let sized_tailcut = sized_lit1027(1).split_last().unwrap().1.to_vec();
+    let (sized16383, sized16386) = (sized_lit1027(5079), sized_lit1027(5080));
+    assert_eq!((sized16383.len(), sized16386.len()), (16_383, 16_386));
     let says = |size: usize, max: usize| {
         format!("a zstd block's header gives {size} bytes, more than the {max} a block holds")
     };
@@ -1599,16 +1611,16 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
         (s_raw2k.clone(), says(1999, 1024)),
         (s_raw2k[..6 + 3 + 105 + 3 + 500].to_vec(), says(1999, 1024)),
         (p_raw2k[..8 + 3 + 105 + 3 + 500].to_vec(), says(1999, 1024)),
+        (sized_tailcut, says(1027, 1024)),
+        (sized16386, says(1027, 1024)),
         (tailcut100[..tailcut100.len() - 1].to_vec(), says(103, 100)),
         (ss100(0, 0)[..6 + 3 + 50].to_vec(), says(103, 100)),
         (pad16387, says(103, 100)),
         (late16387, says(103, 100)),
     ];
     let given = [
-        (
-            frame(&w10_sized(1129), &[(0, &a1), (2, &lb)]),
-            [&a1[..], &l1].concat(),
-        ),
+        (sized_lit1027(0), [&a1[..], &l1].concat()),
+        (sized16383, [&a1[..], &l1].concat()),
         (frame(&single, &[(2, &lb)]), l1.clone()),
         (pad16382, l1.clone()),
         (ss100(0, 0), l100.clone()),

@@ -830,8 +830,9 @@ impl Bzip2Streams {
 enum Whole {
     /// In the piece of input, from the bytes taken so far: so many bytes.
     Input(usize),
-    /// In `ZstdFrames::unit`.
-    Gathered,
+    /// In `ZstdFrames::unit`, its first so many bytes: after `ZstdState::OnePass` the frame's
+    /// later blocks follow them there.
+    Gathered(usize),
 }
 
 /// Where `ZstdFrames` is in the file.
@@ -1687,7 +1688,7 @@ impl ZstdFrames {
         loop {
             let want = len(&self.unit);
             if self.unit.len() >= want {
-                return Some(Whole::Gathered);
+                return Some(Whole::Gathered(want));
             }
             let count = (want - self.unit.len()).min(input.len() - *taken);
             if count == 0 {
@@ -1713,7 +1714,7 @@ impl ZstdFrames {
         let whole = self.gather(input, taken, len)?;
         let bytes: &[u8] = match whole {
             Whole::Input(unit_len) => &input[*taken..*taken + unit_len],
-            Whole::Gathered => &self.unit,
+            Whole::Gathered(unit_len) => &self.unit[..unit_len],
         };
         let mut rest = bytes;
         let result = decode(&mut self.decoder, &mut rest);
@@ -1723,7 +1724,7 @@ impl ZstdFrames {
                 *taken += used;
                 None
             }
-            Whole::Gathered => {
+            Whole::Gathered(_) => {
                 let head = self.unit.first_chunk::<3>().copied();
                 self.unit.drain(..used);
                 head

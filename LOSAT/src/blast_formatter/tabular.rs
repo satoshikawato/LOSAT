@@ -4086,7 +4086,7 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        self.index_apart(inputs, scope, id, Shown::Subject)
+        self.index_apart(inputs, scope, id, Shown::Nothing)
     }
 
     /// `index_unread`, of an id of which the report shows `shown`.

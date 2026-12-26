@@ -762,15 +762,14 @@ fn described_by_others(
     (sorted, num_alignments): (bool, usize),
 ) -> Result<HashMap<usize, (ParsedSubject, bool)>> {
     let cut = |pq: &PlannedQuery<'_>| pq.hits > pq.table_rows.min(num_alignments);
-    if sorted || planned.iter().any(cut) {
-        finds.set_unordered(
-            scope,
-            subjects,
-            planned.iter().filter_map(|pq| pq.block_bioseq),
-        );
-    }
+    let blocks = || planned.iter().filter_map(|pq| pq.block_bioseq);
+    let mut unordered = false;
     let mut others = HashMap::new();
     for pq in planned {
+        if sorted && !unordered {
+            finds.set_unordered(scope, subjects, blocks());
+            unordered = true;
+        }
         finds.read_block(scope, pq.q, pq.block_bioseq);
         let lines = if pq.sorted_table {
             pq.hits
@@ -800,6 +799,12 @@ fn described_by_others(
                 }
                 _ => {}
             }
+        }
+        // The lines of a table that a count cuts are read in their order (rows `d75_tte_0d1_np`);
+        // the alignments after it are not modelled.
+        if cut(pq) && !unordered {
+            finds.set_unordered(scope, subjects, blocks());
+            unordered = true;
         }
         for (i, align) in pq.aligns.iter().enumerate() {
             if (pq.align_s_idx[i] as usize) < num_alignments {

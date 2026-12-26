@@ -447,7 +447,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), None),
         true,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.describes_any());
@@ -474,7 +474,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), None),
         true,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -491,7 +491,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), None),
             true,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
+            (DisplayLookup::Lines, NoteTo::Notes),
         )
         .is_err());
     // Found by its Seq-align id first: the pair is the found query's, not a description's.
@@ -512,7 +512,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span,
             (records(&queries), None),
             true,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
+            (DisplayLookup::Lines, NoteTo::Notes),
         )
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
@@ -570,7 +570,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     let found = seen.described_query(0, 4).unwrap();
@@ -584,7 +584,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     assert!(std::ptr::eq(
@@ -599,7 +599,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), skipped),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -615,7 +615,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), None),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
+            (DisplayLookup::Lines, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -626,7 +626,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), skipped),
             false,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
+            (DisplayLookup::Lines, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -670,7 +670,8 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
             };
             let held = (record, Some(SkippedOf { end, read: &read }));
             let run = (0..usize::MAX, 0..usize::MAX);
-            let to = (OfSeveral::FirstAdded, NoteTo::Notes);
+            let to = (DisplayLookup::Lines, NoteTo::Notes);
+            let to_found = (OfSeveral::FirstAdded, NoteTo::Notes);
             let query = searched - 1;
             noted = Some(if reported.display_other_id().is_some() {
                 let keys = reported.reported_keys();
@@ -678,7 +679,7 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
                     .map(|()| seen.described_query(query, 4).map(FoundBioseq::length))
             } else {
                 let keys = (reported.reported_keys(), reported.alignment_id());
-                seen.note_found(query, 4, keys, None, run, held, false, to)
+                seen.note_found(query, 4, keys, None, run, held, false, to_found)
                     .map(|()| seen.of(query, 4).map(FoundBioseq::length))
             });
         }
@@ -823,7 +824,7 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
             (run.clone(), run.clone()),
             (batch(1), None),
             true,
-            (OfSeveral::FirstAdded, NoteTo::Notes),
+            (DisplayLookup::Lines, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -2345,7 +2346,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         span,
         (records(&queries), None),
         false,
-        (OfSeveral::FirstAdded, NoteTo::Notes),
+        (DisplayLookup::Lines, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.is_empty());
@@ -4149,7 +4150,7 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (span, run()),
                 (records(&queries), None),
                 true,
-                (OfSeveral::FirstAdded, NoteTo::Notes),
+                (DisplayLookup::Lines, NoteTo::Notes),
             ),
             noted,
             "{query}"
@@ -7192,14 +7193,15 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 
 /// The checks of the `-subject` record `gi|91011|gb|KCW91004|` (its display id `gb|KCW91004|`) in
 /// a run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9`
-/// the version of the display id's accession, `.` the id itself, `q` another id; then `s` a record
+/// the version of the display id's accession, `.` the id itself, `t` the record's two ids, a
+/// repeat of the record, `q` another id; then `s` a record
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
 /// not, `m` one whose caller does not know whether its description lines write the record, `n` one
-/// that reports it past `-num_descriptions`). `ahead`: the program reads its queries before its
+/// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
 /// search (BLASTP), else batch by batch (BLASTN). By reporting query: `=` the record's own title,
 /// else the number of the input record whose title its line writes; `!` LOSAT's refusal, which ends
 /// the run.
-fn described_over_batches(batches: &str, ahead: bool) -> String {
+fn described_over_batches(batches: &str, ahead: bool, lookup: DisplayLookup) -> String {
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -7220,6 +7222,7 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
             let id = match *id {
                 "." => "gb|KCW91004|".to_string(),
                 "q" => format!("lcl|q{n}"),
+                "t" => "gi|91011|gb|KCW91004|".to_string(),
                 version => format!("gb|KCW91004{version}|"),
             };
             format!(">{id} q\n{}\n", "M".repeat(n + 1))
@@ -7254,7 +7257,12 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
     let parsed = [None, Some(std::sync::Arc::new(sequence.clone()))];
     let writers = FoundWriters {
         program: Program::Blastp,
-        writers: vec![FoundWriter::Pairwise],
+        writers: vec![match lookup {
+            DisplayLookup::Lines => FoundWriter::Pairwise,
+            DisplayLookup::Rows => FoundWriter::Sam {
+                target_letters: false,
+            },
+        }],
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
@@ -7291,7 +7299,7 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
             found: NOT_COMPARED,
             other_batches: None,
         };
-        let reported: Vec<(usize, u32, Described)> = (searched.clone())
+        let reported: Vec<(usize, u32, Looked)> = (searched.clone())
             .filter_map(|query| {
                 let described = match input[searched_at[query]].1 {
                     'r' => Described::Yes,
@@ -7299,9 +7307,26 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
                     'n' => Described::No,
                     _ => return None,
                 };
-                Some((query, 1, described))
+                let looked = match lookup {
+                    DisplayLookup::Lines => Looked {
+                        lines: described,
+                        ..Looked::NONE
+                    },
+                    DisplayLookup::Rows => Looked {
+                        rows: described,
+                        ..Looked::NONE
+                    },
+                };
+                Some((query, 1, looked))
             })
             .collect();
+        // A record that a query read repeats (`SubjectFinds::twins`).
+        let read_to = if ahead { input.len() } else { input_span.end };
+        let twin = input[..read_to].iter().any(|(id, _)| *id == "t");
+        let name = match twin {
+            true => Named::Twin(&named),
+            false => Named::Record(&named),
+        };
         let found = |scopes: &QueryScopes| {
             let keys = sequence.reported_keys();
             scopes
@@ -7317,15 +7342,16 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
                 shown.extend(reported.iter().map(|_| '='));
                 continue;
             }
-            let records = [(&named, &sequence)];
+            let records = [(name, &sequence)];
             let start = (&scopes, searched.start);
             if check_replaced_queries(&mut seen, records, start, &run, "BLASTP").is_err() {
                 return shown + "!";
             }
         }
-        for (query, ordinal, described) in reported {
+        for (query, ordinal, looked) in reported {
             if ahead {
-                seen.note_described_report(&sequence, query, described);
+                let keys = sequence.reported_keys();
+                seen.first_reports.note_described(keys, query, looked);
             }
             let hsps = ReportedHsps {
                 num_ident: 1,
@@ -7335,7 +7361,7 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
             let checked = check(
                 &mut seen,
                 &sequence,
-                Named::Record(&named),
+                name,
                 (query, ordinal),
                 &hsps,
                 &BatchQueries::Shown(&scopes),
@@ -7345,7 +7371,13 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
             if checked.is_err() {
                 return shown + "!";
             }
-            match seen.described_query(query, ordinal) {
+            let shown_query = match lookup {
+                DisplayLookup::Lines => seen.described_query(query, ordinal),
+                DisplayLookup::Rows => (seen.numbered_from(0))
+                    .row_query(query, ordinal)
+                    .map(ShownQuery::bioseq),
+            };
+            match shown_query {
                 Some(bioseq) => shown += &(bioseq.length() - 1).to_string(),
                 None => shown.push('='),
             }
@@ -7402,9 +7434,29 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         (".1m | .1s qr", "00"),
         (".1m | .2r", "0!"),
         ("qm | .1r", "=!"),
+        // A query that repeats the record: the first lookup took another query, which NCBI then
+        // searches in the repeat's place; the repeat, read by then; or the record itself.
+        (".1r | tr", "0!"),
+        (".1r tr", "11"),
+        ("qr | tr", "=="),
+        ("qr | .1r | tr", "==="),
+        ("qu | .1r | tr | qr", "1!"),
+        ("tr | .1r", "00"),
+        (".1u | tr | qr", "11"),
+        // One that the range skips is not searched: the other query's Bioseq stays.
+        (".1r | ts qr", "00"),
     ] {
-        let ahead = described_over_batches(batches, true);
-        let by_batch = described_over_batches(batches, false);
+        for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
+            assert_first_lookup(batches, wanted, lookup);
+        }
+    }
+}
+
+/// Of `the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run`: the run of
+/// `batches` shows `wanted` ([`described_over_batches`]) in both kinds of program.
+fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
+        let ahead = described_over_batches(batches, true, lookup);
+        let by_batch = described_over_batches(batches, false, lookup);
         // A program that reads its queries ahead refuses such a record at its first report.
         let refused = wanted.contains('!');
         assert!(
@@ -7412,7 +7464,6 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
             "{batches}: {ahead}"
         );
         assert_eq!(by_batch, wanted, "{batches}");
-    }
 }
 
 // `Described::of`: the description lines of a query's final list as `-num_descriptions` cuts it.

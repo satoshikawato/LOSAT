@@ -3392,7 +3392,7 @@ fn write_tblastx_outputs(
                     // The query Bioseqs that the scopes find for the reported sequences (line
                     // RG item X7-2b).
                     let found = found_ids(run);
-                    let found_of = |q_idx, s_idx| found.of_pair(q_idx, s_idx);
+                    let found_of = |q_idx, s_idx| found.row_pair(q_idx, s_idx);
                     let finds = crate::report::sam::SamFinds { of: &found_of };
                     crate::algorithm::tblastx::sam::write_tblastx_sam(
                         spec,
@@ -4480,7 +4480,7 @@ fn check_found_records(
     let program = reports.args.app().name();
     let found_hsps = || {
         ordered.iter().filter_map(|hsp| {
-            let named = finds.named(hsp.hit.s_idx)?;
+            let named = finds.check_name(hsp.hit.s_idx)?;
             Some((hsp, named))
         })
     };
@@ -4523,7 +4523,7 @@ fn check_found_records(
             crate::report::query_bioseq::check(
                 &mut seen,
                 subject,
-                crate::report::query_bioseq::Named::Record(named),
+                named,
                 (start + hsp.hit.q_idx as usize, hsp.hit.s_idx),
                 &crate::report::query_bioseq::ReportedHsps {
                     num_ident: 1,
@@ -4591,12 +4591,16 @@ fn check_batch_found(
     if matches!(subjects, ShownSubjects::Fasta { .. }) && reports.query_scopes.borrow().is_some() {
         // Which records the batch reports, for the finds of the later batches: NCBI's scope keeps
         // what a record's first report resolved its Seq-align id to
-        // (`query_bioseq::FirstReports`); no description line writes a found query's title.
-        let reported = ordered.iter().map(|hsp| {
-            let query = start + hsp.hit.q_idx as usize;
-            let described = crate::report::query_bioseq::Described::No;
-            (query, hsp.hit.s_idx, described)
-        });
+        // (`query_bioseq::FirstReports`); no description line writes a found query's title. SAM
+        // looks the display id up at each record that it writes, and it writes none of a Seq-align
+        // that it cannot convert (`tblastx::sam::write_tblastx_sam`).
+        let looked = crate::report::query_bioseq::Looked {
+            rows: crate::report::query_bioseq::Described::Maybe,
+            ..crate::report::query_bioseq::Looked::NONE
+        };
+        let reported = ordered
+            .iter()
+            .map(|hsp| (start + hsp.hit.q_idx as usize, hsp.hit.s_idx, looked));
         let parsed = parsed.get().map(Vec::as_slice);
         let mut seen = reports.seen.borrow_mut();
         let mut lookups = reports.lookups.borrow_mut();

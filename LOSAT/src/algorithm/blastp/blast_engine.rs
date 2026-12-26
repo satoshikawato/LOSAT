@@ -12817,15 +12817,18 @@ fn check_subject_finds(
         end: batch_scopes.skipped_end(None),
         read: &read_skipped,
     };
+    let splits = reports
+        .psi_round
+        .is_some_and(|round| !round.state.previously_found().is_empty());
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     // The run's first reports of the records, from call to call, as `resolve_seen_queries`'s.
     let first_reports = reports.record_hits.map(|run| &run.first_reports);
     if let Some(run) = first_reports {
-        seen.with_first_reports(
-            run.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
-        );
+        seen.with_first_reports(std::mem::take(
+            &mut *run
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ));
     }
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
@@ -12865,22 +12868,28 @@ fn check_subject_finds(
                     let place = std::mem::replace(&mut aligns, aligns + hsp_list.hsps.len());
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
-                        (finds.named(index), records_parsed.get(index as usize))
+                        (finds.check_name(index), records_parsed.get(index as usize))
                     else {
                         continue;
                     };
-                    let rounds = reports.psi_round.is_some();
+                    // The table of a round after an inclusion set takes the first Seq-aligns, one
+                    // at least (`x_SplitSeqAlign`, `x_pairwise_par::two_part_lines`).
+                    let (at, descriptions) = if splits {
+                        ((rank, place), args.num_descriptions.max(1))
+                    } else {
+                        ((rank, rank), args.num_descriptions)
+                    };
                     let described = crate::report::query_bioseq::Described::of(
-                        (rank, if rounds { place } else { rank }),
+                        at,
                         count,
-                        args.num_descriptions,
+                        descriptions,
                         args.sort.sorts(),
                     );
                     seen.note_described_report(subject, scopes.first() + query, described);
                     crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
-                        crate::report::query_bioseq::Named::Record(named),
+                        named,
                         (scopes.first() + query, index),
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: 1,
@@ -12929,7 +12938,7 @@ fn check_subject_finds(
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     if let Some(run) = first_reports {
         *run.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen.first_reports().clone();
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen.take_first_reports();
     }
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))

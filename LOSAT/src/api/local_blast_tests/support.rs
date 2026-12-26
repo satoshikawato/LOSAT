@@ -929,11 +929,12 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// telling the two ends apart). `-export_search_strategy`'s file holds what the run alone left
 /// in it. Before, BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to such a failure,
 /// which no run alone reaches, and BLASTP (`resolve_seen_queries`) released the call's search
-/// strategy requests, which the run alone, ended by the refusal, does not write. In BLASTN and
-/// TBLASTN the way to that failure's messages ends such a call too
-/// (`ReportOutputs::end_if_all_failed_before`), with the refusal but without the batch's reader
-/// messages, which the run alone writes: an invalid residue in the queries, which the reader posts,
-/// tells that end from the check's own.
+/// strategy requests, which the run alone, ended by the refusal, does not write. In BLASTN the way
+/// to that failure's messages ends such a call too (`ReportOutputs::end_if_all_failed_before`),
+/// with the refusal but without the batch's reader messages, which the run alone writes: an invalid
+/// residue in the queries, which the reader posts, tells that end from the check's own. In TBLASTN
+/// the run alone does not write those messages either, so nothing that it writes tells its two ends
+/// apart: this test does not see there which of them ended the call.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let (accession, letters, db) = match program {
         "blastp" | "blastx" => (

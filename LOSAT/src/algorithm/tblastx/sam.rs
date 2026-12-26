@@ -25,11 +25,12 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::report::query_bioseq::ShownQuery;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence, SamSpec,
+    database_reference, fasta_sam_id, record_reference, row_key, FoundLetters, SamDocument,
+    SamFinds, SamId, SamKey, SamLetters, SamRow, SamSequence, SamSpec,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -199,7 +200,8 @@ pub(crate) fn write_tblastx_sam(
         let mut sam_subjects: Vec<SamSequence<'_>> = Vec::with_capacity(subject_records.len());
         found_subjects.clear();
         for (record, &s_idx) in subject_records.iter().zip(&subject_indexes) {
-            let seen = (finds.of)(q_idx, s_idx);
+            let shown = (finds.of)(q_idx, s_idx);
+            let seen = shown.and_then(ShownQuery::found);
             let ((id, key), length) = match subjects {
                 SeqalignSubjects::Records {
                     records,
@@ -227,7 +229,7 @@ pub(crate) fn write_tblastx_sam(
             // The Std-segs keep the searched sequence's coordinates (`searched_length`, the
             // database sequence's: a minus frame counts from its end); the found query's Bioseq
             // gives the length that the formatter reads (the clips, `@SQ LN:`, SEQ's end).
-            let length = match seen {
+            let length = match shown.map(ShownQuery::bioseq) {
                 Some(bioseq) => {
                     found_subjects.push((s_idx, bioseq));
                     bioseq.length() as SubjectPos
@@ -236,7 +238,7 @@ pub(crate) fn write_tblastx_sam(
             };
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord { id, ..*record }),
-                key,
+                key: row_key(key, shown),
                 index: s_idx,
                 length,
             });

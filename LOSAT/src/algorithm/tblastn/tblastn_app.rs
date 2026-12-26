@@ -1940,7 +1940,7 @@ impl SubjectFound {
                     let Ok(ordinal) = u32::try_from(list.oid) else {
                         continue;
                     };
-                    let Some(named) = self.finds.named(ordinal) else {
+                    let Some(named) = self.finds.check_name(ordinal) else {
                         continue;
                     };
                     let Some(subject) =
@@ -1951,7 +1951,7 @@ impl SubjectFound {
                     check(
                         query_bioseqs,
                         subject,
-                        Named::Record(named),
+                        named,
                         (range.start + index, ordinal),
                         &ReportedHsps {
                             num_ident: 1,

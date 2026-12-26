@@ -409,7 +409,7 @@ pub(super) fn write_sam(
                     // The query Bioseqs that the scopes find for the reported sequences (line
                     // RG item X7-2b).
                     SamFinds {
-                        of: &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                        of: &|q_idx, rank| report.database_seen.row_query(q_idx, ordinals[rank]),
                     },
                 ),
                 &mut sam::BlastnSamLetters {
@@ -428,10 +428,10 @@ pub(super) fn write_sam(
             // The `-subject` records that the scope finds as a query (line RG-XT item X7-6), by
             // subject index; an ordinary run asks nothing.
             let found_of = |q_idx: usize, s_idx: usize| {
-                report.database_seen.of(q_idx, u32::try_from(s_idx).ok()?)
+                (report.database_seen).row_query(q_idx, u32::try_from(s_idx).ok()?)
             };
             let found_none = |_: usize, _: usize| None;
-            let found: &dyn Fn(usize, usize) -> Option<_> = if report.database_seen.any() {
+            let found: &dyn Fn(usize, usize) -> Option<_> = if report.database_seen.shows_any() {
                 &found_of
             } else {
                 &found_none

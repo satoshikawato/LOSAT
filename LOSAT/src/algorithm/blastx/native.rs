@@ -1527,7 +1527,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                     let Ok(ordinal) = u32::try_from(list.oid) else {
                         continue;
                     };
-                    let Some(named) = finds.named(ordinal) else {
+                    let Some(named) = finds.check_name(ordinal) else {
                         continue;
                     };
                     let Some(subject) = parsed.get(list.oid).and_then(Option::as_deref) else {
@@ -1539,7 +1539,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                     check(
                         &mut seen,
                         subject,
-                        Named::Record(named),
+                        named,
                         (first + batch.query_ordinal + qidx, ordinal),
                         &ReportedHsps {
                             num_ident: 1,
@@ -2435,9 +2435,9 @@ impl<'a> SubjectRecords<'a> {
                     .iter()
                     .filter(move |list| super::report::reported(list, gapped));
                 shown.filter_map(move |list| {
-                    let described = crate::report::query_bioseq::Described::No;
                     let query = first + batch.query_ordinal + qidx;
-                    Some((query, u32::try_from(list.oid).ok()?, described))
+                    let looked = crate::report::query_bioseq::Looked::NONE;
+                    Some((query, u32::try_from(list.oid).ok()?, looked))
                 })
             })
         });

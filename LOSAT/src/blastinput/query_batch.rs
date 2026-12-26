@@ -1317,10 +1317,13 @@ pub(crate) struct SubjectFinds {
     finds: Vec<u32>,
     /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`).
     named: Vec<crate::seqid::ParsedSeqId>,
-    /// The scope's numbers of the queries found for the records of `finds` (one query each, the
-    /// run's first batch's): the queries whose letters a report reads in a record's place
-    /// (`queries`).
+    /// The scope's numbers of the queries found for the records of `finds`, of any batch read: the
+    /// one query of a record, or, for SAM's letters, each of several that hold its display id: the
+    /// queries whose letters a report reads in a record's place (`queries`).
     queries: Vec<usize>,
+    /// The records of `finds` that a query repeats, where another query matches the id weakly
+    /// (their subject indices, ascending; `report::query_bioseq::Named::Twin`).
+    twins: Vec<u32>,
     /// The finds whose query's Bioseq the run's `-subject` archive writes in the record's place
     /// (`archived`): the record's subject index (ascending) and the query's number, the finds of
     /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
@@ -1335,7 +1338,9 @@ impl SubjectFinds {
     /// number of that scope), for the run's reports `writers` of `program`. A record that the
     /// scope's lookups of its Seq-align id or display id find a query for
     /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
-    /// refused, in this order:
+    /// refused, in this order (a record that a query repeats is that query's: passed over, but
+    /// where another query matches the id weakly it is found, for the reports' check to tell which
+    /// of the two the first lookup took, `twins`):
     /// 1. BLASTX and TBLASTN, where the remap's mapper takes the record and the found query for one
     ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
@@ -1356,9 +1361,11 @@ impl SubjectFinds {
     /// FINDING 1), and LOSAT's reports of a found record do not follow which batch looked the id
     /// up (line RG-XT item X7-6, fix round F1; of several queries, the reports' check refuses the
     /// record, `report::query_bioseq::OfSeveral`). A find by the display id is looked up by the
-    /// description lines alone, whose check follows the first lookup
+    /// description lines and by SAM alone (`report::query_bioseq::FoundWriter::display_lookup`),
+    /// whose check follows the first lookup
     /// (`report::query_bioseq::FoundShown::describe_record`), so it passes here whatever the batch
-    /// of its query. What a report before a query's batch looked up may take that query's place in
+    /// of its query. A record that SAM names by a third id of its own that finds a query is
+    /// refused (`ParsedSubject::sam_lookup`). What a report before a query's batch looked up may take that query's place in
     /// the search (`report::query_bioseq::check_replaced_queries`).
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
     /// does not know what the calls before it read and looked up: there a record that the scope
@@ -1383,6 +1390,7 @@ impl SubjectFinds {
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
         program: &str,
     ) -> Result<Self, RefusedFind> {
+        use crate::report::db_subject::SamLookup;
         use crate::report::query_bioseq::{FoundWriter, WrittenFinds};
         use crate::seqid::id_scope::Collision;
         use crate::seqid::relation::{Found, RecordFound};
@@ -1401,6 +1409,10 @@ impl SubjectFinds {
             pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
         });
         let refuses_display = reports(&pairwise) && !writers.describes_found();
+        let sam = reports(&|writer| matches!(writer, FoundWriter::Sam { .. }));
+        let sam_letters = reports(
+            &|writer| matches!(writer, FoundWriter::Sam { target_letters } if *target_letters),
+        );
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
@@ -1410,12 +1422,56 @@ impl SubjectFinds {
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries.record_found(keys);
             let unseen = found.is_none();
-            if unseen && read.start > 0 {
+            let sam_other = match subject.sam_lookup() {
+                SamLookup::Other(id) if sam => Some(id).filter(|id| queries.finds_id(id)),
+                _ => None,
+            };
+            if unseen && read.start > 0 && sam_other.is_none() {
                 continue;
             }
             let ids = subject.bioseq_ids();
-            let Collision::Differs { id: met } = scope.collision(ids, "subject") else {
-                continue;
+            let met = match scope.collision(ids, "subject") {
+                Collision::Differs { id } => id,
+                // The record repeats a query: another query that its id matches weakly may be what
+                // the first lookup took, before the repeat was read.
+                Collision::Shared(_) => {
+                    // By either id: the repeat holds both.
+                    let weak = found.filter(|find| !find.found.weak()).and_then(|_| {
+                        let own = queries.found_weakly(keys).map(|found| (found, true));
+                        let (found, own) =
+                            own.or_else(|| Some((queries.display_found_weakly(keys)?, false)))?;
+                        Some(RecordFound { found, own })
+                    });
+                    if let Some(weak) = weak {
+                        let other = (0..read.end).find_map(|item| {
+                            let query = record(item)?.believed?;
+                            (query.ids.iter())
+                                .find(|&id| {
+                                    index_of_bioseq_ids(std::slice::from_ref(id))
+                                        .finds_as(keys, weak)
+                                })
+                                .cloned()
+                        });
+                        let named = other.unwrap_or_else(|| subject.alignment_id().clone());
+                        if read.start == 0 {
+                            // What the calls before looked up is not known.
+                            refusal.get_or_insert((None, named));
+                            continue;
+                        }
+                        resolved.finds.push(index);
+                        resolved.named.push(named);
+                        resolved.twins.push(index);
+                        if let Some(RecordFound {
+                            found: Found::Query { item, .. },
+                            ..
+                        }) = found
+                        {
+                            resolved.queries.push(item);
+                        }
+                    }
+                    continue;
+                }
+                Collision::None => continue,
             };
             let own = found.is_some_and(|find| find.own);
             let (item, query) = match found {
@@ -1456,6 +1512,7 @@ impl SubjectFinds {
                     query,
                 );
             let refused = unseen
+                || sam_other.is_some()
                 || read.start == 0
                 || (own && item.is_some_and(|item| item >= read.start))
                 || (mapper
@@ -1479,7 +1536,21 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             resolved.named.push(named);
-            resolved.queries.extend(item);
+            match (item, found) {
+                (Some(item), _) => resolved.queries.push(item),
+                // SAM writes the letters of the one of them that NCBI takes.
+                (None, Some(find)) if !own && sam_letters => {
+                    let holds = |&item: &usize| {
+                        record(item)
+                            .and_then(|query| query.believed)
+                            .is_some_and(|query| {
+                                index_of_bioseq_ids(&query.ids).finds_as(keys, find)
+                            })
+                    };
+                    resolved.queries.extend((0..read.end).filter(holds));
+                }
+                _ => {}
+            }
             if let Some(item) = item.filter(|_| archived) {
                 resolved.archived.push((index, item));
             }
@@ -1495,12 +1566,12 @@ impl SubjectFinds {
     }
 
     /// The subject indices of the records found, ascending: the reports check each reported
-    /// (query, record) of these (`report::query_bioseq::check` with `Named::Record` of `named`).
+    /// (query, record) of these (`report::query_bioseq::check` with `check_name`).
     pub(crate) fn finds(&self) -> &[u32] {
         &self.finds
     }
 
-    /// The records found, each with the Seq-id that LOSAT's refusals of it name (`named`): of the
+    /// The records found, each as `report::query_bioseq::check` names it (`check_name`): of the
     /// `-subject` records' parsed ids `parsed`, by subject index
     /// (`report::query_bioseq::check_replaced_queries`).
     pub(crate) fn records<'s>(
@@ -1508,18 +1579,35 @@ impl SubjectFinds {
         parsed: &'s [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     ) -> impl Iterator<
         Item = (
-            &'s crate::seqid::ParsedSeqId,
+            crate::report::query_bioseq::Named<'s>,
             &'s crate::report::db_subject::ParsedSubject,
         ),
     > {
-        self.finds
-            .iter()
-            .zip(&self.named)
-            .filter_map(|(&index, named)| Some((named, parsed.get(index as usize)?.as_deref()?)))
+        self.finds.iter().filter_map(|&index| {
+            Some((
+                self.check_name(index)?,
+                parsed.get(index as usize)?.as_deref()?,
+            ))
+        })
     }
 
-    /// The scope's numbers (input records) of the queries found for the records of `finds`, where
-    /// one query was found (BLASTN's batch keeps their letters for the reports, line RG-XT item
+    /// The found record `subject` (its subject index) as `report::query_bioseq::check` asks for
+    /// it: `Named::Twin` where a query repeats it (`twins`), else `Named::Record`, of the Seq-id
+    /// that LOSAT's refusals name (`named`); `None` for a record not found.
+    pub(crate) fn check_name(
+        &self,
+        subject: u32,
+    ) -> Option<crate::report::query_bioseq::Named<'_>> {
+        use crate::report::query_bioseq::Named;
+        let named = self.named(subject)?;
+        Some(match self.twins.binary_search(&subject) {
+            Ok(_) => Named::Twin(named),
+            Err(_) => Named::Record(named),
+        })
+    }
+
+    /// The scope's numbers (input records) of the queries found for the records of `finds` whose
+    /// letters a report may read (BLASTN's batch keeps their letters for the reports, line RG-XT item
     /// X7-6).
     pub(crate) fn queries(&self) -> &[usize] {
         &self.queries
@@ -1552,6 +1640,10 @@ impl SubjectFinds {
                 finds: vec![0],
                 named: vec![named.clone()],
                 queries: Vec::new(),
+                twins: match self.twins.binary_search(&(subject as u32)) {
+                    Ok(_) => vec![0],
+                    Err(_) => Vec::new(),
+                },
                 archived: Vec::new(),
             },
             None => Self::default(),
@@ -1614,7 +1706,7 @@ pub(crate) struct QueryScopes {
     /// With `QueryScopeSpan::Run`: the first searched query of each batch added (`read_span_of`).
     batch_firsts: Vec<usize>,
     /// With `QueryScopeSpan::Run` under `-query_loc`: the own keys (`defline_set::scope_keys`)
-    /// that only records that the range skips have (`searched_holds`).
+    /// that only records that the range skips have (`later_searched_holds`).
     only_skipped: rustc_hash::FxHashSet<u64>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
@@ -3444,7 +3536,8 @@ impl QueryScopes {
     /// Whether a searched query of the batches added has one of the own keys `own` of an id
     /// (`defline_set::scope_keys`), and none of the run's first batch has: NCBI looks that query
     /// up by the id, so where a report before its batch looked the id up, its scope gives the
-    /// Bioseq that it resolved then for the query (`report::query_bioseq::replaced_query`).
+    /// Bioseq that it resolved then for the query
+    /// (`report::query_bioseq::check_replaced_queries`).
     pub(crate) fn later_searched_holds(&self, query: usize, own: &[u64]) -> bool {
         let finds = self.of_query(query);
         finds

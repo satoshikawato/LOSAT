@@ -154,6 +154,17 @@ fn text_acc_ver(id: &crate::seqid::model::TextseqId) -> bool {
     id.accession.is_some() && id.version.is_some()
 }
 
+/// Which id of a subject SAM looks its Bioseq up by ([`ParsedSubject::sam_lookup`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SamLookup<'a> {
+    /// The Seq-align id: the lookup of every report.
+    SeqAlign,
+    /// The id of the subject's description line.
+    Display,
+    /// Another id of a Bioseq of several accessions.
+    Other(&'a ParsedSeqId),
+}
+
 /// `AdjustSeqIdType` with `eGetId_ForceAcc` (`ParsedSubject::sam_id`) of a Bioseq with the ids
 /// `ids` and the Seq-align id `alignment_id`.
 pub fn forced_accession<'a>(
@@ -6456,6 +6467,19 @@ impl ParsedSubject {
     /// its last Textseq-id, else the Seq-align id.
     pub fn sam_id(&self) -> &ParsedSeqId {
         forced_accession(&self.alignment_id, &self.target().ids)
+    }
+
+    /// The id by which NCBI's SAM formatter looks the subject's Bioseq up again for its length and
+    /// letters (`AddRow`'s `GetBioseqHandle` of the id that names it, [`ParsedSubject::sam_id`]).
+    pub(crate) fn sam_lookup(&self) -> SamLookup<'_> {
+        let id = self.sam_id();
+        if *id == self.alignment_id {
+            SamLookup::SeqAlign
+        } else if self.display_other_id() == Some(id) {
+            SamLookup::Display
+        } else {
+            SamLookup::Other(id)
+        }
     }
 
     /// The Seq-id that NCBI's SAM formatter names the subject by where the scope finds the

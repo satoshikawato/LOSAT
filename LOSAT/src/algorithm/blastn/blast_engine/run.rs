@@ -10107,14 +10107,14 @@ fn check_subject_find_pairs(
                 continue;
             };
             let (Some(named), Some(Some(subject))) =
-                (finds.named(s_idx), parsed.get(s_idx as usize))
+                (finds.check_name(s_idx), parsed.get(s_idx as usize))
             else {
                 continue;
             };
             crate::report::query_bioseq::check(
                 query_bioseqs,
                 subject,
-                crate::report::query_bioseq::Named::Record(named),
+                named,
                 (start + q_idx, s_idx),
                 hsps,
                 batch_queries,
@@ -10146,8 +10146,8 @@ struct SubjectFindRun {
 /// with `-subject` records that the scope finds as queries (`SubjectFindRun`), what a later
 /// batch's finds read once their batch is gone, where no writer after the batches keeps them all
 /// (`kept_before`): the records whose ids the scope finds a `-subject` record for
-/// (`IdScope::collision` not `None`: the queries found, which are the first batch's, and the
-/// query that the refusal of a find of several queries or of none numbered names,
+/// (`IdScope::collision` not `None`: the queries found, a find's by the display id of any
+/// batch, and the query that the refusal of a find of several queries or of none numbered names,
 /// `SubjectFinds::resolve`), and the input records without Seq-ids, where the reading of the
 /// span holders of a later batch's check stops (`query_bioseq::FoundShown`). A lookup of a
 /// record's keys finds no other query (the scope's relation of a record and a `-subject` record
@@ -10378,7 +10378,8 @@ impl SubjectFindRun {
     /// (`-parse_deflines`), for the finds of the later batches: NCBI's scope keeps what the first
     /// report of a record resolved its ids to (`query_bioseq::FirstReports`). A query's final list
     /// (`finish_query_hit_list`) describes every record of `batch_hit_lists` that has a Seq-align
-    /// where nothing cuts it, else the note says that LOSAT does not know (`Described::Maybe`).
+    /// where nothing cuts it, else the note says that LOSAT does not know (`Described::Maybe`);
+    /// SAM writes every record of it (`rows`).
     fn note_reports(
         &self,
         batch_hit_lists: &[Option<BlastnHitList>],
@@ -10386,7 +10387,7 @@ impl SubjectFindRun {
         start: usize,
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) {
-        use crate::report::query_bioseq::Described;
+        use crate::report::query_bioseq::{Described, Looked};
         let descriptions = args.report_counts.num_descriptions;
         let describes =
             descriptions > 0 && output_formats.iter().any(|format| format.is_pairwise());
@@ -10394,7 +10395,7 @@ impl SubjectFindRun {
             || args.subject_besthit
             || args.culling_limit_value() > 0
             || args.best_hit().is_some();
-        let most = descriptions.min(args.report_counts.hitlist_size);
+        let hitlist = args.report_counts.hitlist_size;
         let reported = batch_hit_lists
             .iter()
             .enumerate()
@@ -10402,14 +10403,19 @@ impl SubjectFindRun {
                 let lists = list.as_ref().map_or(&[][..], |list| {
                     &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
                 });
-                let described = match (describes, filtered || lists.len() > most) {
-                    (false, _) => Described::No,
-                    (true, false) => Described::Yes,
-                    (true, true) => Described::Maybe,
+                let looked =
+                    |looks: bool, most: usize| match (looks, filtered || lists.len() > most) {
+                        (false, _) => Described::No,
+                        (true, false) => Described::Yes,
+                        (true, true) => Described::Maybe,
+                    };
+                let looked = Looked {
+                    lines: looked(describes, descriptions.min(hitlist)),
+                    rows: looked(true, hitlist),
                 };
                 lists.iter().filter_map(move |hsp_list| {
                     let shown = hsp_list.hsps.iter().find(|hsp| hsp.raw_score != 0)?;
-                    Some((start + q_idx, shown.s_idx, described))
+                    Some((start + q_idx, shown.s_idx, looked))
                 })
             });
         let parsed = self.parsed.get().map(Vec::as_slice);

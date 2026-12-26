@@ -2230,6 +2230,16 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// Whether the scope can find a query by the Seq-id `id`, itself or weakly.
+    pub(crate) fn finds_id(self, id: &ParsedSeqId) -> bool {
+        let keys = ReportedKeys::of(id, None);
+        self.found(&ReportedKeys {
+            generated: None,
+            ..keys
+        })
+        .is_some()
+    }
+
     /// The number of the first query that has one of the own keys `own` of an id
     /// (`defline_set::scope_keys`): the first added that holds the id itself; `None` where none
     /// does, or where the scope keeps the keys alone.

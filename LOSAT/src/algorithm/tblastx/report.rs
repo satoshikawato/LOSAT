@@ -1625,12 +1625,28 @@ impl<'a> FoundIds<'a> {
 
     /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
     pub(crate) fn of_pair(&self, q_idx: usize, s_idx: usize) -> Option<&'a FoundBioseq> {
+        let (seen, ordinal) = self.pair(s_idx)?;
+        seen.of(q_idx, ordinal)
+    }
+
+    /// The query Bioseq that the SAM records of that pair write (`FoundFrom::row_query`).
+    pub(crate) fn row_pair(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+    ) -> Option<crate::report::query_bioseq::ShownQuery<'a>> {
+        let (seen, ordinal) = self.pair(s_idx)?;
+        seen.row_query(q_idx, ordinal)
+    }
+
+    /// The finds, and the number by which they know the subject of rank `s_idx`.
+    fn pair(&self, s_idx: usize) -> Option<(crate::report::query_bioseq::FoundFrom<'a>, u32)> {
         let (ordinals, seen) = self.0?;
         let ordinal = match ordinals {
             Some(ordinals) => *ordinals.get(s_idx)?,
             None => u32::try_from(s_idx).ok()?,
         };
-        seen.of(q_idx, ordinal)
+        Some((seen, ordinal))
     }
 
     /// The `saccver` of the query Bioseq found for the pair of `hsp`.

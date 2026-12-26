@@ -446,7 +446,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 
     // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
-    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default(), false);
     let mut ok_lookups = QueryLookups::new();
     let mut ok_subjects = Subjects::default();
     assert_eq!(
@@ -622,7 +622,7 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
@@ -690,7 +690,7 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     for (q, query) in queries.iter().enumerate() {
         let [query_id, result_id] = query.seq_ids();
         assert_eq!(
@@ -1081,7 +1081,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     let id = |text: &str| {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
     let found = |loads: &[&[&str]], asked: &str| {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
@@ -1173,14 +1173,22 @@ fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
         assert!(!loaded.scope_finds_none());
         assert_eq!(find(&loaded, &pir), found);
         assert!(
-            load_given_elsewhere(&loaded, find(&loaded, &pir)),
+            load_given_elsewhere(
+                &loaded,
+                &pir,
+                scope_find(&loaded, &pir, NameBlockers::Unknown)
+            ),
             "{lines:?}"
         );
     }
     let own = id("lcl|AB12");
     let loaded = subject_of(&[name_alone], &own);
     assert_eq!(find(&loaded, &own), LoadedFind::Found);
-    assert!(!load_given_elsewhere(&loaded, find(&loaded, &own)));
+    assert!(!load_given_elsewhere(
+        &loaded,
+        &own,
+        scope_find(&loaded, &own, NameBlockers::Unknown)
+    ));
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
@@ -1212,12 +1220,227 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     };
     assert!(subject.found().is_none());
     assert!(subject.unfetchable());
-    assert!(load_given_elsewhere(&subject, scope_find(&subject, &pir)));
-    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format) else {
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, NameBlockers::Unknown)
+    ));
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, None) else {
         panic!("pir|AB12| of aA is refused");
     };
     assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
-    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format).is_ok());
+    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format, None).is_ok());
+}
+
+/// Line RG-KB item 12i-d2 (probe P: NCBI BLAST+ 2.17.0's blast_formatter with `-db
+/// tests/db_search/kb12ic/al1` writes `aA`'s Bioseq for the Seq-align id `pir|AB12|`): where the
+/// lookup knows the run's handles (`ScopeBioseqs::with_blockers`), they decide the name match of
+/// the load of `aA` (`lcl|AB12 gb||AB12 ^A pir|AB12`) for `pir|AB12|`: no unpacked `AB..`
+/// accession in the GenBank tree finds it, and its Bioseq is the one the formatters show (not
+/// refused, where dev refused it as `unfetchable` and `Unsure`); `gb|AB34|NAMEX` among them skips
+/// it (refused, as NCBI asks its servers then). Handles that do not keep that tree decide nothing.
+#[test]
+fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::mask_handle::{handle_tree, UnpackedAccessions};
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12ic/aA");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+    else {
+        panic!("aA has parsed Seq-ids");
+    };
+    let open = UnpackedAccessions::of([]);
+    let opened = NameBlockers::Known(&open, open.now());
+    assert!(!load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, opened)
+    ));
+    let blocked = UnpackedAccessions::of_ids([&id("gb|AB34|NAMEX")]);
+    let blocking = NameBlockers::Known(&blocked, blocked.now());
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, blocking)
+    ));
+    // The load asks the handles of the scope at its lookup (`database_sequence_of`): those of a
+    // run whose query locations are `pir|AB12|` alone leave the name open; with `gb|AB34|NAMEX`
+    // they skip it.
+    let located = |ids: &[&ParsedSeqId]| {
+        ids.iter()
+            .map(|&id| QueryEntry::unresolved(id, false, None))
+            .collect::<Vec<_>>()
+    };
+    let (alone, with_namex) = (located(&[&pir]), located(&[&pir, &id("gb|AB34|NAMEX")]));
+    let scope = ScopeBioseqs::new(&alone, &[], &LoaderRun::default(), true);
+    assert!(database_sequence_of(&db, &headers, &pir, (0, false), format, Some(&scope)).is_ok());
+    let scope = ScopeBioseqs::new(&with_namex, &[], &LoaderRun::default(), true);
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, Some(&scope))
+    else {
+        panic!("pir|AB12| of aA is skipped where gb|AB34|NAMEX is held");
+    };
+    assert!(err.to_string().contains(SCOPE_ASKS_SERVERS), "{err}");
+    // A handle noted after the lookup's moment is not seen at it.
+    let mut later = UnpackedAccessions::of([]);
+    let moment = later.now();
+    later.add_ids([&id("gb|AB34|NAMEX")]);
+    assert!(!load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, NameBlockers::Known(&later, moment))
+    ));
+    let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&pir), []);
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, NameBlockers::Known(&unkept, unkept.now()))
+    ));
+}
+
+/// Line RG-KB item 12i-d2 (rows `kb12id2_al8_*`: NCBI BLAST+ 2.17.0's blast_formatter with `-db
+/// tests/db_search/kb12ic/al8` asks its servers for `pir|AB12|` and stops): the lookup of
+/// `pir|AB12|` gives `aAo` (`lcl|AB12|gb||AB12`, no `pir` line) by the name `AB12`, which
+/// `x_GetOid` does not keep for it (`loader_keeps`: none of its ids compares equal), so LOSAT
+/// refuses the load where no place before the loader answers (`kept_or_refused`; a report's load
+/// asks them, `ScopeWalk::report_load`) even where the scope's handles leave the name open. `aA`,
+/// whose second line is `pir|AB12`, is kept, and `aAo` is for its own `lcl|AB12`.
+#[test]
+fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let open = |volume: &str| {
+        let path = root.join("db_search/kb12ic").join(volume);
+        let name = path.to_str().unwrap().as_bytes().to_vec();
+        SeqDb::open_in(&name, SeqType::Protein, &search).unwrap()
+    };
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let kept = |db: &SeqDb| {
+        let headers = HeaderReader::new(db, false);
+        let ReportedHeader::Parsed(subject) =
+            read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+        else {
+            panic!("aA and aAo have parsed Seq-ids");
+        };
+        loader_keeps(subject.defline_set(), &subject.loader_id())
+    };
+    let (a_a, a_ao) = (open("aA"), open("aAo"));
+    assert!(kept(&a_a));
+    assert!(!kept(&a_ao));
+    let located = [QueryEntry::unresolved(&pir, false, None)];
+    let scope = ScopeBioseqs::new(&located, &[], &LoaderRun::default(), true);
+    let headers = HeaderReader::new(&a_ao, false);
+    let unkept =
+        database_sequence_of(&a_ao, &headers, &pir, (0, false), format, Some(&scope)).unwrap();
+    assert!(!unkept.1);
+    let Err(err) = kept_or_refused(unkept, format) else {
+        panic!("pir|AB12| of aAo is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    // The loader's map of ids, which `x_GetOid` answers first, keeps what it gives.
+    let mapped =
+        database_sequence_of(&a_ao, &headers, &pir, (0, true), format, Some(&scope)).unwrap();
+    assert!(mapped.1);
+    let lcl = id("lcl|AB12");
+    assert!(
+        database_sequence_of(&a_ao, &headers, &lcl, (0, false), format, None)
+            .unwrap()
+            .1
+    );
+    let headers = HeaderReader::new(&a_a, false);
+    assert!(
+        database_sequence_of(&a_a, &headers, &pir, (0, false), format, Some(&scope))
+            .unwrap()
+            .1
+    );
+}
+
+/// Line RG-KB item 12i-d2: the scope keeps every text tree's handles from the start
+/// (`ScopeBioseqs::new`'s `load_names`) only where a database is read and an id that the object
+/// looks up there is a `pir` or `prf` accession alone that packs; a query location of another id,
+/// or no database, keeps today's trees.
+#[test]
+fn the_handles_of_every_text_tree_are_kept_only_for_a_name_lookup_of_a_database() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let located = |text: &str| [QueryEntry::unresolved(&id(text), false, None)];
+    // (No Seq-align: the reader's fact decides nothing.)
+    let names = |database, queries: &[QueryEntry<'_>]| {
+        load_names(database, queries, &[], &[], SeqIdsRead::ANY)
+    };
+    assert!(names(true, &located("pir|AB12|")));
+    assert!(names(true, &located("prf|AB12|")));
+    assert!(!names(false, &located("pir|AB12|")));
+    assert!(!names(true, &located("pir|ABCDE12|")));
+    assert!(!names(true, &located("lcl|zzq")));
+    assert!(!names(true, &located("gb|AB12|")));
+    assert!(!names(true, &[]));
+    let queries = located("pir|AB12|");
+    let open = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true);
+    assert!(open.keeps_handles());
+    let shut = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    assert!(!shut.keeps_handles());
+}
+
+/// Line RG-KB item 12i-d2: `load_names` walks the Seq-aligns' ids where the reader saw a `pir` or
+/// `prf` Seq-id in their object (`SeqIdsRead`, `ObjectStream::seq_ids_read`): a Seq-align of a
+/// subject `pir|AB12|` asks the handles, read alone or after an object without one (whose
+/// reader's fact skips the walk, as none of its ids is one), and one of `gb|AB12|` does not.
+#[test]
+fn load_names_walks_the_seq_aligns_where_the_reader_saw_a_pir_or_prf_id() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_text_reader::SliceSource;
+    use crate::report::serial::asn_types::read::ObjectStream;
+    use crate::report::serial::asn_types::table::named;
+    let align = |subject: &str| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, \
+             ids {{ local str \"Query_1\", {subject} }}, starts {{ 0, 0 }}, lens {{ 10 }} }} }}\n"
+        )
+    };
+    let text = [
+        align("genbank { accession \"AB12\" }"),
+        align("pir { accession \"AB12\" }"),
+        align("prf { accession \"AB12\" }"),
+    ]
+    .concat();
+    let mut stream = ObjectStream::text(SliceSource::new(text.as_bytes()), Names::TEST);
+    let mut asks = Vec::new();
+    for _ in 0..3 {
+        let value = stream.read_object(named::SEQ_ALIGN).0.expect("a Seq-align");
+        let seen = stream.seq_ids_read();
+        let alignments = [V::new(named::SEQ_ALIGN, &value)];
+        let names = load_names(true, &[], &[0..1], &alignments, seen);
+        assert_eq!(
+            names,
+            load_names(true, &[], &[0..1], &alignments, SeqIdsRead::ANY)
+        );
+        asks.push((seen.pir_or_prf(), names));
+    }
+    assert_eq!(asks, [(false, false), (true, true), (true, true)]);
 }
 
 /// Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|` of `tests/db_search/kb12i/pv4`, whose
@@ -1251,17 +1474,22 @@ fn a_pdb_blank_chain_s_empty_handle_is_refused_as_ncbi_s_server_ask() {
         panic!("pv4 has parsed Seq-ids");
     };
     assert!(!subject.empty_handle());
-    assert_eq!(scope_find(&subject, &blank), LoadedFind::NotFound);
+    assert_eq!(
+        scope_find(&subject, &blank, NameBlockers::Unknown),
+        LoadedFind::NotFound
+    );
     assert!(empty_handle_asks_servers(
         &subject,
         &blank,
-        scope_find(&subject, &blank)
+        scope_find(&subject, &blank, NameBlockers::Unknown)
     ));
-    let Err(err) = database_sequence_of(&db, &headers, &blank, (0, false), format) else {
+    let Err(err) = database_sequence_of(&db, &headers, &blank, (0, false), format, None) else {
         panic!("pdb|1ABC| of pv4 is refused");
     };
     assert!(err.to_string().contains(SCOPE_ASKS_SERVERS), "{err}");
-    assert!(database_sequence_of(&db, &headers, &id("pdb|1ABC|A"), (0, false), format).is_ok());
+    assert!(
+        database_sequence_of(&db, &headers, &id("pdb|1ABC|A"), (0, false), format, None).is_ok()
+    );
 }
 
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
@@ -1761,7 +1989,7 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
     let records_of = |read: TitlesRead<'_>| {
         BioseqRecords::of(
@@ -1824,7 +2052,7 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let sources: Vec<SubjectSource> = (0..6).map(SubjectSource::Bioseq).collect();
     // Whether each Bioseq has titles, and whether it is refused, by subject index.
     let read = |titles_read: TitlesRead<'_>| {
@@ -1920,7 +2148,7 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let sources: Vec<SubjectSource> = (0..cases.len()).map(SubjectSource::Bioseq).collect();
     let printed = vec![true; cases.len()];
     for believe in [false, true] {
@@ -2079,7 +2307,7 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
         QueryEntry::new(bioseq(1), true),
     ];
     let subjects: Vec<Bioseq<'_>> = (2..seqs.len()).map(bioseq).collect();
-    let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default(), false);
     let (loads, extracts) = (SubjectRead::Loads, SubjectRead::Extracts(&scope));
     // A load asks the scope nothing; the first read that extracts finds the holders once.
     assert!(!SubjectSource::Bioseq(1).builds_deflines(loads));
@@ -2126,7 +2354,12 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     // A scope whose Bioseqs hold none: no read of them builds the class.
     let plain_queries = [QueryEntry::new(bioseq(0), true)];
     let plain_subjects = [bioseq(2), bioseq(4), bioseq(5)];
-    let plain = ScopeBioseqs::new(&plain_queries, &plain_subjects, &LoaderRun::default());
+    let plain = ScopeBioseqs::new(
+        &plain_queries,
+        &plain_subjects,
+        &LoaderRun::default(),
+        false,
+    );
     let sources = [
         SubjectSource::Query(0),
         SubjectSource::Bioseq(0),

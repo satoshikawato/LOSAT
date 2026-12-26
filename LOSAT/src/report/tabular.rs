@@ -3357,13 +3357,11 @@ fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: A
     );
 }
 
-/// `seq_percent_coverage` of one subject (`qcovs`) from the query intervals of its HSPs
-/// (inclusive, 0-based, any order): the length of their union in percent of `query_length`,
-/// 0.5 added below 99, cut to an integer; -1 (`N/A`) when nothing is covered.
+/// `seq_percent_coverage` of one subject (`qcovs`) whose HSPs cover `covered` query letters
+/// (`subject_covered_length`): those letters in percent of `query_length`, 0.5 added below 99,
+/// cut to an integer; -1 (`N/A`) when nothing is covered.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2985
-/// (`s_MergeRangeList`: sorted by start, a range that intersects the last is merged).
 pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
     if covered == 0 || query_length == 0 {
         return -1;
@@ -3375,26 +3373,19 @@ pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
     pct as i32
 }
 
-/// The length of the union of inclusive intervals (`GetMasterCoverage` after
-/// `s_MergeRangeList`).
-pub fn union_length(ranges: &mut [(u64, u64)]) -> usize {
-    ranges.sort_unstable();
-    let mut total = 0u64;
-    let mut current: Option<(u64, u64)> = None;
-    for &(from, to) in ranges.iter() {
-        match current {
-            Some((start, end)) if from <= end => current = Some((start, end.max(to))),
-            Some((start, end)) => {
-                total += end - start + 1;
-                current = Some((from, to));
-            }
-            None => current = Some((from, to)),
-        }
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+/// `GetMasterCoverage` of one subject of a search (`qcovs`) whose HSPs' query rows run over the
+/// 0-based positions `ranges` (first and last, in the Seq-aligns' order): each row's
+/// `CRange<TSeqPos>` (`hit_sort::master_range`) merged as `blast_formatter`'s `qcovs` and the
+/// pairwise query cover merge them (`hit_sort::master_covered_length`, the one merge). `ranges`
+/// holds those ranges after.
+pub fn subject_covered_length(ranges: &mut [(u64, u64)]) -> usize {
+    use crate::report::hit_sort::{master_covered_length, master_range};
+    for range in ranges.iter_mut() {
+        *range = master_range(*range);
     }
-    if let Some((start, end)) = current {
-        total += end - start + 1;
-    }
-    total as usize
+    master_covered_length(ranges) as usize
 }
 
 /// What the rows of one hit list of a query's tabular report show for `qcovs` and `qcovus`

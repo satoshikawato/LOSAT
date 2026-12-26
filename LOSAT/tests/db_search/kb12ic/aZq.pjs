@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aZq",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aZq.faa",
+  "number-of-letters": 30,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T04:54:00",
+  "number-of-volumes": 1,
+  "bytes-total": 278,
+  "bytes-to-cache": 112,
+  "files": [
+    "aZq.phr",
+    "aZq.pin",
+    "aZq.pog",
+    "aZq.psd",
+    "aZq.psi",
+    "aZq.psq"
+  ]
+}

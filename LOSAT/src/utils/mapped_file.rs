@@ -48,8 +48,7 @@ unsafe impl Sync for MappedFile {}
 /// one test of a regular file of the files that NCBI maps (`open_regular_file`) or finds with
 /// `CSeqDBAtlas::DoesFileExist` (`seqdb::alias::exists`), inlined so that each costs its `stat`
 /// alone; the error of a path that is not a regular file is made only where it is given
-/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`, whose text the
-/// refusal of a missing MegaBLAST index volume names (`dbindex::IndexVolume::open`).
+/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`.
 #[inline]
 pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
     let metadata = std::fs::metadata(path)?;
@@ -96,8 +95,9 @@ impl From<RegularFileError> for io::Error {
 /// (`seqdb::rps::FreqSource`) or reads a header of: the profile database's files of `rpsblast`,
 /// `rpstblastn` and `deltablast` (`.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr`) and of
 /// `blastdbcheck -cdd_delta` (`seqdb::rps::read_mapped_rps_header`), and the MegaBLAST index
-/// volumes of `blastn` (`dbindex::IndexVolume::open`; their minimum word size,
-/// `mb_index::min_index_word_size`).
+/// volumes of `blastn` (their minimum word size, `mb_index::min_index_word_size`; their map, which
+/// `dbindex::IndexVolume::open` makes after it has opened the volume as a stream and read its
+/// version, so a volume that does not open fails there first).
 pub(crate) fn open_regular_file(path: &Path) -> Result<RegularFile, RegularFileError> {
     match regular_file_len(path) {
         Ok(Some(0)) => Ok(RegularFile::Empty),

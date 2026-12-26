@@ -21,6 +21,21 @@ describe('the values of the subjects by query', () => {
     expect(subjectValues(values, 0, 0).size).toBe(0);
   });
 
+  it("keeps the pattern occurrences of PHI-BLAST's round apart: a subject has a row in each occurrence's table", () => {
+    const values = table(
+      line(0, 2, 1, { occurrence: 1, max_score: 3.6 }),
+      line(0, 1, 1, { occurrence: 1 }),
+      line(0, 2, 1, { occurrence: 2, max_score: 5.8 }),
+      line(0, 2, 2, { max_score: 9 }),
+    );
+    expect(values.blocks.map((block) => [block.round, block.occurrence])).toEqual([[1, 1], [1, 2], [2, 0]]);
+    expect([...subjectValues(values, 0, 1, 1)].map(([sIdx, value]) => [sIdx, value.max_score])).toEqual([[2, 3.6], [1, 1]]);
+    expect([...subjectValues(values, 0, 1, 2)].map(([sIdx, value]) => [sIdx, value.max_score])).toEqual([[2, 5.8]]);
+    // The round itself has no table of its own: its rows are its occurrences'.
+    expect(subjectValues(values, 0, 1).size).toBe(0);
+    expect(subjectValues(values, 0, 2).get(2)?.max_score).toBe(9);
+  });
+
   it('reads an empty stream, and a last line without a newline', () => {
     expect(subjectTable(new Uint8Array())).toEqual({ bytes: new Uint8Array(), blocks: [] });
     expect(subjectValues(table(line(0, 0)), 0, 0).size).toBe(1);

@@ -84,8 +84,8 @@ impl Compression {
     /// output of each read does not hang on the size, which only says when a whole block is at
     /// hand. A gzip read does hang on it where the data is damaged (an `inflate()` call that
     /// fails gives none of its output, so the size decides how many inflated bytes reach the
-    /// reader before the error), and bzip2 gathers makeblastdb's 16 KiB reads from blocks of any
-    /// size (`Bzip2Streams`); both keep the size they had.
+    /// reader before the error), and bzip2 makes makeblastdb's calls on blocks of any size
+    /// (`Bzip2Streams`); both keep the size they had.
     fn read_block(self) -> usize {
         match self {
             Compression::Gzip | Compression::Bzip2 => 1 << 16,
@@ -694,20 +694,21 @@ impl GzipMembers {
 /// The streams of a `.bz2` file, one after the other, as pbzip2 and `cat a.bz2 b.bz2` write
 /// them, on `bzip2::Decompress` (libbz2-rs-sys, a Rust port of libbzip2), called as makeblastdb's
 /// `CDecompressIStream` calls libbzip2 (`NcbiReads`): each call gets the rest of the file's
-/// 16 KiB read under way (`window`, gathered from the pieces of input until it holds the whole
-/// read, which only the end of the file makes shorter) and room for 16 KiB of output, 1 byte less
-/// after the first output; the end of the file ends the data without a call. libbzip2 gives a
-/// block's output only once it has decoded the block's last symbol, and takes no input before it
-/// has given all of it out; so a file cut short gives the output of every block whose last symbol
-/// lies before the cut, but where the file ends with the byte of that symbol: that block then gives
-/// only what the room of the call that took the byte held, after what the call first gave of
-/// the block before. Where the caller's `out` is smaller than the room of a call, the call is made
-/// in parts, each with the room of an `out` (`room` holds what is left): libbzip2 takes the same
-/// input and gives the same bytes in parts as at once (where the call fails, the parts before the
-/// fault are given), and writes out nothing that the caller does not ask for (makeblastdb's format
-/// guess stops after its test buffer). A file that ends in a stream's
+/// 16 KiB read under way and room for 16 KiB of output, 1 byte less after the first output; the end
+/// of the file ends the data without a call. libbzip2 gives a block's output only once it has decoded
+/// the block's last symbol, and takes no input before it has given all of it out; so a file cut
+/// short gives the output of every block whose last symbol lies before the cut, but where the file
+/// ends with the byte of that symbol: that block then gives only what the room of the call that took
+/// the byte held, after what the call first gave of the block before. A file that ends in a stream's
 /// header or block header gives nothing more, and a stream's trailer is checked only where the file
 /// holds it whole; damaged data (another magic number, a block's CRC, a data error) fails the read.
+///
+/// libbzip2 is a machine that waits at each point either for input or for room, so a call can be
+/// made in parts (`Bzip2Call`), each from the caller's own `input` into its own `out`: where `input`
+/// ends inside the read, the call goes on with the next piece, and where `out` is smaller than the
+/// room, with the next `out`. The parts take and give what the one call does (where the call
+/// fails, the parts before the fault are given), no byte is copied on the way, and nothing is
+/// written that the caller does not ask for.
 ///
 /// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841 (`Process`: one call of
 /// `BZ2_bzDecompress`, `BZ_STREAM_END` ends the data, any other result than `BZ_OK` fails),
@@ -728,11 +729,19 @@ struct Bzip2Streams {
     /// makeblastdb's reads of the current stream: the bytes the decoder has taken, from the
     /// stream's start, and whether a call has given output.
     reads: NcbiReads,
-    /// The bytes of the read under way that the decoder has not taken, from `window_at`.
-    window: Vec<u8>,
-    window_at: usize,
-    /// The room for output left to the call under way; `None` between calls.
-    room: Option<usize>,
+    /// The call under way; `None` between calls.
+    call: Option<Bzip2Call>,
+}
+
+/// What is left of one of makeblastdb's calls of libbzip2 after its parts so far.
+#[derive(Clone, Copy)]
+struct Bzip2Call {
+    /// The bytes of the 16 KiB read that the decoder has not taken (the file may end before them).
+    read: usize,
+    /// The room for output.
+    room: usize,
+    /// The last part filled its `out`: the decoder may hold more, which it gives without input.
+    full: bool,
 }
 
 impl Bzip2Streams {
@@ -741,71 +750,63 @@ impl Bzip2Streams {
             data: bzip2::Decompress::new(false),
             done: false,
             reads: NcbiReads::default(),
-            window: Vec::with_capacity(NCBI_CHUNK as usize),
-            window_at: 0,
-            room: None,
+            call: None,
         }
     }
 
-    /// One `Inflater::step` of a `.bz2` file: the calls of the decoder up to the first output, the
-    /// end of the file or the end of `input` (all of it taken) before the read under way is whole.
+    /// One `Inflater::step` of a `.bz2` file: the parts of the decoder's calls up to the first
+    /// output, the end of the file or the end of `input` (all of it taken).
     fn step(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let mut taken = 0;
         loop {
-            let room = if let Some(room) = self.room {
-                room
-            } else {
-                if self.done {
-                    // The next stream's reads start with it: the bytes after the last one move to
-                    // the front of the window.
-                    self.window.drain(..self.window_at);
-                    self.window_at = 0;
-                    self.reads = NcbiReads::default();
+            if taken == input.len() && !self.call.is_some_and(|call| call.full) {
+                // At the end of the file makeblastdb's `Finish` ends the data, and what the
+                // decoder still holds is not given out.
+                return Ok(if at_end {
+                    Progress::ended(taken)
+                } else {
+                    Progress::more(taken)
+                });
+            }
+            let mut call = match self.call {
+                Some(call) => call,
+                None => {
+                    if self.done {
+                        self.data = bzip2::Decompress::new(false);
+                        self.done = false;
+                        self.reads = NcbiReads::default();
+                    }
+                    Bzip2Call {
+                        read: self.reads.read_rest() as usize,
+                        room: self.reads.room() as usize,
+                        full: false,
+                    }
                 }
-                if self.window_at == self.window.len() && !self.reads.inside_read() {
-                    // The decoder has taken the whole read: the next one.
-                    self.window.clear();
-                    self.window_at = 0;
-                }
-                // The bytes of the read that the window does not hold yet: none once it is whole.
-                let missing =
-                    self.reads.read_rest() as usize - (self.window.len() - self.window_at);
-                let count = missing.min(input.len() - taken);
-                self.window.extend_from_slice(&input[taken..taken + count]);
-                taken += count;
-                if count < missing && !at_end {
-                    return Ok(Progress::more(taken));
-                }
-                if self.window_at == self.window.len() {
-                    // The end of the file: makeblastdb's `Finish` ends the data, and what the
-                    // decoder still holds is not given out.
-                    return Ok(Progress::ended(taken));
-                }
-                if self.done {
-                    self.data = bzip2::Decompress::new(false);
-                    self.done = false;
-                }
-                self.reads.room() as usize
             };
-            let part = room.min(out.len());
-            let data = &self.window[self.window_at..];
+            let len = call.read.min(input.len() - taken);
+            let part = call.room.min(out.len());
             let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
-            let status = self.data.decompress(data, &mut out[..part]);
+            let status = self
+                .data
+                .decompress(&input[taken..taken + len], &mut out[..part])
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             let consumed = (self.data.total_in() - before_in) as usize;
             let produced = (self.data.total_out() - before_out) as usize;
-            let status = status.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-            if status == bzip2::Status::StreamEnd {
-                self.done = true;
-            } else if !data.is_empty() && consumed == 0 && produced == 0 {
-                // A call given input and room that neither takes nor gives (`Inflater::step`,
+            self.done = status == bzip2::Status::StreamEnd;
+            if !self.done && len > 0 && part > 0 && consumed == 0 && produced == 0 {
+                // A part given input and room that neither takes nor gives (`Inflater::step`,
                 // `STALLED`).
                 return Err(io::Error::new(io::ErrorKind::InvalidData, STALLED));
             }
-            self.window_at += consumed;
+            taken += consumed;
             self.reads.call(consumed as u64, produced as u64);
-            // The call goes on where it has filled this part of its room and has more, also
-            // without input: the decoder may hold more of the block.
-            self.room = (!self.done && produced == part && part < room).then_some(room - part);
+            call.read -= consumed;
+            call.room -= produced;
+            call.full = produced == part && call.room > 0;
+            // The call goes on where the decoder waits for room that `out` did not have, or for
+            // the bytes of the read that follow `input`.
+            let goes_on = call.full || (consumed == len && call.read > 0);
+            self.call = (!self.done && goes_on).then_some(call);
             if produced > 0 {
                 return Ok(Progress::written(taken, produced));
             }
@@ -1360,7 +1361,7 @@ fn walk_frame(frame: &[u8], mut end: usize, mut last: bool) -> Option<(usize, bo
 /// buffer into which its decoder writes (`kCompressionDefaultBufSize`, 16 KiB): `NcbiReads`.
 ///
 /// NCBI reference (598d8ae6): c++/include/util/compress/compress.hpp:110-111
-const NCBI_CHUNK: u64 = 16 * 1024;
+pub(crate) const NCBI_CHUNK: u64 = 16 * 1024;
 
 /// LOSAT: the shape of makeblastdb's reads of a compressed `-in` file, the one owner of it for
 /// every format whose decoder LOSAT drives as makeblastdb's stream does (zstd's `StreamCalls`,

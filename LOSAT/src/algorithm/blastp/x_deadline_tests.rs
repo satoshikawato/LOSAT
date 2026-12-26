@@ -265,3 +265,6 @@ fn x_deadline_c() { run::<2>(); }
 
 #[test]
 fn x_deadline_cf() { run::<3>(); }
+
+#[test]
+fn x_deadline_d(){run::<4>();}

@@ -22,7 +22,7 @@ pub(crate) mod parts;
 fn selected() -> u8 {
     static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *M.get_or_init(|| match std::env::var("LOSAT_X_DEADLINE").as_deref() {
-        Ok("b")=>1,Ok("c")=>2,Ok("cf")=>3,
+        Ok("b")=>1,Ok("c")=>2,Ok("cf")=>3,Ok("d")=>4,
         _=>0,
     })
 }
@@ -53,10 +53,14 @@ pub(crate) fn scan<K:XCell,F>(
         let masked=mode==XDiagMode::Avx2DeferMasked;
         #[cfg(not(target_arch="x86_64"))]
         let masked=false;
+        #[cfg(target_arch="x86_64")]
+        let available=masked && (m!=4 || x_cross_available());
+        #[cfg(not(target_arch="x86_64"))]
+        let available=false;
         let reason=if reason!="eligible" { reason }
             else if window!=40 || word!=3 {"shape"}
             else if !eligible(offset,n,window,word) {"range"}
-            else if !masked {"cpu-or-dispatch"}
+            else if !available {"cpu-or-dispatch"}
             else if m==0 {"off"} else {"active"};
         #[cfg(feature="deadmetrics")]
         {
@@ -78,6 +82,8 @@ pub(crate) fn scan<K:XCell,F>(
                     1=>run::<1,_,_>(lookup,subject,n,table,test,&mut candidate),
                     2=>run::<2,_,_>(lookup,subject,n,table,test,&mut candidate),
                     3=>run::<3,_,_>(lookup,subject,n,table,test,&mut candidate),
+                    // D also requires POPCNT (x_cross_available above).
+                    4=>run_d::<_,_>(lookup,subject,n,table,test,&mut candidate),
                     _=>unreachable!(),
                 }
             }
@@ -111,6 +117,26 @@ unsafe fn run<const M:u8,K:XCell,F>(
     counts.add_to_totals();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-606
+#[cfg(target_arch="x86_64")]
+#[target_feature(enable="avx2,popcnt")]
+#[inline(never)]
+unsafe fn run_d<K:XCell,F>(
+    lookup:&BlastAaLookupTable<K>,subject:&[u8],n:usize,table:&mut XDiagTable<'_>,
+    test:XDiagTest,candidate:&mut F,
+) where F:FnMut(i32,i32,i32,i32,&mut DiagStruct) {
+    let mut buffer=X_DEFER_BUFFER.take();
+    let mut counts=XDiagCounts::default();
+    x_scan_cells_bf(lookup,subject,n,|s,hits|{
+        #[cfg(feature="deadmetrics")]
+        stats::inspect(hits,s,table,test,true);
+        let n=unsafe{cell::<4,_,_>(hits,s,table,test,candidate,&mut buffer)};
+        counts.add_cell(hits.len(),n);
+    });
+    X_DEFER_BUFFER.set(buffer);
+    counts.add_to_totals();
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
 /// Eight real or replicated lanes. The extra mask bit 8 means that ALL
 /// lanes update. Zero by itself does not authorize overwriting a lane.
@@ -124,21 +150,29 @@ unsafe fn update<const M:u8>(coords:[u32;8],s:i32,table:&mut XDiagTable<'_>,t:XD
     let e=|i:usize|table.entries.get_unchecked(coords[i] as usize).raw_bits() as i32;
     let old=_mm256_setr_epi32(e(0),e(1),e(2),e(3),e(4),e(5),e(6),e(7));
     let v=_mm256_set1_epi32(h);
-    let flag=_mm256_srai_epi32::<31>(old);
-    let x=_mm256_srai_epi32::<1>(_mm256_slli_epi32::<1>(old));
+    // M=4: remove the sign extension's right shift. The doubled
+    // coordinate is still a signed i32. Only the movemask consumes the
+    // candidate predicate, so the suppression bit is already in place.
+    let flag=if M==4 { old } else { _mm256_srai_epi32::<31>(old) };
+    let twice=_mm256_slli_epi32::<1>(old);
+    let x=if M==4 {twice} else {_mm256_srai_epi32::<1>(twice)};
+    let scale=if M==4 {2} else {1};
     let keep=if M==1 {
         let normal=_mm256_cmpgt_epi32(_mm256_set1_epi32(t.window),_mm256_sub_epi32(v,x));
         _mm256_blendv_epi8(normal,_mm256_cmpgt_epi32(x,v),flag)
     } else {
-        _mm256_cmpgt_epi32(x,_mm256_set1_epi32(h-t.window))
+        _mm256_cmpgt_epi32(x,_mm256_set1_epi32(scale*(h-t.window)))
     };
     if (M==1 || M==3) && _mm256_movemask_ps(_mm256_castsi256_ps(keep))==0 {
         for c in coords {table.entries.get_unchecked_mut(c as usize).set_raw_bits(h as u32);}
         return 256;
     }
-    let overlap=_mm256_cmpgt_epi32(x,_mm256_set1_epi32(h-t.word_size));
+    let overlap=_mm256_cmpgt_epi32(x,_mm256_set1_epi32(scale*(h-t.word_size)));
     let cand=_mm256_andnot_si256(_mm256_or_si256(flag,overlap),keep);
-    let new=_mm256_blendv_epi8(v,old,keep);
+    let new=if M==4 {
+        _mm256_castps_si256(_mm256_blendv_ps(_mm256_castsi256_ps(v),
+            _mm256_castsi256_ps(old),_mm256_castsi256_ps(keep)))
+    }else{_mm256_blendv_epi8(v,old,keep)};
     let mut raw=[0u32;8];
     _mm256_storeu_si256(raw.as_mut_ptr().cast(),new);
     for (c,r) in coords.into_iter().zip(raw) {
@@ -151,8 +185,9 @@ unsafe fn update<const M:u8>(coords:[u32;8],s:i32,table:&mut XDiagTable<'_>,t:XD
 // Same safety and order as x_cell_avx2_defer_masked: distinct valid
 // coordinates, a padded u16 lookup, and callbacks in ascending lane order.
 #[cfg(target_arch="x86_64")]
-#[target_feature(enable="avx2")]
-#[inline]
+// Always inline into a target-feature caller. This lets D use POPCNT
+// for the packed cursor, without enabling it in B or C.
+#[inline(always)]
 unsafe fn cell<const M: u8, H: XHit, F>(
     hits: &[H],
     s: i32,

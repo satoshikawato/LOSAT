@@ -884,7 +884,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
-                    assert_eq!(subject.packed.stored_len(), subject.length / 4 + 1);
+                    // The traceback is given no packed bytes (`x_listed_subject`).
+                    assert_eq!(subject.packed.stored_len(), 0);
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)

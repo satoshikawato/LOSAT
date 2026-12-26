@@ -112,3 +112,59 @@ fn a_subject_with_an_hsp_that_the_table_cannot_read_has_no_row() {
         assert_eq!(rows(RowReads::All), [(7, true), (3, true)], "{edge:?}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
+#[test]
+fn a_phi_blast_occurrence_has_the_values_of_its_own_hsps() {
+    // Query 0's first occurrence: subjects 7 (two HSPs) and 3; its second: subjects 3 and 7, whose
+    // HSPs there give rows of their own. Query 2's first occurrence follows.
+    let hits = [
+        hsp((0, 7), (1, 100), 50.0, 1e-9, 90),
+        hsp((0, 7), (51, 150), 60.5, 1e-7, 99),
+        hsp((0, 3), (1, 20), 40.1, 0.5, 20),
+        hsp((0, 3), (101, 160), 30.2, 2.0, 30),
+        hsp((0, 7), (11, 40), 20.0, 4.0, 15),
+        hsp((2, 7), (1, 200), 400.0, 0.0, 200),
+    ];
+    let occurrences = [1, 1, 1, 2, 2, 1];
+    let report = TableReport {
+        sort: ReportSort::default(),
+        tblastx: false,
+        reads: RowReads::All,
+        parsed: &[],
+    };
+    let scores = SubjectScores::of_occurrences(&hits, &occurrences, &report, |_| 200);
+    // The same producer over each occurrence's HSPs alone, as a query's table.
+    let alone: Vec<SubjectScores> = [(&hits[..3], 1), (&hits[3..5], 2), (&hits[5..], 1)]
+        .into_iter()
+        .flat_map(|(table, occurrence)| {
+            of_hits(table, false, RowReads::All)
+                .into_iter()
+                .map(move |row| SubjectScores {
+                    occurrence: Some(occurrence),
+                    ..row
+                })
+        })
+        .collect();
+    assert_eq!(scores, alone);
+    let keys: Vec<_> = scores
+        .iter()
+        .map(|s| (s.q_idx, s.occurrence, s.s_idx))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            (0, Some(1), 7),
+            (0, Some(1), 3),
+            (0, Some(2), 3),
+            (0, Some(2), 7),
+            (2, Some(1), 7)
+        ]
+    );
+    let second = scores[3].row.expect("a row");
+    assert_eq!((second.max_score, second.total_score), (20.0, 20.0));
+    assert_eq!((second.query_cover, second.e_value), (15, 4.0));
+    assert!(of_hits(&hits, false, RowReads::All)
+        .iter()
+        .all(|row| row.occurrence.is_none()));
+}

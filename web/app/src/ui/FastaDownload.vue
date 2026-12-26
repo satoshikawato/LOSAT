@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // NCBI's "Download" of hit sequences as FASTA: above the Descriptions for the marked subjects (SubjectTable) and in the
 // band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES),
-// and the file chosen is asked of fasta-files.ts, for every HSP of those subjects in the shown query and round. The
-// parent shows the file's state (FastaFileStatus, at the same `place`).
+// and the file chosen is asked of fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one
+// pattern occurrence of a PHI-BLAST round, whose table asks for its own). The parent shows the file's state
+// (FastaFileStatus, at the same `place`).
 import { computed, ref, useId, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import { exportPrefix } from '../domain/output-format';
@@ -17,6 +18,8 @@ const props = defineProps<{
   place: string;
   /** The subjects whose sequences the file has, in its order; none: the button is aria-disabled. */
   sIdxs: readonly number[];
+  /** The PHI-BLAST pattern occurrence whose HSPs the file is made from; none: those of the whole round. */
+  occurrence?: number | undefined;
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
   /**
@@ -49,7 +52,7 @@ function choose({ name, region }: FastaFileItem): void {
   const run = props.state.loaded?.run;
   if (run === undefined) return;
   props.files.extract(props.place, {
-    sources: props.results.hitSources(props.results.hspIdsOfSubjects(props.sIdxs)),
+    sources: props.results.hitSources(props.results.hspIdsOfSubjects(props.sIdxs, props.occurrence)),
     region,
     fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
   });

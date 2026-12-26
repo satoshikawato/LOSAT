@@ -17,13 +17,12 @@ use std::sync::Arc;
 use super::alone::{self, SpanCalls};
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
+use super::input::{check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
-    ReportOutputs, ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
+    FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -759,27 +758,27 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
 /// fall into the searches `groups` (`search_groups`), by which the call fails with one of the
-/// errors with which its searches fail: each search's error is the one that its formats alone
-/// give, at that search's own first check that refuses one of them (the error that the first of
-/// the formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
+/// errors with which its searches fail: each search's error is the one that its formats alone give,
+/// at that search's own first check that refuses one of them (the error that the first of the
+/// formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
 /// docs/decisions/OWNER_DECISIONS.d/2098.md), and of those the call gives the error of the first
-/// format in the call's order, a refusal before the round's reports before one after them
-/// (`SpanCalls::key`). That is the error of one search of the formats in the call's order where
-/// they meet their refusals at the same check; where they meet them at different checks of their
-/// searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`, where outfmt 0 alone fails
-/// at the check of the `-db` list's sums before the search and outfmt 6 alone at a batch's lookup,
-/// gives outfmt 6's error). The steps are the search of each group, step `2 * g`, and the end of
-/// the archives that join it (`alone::joined_archives`), step `2 * after + 1` after the search of
-/// the group `after` where it is handled (`alone::archive_end_group`). A step of a search writes
-/// its formats as before, also where an earlier one failed (the call's failed reports are the
-/// caller's to drop); the call runs it only where a format of it or of a later step may come before
-/// that failure (`SpanCalls::after_step`). `None` where one step holds every format that fails the
-/// call: that search's own order decides. A search's order is its group's: under
-/// `-num_descriptions` or `-num_alignments` the formats above 4 come before 0 to 4, which share a
-/// group only where every format gets one hit list size (`-num_descriptions` alone where the larger
-/// of it and 250 is the tables' size, 500 by default; `-num_alignments` alone of 500 or more; both,
-/// with `-num_alignments` at least `-num_descriptions`), so a search of both then gives the error
-/// of the first of them, in that order, that fails (a known difference of the rule of 2026-12-14).
+/// format in the call's order (`SpanCalls::key`). That is the error of one search of the formats in
+/// the call's order where they meet their refusals at the same check; where they meet them at
+/// different checks of their searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`,
+/// where outfmt 0 alone fails at the check of the `-db` list's sums before the search and outfmt 6
+/// alone at a batch's lookup, gives outfmt 6's error). The steps are the search of each group, step
+/// `2 * g`, and the end of the archives that join it (`alone::joined_archives`), step
+/// `2 * after + 1` after the search of the group `after` where it is handled
+/// (`alone::archive_end_group`). A step of a search writes its formats as before, also where an
+/// earlier one failed (the call's failed reports are the caller's to drop); the call runs it only
+/// where a format of it or of a later step may come before that failure (`SpanCalls::after_step`).
+/// `None` where one step holds every format that fails the call: that search's own order decides.
+/// A search's order is its group's: under `-num_descriptions` or `-num_alignments` the formats
+/// above 4 come before 0 to 4, which share a group only where every format gets one hit list size
+/// (`-num_descriptions` alone where the larger of it and 250 is the tables' size, 500 by default;
+/// `-num_alignments` alone of 500 or more; both, with `-num_alignments` at least
+/// `-num_descriptions`), so a search of both then gives the error of the first of them, in that
+/// order, that fails (a known difference of the rule of 2026-12-14).
 fn call_steps(
     command: &Commands,
     formats: &[&str],
@@ -833,7 +832,8 @@ pub(super) fn run_local(
 ) -> anyhow::Result<RunEnd> {
     // The call's code runs on this thread with the call's own diagnostic stream (one batch of
     // `run_batches` after another's of another call, too), and its searches' workers with it
-    // (`utils::threading::with_search_pool`).
+    // (`utils::threading::with_search_pool`, or the pool that the call's searches share,
+    // `CallStart::with_pool`).
     let _run = start.enter();
     let pssm_streams = own_pssm_streams(&command);
     let result = run_local_entry(command, inputs, outputs, start);
@@ -1015,16 +1015,16 @@ fn psiblast_args(
 /// tabular format). Records read without their ids for a search with `-parse_deflines` are refused
 /// (the reports would show the local ids of a search without the option), and so is what the
 /// command line's reader of those formats refuses as it reads it, which the reader of
-/// `read_inputs` leaves to the search, not knowing the formats: an id with a range of a search
-/// that writes the archive (`check_archive_inputs`), and two subject records of one weak id family
-/// of a search that writes another format (`check_subject_id_families`), both `Error::Search`.
+/// `read_inputs` leaves to the search, not knowing the formats: two subject records of one weak id
+/// family of a search that writes a format other than the archive (`check_subject_id_families`,
+/// `Error::Search`).
 /// The reading of `read_input_records` goes on where the command line's reader of the format
 /// stops, so a reader error of a later subject record (with `read_inputs`, of any query record) is
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
-/// input (exit status 1), with another text. The refusal comes with the input whose records it
-/// refuses, which tells how far the command line's run has come when its reader refuses them
-/// (`refusal_end`): it reads the subjects before the database arguments, the queries after them.
-/// None for the call's own refusal (`Error::Argv`), which no run of the command line meets.
+/// input (exit status 1), with another text. The refusal comes with whether the command line's run
+/// meets it (`refusal_end`): `true` for these refusals of the subject records, which its reader
+/// meets before the database arguments; `false` for the call's own refusal (`Error::Argv`), which
+/// no run of the command line meets.
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
 /// one that is one record with a subject carries that mark in a call of a query-anchored format
@@ -1033,7 +1033,7 @@ pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
     numbers: &[i32],
-) -> Result<CallQueries, (Error, Option<Role>)> {
+) -> Result<CallQueries, (Error, bool)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
     // One parse of the command line (`Search::parse_deflines` parses it at each call).
@@ -1046,22 +1046,14 @@ pub(super) fn check_inputs(
             Error::Argv(
                 "-parse_deflines needs the records of read_inputs, which reads the ids".into(),
             ),
-            None,
+            false,
         ));
     }
     // The command line reads the subjects before the queries: the refusals of the subjects come
-    // first, those of the archive's reader (a range) and of the reader of another format (two
-    // records of one weak id family), then those of the queries.
-    let archived = match numbers.contains(&ARCHIVE_FORMAT) {
-        true => check_archive_inputs(search.program(), inputs).err(),
-        false => None,
-    };
-    if let Some((refusal, Role::Subject)) = archived {
-        return Err((refusal, Some(Role::Subject)));
-    }
+    // first (two records of one weak id family, of the reader of a format other than the
+    // archive), then those of the queries.
     if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
-        check_subject_id_families(search.program(), inputs)
-            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
+        check_subject_id_families(search.program(), inputs).map_err(|refusal| (refusal, true))?;
     }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
     // `InputRecords`, or from the records of two readings, one of the queries and one of the
@@ -1076,10 +1068,7 @@ pub(super) fn check_inputs(
     {
         reading = left_reading(search, inputs);
     }
-    match archived {
-        Some((refusal, role)) => Err((refusal, Some(role))),
-        None => Ok(CallQueries::new(inputs.query, reading, numbers)),
-    }
+    Ok(CallQueries::new(inputs.query, reading, numbers))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:134,199-200 (`SetOptions` reads
@@ -1201,30 +1190,28 @@ impl CallQueries {
     }
 }
 
-/// How a search ends whose records `check_inputs` refuses (`refused`): where the command line's
-/// reader meets them, after what the run of an imported strategy writes before, which `lines` gets
-/// (the lines before the inputs, written by `before` (`strategy::before_inputs`), and for a query
-/// the lines after the database arguments, `strategy::after_database`). `Some(Ok(refusal))` ends
-/// the search with the refusal, `Some(Err(error))` with the error of the thread count, which the
-/// command line checks before the others and the search's run after `-query_loc`; `None` where the
-/// command line's run ends with an earlier error of the import: the search goes on, and its run
-/// meets that error where the command line's does, with what the command line writes for it (the
-/// error archive of `-outfmt 11`).
+/// How a search ends whose records `check_inputs` refuses (`refused`): a refusal of the subject
+/// records (`of_subjects`) where the command line's reader meets them, after what the run of an
+/// imported strategy writes before its inputs, which `lines` gets (written by `before`,
+/// `strategy::before_inputs`), as the command line reads the subjects before its database
+/// arguments (a query that the call refuses ends the query records that `CallQueries` gives, which
+/// the search's run meets); the call's own refusal at once. `Some(Ok(refusal))` ends the search
+/// with the refusal, `Some(Err(error))` with the error of the thread count, which the command line
+/// checks before the others and the search's run after `-query_loc`; `None` where the command
+/// line's run ends with an earlier error of the import: the search goes on, and its run meets that
+/// error where the command line's does, with what the command line writes for it (the error archive
+/// of `-outfmt 11`).
 fn refusal_end(
     command: &Commands,
-    (refusal, role): (Error, Option<Role>),
+    (refusal, of_subjects): (Error, bool),
     lines: &mut Vec<u8>,
     before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
 ) -> Option<Result<Error, anyhow::Error>> {
     use crate::utils::threading::validate_threads;
-    let Some(role) = role else {
+    if !of_subjects {
         return Some(Ok(refusal));
-    };
-    let mut run = before(lines);
-    if run.is_ok() && role == Role::Query {
-        run = super::strategy::after_database(command, lines);
     }
-    match run {
+    match before(lines) {
         Ok(()) => Some(Ok(refusal)),
         Err(error) if validate_threads(num_threads(command)).is_err() => Some(Err(error)),
         Err(_) => None,
@@ -1238,7 +1225,7 @@ fn refusal_end(
 /// an earlier error of the import, the call goes on with its records (`CallQueries::default`).
 pub(super) fn refused_inputs(
     command: &Commands,
-    refused: (Error, Option<Role>),
+    refused: (Error, bool),
     log: &mut RunLog,
     diagnostics: &mut (dyn Write + Send),
     before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
@@ -1358,12 +1345,14 @@ fn call_reading(program: Program, inputs: Inputs<'_>) -> CallReading {
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
 /// errors that come before the refusal of a value here (`-query_loc`'s, the `-out` file's, which
 /// `open` makes, and an earlier format's), which are then the call's. A refusal of its records
-/// comes where the command line's reader meets them: of a subject after those lines, of a query
-/// also after what the run writes after its database arguments (`strategy::after_database`: the
-/// index arguments' error, the warnings of the options that the strategy replaces). Where the run
-/// fails before that point, the search goes on and its run meets that error, with what the command
-/// line writes for it (the error archive of `-outfmt 11`); the thread count, which the search
-/// checks after `-query_loc`, fails here. A search that goes on writes those lines in its run.
+/// comes where the command line's reader meets them: of a subject here, after those lines
+/// (`refusal_end`); of a query in the search's run, which meets the end of the query records that
+/// `CallQueries` gives after what the run writes after its database arguments
+/// (`strategy::after_database`: the index arguments' error, the warnings of the options that the
+/// strategy replaces). Where the run fails before a subject's refusal, the search goes on and its
+/// run meets that error, with what the command line writes for it (the error archive of `-outfmt
+/// 11`); the thread count, which the search checks after `-query_loc`, fails here. A search that
+/// goes on writes those lines in its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1475,7 +1464,8 @@ pub fn run(
         .collect();
     // The call's error over its searches: that of its first format that fails alone.
     let calls = call_steps(start.command_ref(), &formats, &numbers, &groups);
-    with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), and the archives' counted writers and refusals.
@@ -1703,7 +1693,7 @@ pub fn run_to_file(
     let inputs = queries.of(inputs);
     let command = start.command();
     let posts = file.posts();
-    with_run_pool(threads, app, || -> Result<(), Error> {
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         let mut sink = log.sink(&mut *diagnostics, true);
         let result = {
             // The file's posts, in their place among the run's messages (`PostsFirst`).
@@ -1977,14 +1967,13 @@ pub(super) fn records(
 /// formatter registries), which only their search writes. Each `-html` report posts what the
 /// command line's run of its format alone posts.
 ///
-/// Any failure fails the call with the command line's message of one format alone: where
-/// formats fail, of the errors with which the call's searches fail (each at that search's own
-/// first check that refuses one of its formats), that of the first format in the call's order, a
-/// refusal before the round's reports before one after them (`call_steps`, which names where
-/// this differs from one search of the formats and where a search's own order decides). A
-/// `-outfmt` value that the command line rejects, and a call without formats, fail before any
-/// search (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call wrote
-/// before it.
+/// Any failure fails the call with the command line's message of one format alone: where formats
+/// fail, of the errors with which the call's searches fail (each at that search's own first check
+/// that refuses one of its formats), that of the first format in the call's order (`call_steps`,
+/// which names where this differs from one search of the formats and where a search's own order
+/// decides). A `-outfmt` value that the command line rejects, and a call without formats, fail
+/// before any search (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call
+/// wrote before it.
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,
@@ -2125,9 +2114,10 @@ fn collect(
     let inputs = queries.of(inputs);
     // The call's error over its searches: that of its first format that fails alone.
     let calls = call_steps(start.command_ref(), formats, &numbers, groups);
-    // The searches of one call share one thread pool (`with_run_pool`), as the command line's
-    // one search has one.
-    with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+    // The searches of one call share one thread pool (`CallStart::with_pool`), as the command
+    // line's one search has one.
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), the group whose search collected them, and their ends.

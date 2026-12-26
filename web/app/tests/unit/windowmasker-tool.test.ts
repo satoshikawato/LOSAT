@@ -39,6 +39,7 @@ import {
   toolValidationSummary,
 } from '../../src/domain/tool-argv';
 import { primaryBlastDbName } from '../../src/domain/blast-db';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import {
   decodeUtf8Preview,
   stageOptionParameters,
@@ -1690,7 +1691,7 @@ describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () =
     const at = html.indexOf(`data-testid="wm-${prefix}-saved-note"`);
     if (at < 0) return undefined;
     const end = html.indexOf('</div>', at);
-    return html.slice(html.indexOf('>', at) + 1, end).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    return htmlShownText(html.slice(html.indexOf('>', at) + 1, end)).replace(/\s+/g, ' ').trim();
   }
 
   function pickerHtml(savedCountsRead: CountsListRead): Promise<string> {

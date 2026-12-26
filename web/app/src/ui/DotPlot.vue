@@ -39,7 +39,7 @@ import {
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
-import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
+import { usePreferredPlace } from './keep-in-place';
 
 const props = defineProps<{
   results: ResultsBrowser;
@@ -612,10 +612,8 @@ function onPointerLeave(): void {
 
 // The canvas keeps its place while the reader is at the plot (keep-in-place.ts, the reader's place: the pointer over the
 // plot, or the focus in it, and the canvas on the screen), as the views above it follow what is chosen on it (a line, n
-// and p, a subject: the Alignments show the HSP's Range, the subject's heading, the alignment as it is read). The store
-// says that its state changed before Vue updates the page: a watcher of the props would run after the Alignments above
-// the plot were updated, and measure the canvas where they had moved it.
-const stopKeeping = props.results.state.subscribe(() => void keepInPlace(NOWHERE, () => undefined));
+// and p, a subject: the Alignments show the HSP's Range, the subject's heading, the alignment as it is read).
+usePreferredPlace({ region: () => figure.value, anchor: () => base.value });
 
 function step(offset: number): void {
   const list = hsps.value;
@@ -750,11 +748,9 @@ function placePopup(): void {
 // plot until the page always kept its scroll bar (styles.css, html; S2-2 review M1).
 let observer: ResizeObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
-let stopPreferring: (() => void) | undefined;
 let mounted = false;
 onMounted(() => {
   mounted = true;
-  stopPreferring = preferPlace({ region: () => figure.value, anchor: () => base.value });
   observer = new ResizeObserver((entries) => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
@@ -793,8 +789,6 @@ onMounted(() => {
 });
 onUnmounted(() => {
   mounted = false;
-  stopKeeping();
-  stopPreferring?.();
   observer?.disconnect();
   viewObserver?.disconnect();
   base.value?.removeEventListener('wheel', onWheel);

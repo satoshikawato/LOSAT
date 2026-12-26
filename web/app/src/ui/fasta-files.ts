@@ -33,7 +33,7 @@ export const FASTA_FILES: readonly FastaFileItem[] = [
 ];
 
 export interface AskedFile {
-  /** Where it was asked: the Descriptions' list of subjects (`subjectList`), or the Alignments' band of a subject (`subjectPlace`). */
+  /** Where it was asked: a table of the Descriptions (`tablePlace`), or the Alignments' band of a subject (`subjectPlace`). */
   readonly place: string;
   /** None while it is written. */
   readonly result?: OutputResult<SequencesSummary>;

@@ -46,18 +46,30 @@ fn pair(record: &str) -> (usize, u32, u32) {
     )
 }
 
-/// Stream 15 of a run has one object for each pair of its HSP records, in the order of the pairs'
-/// first records. The tests of the adapter's runs ask this of every run.
+/// The table of a record of stream 1 or 15: its pair (`pair`) and its PHI-BLAST pattern occurrence
+/// (0 without one).
+fn table_of(record: &str) -> ((usize, u32, u32), u32) {
+    let occurrence = if record.contains("\"occurrence\":") {
+        field(record, "occurrence").parse().unwrap()
+    } else {
+        0
+    };
+    (pair(record), occurrence)
+}
+
+/// Stream 15 of a run has one object for each pair of its HSP records, and in PHI-BLAST's round for
+/// each pair and pattern occurrence, with the occurrence of the records, in the order of the first
+/// records. The tests of the adapter's runs ask this of every run.
 pub(super) fn assert_the_scores_follow_the_records(streams: &BTreeMap<u32, Vec<u8>>) {
     let mut seen = std::collections::HashSet::new();
     let pairs: Vec<_> = lines(streams, STREAM_HITS)
         .iter()
-        .map(|record| pair(record))
-        .filter(|pair| seen.insert(*pair))
+        .map(|record| table_of(record))
+        .filter(|table| seen.insert(*table))
         .collect();
     let scored: Vec<_> = lines(streams, STREAM_SUBJECT_SCORES)
         .iter()
-        .map(|object| pair(object))
+        .map(|object| table_of(object))
         .collect();
     assert_eq!(scored, pairs, "the pairs of stream 15");
 }
@@ -478,11 +490,13 @@ fn a_subject_without_a_row_has_nulls() {
         SubjectScores {
             q_idx: 1,
             s_idx: 4,
+            occurrence: None,
             row: None,
         },
         SubjectScores {
             q_idx: 1,
             s_idx: 2,
+            occurrence: None,
             row: Some(TableRow {
                 max_score: f64::INFINITY,
                 total_score: 1234.5,

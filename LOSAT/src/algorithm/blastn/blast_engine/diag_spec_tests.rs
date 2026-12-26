@@ -98,7 +98,7 @@ fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> V
             };
             let pairs: Vec<OffsetPair> = hits.iter().map(pair).collect();
             let (asked, n) = h.pairs_in_question(&pairs).expect("a second scan");
-            let mut followed = |h: &mut DiagHashTable, hit: &Hit| {
+            let followed = |h: &mut DiagHashTable, hit: &Hit| {
                 h.pairs_in_question(&[pair(hit)])
                     .is_some_and(|(_, n)| n == 1)
             };
@@ -448,6 +448,84 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         stepped_again,
         resets,
     ] {
+        assert!(reached > 0);
+    }
+}
+
+// A worker's long sequences, whose chunks other tables searched (`collect_subject_prelim`): when
+// every sequence before one has been handed over, its merge takes the history over and settles each
+// chunk by itself; else its chunks wait for its hand-over. Both give NCBI's decisions, lengths and
+// offset.
+#[test]
+fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let handed_over = Arc::new(HandedOver::new(0));
+    let mut ncbi = DiagHashTable::new(0);
+    let (mut worker, mut chunk_table) = (DiagHashTable::new(0), DiagHashTable::new(0));
+    worker.begin_worker(&handed_over);
+    chunk_table.begin_spec();
+    assert!(chunk_table.take_over(0).is_none(), "no worker's table");
+    let (mut taken, mut waited, mut again, mut stand_after_again) = (0, 0, 0, 0);
+    for ordinal in 0..300 {
+        if ordinal % 10 == 5 {
+            ncbi.offset = i32::MAX / 4 - 5_000;
+            handed_over.check().lengths.offset = ncbi.offset;
+        }
+        let chunks: Vec<Chunk> = (0..3)
+            .map(|_| {
+                let len = 1000 + rng.below(3000);
+                (len, chunk_hits(&mut rng, len, false))
+            })
+            .collect();
+        let got = search(&mut chunk_table, &chunks, &mut 0);
+        let found = chunk_table.hand_over(false);
+        assert!(
+            worker.take_over(ordinal + 1).is_none(),
+            "a sequence before it is still to be handed over"
+        );
+        if rng.below(3) == 0 {
+            waited += 1;
+            worker.append_spec_chunks(found);
+            assert!(worker.take_over(ordinal).is_none(), "its chunks wait");
+            let want = search(&mut ncbi, &chunks, &mut 0);
+            let found = worker.hand_over(false);
+            assert!(matches!(&found, HandOver::Chunks(ends) if ends.len() == 3));
+            let decisions = (&got[..], &want[..]);
+            let check = &mut *handed_over.check();
+            settle(check, found, &chunks, decisions, &ncbi, &mut 0);
+        } else {
+            taken += 1;
+            let mut check = worker.take_over(ordinal).expect("it is the next sequence");
+            let HandOver::Chunks(ends) = found else {
+                panic!("a table without the history hands over chunks");
+            };
+            let mut searched_again = false;
+            for ((chunk, got), end) in chunks.chunks(1).zip(got.chunks(1)).zip(ends) {
+                let want = search(&mut ncbi, chunk, &mut 0);
+                let found = HandOver::Chunks(vec![end]);
+                match settle(&mut check, found, chunk, (got, &want), &ncbi, &mut 0) {
+                    Settled::Again => {
+                        again += 1;
+                        searched_again = true;
+                    }
+                    _ => stand_after_again += usize::from(searched_again),
+                }
+            }
+            check.begin_again(&mut worker);
+            let found = worker.hand_over(false);
+            assert!(matches!(&found, HandOver::After(_)));
+            assert!(worker.is_spec(), "the next sequence has no history");
+            assert!(handed_over.check().accepts(found).is_ok());
+        }
+        assert_eq!(lengths(&handed_over.check().lengths), lengths_of(&ncbi));
+        assert_eq!(handed_over.check().lengths.offset, ncbi.offset);
+        handed_over.done(ordinal);
+    }
+    eprintln!(
+        "took over {taken}, waited {waited}, chunks searched again {again}, \
+         chunks after one that stand {stand_after_again}"
+    );
+    for reached in [taken, waited, again, stand_after_again] {
         assert!(reached > 0);
     }
 }

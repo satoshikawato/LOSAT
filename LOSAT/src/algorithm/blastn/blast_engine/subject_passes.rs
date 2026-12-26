@@ -35,6 +35,7 @@ use super::{
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use crate::seqdb::BlockRange;
 use anyhow::Result;
+use std::sync::Arc;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1298
 #[cfg(all(
@@ -89,7 +90,8 @@ impl database::XWaitingBytes for DbSequence {
 /// diagonal hash (blast_engine.c:1407-1426: one table for every sequence in ordinal order;
 /// `diag_spec.rs`).
 struct OrdinalOwner {
-    check: diag_spec::OrdinalCheck,
+    /// The check of each sequence, shared with the workers' tables (`DiagHashTable::take_over`).
+    handed_over: Arc<diag_spec::HandedOver>,
     /// The scratch a sequence is searched again on, made at the first one.
     state: Option<SubjectState>,
     /// Its block buffer (a database's sequences are read again from their block).
@@ -101,34 +103,39 @@ struct OrdinalOwner {
 impl OrdinalOwner {
     fn new(window: i32) -> Self {
         Self {
-            check: diag_spec::OrdinalCheck::new(window),
+            handed_over: Arc::new(diag_spec::HandedOver::new(window)),
             state: None,
             bytes: Vec::new(),
             error: None,
         }
     }
 
-    /// The hand-over of a sequence whose search handed over `chunks`: `None` when what it found
-    /// stands (`OrdinalCheck::accepts`, or the second scan of `OrdinalCheck::search_again`); else
-    /// what `search` gives on the one-thread table at the sequence's start. `search` gets the
+    /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
+    /// found stands (`OrdinalCheck::accepts`, or the second scan of `OrdinalCheck::search_again`);
+    /// else what `search` gives on the one-thread table at the sequence's start. `search` gets the
     /// owner's scratch and block buffer; its error is returned.
     fn search_again<R>(
         &mut self,
+        ordinal: usize,
         chunks: diag_spec::HandOver,
         batch: &PrelimBatch<'_>,
         new_state: impl FnOnce() -> SubjectState,
         mut search: impl FnMut(&mut SubjectState, &mut Vec<u8>) -> Result<R>,
     ) -> Result<Option<R>> {
-        let Err(chunks) = self.check.accepts(chunks) else {
-            return Ok(None);
+        let mut check = self.handed_over.check();
+        let again = match check.accepts(chunks) {
+            Ok(()) => None,
+            Err(chunks) => check.search_again(
+                chunks,
+                self.state.get_or_insert_with(new_state),
+                |state| &mut state.1.diag_hash,
+                |counts| diag_spec::take_back(counts, batch),
+                |state| search(state, &mut self.bytes),
+            )?,
         };
-        self.check.search_again(
-            chunks,
-            self.state.get_or_insert_with(new_state),
-            |state| &mut state.1.diag_hash,
-            |counts| diag_spec::take_back(counts, batch),
-            |state| search(state, &mut self.bytes),
-        )
+        drop(check);
+        self.handed_over.done(ordinal);
+        Ok(again)
     }
 
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
@@ -151,16 +158,22 @@ impl OrdinalOwner {
             return found.hits;
         }
         let block = found.block;
-        let again = self.search_again(found.chunks, batch, new_state, |state, bytes| {
-            let range = block.ok_or_else(|| {
-                anyhow::anyhow!(
+        let again = self.search_again(
+            ordinal as usize,
+            found.chunks,
+            batch,
+            new_state,
+            |state, bytes| {
+                let range = block.ok_or_else(|| {
+                    anyhow::anyhow!(
                     "LOSAT internal error: sequence {ordinal} has no block to read it again from"
                 )
-            })?;
-            database::search_again(database, range, ordinal, bytes, |subject| {
-                search(state, ordinal, subject)
-            })
-        });
+                })?;
+                database::search_again(database, range, ordinal, bytes, |subject| {
+                    search(state, ordinal, subject)
+                })
+            },
+        );
         match again {
             Ok(None) => found.hits,
             Ok(Some(hits)) => hits.unwrap_or_default(),
@@ -479,10 +492,12 @@ impl SubjectPasses<'_> {
                 // give the same hits whatever came before.
                 let unordered_hash =
                     scan.is_some_and(|scan| scan.window_size == 0 && !scan.use_array_indexing);
+                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
+                let handed_over = Arc::clone(&owner.handed_over);
                 let new_worker_state = || {
                     let mut state = self.new_scratch();
                     if unordered_hash {
-                        state.1.diag_hash.begin_spec();
+                        state.1.diag_hash.begin_worker(&handed_over);
                     }
                     state
                 };
@@ -493,7 +508,6 @@ impl SubjectPasses<'_> {
                     let found = search_one(state, s_idx);
                     (found, state.1.diag_hash.hand_over(known))
                 };
-                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
                 // The hand-over in subject order: a subject whose chunks make other decisions than
                 // the one-thread table's is searched again on that table.
                 let mut hand_over = |s_idx: usize,
@@ -503,6 +517,7 @@ impl SubjectPasses<'_> {
                 )| {
                     let (hits, prelim) = owner
                         .search_again(
+                            s_idx,
                             chunks,
                             self.prelim_batch,
                             || self.new_scratch(),
@@ -771,10 +786,12 @@ impl SubjectPasses<'_> {
                 // two-hit tables give the same hits whatever came before, two-hit tables except
                 // where stored soft masks are out of order (`diag_spec.rs`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
+                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
+                let handed_over = Arc::clone(&owner.handed_over);
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();
                     if unordered_hash && used == database::ScratchUse::Worker {
-                        state.1.diag_hash.begin_spec();
+                        state.1.diag_hash.begin_worker(&handed_over);
                     }
                     state
                 };
@@ -787,7 +804,6 @@ impl SubjectPasses<'_> {
                             .mb_index
                             .is_none_or(|index| index.has_seeds(ordinal))
                 };
-                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
                 // An ungapped search finishes each sequence's HSP list after its search, on the
                 // passes it was searched with (`x_ungapped_database_stage`, the default kernel's
                 // or `special_subject`'s).

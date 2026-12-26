@@ -336,6 +336,31 @@ fn megablast_long_subject_every_thread_count_matches_one_thread() {
     );
 }
 
+/// A tiny first sequence and one of three chunks (`long_sequence`), as a database and as subjects:
+/// the first is handed over long before the chunks of the second, which are tasks of the pool, are
+/// merged, so the merge takes the one-thread history over and checks each chunk
+/// (`diag_spec.rs`, `take_over`).
+#[test]
+fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
+    let dir = unique_dir("losat-diag-history-take-over");
+    std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
+    let mut prng = Prng(0xd1b5_4a32_d192_ed03);
+    let letters = long_sequence(&mut prng, 10_400_000, &dense_sequences());
+    let subjects = dir.join("subjects.fa");
+    write_fasta(&subjects, &[TINY.as_bytes(), &letters]);
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        matches_one_thread(
+            &dir,
+            MEGABLAST,
+            [OsStr::new(option), file.as_os_str()],
+            &[2, 4],
+            &[&[]],
+        );
+    }
+}
+
 /// A database of two sequences of two chunks each, whose chunks hold the two dense sequences
 /// (`long_sequence`), with masks stored in ascending order, one of them in every dense sequence. A
 /// worker's sequence hands over several chunks: those of its own loop, or those that other tasks of

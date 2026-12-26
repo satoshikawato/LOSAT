@@ -1392,8 +1392,7 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         (GapAlignScratch::new(), subject_scratch)
                     };
                     // The one-thread table after the chunks merged so far, as chain lengths; none
-                    // when this subject's own table has no history either: the owner of the
-                    // subjects' hand-over then checks these chunks with the subject's others.
+                    // when this subject's own table has no history either.
                     let mut check = (unordered_hash && !subject_scratch.diag_hash.is_spec())
                         .then(|| OrdinalCheck::of_table(&subject_scratch.diag_hash));
                     let batch_start = check.as_ref();
@@ -1447,6 +1446,12 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                                 search_chunk(state, chunk, index == 0)
                             })
                             .collect_into_vec(&mut chunk_results);
+                    }
+                    // By now every subject before this one may have been handed over: then its
+                    // table takes the history over, and these chunks are checked here. Else the
+                    // owner of the subjects' hand-over checks them with the subject's others.
+                    if unordered_hash && check.is_none() {
+                        check = subject_scratch.diag_hash.take_over(subject.s_idx);
                     }
                     for (chunk, (mut hits, found)) in chunk_batch.iter().zip(chunk_results) {
                         let (offset, overlap) = (chunk.offset, chunk.overlap);

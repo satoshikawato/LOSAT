@@ -1720,6 +1720,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
         spec: None,
+        handed_over: None,
     }
 }
 

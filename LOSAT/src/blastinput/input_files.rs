@@ -521,9 +521,9 @@ pub fn write_empty_subject_warnings_of<'a>(
 ) -> std::io::Result<()> {
     for (index, (record, length)) in records.into_iter().enumerate() {
         if length == 0 {
-            let mut text = match record.believed {
-                Some(ids) => {
-                    let mut text = ids.warning_id.clone();
+            let mut text = match record.seq_loc_warning_id() {
+                Some(id) => {
+                    let mut text = id.to_vec();
                     text.push(b' ');
                     text
                 }

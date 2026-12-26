@@ -636,12 +636,19 @@ impl<'a> RecordNames<'a> {
         query_id_of(self.local_id.as_bytes(), self.believed)
     }
 
-    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:532-545
+    /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
+    /// of its Seq-loc (`seq_loc`), a repeated query's own (`>pat|us|123|1` after `>pat|US|123|1
+    /// one`: `us123_1 one`), while the title after it is the scope's Bioseq's.
     pub fn warning_id(self) -> &'a [u8] {
-        match self.believed {
-            Some(ids) => &ids.warning_id,
-            None => self.local_id.as_bytes(),
-        }
+        self.seq_loc_warning_id()
+            .unwrap_or(self.local_id.as_bytes())
+    }
+
+    /// `warning_id` where `-parse_deflines` read the id, `None` for a local id: for a warning
+    /// that numbers its records itself (`Query_N`, `Subject_N`).
+    pub fn seq_loc_warning_id(self) -> Option<&'a [u8]> {
+        self.seq_loc.map(|ids| ids.warning_id.as_slice())
     }
 
     /// The query ID of NCBI's warnings of a query (`report::query_warnings::warning_query_id`):
@@ -725,7 +732,8 @@ pub trait InputRecord: Sized {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:366-372
     fn title_bytes(&self) -> Cow<'_, [u8]>;
 
-    /// The id of the record in NCBI's warnings when `-parse_deflines` read it.
+    /// The id of the record in NCBI's warnings when `-parse_deflines` read it
+    /// (`RecordNames::seq_loc_warning_id`).
     fn believed_warning_id(&self) -> Option<&[u8]>;
 }
 
@@ -743,7 +751,7 @@ impl InputRecord for FastaRecord {
     }
 
     fn believed_warning_id(&self) -> Option<&[u8]> {
-        self.believed().map(|ids| ids.warning_id.as_slice())
+        self.names().seq_loc_warning_id()
     }
 }
 

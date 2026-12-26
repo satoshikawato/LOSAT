@@ -1,0 +1,236 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: qp
+           1 sequences; 60 total letters
+
+
+US123_1 patent one: One or more O characters replaced by X for alignment score calculations at positions 54 
+Results from round 1
+
+
+Query= US123_1 patent one
+
+Length=59
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 21 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            111     4e-34
+
+
+
+Significant alignments for pattern occurrence 1 at position 21
+
+>s1 subject
+Length=60
+
+ Score = 111 bits (299),  Expect = 4e-34
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 1/60 (2%)
+
+pattern                          *****                                   
+Query    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+             RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 55
+
+us123_1 patent two: One or more O characters replaced by X for alignment score calculations at positions 54 
+Results from round 1
+
+
+Query= us123_1 patent two
+
+Length=59
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 21 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            111     4e-34
+
+
+
+Significant alignments for pattern occurrence 1 at position 21
+
+>s1 subject
+Length=60
+
+ Score = 111 bits (299),  Expect = 4e-34
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 1/60 (2%)
+
+pattern                          *****                                   
+Query    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+             RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 55
+
+Us123_1 patent three: One or more O characters replaced by X for alignment score calculations at positions 54 
+Results from round 1
+
+
+Query= Us123_1 patent three
+
+Length=59
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 21 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            111     4e-34
+
+
+
+Significant alignments for pattern occurrence 1 at position 21
+
+>s1 subject
+Length=60
+
+ Score = 111 bits (299),  Expect = 4e-34
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 1/60 (2%)
+
+pattern                          *****                                   
+Query    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+             RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 55
+
+AAA12345 two ids one: One or more O characters replaced by X for alignment score calculations at positions 54 
+Results from round 1
+
+
+Query= AAA12345.1 two ids one
+
+Length=59
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 21 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            111     4e-34
+
+
+
+Significant alignments for pattern occurrence 1 at position 21
+
+>s1 subject
+Length=60
+
+ Score = 111 bits (299),  Expect = 4e-34
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 1/60 (2%)
+
+pattern                          *****                                   
+Query    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+             RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 55
+
+NP_000001 two ids two: One or more O characters replaced by X for alignment score calculations at positions 54 
+Results from round 1
+
+
+Query= NP_000001.1 two ids two
+
+Length=59
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 21 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            111     4e-34
+
+
+
+Significant alignments for pattern occurrence 1 at position 21
+
+>s1 subject
+Length=60
+
+ Score = 111 bits (299),  Expect = 4e-34
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 1/60 (2%)
+
+pattern                          *****                                   
+Query    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+             RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct    1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 55
+
+
+  Database: qp
+    Posted date:  Dec 26, 2026  9:05 AM
+  Number of letters in database: 60
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

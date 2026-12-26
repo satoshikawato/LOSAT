@@ -1,0 +1,6 @@
+Warning: [blastx] us123_1 patent one: CSeqVector_CI: cannot locate segment at 120 
+Warning: [blastx] Us123_1 patent one: CSeqVector_CI: cannot locate segment at 120 
+Warning: [blastx] db:abc general one: CSeqVector_CI: cannot locate segment at 120 
+Warning: [blastx] abc local one: CSeqVector_CI: cannot locate segment at 120 
+Warning: [blastx] 1abc_A pdb one: CSeqVector_CI: cannot locate segment at 120 
+Warning: [blastx] NM_000001 two ids one: CSeqVector_CI: cannot locate segment at 120 

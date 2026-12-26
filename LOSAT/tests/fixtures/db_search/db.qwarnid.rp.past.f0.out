@@ -1,0 +1,697 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: CDD database for deltablast unit tests
+           3 sequences; 1,092 total letters
+
+
+
+Query= US123_1 patent one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0775    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= US123_1 patent one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= US123_1 patent one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= pir||S12345 pir one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= pir||S12345 pir one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= prf||1802ABC prf one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= prf||1802ABC prf one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= DB:Abc general one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= DB:Abc general one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= Abc local one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= Abc local one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= 1ABC_A pdb one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= 1ABC_A pdb one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= AAA12345.1 two ids one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.092
+CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins)...  12.2    6.3  
+CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold co...  12.2    6.8  
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.092, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  1   RHLLQT--RSWTKVGMTKAKQDFHNR  24
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  11   KVGMTKA---KQDFHNRCTWAFSQTKNL  35
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+ Score = 12.1 bits (22),  Expect = 5.4, Method: Composition-based stats.
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
+
+Query  28   AFSQTKNLW  36
+             FS   +L 
+Sbjct  279  LFSNKADLS  287
+
+
+>CDD:29117 cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit 
+conformational polymorphism shifting from native to cleaved, 
+latent, delta, or polymorphic forms. Many serpins, such 
+as antitrypsin and antichymotrypsin, function as serine protease 
+inhibitors which regulate blood coagulation cascades. Non-inhibitory 
+serpins perform many diverse functions such as 
+chaperoning proteins or transporting hormones. Serpins are 
+of medical interest because mutants have been associated with 
+blood clotting disorders, emphysema, cirrhosis, and dementia.
+Length=364
+
+ Score = 12.2 bits (22),  Expect = 6.3, Method: Composition-based stats.
+ Identities = 2/9 (22%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  26   TWAFSQTKN  34
+             W   +T  
+Sbjct  129  NWVEEKTNG  137
+
+
+>CDD:200983 pfam00079, Serpin, Structure is a multi-domain fold containing 
+a bundle of helices and a beta sandwich.
+Length=369
+
+ Score = 12.2 bits (22),  Expect = 6.8, Method: Composition-based stats.
+ Identities = 2/10 (20%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+
+Query  26   TWAFSQTKNL  35
+            +W   +T   
+Sbjct  130  SWVEKKTNGK  139
+
+
+
+Lambda      K        H        a         alpha
+   0.324    0.127    0.470    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= AAA12345.1 two ids one
+
+Length=40
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: CDD database for deltablast unit tests
+    Posted date:  Sep 7, 2012  3:32 PM
+  Number of letters in database: 1,092
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

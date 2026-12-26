@@ -4150,3 +4150,15 @@ PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c
 (`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
 
     for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done
+
+## `qwarnid/`: queries whose ids repeat an earlier query's under another spelling (line RG-XT, patent-case-iteration-message)
+
+Each query file holds sets of two or three queries that NCBI's scope takes for one id: the same id in another letter case
+(`pat|US|123|1`, `pat|us|123|1`, `pgp|Us|123|1`; `pir`, `prf`, `gnl`, `lcl` and `pdb` ids) or one of the two ids of the earlier
+query (`gb|..|ref|..|`, then `ref|..|`). NCBI's warning of the later one is its own id, then the earlier one's title
+(`us123_1 patent one: ...`). `past_p.fa` and `past_n.fa`: the later query is longer, so its read passes the earlier
+record's end. `in_p.fa` and `in_n.fa`: the later one is the earlier one's first letters, all X or N. `psi.fa` and `phi.fa`: equal
+letters with one O. `sp.fa` and `sn.fa` are the subject (60 letters, and their back-translation), `qp` its database. Rows `db.qwarnid.*`.
+Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/qwarnid`:
+
+    makeblastdb -in sp.fa -dbtype prot -blastdb_version 4 -title qp -out qp

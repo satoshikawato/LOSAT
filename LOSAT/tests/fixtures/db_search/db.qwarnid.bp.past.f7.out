@@ -1,0 +1,75 @@
+# BLASTP 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+US123_1	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: pir||S12345 pir one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+S12345	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: pir||S12345 pir one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: prf||1802ABC prf one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+1802ABC	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: prf||1802ABC prf one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: DB:Abc general one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+DB:Abc	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: DB:Abc general one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: Abc local one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+Abc	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: Abc local one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: 1ABC_A pdb one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+1ABC_A	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: 1ABC_A pdb one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: AAA12345.1 two ids one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AAA12345.1	s1	87.500	40	5	0	1	40	1	40	4.49e-24	70.1
+# BLASTP 2.17.0+
+# Query: AAA12345.1 two ids one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sp.fa)
+# 0 hits found
+# BLAST processed 15 queries

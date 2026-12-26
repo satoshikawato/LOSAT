@@ -1,0 +1,145 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: CDD database for deltablast unit tests
+           3 sequences; 1,092 total letters
+
+
+
+Query= US123_1 patent one
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.44 
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.44, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  31  RHLLQT--RSWTKVGMTKAKQDFHNR  54
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 7.0, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  41   KVGMTKA---KQDFHNRCTWAFSQTKNL  65
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.128    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0798    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64896
+
+
+Query= US123_1 patent one
+
+Length=90
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= US123_1 patent one
+
+Length=90
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= AAA12345.1 two ids one
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         16.7    0.44 
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 16.7 bits (34),  Expect = 0.44, Method: Composition-based stats.
+ Identities = 6/26 (23%), Positives = 13/26 (50%), Gaps = 2/26 (8%)
+
+Query  31  RHLLQT--RSWTKVGMTKAKQDFHNR  54
+           +HLL    R  +++ +  A   F ++
+Sbjct  63  QHLLHLLNRPDSQLELKTANALFVDK  88
+
+
+ Score = 13.3 bits (25),  Expect = 7.0, Method: Composition-based stats.
+ Identities = 8/28 (29%), Positives = 12/28 (43%), Gaps = 8/28 (29%)
+
+Query  41   KVGMTKA---KQDFHNRCTWAFSQTKNL  65
+            K+G+T     K D         S+ K+L
+Sbjct  273  KLGITDLFSNKADL-----SGISEDKDL  295
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.128    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64896
+
+
+Query= AAA12345.1 two ids one
+
+Length=90
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: CDD database for deltablast unit tests
+    Posted date:  Sep 7, 2012  3:32 PM
+  Number of letters in database: 1,092
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

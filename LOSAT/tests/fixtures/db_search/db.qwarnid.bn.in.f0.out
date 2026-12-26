@@ -1,0 +1,153 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa).
+           1 sequences; 180 total letters
+
+
+
+Query= US123_1 patent one
+
+Length=270
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            272     4e-78
+
+
+>s1 subject
+Length=180
+
+ Score = 272 bits (147),  Expect = 4e-78
+ Identities = 172/183 (94%), Gaps = 6/183 (3%)
+ Strand=Plus/Plus
+
+Query  91   CGTCATCTGCTGCAGACTCGTAGCTGGACTAAAGTTGGTATGACTAAAGCTAAACAGGAT  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTCATCTGCTGCAGACTCGTAGCTGGACTAAAGTTGGTATGACTAAAGCTAAACAGGAT  60
+
+Query  151  --T-TTCATAATCGTTGTACTTGGGCTTTTAGCCAGACTAAAAATCTGTGGTGTAGCCAT  207
+              |  || | |  |   |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AATGGTC-TGA--GCACTACTTGGGCTTTTAGCCAGACTAAAAATCTGTGGTGTAGCCAT  117
+
+Query  208  GATGTTTGTTATCCTACTCATGCTAAAGCTCCTAGCCATTGTGAACGTGATAAAAATATG  267
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  118  GATGTTTGTTATCCTACTCATGCTAAAGCTCCTAGCCATTGTGAACGTGATAAAAATATG  177
+
+Query  268  TGG  270
+            |||
+Sbjct  178  TGG  180
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 44631
+
+
+Query= US123_1 patent one
+
+Length=270
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= US123_1 patent one
+
+Length=270
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+Query= AB000001.1 two ids one
+
+Length=270
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            272     4e-78
+
+
+>s1 subject
+Length=180
+
+ Score = 272 bits (147),  Expect = 4e-78
+ Identities = 172/183 (94%), Gaps = 6/183 (3%)
+ Strand=Plus/Plus
+
+Query  91   CGTCATCTGCTGCAGACTCGTAGCTGGACTAAAGTTGGTATGACTAAAGCTAAACAGGAT  150
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTCATCTGCTGCAGACTCGTAGCTGGACTAAAGTTGGTATGACTAAAGCTAAACAGGAT  60
+
+Query  151  --T-TTCATAATCGTTGTACTTGGGCTTTTAGCCAGACTAAAAATCTGTGGTGTAGCCAT  207
+              |  || | |  |   |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AATGGTC-TGA--GCACTACTTGGGCTTTTAGCCAGACTAAAAATCTGTGGTGTAGCCAT  117
+
+Query  208  GATGTTTGTTATCCTACTCATGCTAAAGCTCCTAGCCATTGTGAACGTGATAAAAATATG  267
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  118  GATGTTTGTTATCCTACTCATGCTAAAGCTCCTAGCCATTGTGAACGTGATAAAAATATG  177
+
+Query  268  TGG  270
+            |||
+Sbjct  178  TGG  180
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 44631
+
+
+Query= AB000001.1 two ids one
+
+Length=270
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa).
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

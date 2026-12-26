@@ -1,0 +1,25 @@
+# BLASTN 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+US123_1	s1	93.989	183	5	4	91	270	1	180	3.94e-78	272
+# BLASTN 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa)
+# 0 hits found
+# BLASTN 2.17.0+
+# Query: US123_1 patent one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa)
+# 0 hits found
+# BLASTN 2.17.0+
+# Query: AB000001.1 two ids one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB000001.1	s1	93.989	183	5	4	91	270	1	180	3.94e-78	272
+# BLASTN 2.17.0+
+# Query: AB000001.1 two ids one
+# Database: User specified sequence set (Input: tests/db_search/qwarnid/sn.fa)
+# 0 hits found
+# BLAST processed 5 queries

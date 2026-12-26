@@ -2996,6 +2996,53 @@ fn a_repeats_view_shows_the_earlier_records_id_and_keeps_its_own_local_id() {
     assert_eq!(&*view.query_line(), b"AB000001.1 q one");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:532-545
+/// The warnings of a repeated query name it by its own Seq-loc's id before the earlier record's
+/// title, on standard error (`query_warning`), in PHI-BLAST's report (`phi_result_warning`) and
+/// in the XML family's message (`warning_id`): an id in another letter case, and another id of
+/// the earlier record (NCBI BLAST+ 2.17.0, rows `db.qwarnid.*`).
+#[test]
+fn a_repeats_warnings_name_its_own_seq_loc_id() {
+    use super::RepeatQuery;
+    use crate::report::query_warnings::{phi_result_warning, query_warning};
+    let repeat = RepeatQuery {
+        past_end: Some(5),
+        first_input: 0,
+        first_length: 5,
+    };
+    for (fasta, id) in [
+        (
+            &b">pat|US|123|1 one\nMKVLA\n>pat|us|123|1 two\nMKVLAMKVLA\n"[..],
+            "us123_1",
+        ),
+        (
+            b">gb|AB000001.1|ref|NP_000001.1| one\nMKVLA\n>ref|NP_000001.1| two\nMKVLAMKVLA\n",
+            "NP_000001",
+        ),
+    ] {
+        let mut records = parsed_records(fasta);
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        repeat.set_up_view(&mut view, &first, false);
+        assert_eq!(view.warning_id(), id.as_bytes());
+        assert_eq!(
+            view.names().warning_query_id(),
+            format!("{id} one").into_bytes()
+        );
+        let messages = ["text".to_string()];
+        assert_eq!(
+            query_warning("blastp", 1, &view, &messages),
+            format!("Warning: [blastp] {id} one: text \n").into_bytes()
+        );
+        assert_eq!(
+            phi_result_warning(1, &view, &messages),
+            format!("\n{id} one: text \n").into_bytes()
+        );
+        // The earlier record's own warnings keep its own id.
+        assert_eq!(first.warning_id(), first.believed().unwrap().warning_id);
+    }
+}
+
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not
 /// its notes of the held XML reports, which no result of the batch comes to format.
 #[test]

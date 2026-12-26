@@ -1,0 +1,391 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: qp
+           1 sequences; 60 total letters
+
+Results from round 1
+
+
+Query= US123_1 patent one
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            105     1e-37
+
+
+>s1 subject
+Length=60
+
+ Score = 105 bits (261),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCEO-KNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.127    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+Results from round 2
+
+
+Query= US123_1 patent one
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 subject                                                            91.3    4e-32
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>s1 subject
+Length=60
+
+ Score = 91.3 bits (225),  Expect = 4e-32, Method: Composition-based stats.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= us123_1 patent two
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            105     1e-37
+
+
+>s1 subject
+Length=60
+
+ Score = 105 bits (261),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCEO-KNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.127    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+Results from round 2
+
+
+Query= us123_1 patent two
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 subject                                                            91.3    4e-32
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>s1 subject
+Length=60
+
+ Score = 91.3 bits (225),  Expect = 4e-32, Method: Composition-based stats.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= Us123_1 patent three
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            105     1e-37
+
+
+>s1 subject
+Length=60
+
+ Score = 105 bits (261),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCEO-KNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.127    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+Results from round 2
+
+
+Query= Us123_1 patent three
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 subject                                                            91.3    4e-32
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>s1 subject
+Length=60
+
+ Score = 91.3 bits (225),  Expect = 4e-32, Method: Composition-based stats.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= AAA12345.1 two ids one
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            105     1e-37
+
+
+>s1 subject
+Length=60
+
+ Score = 105 bits (261),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCEO-KNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.127    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+Results from round 2
+
+
+Query= AAA12345.1 two ids one
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 subject                                                            91.3    4e-32
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>s1 subject
+Length=60
+
+ Score = 91.3 bits (225),  Expect = 4e-32, Method: Composition-based stats.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= NP_000001.1 two ids two
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject                                                            105     1e-37
+
+
+>s1 subject
+Length=60
+
+ Score = 105 bits (261),  Expect = 1e-37, Method: Compositional matrix adjust.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCEO-KNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.127    0.483    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+Results from round 2
+
+
+Query= NP_000001.1 two ids two
+
+Length=59
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s1 subject                                                            91.3    4e-32
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>s1 subject
+Length=60
+
+ Score = 91.3 bits (225),  Expect = 4e-32, Method: Composition-based stats.
+ Identities = 53/60 (88%), Positives = 53/60 (88%), Gaps = 1/60 (2%)
+
+Query  1   RHLLQTRSWTKVGMTKAKQDFHNRCTWAFSQTKNLWCSHDVCYPTHAKAPSHCE-OKNMW  59
+           RHLLQTRSWTKVGMTKAKQD     TWAFSQTKNLWCSHDVCYPTHAKAPSHCE  KNMW
+Sbjct  1   RHLLQTRSWTKVGMTKAKQDNGLSTTWAFSQTKNLWCSHDVCYPTHAKAPSHCERDKNMW  60
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3080
+
+Search has CONVERGED!
+
+
+  Database: qp
+    Posted date:  Dec 26, 2026  9:05 AM
+  Number of letters in database: 60
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

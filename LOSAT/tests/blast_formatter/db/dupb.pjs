@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dupb",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dupb",
+  "number-of-letters": 28,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-27T05:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49488,
+  "bytes-to-cache": 126,
+  "files": [
+    "dupb.pdb",
+    "dupb.phr",
+    "dupb.pin",
+    "dupb.pog",
+    "dupb.pos",
+    "dupb.pot",
+    "dupb.psq",
+    "dupb.ptf",
+    "dupb.pto"
+  ]
+}

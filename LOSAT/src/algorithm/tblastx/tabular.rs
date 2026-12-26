@@ -137,11 +137,10 @@ pub(super) fn write_tblastx_tabular(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // `slen` is the length of the subject's Bioseq: the whole record with `-subject_loc` (the
     // XML's `Hit_len`), a database sequence's stored length.
-    let record_length = |s_idx: usize| {
-        run.ranges
-            .subject_placements
-            .length(s_idx, run.subject_letters.length(s_idx))
-    };
+    // The pieces of the run that the lengths read, not the run (which is not `Sync`): the
+    // subjects' lengths are shared (`TabularSubjects::Records`).
+    let (placements, letters) = (&run.ranges.subject_placements, &run.subject_letters);
+    let record_length = move |s_idx: usize| placements.length(s_idx, letters.length(s_idx));
     let lengths: Vec<usize> = match &run.database {
         Some(database) if spec.has(TabularField::SubjectLength) => {
             (0..database.reported.records.len())

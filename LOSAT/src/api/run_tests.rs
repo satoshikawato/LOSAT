@@ -1608,7 +1608,8 @@ fn one_search_refusing(
     )?;
     // The query records as the call reads them (`check_inputs`), as `run` searches them.
     let inputs = queries.of(inputs);
-    with_run_pool(threads, search.program().name(), || {
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);
         let mut outputs = ReportOutputs {

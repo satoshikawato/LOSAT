@@ -3079,27 +3079,8 @@ impl<'db> Subjects<'db> {
         }
         let mut order = Vec::new();
         let mut finds_none = false;
-        let throws = pending
-            .iter()
-            .any(|(_, source)| source.load_throws().is_some());
-        // The loads made before the throw are those of the first handles; the others come at
-        // the reports' reads. That order shows only in the texts of the loads and in the
-        // handles' moment of a lookup that asks them (`keeps_handles`): there the object is
-        // refused, as the search programs refuse a load whose place to the throw they do not
-        // know where it writes a text (`common::database::batch_prefetch`).
-        if throws
-            && inputs.database.is_some_and(|(_, db)| {
-                inputs.taxdb.subject_reads_can_post(db)
-                    || (scope.keeps_handles()
-                        && (pieces_decide
-                            || pending.iter().any(|(_, source)| display_asks(source))))
-            })
-            && pending
-                .iter()
-                .any(|(_, source)| matches!(source, SubjectSource::Database { .. }))
-        {
-            return Err(refused_in(inputs.formats(), PREFETCH_THROW_ORDER));
-        }
+        // Without a database no lookup throws.
+        let mut throws = false;
         if let Some((_, db)) = inputs.database {
             let parsed = pending
                 .iter()
@@ -3116,6 +3097,27 @@ impl<'db> Subjects<'db> {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            // A subject whose load throws is one that no Bioseq holds.
+            throws = finds_none
+                && pending
+                    .iter()
+                    .any(|(_, source)| source.load_throws().is_some());
+            // The loads made before the throw are those of the first handles; the others come at
+            // the reports' reads. That order shows only in the texts of the loads and in the
+            // handles' moment of a lookup that asks them (`keeps_handles`): there the object is
+            // refused, as the search programs refuse a load whose place to the throw they do not
+            // know where it writes a text (`common::database::batch_prefetch`).
+            if throws
+                && (inputs.taxdb.subject_reads_can_post(db)
+                    || (scope.keeps_handles()
+                        && (pieces_decide
+                            || pending.iter().any(|(_, source)| display_asks(source)))))
+                && pending
+                    .iter()
+                    .any(|(_, source)| matches!(source, SubjectSource::Database { .. }))
+            {
+                return Err(refused_in(inputs.formats(), PREFETCH_THROW_ORDER));
+            }
             let (_, _, walk) = self.readers(db)?;
             let elsewhere = |load: &HitLoad| !matches!(load, HitLoad::Loaded | HitLoad::Placed);
             let given_elsewhere = if throws {
@@ -5389,15 +5391,12 @@ impl<'p> PrePass<'p, '_, '_> {
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
         // Such a subject whose lookup in the database throws on the id: each load of it throws
-        // that exception (`SubjectSource::load_throws`), at each read of the subject below. Only a
-        // subject that no Bioseq holds is asked, at a read that loads it: a row of any other
-        // subject does no more than test `no_bioseq` there.
-        let thrown = || {
-            if no_bioseq {
-                subjects.sources[s_idx].load_throws()
-            } else {
-                None
-            }
+        // that exception (`SubjectSource::load_throws`), at each read of the subject below
+        // (`thrown_end`). Only a subject that no Bioseq holds is asked.
+        let thrown = if no_bioseq {
+            subjects.sources[s_idx].load_throws()
+        } else {
+            None
         };
         let made = &self.made;
         let scope = self.scope;
@@ -5446,17 +5445,6 @@ impl<'p> PrePass<'p, '_, '_> {
                 subject: Some(s_idx),
             })
         };
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
-        // A read of a subject whose load throws (`thrown`) outside the subject block's `try`: the
-        // exception leaves `SetFields` and the formatting loop, whose `catch` of a serial exception
-        // (the `CInvalidChoiceSelection` of a string tag) ends the run as an invalid archive
-        // (`archive::stop_error`), after the rows before it (probe of line DBID pig-bf-throws,
-        // `R/ad131/pigb/f5/p1`).
-        let thrown_end = |exception: &crate::ncbi_exception::NcbiException| {
-            at_row(super::archive::stop_error(Stop::Exception(
-                exception.clone(),
-            )))
-        };
         let translated = align.variant() == "std";
         let mut plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {
             End::Ncbi(error) if translated => at_row(error),
@@ -5492,9 +5480,9 @@ impl<'p> PrePass<'p, '_, '_> {
         // `slen` of a row without the subject block (a row with it has left above):
         // `sequence::GetLength` by the Seq-align id loads the subject, outside any `catch`. The
         // fields are read only for such a subject: a row of any other subject pays one test.
-        if let Some(exception) = thrown() {
+        if let Some(exception) = thrown {
             if spec.has(TabularField::SubjectLength) {
-                return Err(thrown_end(exception));
+                return Err(thrown_end(exception, s_idx));
             }
         }
         // Where the counts' block opens, before `CAlnVec` reads the query row's letters: a
@@ -5568,8 +5556,8 @@ impl<'p> PrePass<'p, '_, '_> {
                     && no_bioseq
                     && spec.empty_handle_reads_letters(self.blastn, plan.identities(), plan.leaves)
                 {
-                    if let Some(exception) = thrown() {
-                        return Err(thrown_end(exception));
+                    if let Some(exception) = thrown {
+                        return Err(thrown_end(exception, s_idx));
                     }
                     let exception = crate::report::tabular::unresolved_row(id);
                     return Err(at_row(
@@ -5617,8 +5605,8 @@ impl<'p> PrePass<'p, '_, '_> {
             ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
                 if i == 1 && need[i] {
-                    if let Some(exception) = thrown() {
-                        return Err(thrown_end(exception));
+                    if let Some(exception) = thrown {
+                        return Err(thrown_end(exception, s_idx));
                     }
                 }
                 if need[i] && strands[i] == Strand::Minus {
@@ -5640,6 +5628,20 @@ impl<'p> PrePass<'p, '_, '_> {
         }
         Ok(row)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
+/// How a read of the subject `s_idx`, whose load throws `exception` (`SubjectSource::load_throws`),
+/// outside the subject block's `try` ends the object at its row: the exception leaves `SetFields`
+/// and the formatting loop, whose `catch` of a serial exception (the `CInvalidChoiceSelection` of a
+/// string tag) ends the run as an invalid archive (`archive::stop_error`), after the rows before it
+/// (probe of line DBID pig-bf-throws, `blastdb-ids-20261021/R/ad131/pigb/f5/p1`).
+#[cold]
+fn thrown_end(exception: &crate::ncbi_exception::NcbiException, s_idx: usize) -> RowEnd {
+    RowEnd::Ncbi(NcbiStop {
+        error: super::archive::stop_error(Stop::Exception(exception.clone())),
+        subject: Some(s_idx),
+    })
 }
 
 /// How a read of the Bioseq `key` (its letters or its length) ends the object at a row of the

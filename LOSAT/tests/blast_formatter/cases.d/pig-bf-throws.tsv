@@ -78,3 +78,5 @@ pigj_qm_13	-archive in/pig_aaa_qm.asn -outfmt 13 -out @OUT@/o
 pigj_qm_14	-archive in/pig_aaa_qm.asn -outfmt 14 -out @OUT@/o
 pigj_qab_13	-archive in/pig_aaa_qab.asn -outfmt 13 -out @OUT@/o
 pigj_qab_14	-archive in/pig_aaa_qab.asn -outfmt 14 -out @OUT@/o
+# Row pigo_aaa_qm_0_gis (session ad-DBID-136, 2026-12-26): -show_gis prints the description line of the subject whose lookup throws with the GI that NCBI's description info was allocated with (an empty Bioseq handle sets none), as for r_bn_subjlcl_gis0; LOSAT refuses it by name (REFUSED_ROWS in masker_fixtures.rs) and says why no Bioseq holds the subject. NCBI's record: ORACLE, as above.
+pigo_aaa_qm_0_gis	-archive in/pig_aaa_qm.asn -outfmt 0 -show_gis

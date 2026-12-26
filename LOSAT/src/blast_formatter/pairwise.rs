@@ -725,17 +725,6 @@ struct SourceShown {
     oid: Option<crate::seqdb::Oid>,
 }
 
-impl SourceShown {
-    /// Whether each load of the shown subject throws (`ParsedSubject::lookup_throws`, which
-    /// `thrown_loads` takes): a run's subject is a shown subject's (`run_parsed`; `in_hit` keeps
-    /// its lookup) or one that no Bioseq holds, whose loads do not throw.
-    fn load_throws(&self) -> bool {
-        self.parsed
-            .as_deref()
-            .is_some_and(|parsed| parsed.lookup_throws().is_some())
-    }
-}
-
 /// The values of each source as the writers show them, checked as the search programs check the
 /// subjects that their reports show, and the refusals of the subjects' description lines and of
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
@@ -1682,7 +1671,8 @@ pub(super) fn print_object(
             (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
         );
     let loads = HitLoads::default();
-    let shown_throws = shown.iter().any(SourceShown::load_throws);
+    let load_throws = |source: &SubjectSource| source.load_throws().is_some();
+    let shown_throws = subjects.sources.iter().any(load_throws);
     let ReportParts {
         mut blastn_report,
         blastn_queries,
@@ -1970,8 +1960,9 @@ pub(super) fn print_object(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
 /// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
 /// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`
-/// where a subject that the report shows has one (`SourceShown::load_throws`, decided once for
-/// the object; every other query's report reads the object's `HitLoads::default`): the writers
+/// where a subject of the object has one (decided once for the object by its sources: no other
+/// source's loads throw, `load_given_elsewhere`; every other object's reports read its
+/// `HitLoads::default`): the writers
 /// end the run where the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's
 /// skipped line in its place, as the search programs do where the prefetch fails (`AfterThrow`).
 fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
@@ -2282,10 +2273,17 @@ fn refuse_description_lines(
 }
 
 /// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) in the description line of
-/// a subject that no Bioseq holds under `-show_gis` (`refuse_no_bioseq_lines`).
+/// a subject that no Bioseq holds under `-show_gis` (`refuse_no_bioseq_lines`): one that neither
+/// the request nor the database holds.
 pub(super) const UNSET_GI: &str = "the -show_gis GI of the outfmt 0 to 4 description line of a \
      local or SRA subject Seq-id that neither the request nor the database holds, where NCBI \
      BLAST+ reads memory the archive does not decide";
+
+/// [`UNSET_GI`] of a subject whose lookup in the database throws on the id
+/// (`SubjectSource::load_throws`), which the database may hold.
+pub(super) const UNSET_GI_THROWN: &str = "the -show_gis GI of the outfmt 0 to 4 description line \
+     of a subject Seq-id whose lookup in the database throws on the id itself, where NCBI BLAST+ \
+     reads memory the archive does not decide";
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1585
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:392-402
@@ -2297,7 +2295,8 @@ pub(super) const UNSET_GI: &str = "the -show_gis GI of the outfmt 0 to 4 descrip
 /// the info was allocated with, which an empty Bioseq handle never sets
 /// (`ParsedSubject::description_gi_unset`; any number, a different one in each run:
 /// `Refusal::Undecided`), and a description id longer than 65 bytes it pads without end
-/// (`description_line_refusal`). Without such a subject, one pass over the sources.
+/// (`description_line_refusal`). Each names why no Bioseq holds the subject, as the tables'
+/// refusal does (`tabular::failed_no_bioseq`). Without such a subject, one pass over the sources.
 fn refuse_no_bioseq_lines(
     planned: &[PlannedQuery<'_>],
     sources: &[SubjectSource],
@@ -2335,16 +2334,25 @@ fn refuse_no_bioseq_lines(
             continue;
         }
         let described = described_sources(pq, table);
-        match described.iter().find_map(|at| refused_sources.get(at)) {
-            Some(None) => return Err(Refusal::Undecided(UNSET_GI).into()),
-            Some(Some(reason)) => {
-                return Err(refused(&format!(
-                    "a local or SRA subject Seq-id that neither the request nor the database \
-                     holds and that {reason}"
-                )))
-            }
-            None => {}
-        }
+        let refusal = described
+            .iter()
+            .find_map(|at| Some((at, refused_sources.get(at)?)));
+        let Some((&at, reason)) = refusal else {
+            continue;
+        };
+        let throws = sources[at as usize].load_throws().is_some();
+        return Err(match reason {
+            None if throws => Refusal::Undecided(UNSET_GI_THROWN).into(),
+            None => Refusal::Undecided(UNSET_GI).into(),
+            Some(reason) if throws => refused(&format!(
+                "a subject Seq-id whose lookup in the database throws on the id itself and that \
+                 {reason}"
+            )),
+            Some(reason) => refused(&format!(
+                "a local or SRA subject Seq-id that neither the request nor the database holds \
+                 and that {reason}"
+            )),
+        });
     }
     Ok(())
 }
@@ -3113,14 +3121,25 @@ fn hits_of_one_subject(
         );
     }
     if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+        // Why no sequence holds it (`refuse_no_bioseq_lines`' words).
+        let throws = |source: u32| {
+            sources
+                .get(source as usize)
+                .is_some_and(|source| source.load_throws().is_some())
+        };
+        let thrown = runs.iter().copied().enumerate();
+        let why = if bioseq_in_hits(thrown.filter(|&(_, source)| throws(source))) {
+            "a Seq-id whose lookup in the database throws on the id itself"
+        } else {
+            "a local or SRA Seq-id"
+        };
         return (
             false,
-            Err(refused(
-                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
-                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
-                 -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
-                 hit",
-            )),
+            Err(refused(&format!(
+                "a query in which a subject that no sequence holds ({why}) is in two hits, with \
+                 two hits of matching subject ids that the sort of -sorthits or -sorthsps (1 to \
+                 4) puts next to each other, where NCBI BLAST+ joins them in one hit"
+            ))),
         );
     }
     (false, Ok(()))
@@ -7609,7 +7628,7 @@ impl<'s> SinkCell<'s> {
     pub(super) fn error_of(&self, error: io::Error) -> anyhow::Error {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:456-462
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-521
             // A serial exception that a writer raises (`CInvalidChoiceSelection` of a subject's
             // load that throws, `HitLoads::of_throws`) is the loop's `catch`: an invalid archive.
             None => match crate::ncbi_exception::NcbiException::of_io_error(&error) {

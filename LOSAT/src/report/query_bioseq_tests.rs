@@ -7427,6 +7427,163 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
     }
 }
 
+/// What a walk of BLASTN's of one batch reads: the queries `record`, for the reports `writers`.
+fn one_batch_run<'s, 'r>(
+    record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    writers: &'s FoundWriters<'s>,
+) -> SeenRun<'s, 'r> {
+    SeenRun {
+        can_show: true,
+        known: 0..usize::MAX,
+        record,
+        skipped: None,
+        protein: false,
+        writers: Some(writers),
+        shown: Default::default(),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    }
+}
+
+/// The reports of BLASTN that `writer` alone writes.
+fn blastn_writers(writer: FoundWriter<'static>) -> FoundWriters<'static> {
+    FoundWriters {
+        program: crate::blastinput::app::Program::Blastn,
+        writers: vec![writer],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+        split: false,
+    }
+}
+
+/// The queries, by number, whose Bioseqs the SAM records with `SR` of the last of the queries
+/// `queries` (ids; after a `*` where DUST masks the query; `unsure`: other masks may do so too)
+/// write for the `-subject` records `records`, all of one batch and one length; `!` LOSAT's refusal.
+fn dusted_sam_references(records: &[&str], queries: &[&str], unsure: bool) -> String {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let fasta: String = (queries.iter())
+        .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('*')))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    scopes
+        .add_batch(&read, &vec![false; read.len()], 0)
+        .unwrap();
+    let mut seen = FoundShown::default();
+    let masked = queries.iter().map(|id| id.starts_with('*'));
+    seen.note_dusted(0, masked, (unsure, false));
+    let writers = blastn_writers(FoundWriter::Sam {
+        target_letters: false,
+        subject_reference: true,
+    });
+    let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+    let run = one_batch_run(&record, &writers);
+    let (query, named) = (queries.len() - 1, id("gb|KCW91004.1|"));
+    let mut shown = String::new();
+    for (ordinal, sequence) in (0..).zip(records.iter().map(|ids| subject(ids))) {
+        let looked = Looked {
+            rows: Described::Yes,
+            ..Looked::NONE
+        };
+        let keys = sequence.reported_keys();
+        seen.first_reports.note_described(keys, query, looked);
+        let hsps = ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        };
+        let checked = check(
+            &mut seen,
+            &sequence,
+            Named::Record(&named),
+            (query, ordinal),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        );
+        if checked.is_err() {
+            return shown + "!";
+        }
+        let bioseq = (seen.numbered_from(0).row_query(query, ordinal)).map(ShownQuery::bioseq);
+        let holds = |made: &Option<Arc<FoundBioseq>>| {
+            let made = made.as_deref();
+            made.zip(bioseq)
+                .is_some_and(|(made, shown)| std::ptr::eq(made, shown))
+        };
+        let holder = (0..queries.len()).find(|h| seen.made.get(h).is_some_and(holds));
+        shown += &holder.map_or("=".to_string(), |holder| holder.to_string());
+    }
+    shown
+}
+
+// Line RG-XT item qloc-ownid, reviews RVQLK Q5 and RVQLQ R1: SAM with `SR` lists one `@SQ` line for
+// the records of one Bioseq, so it shows the query that DUST bound the display id to also where the
+// better version has the same length (NCBI BLAST+ 2.17.0, probe `s1.py` of h/lead138/QLS): the one
+// that another record finds by another accession, a gi or a name.
+#[test]
+fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
+    let (own, plain, last) = ("gi|91011|gb|KCW91004|", "gb|KCW91004.2|", "lcl|r");
+    for (other, masked, plain, wanted) in [
+        ("lcl|s2", "*gb|KCW91004.1|", plain, "0="),
+        (
+            "gi|7|emb|CAA11111|",
+            "*gb|KCW91004.1|emb|CAA11111.1|",
+            plain,
+            "00",
+        ),
+        (
+            "gi|7|emb|CAA11111|",
+            "*gb|KCW91004.1|",
+            "gb|KCW91004.2|emb|CAA11111.1|",
+            "01",
+        ),
+        ("gi|5|emb|CAA11111|", "*gi|5|gb|KCW91004.1|", plain, "00"),
+        ("gi|7|gb||NMX", "*gb|KCW91004.1|NMX", plain, "00"),
+    ] {
+        let shown = dusted_sam_references(&[own, other], &[masked, plain, last], false);
+        assert_eq!(shown, wanted, "{other} beside {masked} {plain}");
+    }
+    // Without a mask, the better version; where the masks may not be DUST's, LOSAT does not tell.
+    let queries = ["gb|KCW91004.1|", plain, last];
+    assert_eq!(dusted_sam_references(&[own], &queries, false), "1");
+    let queries = ["*gb|KCW91004.1|", plain, last];
+    assert_eq!(dusted_sam_references(&[own], &queries, true), "!");
+}
+
+// Line RG-XT item qloc-ownid, reviews RVQLK Q4 and RVQLQ R3: NCBI warns in the archive of a second
+// masked query that asks for an id bound to the first, not of a repeat of the first with some of its
+// ids alone (NCBI BLAST+ 2.17.0, probe `s3.py` of h/lead138/QLS), whose record a batch after the
+// first gives as it was read.
+#[test]
+fn a_masked_repeat_of_a_query_binds_no_id_again() {
+    let subject = subject("gi|91011|gb|KCW91004|");
+    let writers = blastn_writers(FoundWriter::SubjectArchive);
+    for (first, second, refused) in [
+        ("gb|KCW91004.1|", "gb|KCW91004.1|", false),
+        ("gi|5|gb|KCW91004.1|", "gb|KCW91004.1|", false),
+        ("gb|KCW91004.1|emb|CAA11111.1|", "gb|KCW91004.1|", false),
+        ("gb|KCW91004.1|", "ref|KCW91004.1|", false),
+        ("gb|KCW91004.1|", "gb|KCW91004.2|", true),
+        ("gi|5|gb|KCW91004.1|", "gi|6|gb|KCW91004.1|", true),
+        ("gb|KCW91004.1|", "gi|5|gb|KCW91004.1|", true),
+    ] {
+        let queries = [first, second].map(|ids| (believed(ids), &b"query"[..], 8));
+        let record = records(&queries);
+        let run = one_batch_run(&record, &writers);
+        let mut seen = FoundShown::default();
+        for (batch, refused) in [false, refused].into_iter().enumerate() {
+            seen.note_dusted(batch, [true], (false, false));
+            let checked = check_dusted_archive(&mut seen, [&subject], &run, "BLASTN");
+            assert_eq!(checked.is_err(), refused, "{first} then {second}");
+        }
+    }
+}
+
 // Line RG-XT item qloc-ownid, review RVQLJ N4: a query that repeats the `-subject` record, beside
 // another that its display id matches weakly, is written as the record also by a check that holds
 // its own batch's records alone: the run's keys tell which of the two the first lookup took

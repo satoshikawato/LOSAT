@@ -378,10 +378,11 @@ impl DustedQueries {
         use std::collections::hash_map::Entry;
         let to = self.queries.partition_point(|&query| query < end);
         for &query in self.queries.get(self.read..to).unwrap_or_default() {
-            let Some(ids) = record(query).map(QueryRecordRef::bioseq_ids) else {
+            let Some(found) = record(query) else {
                 return false;
             };
-            let keys = (ids.iter()).filter_map(crate::seqid::relation::reverse_match_keys);
+            let keys =
+                (found.bioseq_ids().iter()).filter_map(crate::seqid::relation::reverse_match_keys);
             for key in keys.flatten() {
                 match self.bound.entry(key) {
                     Entry::Vacant(entry) => {
@@ -392,10 +393,12 @@ impl DustedQueries {
                     }
                     Entry::Occupied(mut entry) => {
                         let held = entry.get_mut();
-                        // A repeat of the first holder is its Bioseq, whose synonyms are asked once.
+                        // A repeat of the first holder is its Bioseq, whose synonyms are asked
+                        // once: by its ids, which may be fewer, more or written otherwise.
                         let another = held.other.is_none()
                             && held.first != query
-                            && record(held.first).is_none_or(|first| first.bioseq_ids() != ids);
+                            && record(held.first)
+                                .is_none_or(|first| is_another_bioseq(found, first));
                         if another {
                             held.other = Some(query);
                         }
@@ -432,6 +435,15 @@ impl DustedQueries {
             Some(held) if self.unsure && held.other.is_some() => Err(NotNoted::NoHolder),
             held => Ok(held.map(|held| held.first)),
         }
+    }
+}
+
+/// Whether the query `query`, with an id that the earlier query `first` holds too, is a Bioseq of its
+/// own in NCBI's scope, not a repeat of `first` (`BelievedIds::is_apart_from`).
+fn is_another_bioseq(query: QueryRecordRef<'_>, first: QueryRecordRef<'_>) -> bool {
+    match (query.believed, first.believed) {
+        (Some(query), Some(first)) => query.is_apart_from(first),
+        _ => true,
     }
 }
 
@@ -1340,18 +1352,23 @@ impl FoundShown {
             return Ok(());
         };
         let lookups = [first.possible, first.sure.min(query)];
-        let dusted = !self.dusted.queries.is_empty();
-        for of in lookups.into_iter().filter(|_| dusted) {
-            let pick = self.read_pick((display, keys), of, (scopes, query), run)?;
-            let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
-            let span = scopes.read_span_of(of);
-            if self.dust_takes_other(display, taken, span, run, lookup) {
-                return Err(NotNoted::NoHolder);
+        // The query of another Bioseq that DUST bound the id to at each of the two.
+        let mut bound = [None; 2];
+        if !self.dusted.queries.is_empty() {
+            for (bound, of) in bound.iter_mut().zip(lookups) {
+                let pick = self.read_pick((display, keys), of, (scopes, query), run)?;
+                let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
+                let span = scopes.read_span_of(of);
+                *bound = self.dust_takes_other(display, taken, span, run, lookup)?;
             }
+        }
+        let [bound, sure_bound] = bound;
+        if bound != sure_bound {
+            return Err(NotNoted::NoHolder);
         }
         let took_other =
             |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
-        if twin && !lookups.iter().any(took_other) {
+        if twin && bound.is_none() && !lookups.iter().any(took_other) {
             return Ok(());
         }
         let [pick, sure] =
@@ -1374,7 +1391,7 @@ impl FoundShown {
         let record = |holder| holder_record(holder, start, &run.record, run.skipped);
         self.note_display_holder(
             (query, ordinal),
-            ((holder?, weak), display),
+            ((bound.map_or(holder, Ok)?, weak), display),
             &record,
             run.protein,
             (lookup, to),
@@ -1405,11 +1422,13 @@ impl FoundShown {
         self.dusted.queries.len() > 1
     }
 
-    /// Whether NCBI shows for the display id `id` another query than `taken`, the holder that the
+    /// The query that NCBI shows for the display id `id` in the place of `taken`, the holder that the
     /// rule of the first added gives among the queries of `span`, since DUST bound the id before
-    /// ([`DustedQueries::bound_to`]). In SAM (`lookup`) not where the two give the row the same length
-    /// and, where it writes the target's letters, the same letters; but with `SR`, whose `@SQ` lines
-    /// tell the Bioseqs of several records apart.
+    /// ([`DustedQueries::bound_to`]): `None` where it is `taken`, or where a report cannot tell the
+    /// two apart; `Err` where LOSAT does not write it. SAM (`lookup`) does not tell them apart where
+    /// the two give the row the same length and, where it writes the target's letters, the same
+    /// letters; but with `SR`, whose `@SQ` lines tell the Bioseqs of several records apart (one line
+    /// for the records of one Bioseq, `sam::SamKey::Found`), the caller writes the query given.
     fn dust_takes_other(
         &mut self,
         id: &crate::seqid::model::ParsedSeqId,
@@ -1417,23 +1436,19 @@ impl FoundShown {
         span: std::ops::Range<usize>,
         run: &SeenRun<'_, '_>,
         lookup: DisplayLookup,
-    ) -> bool {
-        let bound = match self.dusted.bound_to(id, span.end, &run.record) {
-            Ok(None) => return false,
-            Ok(Some(bound)) => bound,
-            Err(_) => return true,
+    ) -> Result<Option<usize>, NotNoted> {
+        let Some(bound) = self.dusted.bound_to(id, span.end, &run.record)? else {
+            return Ok(None);
         };
-        let Ok(taken) = taken else {
-            return true;
-        };
+        let (taken, holder) = (taken?, bound);
         if taken == bound {
-            return false;
+            return Ok(None);
         }
         let record = |holder| holder_record(holder, span.start, &run.record, run.skipped);
         let (DisplayLookup::Rows, Some(taken), Some(bound), Some(writers)) =
             (lookup, record(taken), record(bound), run.writers)
         else {
-            return true;
+            return Err(NotNoted::NoHolder);
         };
         let (mut letters, mut reference) = (false, false);
         for writer in &writers.writers {
@@ -1448,7 +1463,11 @@ impl FoundShown {
         }
         let same = !letters
             || !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
-        reference || taken.length != bound.length || !same
+        // Where the masks are not DUST's alone, LOSAT does not tell which of the two NCBI shows.
+        if taken.length != bound.length || !same || reference && self.dusted.unsure {
+            return Err(NotNoted::NoHolder);
+        }
+        Ok(reference.then_some(holder))
     }
 
     /// The query that the lookup of the display id `id` of a `-subject` record (of the reported keys
@@ -4661,7 +4680,9 @@ fn check_display_find(
                     continue;
                 }
                 // In a batch after the first the id may be known from an earlier report, so that
-                // DUST binds it (`FoundShown::dust_takes_other`); in the first it is not.
+                // DUST binds it (`FoundShown::dust_takes_other`); in the first it is not. Refused
+                // also where only the `@SQ` lines of `SR` tell the two queries apart: LOSAT does not
+                // tell whether the id was known.
                 if let Some(id) = subject.display_other_id().filter(|_| span.start > 0) {
                     let several = OfSeveral::FirstAdded;
                     let taken = seen.span_holder(
@@ -4672,7 +4693,7 @@ fn check_display_find(
                         |holders| (holders.display_found(keys), id),
                     );
                     let taken = taken.map(|(holder, _)| holder);
-                    if seen.dust_takes_other(id, taken, span.clone(), run, lookup) {
+                    if seen.dust_takes_other(id, taken, span.clone(), run, lookup) != Ok(None) {
                         return Err(sam_find_refusal(subject, named, id, program));
                     }
                 }

@@ -1,0 +1,5 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:AAQ00004	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -subject tests/db_search/qlo/sn_twosubj.fa -query tests/db_search/qlo/qnn_dust_twoacc.fna -evalue 1e-10 -parse_deflines -outfmt 17 SR -num_threads 1 	PN:blastn
+rep	0	AAQ00004	61	255	240M	*	0	0	*	*	AS:i:240	EV:f:3.7573e-129	NM:i:0	PI:f:100.00	BS:f:444.316
+rep	0	CAA11111	61	255	240M	*	0	0	*	*	AS:i:231	EV:f:3.78398e-124	NM:i:0	PI:f:98.75	BS:f:427.696

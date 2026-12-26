@@ -4245,7 +4245,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   then `rep`: NCBI's archive holds its warning (1202.17) for the second (row `db.qlo.bn.sub.dust.two.f11.reject`).
   `qnn_dust_twoacc.fna` against `sn_twosubj.fa` (the record of `sn_sevd.fa` and `>gi|91012|emb|CAA11111| other subject`,
   its first 470 bases with three changed): `>gb|AAQ00004.1|emb|CAA11111.1| masked` and `>gb|AAQ00004.2| plain`, 300 bases
-  each, then `rep` (row `db.qlo.bn.sub.dust.twoacc.f17sr.reject`: one `@SQ` line of NCBI's for both records).
+  each, then `rep` (row `db.qlo.bn.sub.dust.twoacc.f17sr`: one `@SQ` line for both records). `qnn_dust_srlen.fna`: the
+  two versions of `same`, 480 bases each as the record, then `rep` (row `db.qlo.bn.sub.dust.srlen.f17sr`).
+  `qnn_dust_gi.fna`: `gi|5|gb|AAQ00004.1| masked` (200 bases), the same letters as `gb|AAQ00004.1| masked again`, then
+  `rep`, in query batches of one: no warning in the archive (row `db.qlo.bn.sub.dust.gi.f11`).
 - `sp_sevd_one.fa`: `>gb|KCW91004| subject own title`, the letters of `sp_sevd.fa`, a record with one ID.
   `qpp_sevd_onerep.faa`: `gb|KCW91004.1| other` (120 other letters), the record itself, `rep` (rows
   `db.qlo.{bp,ps}.sub.sevd.onerep.f0`: every report shows the record's own title).

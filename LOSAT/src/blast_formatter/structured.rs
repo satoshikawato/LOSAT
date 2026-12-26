@@ -2181,7 +2181,8 @@ impl Document {
     ) -> Result<()> {
         self.earlier.index_obj1(self.obj1_queries.as_ref());
         // The earlier query Bioseqs that the held reports' lookups find, and the query data
-        // sources of the one scope (`ScopeSources`), which the flush's lookups and its reports' queries read.
+        // sources of the one scope (`ScopeSources`), which the flush's lookups and its reports'
+        // queries read.
         let obj1_bioseqs = (self.obj1_queries.as_ref())
             .map(Queries::bioseqs)
             .unwrap_or_default();
@@ -2362,8 +2363,8 @@ impl<T> IndexedIds<T> {
 /// It also keeps the bindings of the Seq-ids of the query data sources that each object 2..N's
 /// `AddScope` adds (priority 9; object 1's query Bioseqs, priority 1, answer before them):
 /// in the same map (`answers`), each handle with the position in the [`EarlierStore`] of the
-/// query Bioseq that it is bound to. The prefetch's bulk lookup binds an id that they hold to the first added
-/// (`GetBioseqHandles`, [`Self::prefetch_binds`]); a single lookup binds it where one object's
+/// query Bioseq that it is bound to. The prefetch's bulk lookup binds an id that they hold to the
+/// first added (`GetBioseqHandles`, [`Self::prefetch_binds`]); a single lookup binds it where one object's
 /// data source alone holds it ([`Self::single_binds`]); an id that two objects' data sources hold
 /// and no lookup bound throws `CObjMgrException::eFindConflict` at each lookup and stays unbound
 /// (`QueryScope::conflicted`, `QueryBinds`). The bound Bioseq is the first added holder (one
@@ -3293,7 +3294,8 @@ struct ScopeSources<'v> {
 /// The query Bioseqs of objects 2..N that a lookup of XML2/JSON's one scope has returned from
 /// their data source, by the data source ([`EarlierStore::sources_of`]) and their position in the
 /// [`EarlierStore`] (`m_TSE_LockSet`, the history of a data source: a lookup that ends in a
-/// conflict adds both Bioseqs too), each with whether the scope bound a handle to it. Object 1's need none: `AddBioseq` touches and binds each.
+/// conflict adds both Bioseqs too), each with whether the scope bound a handle to it. Object 1's
+/// need none: `AddBioseq` touches and binds each.
 type TouchedBioseqs = FxHashMap<(usize, usize), bool>;
 
 /// One query data source of [`ScopeSources`]: its Bioseqs that the object's lookups find, each

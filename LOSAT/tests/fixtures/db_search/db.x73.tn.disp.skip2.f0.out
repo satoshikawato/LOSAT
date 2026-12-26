@@ -1,0 +1,113 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: skv_n
+           1 sequences; 360 total letters
+
+
+
+Query= AAQ00001.1 one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00001 skipped                                                      18.1    0.022
+
+
+>AAQ00001 subject_title
+Length=360
+
+ Score = 18.1 bits (35),  Expect = 0.022, Method: Compositional matrix adjust.
+ Identities = 7/19 (37%), Positives = 11/19 (58%), Gaps = 0/19 (0%)
+ Frame = +1
+
+Query  62   SCIATFYEWRMEYFGNVAN  80
+            + +  FYE R EYF  + +
+Sbjct  121  NAVNGFYEMRWEYFTAICS  177
+
+
+ Score = 15.8 bits (29),  Expect = 0.14, Method: Compositional matrix adjust.
+ Identities = 5/11 (45%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
+ Frame = -2
+
+Query  60  IWSCIATFYEW  70
+           +WS +A   EW
+Sbjct  59  VWSSVAIPLEW  27
+
+
+ Score = 13.9 bits (24),  Expect = 0.76, Method: Compositional matrix adjust.
+ Identities = 6/29 (21%), Positives = 12/29 (41%), Gaps = 0/29 (0%)
+ Frame = -1
+
+Query  11   HMDAIHMGEYISSRPALRDRKQKVQCLGW  39
+            H D      ++S      DR+ + Q + +
+Sbjct  354  HFDHDSQRVHVSDVHTFVDRRTRSQTVTF  268
+
+
+ Score = 11.9 bits (19),  Expect = 3.3, Method: Compositional matrix adjust.
+ Identities = 4/10 (40%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
+ Frame = +1
+
+Query  53   QWIVCGFIWS  62
+             WI    IW 
+Sbjct  175  SWIFGCVIWQ  204
+
+
+ Score = 11.2 bits (17),  Expect = 5.9, Method: Compositional matrix adjust.
+ Identities = 4/12 (33%), Positives = 4/12 (33%), Gaps = 0/12 (0%)
+ Frame = +1
+
+Query  101  THDETAIGNSHT  112
+            TH        HT
+Sbjct  25   THSNGIATEDHT  60
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.504    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 10379
+
+
+Query= qh hits
+
+Length=320
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.313    0.131    0.404    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 10379
+
+
+  Database: skv_n
+    Posted date:  Dec 26, 2026  10:34 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

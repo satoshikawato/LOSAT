@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "skv_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "skv_p",
+  "number-of-letters": 120,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-26T22:34:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49590,
+  "bytes-to-cache": 218,
+  "files": [
+    "skv_p.pdb",
+    "skv_p.phr",
+    "skv_p.pin",
+    "skv_p.pnd",
+    "skv_p.pni",
+    "skv_p.pog",
+    "skv_p.pos",
+    "skv_p.pot",
+    "skv_p.psq",
+    "skv_p.ptf",
+    "skv_p.pto"
+  ]
+}

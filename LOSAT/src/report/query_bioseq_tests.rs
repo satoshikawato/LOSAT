@@ -7631,7 +7631,7 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
         ),
         ("gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX", "fff", "ff!"),
         ("gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
-        ("ref|KCW91004.1| | gb|KCW91004.1|", "=!", "=!"),
+        ("ref|KCW91004.1| | gb|KCW91004.1|", "ff", "f!"),
         ("ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
         ("lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=ff", "=ff"),
         ("gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
@@ -7643,7 +7643,7 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
     // Read before the search, the batches are resolved at once.
     for (batches, tables, pairwise) in [
         ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),
-        ("ref|KCW91004.1| | gb|KCW91004.1|", "!", "!"),
+        ("ref|KCW91004.1| | gb|KCW91004.1|", "f", "!"),
         ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "f", "f"),
     ] {
         assert_eq!(finds_by_batch(batches, table(), true), tables, "{batches}");

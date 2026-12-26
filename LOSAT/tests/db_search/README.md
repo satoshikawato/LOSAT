@@ -3115,6 +3115,10 @@ run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` e
 lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
 (the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
 second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualdomok` (line PS, PS-FQB-O3, 2026-12-26; rows `db.fqb.o3.dl.domok.*`; `make_pdbchain.py`) is a DELTABLAST
+domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
+`-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
+and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's
@@ -3914,6 +3918,11 @@ before the batch's round 1): rows `db.ps15b5.dsf.tx.*` of `tests/db_search_manif
 `BLASTDB=tests/seqdb/taxdb/btd_empty` NCBI crashes where it looks the taxid 9606 up in the empty `taxdb.btd`: in `lcl|zz8`'s
 domain section with `staxid` (after `lcl|zzq`'s, 186 bytes), else at round 1's prefetch of `-db`'s `gi|888` (after both
 sections, 326 bytes); LOSAT writes those sections, then refuses. The near rows run without a taxonomy database.
+
+`qz2.faa` (line PS, PS-FQB-O3, 2026-12-26): `zq.faa`'s query, then `lcl|Query_2` with the title and letters of `pg`'s record of that id.
+With `-outfmt 5`, whose scope NCBI keeps for the run, and one query per batch (rows `db.fqb.o3.dl.own.*`), the second query shows
+`pg`'s record where the domain database has no sequence of the id (`dm2`), and `wdom2`'s `lcl|Query_2` (`dom q2`, other letters)
+where `wdom2` is the domain database, as its loader is asked first; LOSAT refuses the latter by name.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

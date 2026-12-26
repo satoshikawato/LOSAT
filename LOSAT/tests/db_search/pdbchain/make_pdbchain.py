@@ -112,7 +112,11 @@ the length that the domain loader gives for the id, asked before `-db`'s, so `pd
 200, not its own 220 (rows `db.fqb.o3.dl.doms.*`). `pdbdualdomn` is `pdbdualdom` with the domain's dual record replaced by
 `dom notkept`: DUALDOMN_LETTERS letters that hit no query (`alt_letters`, seed DUALDOMN_SEED), made with the one pdb
 Seq-id 1AB1 chain A and rewritten to 1AB1 chain 321 without a chain-id, so the domain lookup of `pdb|1AB1|A` gives it
-and its load keeps no Bioseq (rows `db.fqb.o3.dl.domn.*`).
+and its load keeps no Bioseq (rows `db.fqb.o3.dl.domn.*`). `pdbdualdomok` holds one profile, `dom ok`: DUALDOMOK_LETTERS
+letters that hit no query (`alt_letters`, seed DUALDOMOK_SEED), more than the queries' 220, with the Seq-id `pdb|1AB1|A`
+as makeprofiledb writes it (no rewrite), so the domain lookup of `pdb|1AB1|A` gives it and its load does not throw:
+with `-show_domain_hits` NCBI's scope takes it for `pdbdual`'s dual record, whose own load throws (rows
+`db.fqb.o3.dl.domok.*`).
 
 `pdbdualnorm` (line PS, PS-FQB-O3) is `pdbdual` with its dual record replaced by a normal record of the same letters (220)
 whose one Seq-id is `pdb|1AB1|A` as makeblastdb writes it: its load does not throw. With `pdbdualdomn` as the domain
@@ -166,7 +170,8 @@ The key lines have the same length, so `.psi` (the first key of each page) does 
 
 Python 3 standard library only; makeblastdb, blastdbcmd, psiblast and makeprofiledb are NCBI's (the comparison oracle
 builds the inputs, under the caller's `flock` on the oracle lock; makeprofiledb writes the build date into the
-index files, so a rebuild of `pdbdualdom`, `pdbdualdoms` and `pdbdualdomn` differs from the files in their dates alone).
+index files, so a rebuild of `pdbdualdom`, `pdbdualdoms`, `pdbdualdomn` and `pdbdualdomok` differs from the files in their
+dates alone).
 """
 import os
 import random
@@ -355,6 +360,7 @@ DATABASES = {
     "pdbdualdom": False,
     "pdbdualdoms": False,
     "pdbdualdomn": False,
+    "pdbdualdomok": False,
 }
 
 # `pdbdualdom` and `pdbdualdoms` (line PS, PS-FQB-O3): DELTABLAST domain databases of DUALDOM, one profile per
@@ -374,7 +380,12 @@ DUALDOMN_LETTERS = 200
 DUALDOMN_SEED = 4242
 DUALDOMN_DUAL = ("dom notkept", 'pdb { mol "1AB1", chain 65, chain-id "A" }')
 DUALDOMN = [DUAL[0], ("x", 1, [("1AB1", 321)]), DUAL[2], DUAL[3]]
-DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn")
+# `pdbdualdomok`'s one record: the letters' length and seed, its title and Seq-id, which `patch` leaves.
+DUALDOMOK_LETTERS = 240
+DUALDOMOK_SEED = 778
+DUALDOMOK_RECORD = ("dom ok", 'pdb { mol "1AB1", chain 65, chain-id "A" }')
+DUALDOMOK = [("x", None, [])]
+DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok")
 # NCBISTDAA's letters by code, the rows of a PSSM column.
 NCBISTDAA = "-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"
 
@@ -534,14 +545,14 @@ def patch(base, db, nucl=False):
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of DUAL for `pdbdualdom` and `pdbdualdoms`, of DUALDOMN for
-    `pdbdualdomn`, of DUALNORM for `pdbdualnorm`) and the header offsets of its index file."""
+    `pdbdualdomn`, of DUALDOMOK for `pdbdualdomok`, of DUALNORM for `pdbdualnorm`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
             "pdbdualy": DUALY, "pdbdualnorm": DUALNORM, "pdbdualdom": DUAL, "pdbdualdoms": DUAL,
-            "pdbdualdomn": DUALDOMN}.get(db, CHAINS)
+            "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -714,6 +725,9 @@ def main(ncbi_bin, names):
             if db == "pdbdualdomn":
                 title, ids = DUALDOMN_DUAL
                 records[1] = (title, alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED), ids)
+            if db == "pdbdualdomok":
+                title, ids = DUALDOMOK_RECORD
+                records = [(title, alt_letters(DUALDOMOK_LETTERS, DUALDOMOK_SEED), ids)]
             make_dualdom(ncbi_bin, work, env, db, records)
             continue
         if db in DUAL_DATABASES:

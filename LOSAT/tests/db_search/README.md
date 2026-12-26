@@ -3122,6 +3122,14 @@ second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queri
 domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
 `-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
 and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
+`pdbchain/pdbdualmh` and `pdbchain/pdbdomkh` (line PS, PS-FQB-O3-L, 2026-12-26; rows `db.fqb.o3l.dl.mh.*` and
+`db.fqb.o3l.dl.domkh.*`; `make_pdbchain.py`) are, as `pdbchain/pdbdualdomh` (rows `db.fqb.o3l.dl.domh.*`), databases whose
+third record holds `pdb|1AB1|A` in a second definition line: NCBI's data loader gives that record for the id once the run
+has loaded it, in place of a load that throws. `pdbdualmh` is such a `-db` (`pdbdual` with another third record), and
+`pdbdomkh` such a domain database, `pdbdualdomh` with the dual record's Seq-ids of `pdbdualdom`, whose load throws.
+Queries: `q_domh_dn.faa` (the third record's letters, then `pdbdualdomn`'s dual record's), `q_dnhdual.faa` and
+`q_hdual.faa` (one query of parts of the records), and for the rows `db.fqb.o3l.dl.own.*` `q_n_own.faa`, whose second query is
+`pdbdualnorm`'s own record of the id.
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's

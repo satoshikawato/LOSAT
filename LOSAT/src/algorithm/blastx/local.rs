@@ -863,25 +863,25 @@ fn write_run(
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
     for (index, (writer, options)) in writers.iter_mut().zip(resolved).enumerate() {
         let mut quiet = io::sink();
-        // A later format's `-html` prolog posts its references' reads as a run of it alone
-        // (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2, review c C3).
-        let (warnings, posts): (&mut dyn Write, Option<&mut dyn Write>) = if index == 0 {
-            (
-                &mut **diagnostics,
-                html_posts
-                    .as_deref_mut()
-                    .map(|posts| posts as &mut dyn Write),
-            )
+        let caller_posts = html_posts
+            .as_deref_mut()
+            .map(|posts| posts as &mut dyn Write);
+        // A later format's `-html` prolog posts its references' reads as a run of it alone, also
+        // without a receiver (`report::write_prolog`'s `html_posts`; line RG T4a2 fix round 2,
+        // review c C3).
+        let (mut warnings, posts) = if index == 0 || later.is_some() {
+            let place = (&mut *later, index, later_search);
+            let warnings = run_part_stderr(place, index == 0, &mut **diagnostics, &mut quiet);
+            (warnings, caller_posts)
         } else {
-            let posts = crate::report::query_warnings::html_posts_sink(
-                html_posts
-                    .as_deref_mut()
-                    .map(|posts| posts as &mut dyn Write),
-                &mut **diagnostics,
-            );
-            (&mut quiet, Some(posts))
+            let posts =
+                crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
+            (
+                crate::api::local_blast::ReportStderr::Diagnostics(&mut quiet),
+                Some(posts),
+            )
         };
-        report::write_prolog(writer, warnings, posts, options, subjects, &shown)
+        report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
             .map_err(report_error)?;
         if let Some(document) = &mut documents[index] {
             let mut start = Vec::new();
@@ -1428,11 +1428,12 @@ fn write_run(
         archive,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
-    // The first format that is still written writes the warnings of the epilogs. They are not
-    // the archive's messages where that format is another: a run of the archive alone writes no
-    // epilog warning (outfmt 7's formatter's `x_CheckTaxDB`), so the epilogs mute the archive's
-    // handle in turn as the batches' formats do (`SearchFormats`; the other programs write their
-    // epilogs within those formats).
+    // Each format's epilog writes its warnings where its prolog does (`run_part_stderr`; the first
+    // format is the first one that is still written). They are not the archive's messages where
+    // that format is another: a run of the archive alone writes no epilog warning (outfmt 7's
+    // formatter's `x_CheckTaxDB`), so the epilogs mute the archive's handle in turn as the
+    // batches' formats do (`SearchFormats`; the other programs write their epilogs within those
+    // formats).
     let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
     let mut held = refusals.borrow_mut();
     let refusals = &mut **held;
@@ -1450,14 +1451,12 @@ fn write_run(
             handle.set_muted(options.outfmt != 11);
         }
         let mut quiet = io::sink();
-        let warnings: &mut dyn Write = if Some(index) == first {
-            &mut **diagnostics
-        } else {
-            &mut quiet
-        };
+        let place = (&mut *later, index, later_search);
+        let mut warnings =
+            run_part_stderr(place, Some(index) == first, &mut **diagnostics, &mut quiet);
         let ended = report::write_epilog(
             writer,
-            warnings,
+            &mut warnings,
             options,
             subjects,
             &shown,
@@ -1481,6 +1480,39 @@ fn write_run(
         found: run_found,
         scores: run_scores,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+/// Where the prolog and the epilog of the format at `index` write their standard error (the
+/// warnings of the formatters that they make, `x_CheckTaxDB`): as its batches' reports, to the
+/// caller's receiver of the format (`local_blast::later_receivers`), and for the call's `first`
+/// written format, not in a later search of the call, to the diagnostics too. Without receivers
+/// the first format's go to the diagnostics and a later one's nowhere (`quiet`).
+fn run_part_stderr<'s>(
+    (later, index, later_search): (&'s mut Option<&mut [Vec<u8>]>, usize, bool),
+    first: bool,
+    diagnostics: &'s mut dyn Write,
+    quiet: &'s mut io::Sink,
+) -> crate::api::local_blast::ReportStderr<'s> {
+    use crate::api::local_blast::{later_receivers, LaterReceivers, ReportStderr};
+    // `None`: only the queries' warnings, which neither part writes, ask for the format.
+    let copies = first && !later_search;
+    match later_receivers(|| None, later, index, later_search, copies) {
+        LaterReceivers {
+            copy: Some(receiver),
+            ..
+        } => ReportStderr::Copied {
+            diagnostics,
+            receiver,
+            shared_posts: None,
+        },
+        LaterReceivers {
+            own: Some(receiver),
+            ..
+        } => ReportStderr::Own(receiver),
+        _ if first => ReportStderr::Diagnostics(diagnostics),
+        _ => ReportStderr::Diagnostics(quiet),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200

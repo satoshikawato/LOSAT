@@ -364,6 +364,28 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
+// The formatter that a format's prolog (outfmt 20) or epilog (outfmt 7) makes warns of a taxonomy
+// database that is not there, as each query's does: a line of that format's run alone, which its
+// receiver holds at any place among BLASTX's formats (it went to the diagnostics from the first
+// format and nowhere from a later one; line WQA's walk F2, 2026-12-27).
+#[test]
+fn blastxs_receivers_hold_the_warnings_of_prologs_and_epilogs() {
+    let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
+    let twenty = "20 qseqid sscinames";
+    let (program, db, query) = DUP2[2];
+    let query = format!("tests/db_search/q1c/{query}");
+    let argv = ["losat", program, "-db", db, "-query", &query];
+    for formats in [
+        [seven, six, twenty],
+        [twenty, six, seven],
+        ["0", twenty, seven],
+    ] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
 /// An observer that keeps each query's statistics and the formats whose HSPs it is told of.
 #[derive(Default)]
 struct Seen {

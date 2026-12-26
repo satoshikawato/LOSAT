@@ -286,11 +286,12 @@ def experiment(case, args, label, log, save):
     info,opts=prepare(folder,case)
     log("input",**info)
     prefix=str(folder/"prot")
-    if shutil.which("makeblastdb"):
+    if shutil.which("makeblastdb") and args.index!=35:
         mk=["makeblastdb"]
     else:
         mk=[BINS[0],"makeblastdb"]
     make=[*mk,"-dbtype","prot","-in",str(folder/"db.fa"),"-out",prefix,"-blastdb_version","4"]
+    if args.index==35: make=make[:-2]
     start=time.monotonic()
     sp.run(make,env=ENV,check=True,stdout=sp.DEVNULL)
     log("build",cmd=make,elapsed=time.monotonic()-start,

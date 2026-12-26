@@ -288,8 +288,10 @@ impl BlastpPrelimKernel<'_> {
         // extension `$extend` (and its leading arguments): `extend_two_hit_blosum62` for BLOSUM62,
         // `extend_two_hit_table` of the search's matrix for another one (item SC2b). Each
         // expansion is a closure type of its own, so BLOSUM62's loops keep their own instances.
+        let b_config = blastp::x_ungapped_sent::bfilter::config();
         let checking=blastp::pair_lab::audit();
         let events=std::cell::Cell::new(0u64);
+        let outcomes=std::cell::Cell::new(0u64);
         let ncalls=std::cell::Cell::new(0u64);
         let nexts=std::cell::Cell::new(0u64);
         let ext_ns=std::cell::Cell::new(0u128);
@@ -349,6 +351,12 @@ impl BlastpPrelimKernel<'_> {
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
                     if let Some(t)=tick {ext_ns.set(ext_ns.get()+t.elapsed().as_nanos());}
+                    if checking && b_config.mode==0 {
+                        let z=&ungapped_hit.ungapped_data;
+                        for x in [z.q_start,z.s_start,z.length,z.score,ungapped_hit.right_extend as i32,ungapped_hit.s_last_off]{
+                            outcomes.set(outcomes.get().wrapping_mul(1099511628211)^u64::from(x as u32));
+                        }
+                    }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -477,7 +485,7 @@ impl BlastpPrelimKernel<'_> {
         // closure is a type of its own, so the loops of the closure above keep their own
         // instances.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155
-        let b_config = blastp::x_ungapped_sent::bfilter::config();
+
         macro_rules! x_candidate_sent {
             ($sent_query:expr, $sent_subject:expr) => {
                 |query_offset: i32,
@@ -548,6 +556,12 @@ impl BlastpPrelimKernel<'_> {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
                     // (as in the closure above)
                     if let Some(t)=tick {ext_ns.set(ext_ns.get()+t.elapsed().as_nanos());}
+                    if checking && b_config.mode==0 {
+                        let z=&ungapped_hit.ungapped_data;
+                        for x in [z.q_start,z.s_start,z.length,z.score,ungapped_hit.right_extend as i32,ungapped_hit.s_last_off]{
+                            outcomes.set(outcomes.get().wrapping_mul(1099511628211)^u64::from(x as u32));
+                        }
+                    }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -951,7 +965,11 @@ impl BlastpPrelimKernel<'_> {
             for (qi,list) in &subject_result.x_compact_hsp_lists{
                 late=late.wrapping_mul(1099511628211)^digest(format!("{} {:?}",qi,list.hsps).as_bytes());
             }
-            eprintln!("PAIR_TRACE oid={} ext={}.{} init={} late={}",s_idx,nexts.get(),events.get(),initial,late);
+            if b_config.mode==0 {
+                eprintln!("PAIR_TRACE oid={} ext={}.{} init={} late={} result={}",s_idx,nexts.get(),events.get(),initial,late,outcomes.get());
+            } else {
+                eprintln!("PAIR_TRACE oid={} ext={}.{} init={} late={}",s_idx,nexts.get(),events.get(),initial,late);
+            }
         }
     }
 

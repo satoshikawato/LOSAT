@@ -17,7 +17,7 @@ fn key(w:usize)->usize {
 pub(crate) fn mode()->u8 {
     static M:OnceLock<u8>=OnceLock::new();
     *M.get_or_init(|| match std::env::var("LOSAT_PAIR").as_deref() {
-        Ok("a"|"ab")=>1, Ok("a2"|"ab2")=>2, Ok("a3"|"ab3")=>3, _=>0,
+        Ok("a"|"ab")=>1, Ok("a2"|"ab2")=>2, Ok("a3"|"ab3")=>3, Ok("a4"|"ab4")=>4, Ok("a5"|"ab5")=>5, _=>0,
     })
 }
 pub(crate) fn audit()->bool {
@@ -25,7 +25,7 @@ pub(crate) fn audit()->bool {
     *A.get_or_init(||std::env::var("LOSAT_PAIR_AUDIT").as_deref()==Ok("1"))
 }
 pub(crate) fn bytes(default:u64)->u64 {
-    match mode() {1|2=>2<<20,3=>4<<20,_=>default}
+    match mode() {1|2|4=>2<<20,3|5=>4<<20,_=>default}
 }
 #[derive(Default)]
 struct Tile {
@@ -117,6 +117,16 @@ fn build<K:XCell>(t:&mut Tile,l:&BlastAaLookupTable<K>,ctx:&[QueryContext],span:
     let (mut posts,mut probes,mut pairs,mut near)=(0u64,0u64,0u64,0u64);
     let (mut fill_ns,mut probe_ns,mut near_ns)=(0u128,0u128,0u128);
     // Generation in the high bits, per-distance posting chain in the low bits.
+    // Dual join. A4 and A5 store the positions of b on the database side,
+    // walking the original inverse query entries exactly once per valid (a,d).
+    // The first word and distance are fixed, the lookup key is the second word.
+    // The table has one chain per b. All ranks are still from the actual lookup.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-99
+    let invert=mode()>=4;
+    let mut links=Vec::<u32>::new();
+    let mut dh=vec![0u32;N+1];
+    let mut touched=Vec::<u16>::new();
+    let mut inspected=0u64;
     let mut heads=vec![0u64;N+1];
     let mut nodes=vec![(0u32,0u16,0u16)];
     for (a,sites) in loc.iter().enumerate(){
@@ -124,6 +134,63 @@ fn build<K:XCell>(t:&mut Tile,l:&BlastAaLookupTable<K>,ctx:&[QueryContext],span:
         let ah=l.backbone[key(a)].hits(&l.overflow);
         for d in 3..40usize {
             let start=measure.then(Instant::now);
+            if invert {
+                links.resize(sites.len(),0);
+                touched.clear();
+                for (i,&pos) in sites.iter().enumerate(){
+                    let b=t.words[pos as usize+d];
+                    if b==NONE {continue}
+                    let head=&mut dh[b as usize];
+                    links[i]=*head;
+                    *head=i as u32+1;
+                    touched.push(b);
+                }
+                if let Some(x)=start{fill_ns+=x.elapsed().as_nanos();posts+=touched.len() as u64;}
+                let check=measure.then(Instant::now);
+                for (ra,h) in ah.iter().enumerate(){
+                    let q=h.q() as usize;
+                    if q+d>=ends[q] {continue}
+                    let row=&rev[q+d];
+                    if measure{inspected+=row.len() as u64;}
+                    for &(b,rb) in row{
+                        let mut z=dh[b as usize];
+                        while z!=0{
+                            let i=(z-1) as usize;
+                            let j=sites[i] as usize;
+                            z=links[i];
+                    mark(t,j,ra);
+                    mark(t,j+d,rb as usize);
+                    if measure {pairs+=1;}
+                    if fast && (5..=37).contains(&d){continue}
+                    let sample=measure && (pairs&127)==0;
+                    let stamp_h=sample.then(Instant::now);
+                    if !fast {
+                        for (s,p) in [(j,q),(j+d,q+d)] {
+                            for k in [1usize,2] {
+                                halo(&rev,&bloom,t,s+k,p+k);
+                                if p>=k {halo(&rev,&bloom,t,s-k,p-k);}
+                            }
+                        }
+                        near+=8;
+                    }else if d<=4 {
+                        // Other offsets form another pair with the opposite endpoint.
+                        halo(&rev,&bloom,t,j+2,q+2);near+=1;
+                        if d==3{halo(&rev,&bloom,t,j+1,q+1);near+=1;}
+                    }else{
+                        for k in (40-d)..=2{
+                            if q>=k{halo(&rev,&bloom,t,j-k,q-k);}
+                            halo(&rev,&bloom,t,j+d+k,q+d+k);near+=2;
+                        }
+                    }
+                    if let Some(x)=stamp_h{near_ns+=x.elapsed().as_nanos();}
+
+                        }
+                    }
+                }
+                for &b in &touched {dh[b as usize]=0;}
+                if let Some(x)=check{probe_ns+=x.elapsed().as_nanos();}
+                continue
+            }
             let stamp=((a*40+d) as u64)<<32;
             nodes.truncate(1);
             for (r,h) in ah.iter().enumerate() {
@@ -181,7 +248,7 @@ fn build<K:XCell>(t:&mut Tile,l:&BlastAaLookupTable<K>,ctx:&[QueryContext],span:
         }
     }
     if measure {
-        eprintln!("PAIR_A built=1 hits={hits} posts={posts} probes={probes} pairs={pairs} near={near} bitmap_max={} prep_ns={prep_ns} fill_ns={fill_ns} probe_ns={probe_ns} halo_sample_ns={near_ns}",total*8);
+        eprintln!("PAIR_A built=1 hits={hits} posts={posts} inspected={inspected} probes={probes} pairs={pairs} near={near} bitmap_max={} prep_ns={prep_ns} fill_ns={fill_ns} probe_ns={probe_ns} halo_sample_ns={near_ns}",total*8);
     }
     true
 }

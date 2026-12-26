@@ -2349,6 +2349,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::SeqAligns,
+            None,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2361,7 +2362,8 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             &database,
             (&hit_lists, &[]),
             [(&(0..1), Some(0))],
-            shared::TitleReads::SeqAligns
+            shared::TitleReads::SeqAligns,
+            None,
         )
         .unwrap()
         .is_empty());
@@ -2379,6 +2381,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::Prefetched,
+            None,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2388,7 +2391,8 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             &database,
             (&hit_lists, &[]),
             [(&(0..1), Some(0))],
-            shared::TitleReads::Prefetched
+            shared::TitleReads::Prefetched,
+            None,
         )
         .unwrap()
         .is_empty());
@@ -3500,6 +3504,7 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
                 (&hit_lists, &[]),
                 batches,
                 shared::TitleReads::Prefetched,
+                None,
             )
             .unwrap();
         assert!(posts.is_empty());
@@ -3555,6 +3560,7 @@ fn check_seq_aligns(
                 (&hit_lists, &[]),
                 spans,
                 shared::TitleReads::Prefetched,
+                None,
             )
             .unwrap();
         assert!(posts.is_empty());

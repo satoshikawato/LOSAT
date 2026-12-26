@@ -2241,6 +2241,7 @@ pub(super) fn prefetch_reported_subjects(
                     )
                 }),
                 title_reads,
+                reports.delta_result.map(|result| result.title_loads),
             )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).

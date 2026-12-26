@@ -25,7 +25,8 @@ fn losat(program: &str) -> Command {
 }
 
 /// A search of a version 4 database of `subjects` (title and letters; `QZQZ` in a title becomes
-/// `Q\xE9QZ` in the header file) with `queries`, in batches of one query each.
+/// `Q\xE9QZ` in the header file) with `queries`, in batches of one query each (where
+/// `environment` gives no other `BATCH_SIZE`).
 struct Case {
     program: &'static str,
     options: &'static [&'static str],
@@ -56,7 +57,10 @@ fn subjects(
 
 impl Case {
     fn write(&self, dir: &Path) -> (PathBuf, PathBuf) {
-        let nucleotide = !matches!(self.program, "blastp" | "psiblast" | "blastx");
+        let nucleotide = !matches!(
+            self.program,
+            "blastp" | "psiblast" | "deltablast" | "blastx"
+        );
         let mut fasta = String::new();
         for (title, letters) in &self.subjects {
             fasta.push_str(&format!(">{title}\n{letters}\n"));
@@ -426,4 +430,52 @@ fn a_title_whose_slot_an_open_load_may_take_is_refused_blastn() {
     };
     batches(&[]).check("unsA_lo", &rows, x1_posts(1));
     batches(&[STORED]).check_end("uns_lo", &rows, x1_posts(1), Some(HELD_OR_NOT));
+}
+
+// DELTABLAST makes the Seq-aligns of all of a batch's queries before the batch's one prefetch:
+// the load of x257 (Q1) comes after Q2's read of x1 and takes its slot, so the title posts again
+// at Q3, in the next batch.
+#[test]
+fn a_title_posts_again_after_a_load_of_its_batch_deltablast() {
+    delta_batches(
+        &[("BATCH_SIZE", "20")],
+        &[DELTA_BOTH, DELTA_ZERO, DELTA_ZERO],
+    )
+    .check("delta_batch_of_two", &["Q1 x5", "Q1 x257"], x1_posts(2));
+}
+
+// And both queries' reads of x1 follow each other where Q1 meets it too, after x257.
+#[test]
+fn a_title_posts_once_in_a_batch_whose_loads_follow_its_reads_deltablast() {
+    let both = format!("{DELTA_ZERO}NNNNN{DELTA_BOTH}");
+    delta_batches(&[("BATCH_SIZE", "200")], &[&both, DELTA_ZERO]).check(
+        "delta_one_batch",
+        &["Q1 x5", "Q1 x5", "Q1 x257"],
+        x1_posts(1),
+    );
+}
+
+/// A query that aligns x5 and x257 of [`delta_batches`], and one that meets x1 with score 0 alone.
+const DELTA_BOTH: &str = "HCDWNNHCWKDEHC";
+const DELTA_ZERO: &str = "KERRKKRKKKKRK";
+
+/// DELTABLAST with the batch size of `environment`.
+fn delta_batches(environment: &'static [(&'static str, &'static str)], queries: &[&str]) -> Case {
+    let mut subjects = subjects("GG", (ZERO, "RKKEKREREKRRKKEKKKQ"), (CLEAN, "HCDWNNHCWKDE"));
+    subjects[5].1 = DELTA_BOTH;
+    Case {
+        program: "deltablast",
+        options: &[
+            "-evalue",
+            "1e6",
+            "-seg",
+            "no",
+            "-rpsdb",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/dlz/dg"),
+        ],
+        outfmt: "6",
+        environment,
+        subjects,
+        queries: queries.iter().map(|query| query.to_string()).collect(),
+    }
 }

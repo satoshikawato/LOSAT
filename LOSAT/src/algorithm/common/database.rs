@@ -7519,14 +7519,7 @@ fn batch_title_loads(
                 });
         }
         TitleReads::Prefetched => db.prefetch_blobs(subjects),
-        TitleReads::Reports if replaced => {
-            for at in subjects
-                .iter()
-                .filter_map(|&ordinal| db.location_of(ordinal))
-            {
-                db.header_load_unsure(at, false);
-            }
-        }
+        TitleReads::Reports if replaced => unsure_title_loads(db, subjects),
         TitleReads::Reports | TitleReads::SeqAligns => {}
     }
     // The loads' posts with that warning: their refusal, which a stop of the prefetch drops.
@@ -7534,6 +7527,19 @@ fn batch_title_loads(
         posts.loads = Err(utf8_title_order_refusal(db, reads, program));
     }
     Ok((posts, unasked))
+}
+
+/// The loads of a batch's subjects `subjects`, which LOSAT does not model
+/// ([`TitleReads::Reports`]), after the reads of its Seq-aligns: each may leave its header record
+/// in its slot of NCBI's cache or not (`SeqDb::header_load_unsure`).
+#[cold]
+pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
+    for at in subjects
+        .iter()
+        .filter_map(|&ordinal| db.location_of(ordinal))
+    {
+        db.header_load_unsure(at, false);
+    }
 }
 
 /// LOSAT's refusal of a batch whose reads post NCBI's warning of a UTF8String header (803.10) and

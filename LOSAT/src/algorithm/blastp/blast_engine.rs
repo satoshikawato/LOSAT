@@ -11415,6 +11415,11 @@ struct DeltaResult<'a> {
     /// written (`psi_round::write_delta_batch_archive`): the loads of all of the batch's results
     /// come before its lookups (`db_subject::refuse_weak_reads`'s `archive_written`).
     last: bool,
+    /// The ordinals of the subjects that the batch's one prefetch loads, where a title of the
+    /// database posts: each call adds its own (`ListedTitles::title_posts`), as NCBI makes the
+    /// Seq-aligns of all of the batch's results before the first load
+    /// (`psi_round::search_delta_batch` takes the loads after the last call's reads).
+    title_loads: &'a std::sync::Mutex<Vec<u32>>,
 }
 
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the queries of the run whose block a call of the block search

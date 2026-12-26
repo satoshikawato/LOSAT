@@ -2130,6 +2130,9 @@ fn search_delta_batch(
     } else {
         Vec::new()
     };
+    // The loads of the batch's one prefetch in NCBI's cache of header records
+    // (`DeltaResult::title_loads`).
+    let title_loads = std::sync::Mutex::new(Vec::new());
     let phases = if one_round {
         [false, true]
     } else {
@@ -2250,6 +2253,7 @@ fn search_delta_batch(
                 // of its call's subject 0.
                 first_subject: at % results,
                 last: at == last,
+                title_loads: &title_loads,
             });
             let done = prefetch_call(
                 searched,
@@ -2278,6 +2282,15 @@ fn search_delta_batch(
                     return Err(error);
                 }
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
+        // `CDeltaBlast::Run` has made the Seq-aligns of every query of the batch before the
+        // application's one prefetch of them all: the loads follow all of the calls' reads.
+        if let Some(database) = subject_source.database() {
+            let loads = title_loads.lock().expect("the batch's loads");
+            crate::algorithm::common::database::unsure_title_loads(database.seqdb(), &loads);
         }
     }
     let first_searched = prefetched

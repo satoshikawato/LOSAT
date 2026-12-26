@@ -4833,12 +4833,15 @@ impl ListedTitles<'_> {
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
     /// (`SeqDb::replaced_titles`). `traceback`: the reads of the lists before an app's cut of them
     /// after the traceback, by query, which NCBI's Seq-aligns and prefetch take; empty without one.
+    /// `delta_loads`: a call of deltablast's round 1, whose batch's loads come after the reads of
+    /// all of its calls, adds its subjects there (`DeltaResult::title_loads`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
         (hit_lists, traceback): (&[Option<BlastpHitList>], &[TracebackTitles]),
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         title_reads: shared::TitleReads,
+        delta_loads: Option<&std::sync::Mutex<Vec<u32>>>,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -4874,6 +4877,14 @@ impl ListedTitles<'_> {
                         .collect(),
                     shared::BatchSubjects::of(aligned),
                 )
+            };
+            let title_reads = match delta_loads {
+                Some(loads) => {
+                    let mut loads = loads.lock().expect("the batch's loads");
+                    loads.extend_from_slice(subjects.listed());
+                    shared::TitleReads::SeqAligns
+                }
+                None => title_reads,
             };
             // Whether the batch posts the call's warning of a UTF8String header on the
             // diagnostics: its read, where no load of the model posted it before

@@ -33,12 +33,14 @@
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
-//! its own pool with the bound of `X_BYTES`); a buffer that
-//! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
-//! since idle copies of it would only add to those in use. A worker that keeps its own buffer
-//! below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and BLASTP,
-//! `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back after
-//! (`x_keep`), so that it does not keep an outlier's room.
+//! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
+//! lookup tables, done after each range of a build's step 2 and freed when its lists are made
+//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`); a
+//! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
+//! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
+//! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and
+//! BLASTP, `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back
+//! after (`x_keep`), so that it does not keep an outlier's room.
 
 /// No NCBI counterpart: the buffers from which a buffer is mapped (Linux with glibc).
 pub(crate) const X_MAPPED_FROM: usize = 1 << 20;
@@ -232,6 +234,17 @@ struct XPoolState<T> {
     lent: Vec<(usize, usize)>,
 }
 
+impl<T> XPoolState<T> {
+    // Records `v`, lent out, with its `touched` bytes at its address. A buffer lent before at
+    // this address and never given back (dropped on an error path, or kept by its user without
+    // `x_disown`) left its entry; this one replaces it.
+    fn lend(&mut self, v: &[T], touched: usize) {
+        let addr = v.as_ptr() as usize;
+        self.lent.retain(|&(a, _)| a != addr);
+        self.lent.push((addr, touched));
+    }
+}
+
 impl<T: Copy> XPool<T> {
     /// A pool whose idle buffers may hold `idle_bytes()` touched bytes.
     pub(crate) const fn new(idle_bytes: fn() -> usize) -> Self {
@@ -364,11 +377,7 @@ impl<T: Copy> XPool<T> {
         // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
         let (v, touched) = st.idle.remove(pick);
         st.idle_touched -= touched;
-        let addr = v.as_ptr() as usize;
-        // A buffer lent before at this address and never given back (dropped on an error path,
-        // or kept by its user without `x_disown`) left its entry; this one replaces it.
-        st.lent.retain(|&(a, _)| a != addr);
-        st.lent.push((addr, touched));
+        st.lend(&v, touched);
         Some(v)
     }
 
@@ -402,7 +411,8 @@ impl<T: Copy> XPool<T> {
     }
 
     /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search).
+    /// the process is closed, and its frames would stay resident until the next search; a joint
+    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -412,19 +422,48 @@ impl<T: Copy> XPool<T> {
         drop(freed);
     }
 
+    /// No NCBI counterpart: the idle buffer of the largest capacity, emptied and grown or shrunk
+    /// in place to a capacity of `cap` elements, never below (`reserve_exact` / `shrink_to`: glibc
+    /// moves a mapped block with `mremap`, and a shrunk block's tail is unmapped), for a full
+    /// table's overflow (`x_pair_lut_wide.rs` `XWideBlocks::x_overflow`); `None` when there is
+    /// none. It is recorded as lent at its address after that, with the bytes it touched up to its
+    /// new capacity (those still resident), so that `give` counts them and not only the elements
+    /// it then holds.
+    pub(crate) fn x_take_largest(&self, cap: usize) -> Option<Vec<T>> {
+        let (mut v, touched) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
+            let (v, touched) = st.idle.remove(i);
+            st.idle_touched -= touched;
+            (v, touched)
+        };
+        v.clear();
+        if v.capacity() < cap {
+            v.reserve_exact(cap);
+        } else if v.capacity() > cap {
+            v.shrink_to(cap);
+        }
+        let held = touched.min(v.capacity().saturating_mul(std::mem::size_of::<T>().max(1)));
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lend(&v, held);
+        Some(v)
+    }
+
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.
     /// Idle buffers beyond the pool's bound of touched bytes are freed, the oldest first; a buffer
-    /// that alone touched more is freed at once.
-    pub(crate) fn give(&self, v: &mut Vec<T>) {
+    /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
+    /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.
+    pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
-            return;
+            return false;
         }
         let v = std::mem::take(v);
         let used = v.len() * size;
         let mut freed = Vec::new();
+        let kept;
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let addr = v.as_ptr() as usize;
@@ -434,12 +473,14 @@ impl<T: Copy> XPool<T> {
             };
             let touched = used.max(before);
             let cap = (self.idle_bytes)();
-            if touched > cap {
-                freed.push(v);
-            } else {
+            kept = touched <= cap;
+            if kept {
                 st.idle_touched += touched;
                 st.idle.push((v, touched));
+            } else {
+                freed.push(v);
             }
+            // A kept `v`, alone within the bound, is never freed here.
             while st.idle_touched > cap && !st.idle.is_empty() {
                 let (old, t) = st.idle.remove(0);
                 st.idle_touched -= t;
@@ -447,6 +488,7 @@ impl<T: Copy> XPool<T> {
             }
         }
         drop(freed);
+        kept
     }
 
     /// Whether an idle buffer with backing pointer `addr` is currently held by the pool.
@@ -454,6 +496,27 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
+
+    /// The idle buffers: (address, capacity, touched bytes), ascending.
+    #[cfg(test)]
+    pub(crate) fn x_idle(&self) -> Vec<(usize, usize, usize)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle: Vec<(usize, usize, usize)> = st
+            .idle
+            .iter()
+            .map(|(v, touched)| (v.as_ptr() as usize, v.capacity(), *touched))
+            .collect();
+        idle.sort_unstable();
+        idle
+    }
+
+    /// The buffers lent out whose address the pool still holds (`take` lends; `give` and
+    /// `x_disown` forget): 0 once every buffer a user took went back or was forgotten.
+    #[cfg(test)]
+    pub(crate) fn x_lent_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lent.len()
     }
 
     /// The number of idle buffers the pool holds.

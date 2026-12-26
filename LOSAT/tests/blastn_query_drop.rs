@@ -313,6 +313,102 @@ fn the_reports_with_query_letters_keep_them() {
     }
 }
 
+// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter,
+// before the reading of the queries and the store's decision (line D35-E1). Against a database
+// without parsed Seq-ids the records read before the search are packed as read, from a file under
+// two batches and from standard input, and the batch drops every record's letters after its
+// encoding, with or without `-parse_deflines`; against one with them the store does not act (no
+// `x_bn_q_pack` nor `x_bn_q_drop` line): every record keeps its letters for the SEQ of a sequence
+// that NCBI finds as a query (`x_query_drop::Rule::found_queries`). The reports and the messages
+// are those of `LOSAT_X_BNQPACK=0`.
+#[test]
+fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = TestDir::new("sam-sq-db");
+    let (query, db) = inputs(&dir);
+    let parsed = parsed_db(&dir);
+    let text = std::fs::read(&query).expect("read the queries");
+    let run = |database: &Path, words: &[&str], stdin: bool, extra: &[(&str, &str)]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        for (name, _) in std::env::vars_os() {
+            let name_text = name.to_string_lossy();
+            if (name_text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
+                || matches!(
+                    &*name_text,
+                    "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE"
+                )
+            {
+                command.env_remove(name);
+            }
+        }
+        command.args(["blastn", "-task", "megablast", "-query"]);
+        if stdin {
+            command.arg("-");
+        } else {
+            command.arg(&query);
+        }
+        let mut child = command
+            .arg("-db")
+            .arg(database)
+            .args(words)
+            .args(["-num_threads", "1"])
+            .envs(extra.iter().copied())
+            .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run LOSAT");
+        if let Some(mut input) = child.stdin.take() {
+            input.write_all(&text).expect("write the queries");
+        }
+        let output = child.wait_with_output().expect("wait for LOSAT");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{words:?} {extra:?}: {stderr}");
+        (output.stdout, stderr)
+    };
+    let messages = |stderr: &str| -> Vec<String> {
+        stderr
+            .lines()
+            .filter(|line| !line.starts_with("[TIMING]"))
+            .map(str::to_owned)
+            .collect()
+    };
+    for (database, stored) in [(db.as_path(), true), (parsed.as_path(), false)] {
+        for words in [
+            &["-outfmt", "17 SQ"][..],
+            &["-outfmt", "17 SQ", "-parse_deflines"],
+        ] {
+            for stdin in [false, true] {
+                let what = format!("-db {} {words:?} stdin {stdin}", database.display());
+                let (default, stderr) = run(database, words, stdin, &[TIMING]);
+                assert!(!default.is_empty(), "{what}: no report");
+                let packed = timing_counts(&stderr, "x_bn_q_pack");
+                if stored {
+                    let packed =
+                        packed.unwrap_or_else(|| panic!("{what}: nothing packed: {stderr}"));
+                    assert!(packed[0] > 0, "{what}: {packed:?}");
+                } else {
+                    assert_eq!(packed, None, "{what}: packed");
+                }
+                assert_eq!(
+                    timing_counts(&stderr, "x_bn_q_drop"),
+                    stored.then_some([1, 5, 6_050]),
+                    "{what}: letters dropped"
+                );
+                let (report, off_stderr) = run(database, words, stdin, &[TIMING, SWITCH_OFF]);
+                assert!(report == default, "{what} {SWITCH_OFF:?}");
+                assert_eq!(
+                    messages(&stderr),
+                    messages(&off_stderr),
+                    "{what} {SWITCH_OFF:?}"
+                );
+                assert_eq!(timing_counts(&off_stderr, "x_bn_q_pack"), None, "{what}");
+            }
+        }
+    }
+}
+
 // `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query of their id
 // (line RG-XT item X7-6): SAM's `SQ` writes such a record's SEQ from the found query's letters,
 // and the store acts there too (review RR of #1991, N2). A run without a find drops the letters

@@ -318,7 +318,7 @@ pub(crate) struct PsiRoundIo {
     /// `None` for the other rounds.
     pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
     /// psiblast's call whose archive shares the search of the formats before it at rounds and
-    /// fails alone (`LOSAT_X_PSIARCH`, `api::run::joined_archives`): each PSSM that the call makes
+    /// fails alone (`LOSAT_X_PSIARCH`, `api::alone::joined_archives`): each PSSM that the call makes
     /// keeps the reads of the subjects that make it (`RoundOutcome::archive_keys`,
     /// `ApartPssm::archive_keys`), with which the round driver tells, by line of the query's
     /// rounds, whether the archives that the line holds would make the same PSSM in their own run
@@ -396,7 +396,7 @@ pub(crate) struct RoundOutcome {
     /// subjects that make the PSSM made after this round (`next`; set where it is made,
     /// `PssmMaking::make`), with which the round driver tells whether the archives of the line
     /// that searches that PSSM would make the same in their own run, and stops them after this
-    /// round where they may not (`api::archive_rerun::ArchiveDiverged`); `None` where the round
+    /// round where they may not (`api::alone::ArchiveDiverged`); `None` where the round
     /// makes no PSSM or the call keeps no reads.
     pub(crate) archive_keys:
         Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,

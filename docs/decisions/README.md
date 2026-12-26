@@ -6,6 +6,8 @@ of the work lines and their stages, and [`SWITCH_APPROVALS.md`](SWITCH_APPROVALS
 the conditional switches. The Product Decisions are in [`docs/product_decisions/`](../product_decisions/README.md).
 A registry is its file and the files in its fragment directory (`OWNER_DECISIONS.d/`, `LINE_IDS.d/`,
 `SWITCH_APPROVALS.d/`), read in the order of their numbers.
+A `path:line` cite in a row points at the code as of the merge of the pull request that last changed
+that row; `git blame` on the row's line finds it.
 
 ## Adding a row
 

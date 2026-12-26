@@ -385,18 +385,20 @@ fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
 // `[BLAST] LONG_SEQID` registry value, false by default.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
 // A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
-// scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
-// of its Seq-ids and their first GI (filled by `x_FillAlnDispParams` from the Bioseq handle,
-// showalign.cpp:2262-2267), whose test is
+// scope finds in a subject's place, that holds no binary definition lines) is written by its
+// own branch, from the `WorstRank`-best id of its Seq-ids and their first GI (filled by
+// `x_FillAlnDispParams` from the Bioseq handle, showalign.cpp:2262-2267), whose test is
 // `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
 // where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
 // label.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
 /// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
-/// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
-/// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
-/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
+/// one line of a Bioseq without Blast-def-lines (`ParsedSubject::heading_of_bioseq`: a request
+/// Bioseq that holds no binary definition lines), whose id NCBI leaves out where it holds
+/// `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's, or a request Bioseq's that holds
+/// binary definition lines, only where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`);
+/// `gi|N|` stays.
 pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
     let Some(id) = defline.display_id() else {
         return;

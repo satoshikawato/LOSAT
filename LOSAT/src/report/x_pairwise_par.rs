@@ -228,42 +228,94 @@ impl HeadingState {
 /// display's headings: its writer (`pairwise::write_subject_alignments_part`) and its ranks
 /// (`QueryGroup::heading`) fold this step (`HeadingState::tries`, `HeadingState::then`).
 pub(crate) fn heading_state<H: SubjectStarts>(
-    hits: (&[&PairwiseHit], &[HspIndex]),
-    at: usize,
-    entry: Option<ShownHsp>,
-    heading_of: impl Fn(u32) -> H,
-    same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
-) -> HeadingState {
-    made_heading_state(hits, at, entry, heading_of, same_ids, |_, _| ())
-}
-
-/// `heading_state`, handing each title that a tried heading made (`SubjectStarts::starts`) to
-/// `made` with its subject index (the walk's, `QueryGroup::heading`).
-fn made_heading_state<H: SubjectStarts>(
     (hits, indices): (&[&PairwiseHit], &[HspIndex]),
     at: usize,
     entry: Option<ShownHsp>,
     heading_of: impl Fn(u32) -> H,
     same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
-    mut made: impl FnMut(u32, Vec<u8>),
 ) -> HeadingState {
-    hits[..at]
-        .iter()
-        .zip(indices)
-        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
-        .fold(HeadingState::after(entry), |state, (hit, &index)| {
-            let hsp = (hit.hit.s_idx, index);
-            let tried = state
+    heading_tries(
+        hits[..at]
+            .iter()
+            .zip(indices)
+            .map(|(hit, &index)| ((hit.hit.s_idx, index), hit.skips_pairwise_hsp())),
+        entry,
+        heading_of,
+        same_ids,
+        |_, _, _| (),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2302
+/// `heading_state` after the HSPs `hsps` of a hit, each given with whether the display skips it
+/// (`PairwiseHit::skips_pairwise_hsp`), in their order: `tried` is called with the position (in
+/// `hsps`) and the subject of each HSP that starts its subject's heading (`Once`,
+/// `EachAlignment`), at which NCBI's `x_PrintDefLine` extracts the subject's definition lines
+/// (`CSeqDB::ExtractBlastDefline`) before the title that may throw, and with the title that the
+/// try made (`SubjectStarts::starts`); not for an HSP whose load throws (`Never`). The one rule of
+/// a hit's tries: the writer's headings (`heading_state`) and NCBI's display over a query's hits
+/// (`DisplayedHits`) take it.
+fn heading_tries<S: SubjectStarts>(
+    hsps: impl IntoIterator<Item = (ShownHsp, bool)>,
+    entry: Option<ShownHsp>,
+    heading_of: impl Fn(u32) -> S,
+    same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
+    mut tried: impl FnMut(usize, u32, Option<Vec<u8>>),
+) -> HeadingState {
+    hsps.into_iter()
+        .enumerate()
+        .filter(|&(_, (_, skipped))| !skipped)
+        .fold(HeadingState::after(entry), |state, (at, (hsp, _))| {
+            let starts = state
                 .tries(hsp, || heading_of(hsp.0).load_throws(), &same_ids)
                 .then(|| {
                     let (starts, title) = heading_of(hsp.0).starts();
-                    if let Some(title) = title {
-                        made(hsp.0, title);
+                    if starts != HeadingStarts::Never {
+                        tried(at, hsp.0, title);
                     }
                     starts
                 });
-            state.then(hsp, tried)
+            state.then(hsp, starts)
         })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// NCBI's pairwise display over one query's hits in their order: `m_cur_align`, the headings it
+/// started (`started`), and `previousId`, the HSP whose alignment it showed last (`shown`), both
+/// carried from hit to hit by the fold of each hit's HSPs (`heading_tries`, `HeadingState`): kept
+/// over the hits whose HSPs it skips (`PairwiseHit::skips_pairwise_hsp`, whose per-Seq-align `try`
+/// throws before `previousId` is set) or whose every heading or load throws. The one owner of which
+/// HSPs of a query start a heading: the writer's places (`QueryGroup::heading`) and
+/// `blast_formatter`'s plan of the Bioseqs whose definition lines the display extracts
+/// (`pairwise::shown_runs`) take it.
+#[derive(Default)]
+pub(crate) struct DisplayedHits {
+    started: usize,
+    shown: Option<ShownHsp>,
+}
+
+impl DisplayedHits {
+    /// The display's next hit, its HSPs `hsps` in order, each with whether the display skips it
+    /// (`same_ids`: whether the Seq-align ids of two HSPs `Match`; `heading_of` by subject). Gives
+    /// the hit's place, and calls `tried` for each HSP that starts its subject's heading
+    /// (`heading_tries`): none for one whose id `Match`es that of the alignment shown last.
+    pub(crate) fn next_hit<S: SubjectStarts>(
+        &mut self,
+        hsps: impl IntoIterator<Item = (ShownHsp, bool)>,
+        same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
+        heading_of: impl Fn(u32) -> S,
+        tried: impl FnMut(usize, u32, Option<Vec<u8>>),
+    ) -> HeadingPlace {
+        let place = HeadingPlace {
+            rank: self.started + 1,
+            shown: self.shown,
+        };
+        let state = heading_tries(hsps, self.shown, heading_of, same_ids, tried);
+        self.started += state.started;
+        self.shown = state.shown;
+        place
+    }
 }
 
 /// One hit of a query's report (`QueryGroup`): its subject's index (`QueryGroup::subject`), or,
@@ -545,7 +597,7 @@ impl<'h> QueryGroup<'h> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
     /// Hit `key`'s place in NCBI's display (`HeadingPlace`), from the walk of every HSP of the
-    /// query's hits before it (`heading_state`, the one owner of the display's headings, with
+    /// query's hits before it (`DisplayedHits`, the one owner of the display's headings, with
     /// `same_ids` and `heading_of` of each hit and subject). The walk covers the hits with
     /// alignments (`aligned` of `num_alignments`, the hits the writer asks for: `PruneSeqalign`
     /// drops the alignments of the others), and asks `SubjectStarts::starts` once for each
@@ -573,30 +625,26 @@ impl<'h> QueryGroup<'h> {
         heading_of: impl Fn(HitKey, u32) -> H,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
-            let (mut started, mut shown) = (0, None);
+            let mut display = DisplayedHits::default();
             let mut titles = FxHashMap::default();
             let places = self
                 .aligned(num_alignments)
                 .iter()
                 .map(|&hit| {
-                    let place = HeadingPlace {
-                        rank: started + 1,
-                        shown,
-                    };
-                    let (hits, indices) =
-                        (&self.subject_hits[&hit], &self.subject_hit_indices[&hit]);
-                    let state = made_heading_state(
-                        (hits, indices),
-                        hits.len(),
-                        shown,
-                        |s_idx| heading_of(hit, s_idx),
+                    let hsps = self.subject_hits[&hit]
+                        .iter()
+                        .zip(&self.subject_hit_indices[&hit])
+                        .map(|(hsp, &index)| ((hsp.hit.s_idx, index), hsp.skips_pairwise_hsp()));
+                    let place = display.next_hit(
+                        hsps,
                         &same_ids,
-                        |s_idx, title| {
-                            titles.entry((hit, s_idx)).or_insert(title);
+                        |s_idx| heading_of(hit, s_idx),
+                        |_, s_idx, title| {
+                            if let Some(title) = title {
+                                titles.entry((hit, s_idx)).or_insert(title);
+                            }
                         },
                     );
-                    started += state.started;
-                    shown = state.shown;
                     (hit, place)
                 })
                 .collect();
@@ -890,6 +938,11 @@ impl<'h> QueryGroup<'h> {
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
     /// (`aligned`): the writer's own answers on the same groups.
+    // Kept out of line: only pairwise reports (outfmt 0 to 4) run it. Inlined, its body made the
+    // generic walks that ask for each query's keys (BLASTN's `HitLoads::walk_call` instance in
+    // `reported_subjects`) too large to inline, which cost the tabular runs that never call it
+    // instructions on every query (about 18 per query in p4ab row sis1, `-outfmt 6` with `-db`).
+    #[inline(never)]
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,

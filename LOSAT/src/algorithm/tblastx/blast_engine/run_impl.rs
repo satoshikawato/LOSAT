@@ -2923,8 +2923,8 @@ fn write_tblastx_outputs(
                 run,
                 &hits,
                 seqalign_identities.as_deref(),
-                (view, view.report_sort(args.formatting.report_sort())),
-                args.report_counts,
+                view.report_sort(args.formatting.report_sort()),
+                args.report_counts.num_descriptions,
                 &records_parsed,
             )
         },

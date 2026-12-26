@@ -3260,82 +3260,6 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
     assert!(!rank_joins_as_copy(&parsed, 8, 0));
 }
 
-// LOSAT's gate of the sorted-rejoin refusal (`common::database::refuse_sorted_record_joins`,
-// review 5 B1 of line DBID item s7v): two subjects that join share a key of `join_keys`, so the
-// gate pairs only the subjects of one key; two that share a key need not join.
-#[test]
-fn the_subjects_that_join_share_a_join_key() {
-    use crate::seqid::model::TextseqId;
-    let text = |kind: fn(TextseqId) -> ParsedSeqId,
-                accession: Option<&str>,
-                name: Option<&str>,
-                version: Option<i32>| {
-        let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
-        let id = kind(TextseqId {
-            accession: bytes(accession),
-            name: bytes(name),
-            version,
-            release: None,
-        });
-        record_of(id, b"t")
-    };
-    let keys = |subject: &Option<std::sync::Arc<ParsedSubject>>| {
-        let mut keys = std::collections::HashSet::new();
-        join_keys(subject.as_deref().unwrap(), |key| {
-            keys.insert(key);
-        });
-        keys
-    };
-    let share = |subjects: &[Option<std::sync::Arc<ParsedSubject>>], a: usize, b: usize| {
-        !keys(&subjects[a]).is_disjoint(&keys(&subjects[b]))
-    };
-    let records = vec![
-        text(ParsedSeqId::Genbank, Some("AAA00001"), None, Some(1)),
-        text(ParsedSeqId::Genbank, Some("AAA00001"), None, None),
-        text(ParsedSeqId::Embl, None, Some("LOCUSY"), None),
-        text(ParsedSeqId::Genbank, None, Some("locusy"), None),
-        text(ParsedSeqId::Genbank, Some("AAA00001"), None, Some(2)),
-        text(
-            ParsedSeqId::Genbank,
-            Some("BBB00002"),
-            Some("LOCUSZ"),
-            Some(1),
-        ),
-        text(ParsedSeqId::Ddbj, Some("CCC00003"), Some("LOCUSZ"), Some(1)),
-    ];
-    // The version pair (`gb|AAA00001.1|`, `gb|AAA00001|`) and the name pair (`emb||LOCUSY`,
-    // `gb||locusy`) join, either way round, and share a key.
-    for (a, b) in [(0, 1), (2, 3)] {
-        assert!(rank_joins_in_hit(&records, a, b) && rank_joins_in_hit(&records, b, a));
-        assert!(share(&records, a, b), "{a} {b}");
-    }
-    // Two versions of one accession share its key and do not join; nor do two accessions of one
-    // name (their accessions decide).
-    for (a, b) in [(0, 4), (5, 6)] {
-        assert!(share(&records, a, b), "{a} {b}");
-        assert!(!rank_joins_in_hit(&records, a, b) && !rank_joins_in_hit(&records, b, a));
-    }
-    assert!(!share(&records, 0, 5));
-    for a in 0..records.len() {
-        for b in 0..records.len() {
-            assert!(
-                !rank_joins_in_hit(&records, a, b) || share(&records, a, b),
-                "{a} {b}"
-            );
-        }
-    }
-    // blast_formatter's subjects join where their hits are one, whatever their ids, and share
-    // the hit's key.
-    let in_hit = |at: usize, hit: u32| {
-        Some(std::sync::Arc::new(
-            records[at].as_deref().unwrap().in_hit(hit),
-        ))
-    };
-    let hits = vec![in_hit(0, 3), in_hit(5, 3), in_hit(1, 4)];
-    assert!(rank_joins_in_hit(&hits, 0, 1) && share(&hits, 0, 1));
-    assert!(!rank_joins_in_hit(&hits, 0, 2));
-}
-
 #[test]
 fn refseq_accessions_whose_empty_titles_come_from_the_source() {
     use crate::seqid::model::{PdbSeqId, TextseqId};
@@ -3563,6 +3487,60 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
             expected,
             "{ids} {title:?} -show_gis {show_gis}"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2368-2463
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` of a `-subject` Bioseq
+// `lcl|Subject_1` titled `s1 subject one` that holds binary definition lines (a user object
+// ASN1_BlastDefLine; row `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): `x_PrintDefLine` takes
+// its branch of the Blast-def-lines, whose test `!(A) || B` writes the label of a
+// `lcl|Subject_` id, writes the space only after a written id and takes the line's own title
+// (generated only where it is empty), where a Bioseq without them hides the id, always writes
+// the space and always generates the title.
+#[test]
+fn a_record_that_holds_binary_definition_lines_has_their_heading() {
+    use crate::report::defline::{BioseqTitles, UnknownEncoding};
+    let record = |ids: &str, show_gis: bool, binary: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let mut subject = ParsedSubject::of_record(&believed, b"s1 subject one")
+            .showing_gis(show_gis)
+            .with_bioseq_titles(BioseqTitles::new(
+                Err(UnknownEncoding),
+                Err(UnknownEncoding),
+            ));
+        subject.set_binary_lines(binary);
+        subject
+    };
+    let heading = |subject: &ParsedSubject| subject.heading(false, false, None).unwrap();
+    for (ids, show_gis, expected) in [
+        ("lcl|Subject_1", false, ">Subject_1 s1 subject one\n"),
+        (
+            "gi|123456|lcl|Subject_1",
+            true,
+            ">gi|123456|Subject_1 s1 subject one\n",
+        ),
+        ("gnl|BL_ORD_ID|7", false, ">s1 subject one\n"),
+        ("gb|AB000001.1|", false, ">AB000001.1 s1 subject one\n"),
+    ] {
+        let held = record(ids, show_gis, true);
+        assert!(!held.heading_of_bioseq(), "{ids}");
+        assert_eq!(text(&heading(&held).unwrap()), expected, "{ids}");
+        assert_eq!(held.heading_skipped_id(false, false), None, "{ids}");
+        // Without binary definition lines the heading generates the title, which here cannot be
+        // made: the Seq-id text in place of each alignment.
+        let own = record(ids, show_gis, false);
+        assert!(own.heading_of_bioseq(), "{ids}");
+        assert!(heading(&own).is_err(), "{ids}");
+        assert!(own.heading_skipped_id(false, false).is_some(), "{ids}");
     }
 }
 
@@ -3857,7 +3835,8 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            |_, _| false,
+            (|_, _| false, |_, _| false),
+            &[],
             reading,
             false,
             None,
@@ -3869,7 +3848,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
+        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();
@@ -12039,9 +12018,10 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
 // Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
 // sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
 // `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
-// (`rank_joins_in_hit`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
+// (`rank_search_joins`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
 // `HspListToHitList`): the hit reads its records in turn wherever the sort puts it. Joined as
-// copies only (`rank_joins_as_copy`), the two would be two hits that `-sorthits 3` puts apart.
+// copies only (`rank_joins_as_copy`, before the sort and in the reread), the two would be two
+// hits that `-sorthits 3` puts apart.
 #[test]
 fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
     use crate::report::hit_sort::{HspScores, ReportSort};
@@ -12097,8 +12077,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         })
     })
     .collect();
-    let in_hit =
-        |previous: u32, s_idx: u32| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize);
+    let in_hit = rank_search_joins(&parsed);
     let as_copy =
         |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
     for hits in 1..=4 {
@@ -12112,12 +12091,13 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool| {
+        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    joins,
+                    (joins, rejoins),
+                    &[],
                     reading,
                     false,
                     None,
@@ -12127,7 +12107,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             .iter()
             .collect::<Vec<_>>()
         };
-        let reads = model(&in_hit);
+        let reads = model(&in_hit.0, &in_hit.1);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
@@ -12137,238 +12117,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         let at = reads.iter().position(|&s| s == 0).unwrap();
         assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
         if hits == 3 {
-            assert_eq!(model(&as_copy), [1, 2, 0]);
+            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
         }
-    }
-}
-
-// Review 7b S1 of line DBID item s7v: a hit that the sort starts with the HSP of another record
-// that it shows is named by that record in NCBI's report (`SortedRegroup::Leads`), which LOSAT
-// refuses only where the writer shows the hit otherwise under the two records
-// (`leads_read_alike`: the description line, the alignment heading and with `-html` their
-// links, each by the writer's own producer). `emb||LOCUSY t`, `gb||LOCUSY t` and `dbj||LOCUSY t`
-// all print `LOCUSY t` (NCBI shows a name-only Seq-id without its type; probe
-// `blastdb-ids-20261021/R/ad130/s7v/rv7b/work/`, s_xyt and s2_xyt, where dev wrote NCBI
-// BLAST+ 2.17.0's bytes); another title, or another version of one accession, reads otherwise.
-#[test]
-fn a_lead_reads_alike_only_where_the_writer_shows_both_records_with_the_same_bytes() {
-    use crate::seqid::model::TextseqId;
-    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
-        record_of(
-            kind(TextseqId {
-                name: Some(b"LOCUSY".to_vec()),
-                ..Default::default()
-            }),
-            title,
-        )
-        .unwrap()
-    };
-    let accession = |version, title: &[u8]| {
-        record_of(
-            ParsedSeqId::Genbank(TextseqId {
-                accession: Some(b"AAA00001".to_vec()),
-                version,
-                ..Default::default()
-            }),
-            title,
-        )
-        .unwrap()
-    };
-    let links = std::sync::Arc::new(html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
-        db_name: Vec::new(),
-        nucleotide: false,
-        ncbirc: Default::default(),
-    });
-    // An outfmt 0 report that shows the hit's line and heading: plain and `-html`, at the first
-    // and a later rank.
-    let shown = |html| ShownParts {
-        view: crate::report::pairwise::PairwiseView::Pairwise,
-        num_descriptions: 500,
-        num_alignments: 250,
-        protein: true,
-        html,
-    };
-    let alike = |earlier: &ParsedSubject, later: &ParsedSubject| {
-        [(None, 1), (Some(&links), 1), (Some(&links), 7)]
-            .map(|(html, rank)| leads_read_alike(earlier, later, rank, shown(html)))
-    };
-    let (emb, gb, dbj) = (
-        name(ParsedSeqId::Embl, b"t"),
-        name(ParsedSeqId::Genbank, b"t"),
-        name(ParsedSeqId::Ddbj, b"t"),
-    );
-    assert_eq!(alike(&emb, &gb), [true; 3]);
-    assert_eq!(alike(&gb, &emb), [true; 3]);
-    assert_eq!(alike(&emb, &dbj), [true; 3]);
-    assert_eq!(alike(&emb, &emb), [true; 3]);
-    // Another title (`LOCUSY y`), the pair of review 6 B1-lead (`emb||LOCUSY x`, `gb||LOCUSY y`).
-    let y = name(ParsedSeqId::Genbank, b"y");
-    assert_eq!(alike(&emb, &y), [false; 3]);
-    assert_eq!(alike(&name(ParsedSeqId::Embl, b"x"), &y), [false; 3]);
-    // Another version of one accession: `AAA00001 t` and `AAA00001.1 t`.
-    let (unversioned, versioned) = (accession(None, b"t"), accession(Some(1), b"t"));
-    assert_eq!(alike(&unversioned, &versioned), [false; 3]);
-    assert_eq!(alike(&versioned, &unversioned), [false; 3]);
-    assert_eq!(alike(&versioned, &versioned), [true; 3]);
-}
-
-// Review 8 S1' of line DBID item s7v: a lead reads alike where the parts that the report shows of
-// its hit (`ShownParts`) read alike, whatever the others read: the description line of the first
-// `-num_descriptions` hits, the alignment heading of the first `-num_alignments` in outfmt 0 only.
-// `emb||LOCUSY t` and `tpg||LOCUSY t` print the line `LOCUSY t` and the headings `>LOCUSY t` and
-// `>LOCUSY TPA: t`; `tpg||LOCUSY TPA: t` and `tpe||LOCUSY t` the lines `LOCUSY TPA: t` and
-// `LOCUSY t` and the heading `>LOCUSY TPA: t` (NCBI BLAST+ 2.17.0 and dev 26464efadb write these
-// of each record alone, with their `-html` links: probe `blastdb-ids-20261021/R/ad134/s7v/f12/
-// probe/`, emb1, tpg1, tpe1 and tpgT1; review 8's probe `R/ad134/s7v/rv8/work/`, s_tpg and s_tp3,
-// where dev wrote NCBI's bytes of the two records' hit in these reports).
-#[test]
-fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
-    use crate::report::pairwise::PairwiseView;
-    use crate::seqid::model::TextseqId;
-    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
-        record_of(
-            kind(TextseqId {
-                name: Some(b"LOCUSY".to_vec()),
-                ..Default::default()
-            }),
-            title,
-        )
-        .unwrap()
-    };
-    let links = std::sync::Arc::new(html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
-        db_name: Vec::new(),
-        nucleotide: false,
-        ncbirc: Default::default(),
-    });
-    let (pairwise, anchored) = (
-        PairwiseView::Pairwise,
-        PairwiseView::QueryAnchored {
-            identity: true,
-            anchored: true,
-        },
-    );
-    // The hit of rank `rank` in a report of format `view` with `-num_descriptions` `described`
-    // and `-num_alignments` `aligned`, plain and with `-html`, either way round.
-    let read =
-        |(earlier, later): (&ParsedSubject, &ParsedSubject), view, described, aligned, rank| {
-            [None, Some(&links)].map(|html| {
-                let shown = ShownParts {
-                    view,
-                    num_descriptions: described,
-                    num_alignments: aligned,
-                    protein: true,
-                    html,
-                };
-                let alike = leads_read_alike(earlier, later, rank, shown);
-                assert_eq!(alike, leads_read_alike(later, earlier, rank, shown));
-                alike
-            })
-        };
-    // The headings differ.
-    let (emb, tpg) = (name(ParsedSeqId::Embl, b"t"), name(ParsedSeqId::Tpg, b"t"));
-    let headings = (&*emb, &*tpg);
-    assert_eq!(read(headings, pairwise, 500, 250, 1), [false; 2]);
-    assert_eq!(read(headings, pairwise, 500, 250, 250), [false; 2]);
-    assert_eq!(read(headings, pairwise, 0, 250, 1), [false; 2]);
-    // No heading: outfmt 1 to 4, `-num_alignments 0`, a hit past `-num_alignments`.
-    assert_eq!(read(headings, anchored, 500, 250, 1), [true; 2]);
-    assert_eq!(read(headings, pairwise, 500, 0, 1), [true; 2]);
-    assert_eq!(read(headings, pairwise, 500, 250, 251), [true; 2]);
-    // The lines differ.
-    let (tpa, tpe) = (
-        name(ParsedSeqId::Tpg, b"TPA: t"),
-        name(ParsedSeqId::Tpe, b"t"),
-    );
-    let lines = (&*tpa, &*tpe);
-    assert_eq!(read(lines, pairwise, 500, 250, 1), [false; 2]);
-    assert_eq!(read(lines, anchored, 500, 250, 1), [false; 2]);
-    assert_eq!(read(lines, pairwise, 500, 0, 1), [false; 2]);
-    // No line: `-num_descriptions 0`, a hit past `-num_descriptions`.
-    assert_eq!(read(lines, pairwise, 0, 250, 1), [true; 2]);
-    assert_eq!(read(lines, pairwise, 1, 250, 2), [true; 2]);
-    // Both differ: read otherwise where either is shown; a hit that the report shows by neither
-    // reads alike.
-    let (x, y) = (
-        name(ParsedSeqId::Embl, b"x"),
-        name(ParsedSeqId::Genbank, b"y"),
-    );
-    let both = (&*x, &*y);
-    assert_eq!(read(both, anchored, 500, 250, 1), [false; 2]);
-    assert_eq!(read(both, pairwise, 0, 250, 1), [false; 2]);
-    assert_eq!(read(both, pairwise, 500, 0, 1), [false; 2]);
-    assert_eq!(read(both, anchored, 0, 250, 1), [true; 2]);
-    assert_eq!(read(both, pairwise, 0, 0, 1), [true; 2]);
-}
-
-// The two rows that gate s7v11b refused (`db.x7.s7.ld.p.tn.ltd.s3.na0`, `.bx.ltd.s3.f2`) and their
-// kin: `leads_read_alike` compares what the report writes, not the records' whole titles. Two long
-// titles that differ past the description line's cut read alike in it and otherwise in the
-// heading; an untitled record reads `unnamed protein product` as a protein only; a title that
-// NCBI cannot decode is `Unknown` in the plain line, without the score link of `-html` and with no
-// heading; a registry that throws ends either record's row before its bytes (NCBI BLAST+ 2.17.0
-// against dev 26464efadb, which writes the earlier record's bytes: probe
-// `blastdb-ids-20261021/R/ad135/s7v/f13/probe/`, a.tsv and bad.tsv).
-#[test]
-fn a_lead_reads_alike_by_the_bytes_that_the_report_writes() {
-    use crate::report::formatter_registry::InitConfig;
-    use crate::seqid::model::TextseqId;
-    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
-        record_of(
-            kind(TextseqId {
-                name: Some(b"LOCUSY".to_vec()),
-                ..Default::default()
-            }),
-            title,
-        )
-        .unwrap()
-    };
-    let links = |file| {
-        std::sync::Arc::new(html_ids::HtmlLinks {
-            registry: InitConfig::of(Some("blastp"), file).unwrap(),
-            db_name: Vec::new(),
-            nucleotide: false,
-            ncbirc: Default::default(),
-        })
-    };
-    let (good, bad) = (
-        links(None),
-        links(Some(("bad.rc".into(), b"[a]\nno equals sign\n".to_vec()))),
-    );
-    // The first hit's description line alone (`-num_alignments 0`) and its heading alone
-    // (`-num_descriptions 0`), either way round.
-    let read = |a: &[u8], b: &[u8], protein, html: Option<&_>| {
-        let (a, b) = (name(ParsedSeqId::Embl, a), name(ParsedSeqId::Genbank, b));
-        [(500, 0), (0, 250)].map(|(num_descriptions, num_alignments)| {
-            let shown = ShownParts {
-                view: crate::report::pairwise::PairwiseView::Pairwise,
-                num_descriptions,
-                num_alignments,
-                protein,
-                html,
-            };
-            let alike = leads_read_alike(&a, &b, 1, shown);
-            assert_eq!(alike, leads_read_alike(&b, &a, 1, shown));
-            alike
-        })
-    };
-    // The line keeps 65 bytes, the 7 of `LOCUSY ` among them, of a label longer than 68.
-    let long = |end: &str| format!("{}{end}", "a".repeat(58)).into_bytes();
-    let unnamed = b"unnamed protein product";
-    for protein in [false, true] {
-        for html in [None, Some(&good)] {
-            assert_eq!(
-                read(&long("bcde"), &long("fghi"), protein, html),
-                [true, false]
-            );
-            // 67 bytes, shown whole, and 69, cut.
-            assert_eq!(read(&long("bc"), &long("bcde"), protein, html), [false; 2]);
-            assert_eq!(read(b"", unnamed, protein, html), [protein; 2]);
-            let decoded = [html.is_none(), false];
-            assert_eq!(read(b"caf\x81", b"Unknown", protein, html), decoded);
-            assert_eq!(read(b"caf\x81", b"na\x81ve", protein, html), [true; 2]);
-        }
-        assert_eq!(read(b"x", b"y", protein, Some(&bad)), [true; 2]);
     }
 }

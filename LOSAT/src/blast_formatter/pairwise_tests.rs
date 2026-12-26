@@ -753,12 +753,236 @@ fn plan_of(
     }
 }
 
+/// What `shown_runs` is given of the display: the Seq-aligns it skips, whether two Seq-aligns' ids
+/// `Match`, and the headings each subject starts.
+type ShownDisplay = (
+    &'static [usize],
+    fn(usize, usize) -> bool,
+    fn(u32) -> crate::report::x_pairwise_par::HeadingStarts,
+);
+
+/// The display of `shown_runs` where it skips no Seq-align, no hit continues another and every
+/// heading is made at its first try.
+fn shown_plainly() -> ShownDisplay {
+    (
+        &[],
+        |_, _| false,
+        |_| crate::report::x_pairwise_par::HeadingStarts::Once,
+    )
+}
+
 #[test]
 fn subject_of_gives_joined_bioseqs_their_own_subject() {
     // Two runs; the run 0 shows a second `-subject` Bioseq (source 7) at its Seq-aligns 1 and 2.
     let pq = plan_of(vec![0, 0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0), (2, 0)]);
     let subjects: Vec<u32> = (0..4).map(|i| pq.subject_of(i)).collect();
     assert_eq!(subjects, vec![0, 2, 2, 1]);
+}
+
+// NCBI's alignment display reads the Bioseq of each shown Seq-align's own subject id, and the
+// definition lines of a heading at each hit's first Seq-align only; its description table makes
+// one line of each hit, of its first Seq-align's subject (`shown_runs`, `described_sources`, in
+// the one order of the report, `HitOrder`). The join of the runs 0, 1, 2 of ids A, B, A, which
+// `-sorthits 1` sorts to the hits [0, 2] and [1] (`QueryGroup::sorted_reads`,
+// report/x_pairwise_par_tests.rs): run 2 is read in run 0's hit, at no heading, and has no line.
+#[test]
+fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first() {
+    let mut pq = plan_of(vec![0, 1, 2], vec![10, 11, 12], 3, Vec::new());
+    pq.sorted_table = true;
+    let sorted = HitOrder::Sorted(vec![vec![0, 2], vec![1]], Vec::new());
+    assert_eq!(
+        shown_runs(&pq, &sorted, 3, shown_plainly()),
+        vec![(0, true), (2, false), (1, true)]
+    );
+    assert_eq!(
+        shown_runs(&pq, &sorted, 1, shown_plainly()),
+        vec![(0, true), (2, false)]
+    );
+    assert_eq!(described_sources(&pq, &sorted, 3), vec![10, 11]);
+    assert_eq!(described_sources(&pq, &sorted, 1), vec![10]);
+    assert_eq!(shown_aligns(&pq, &sorted, 1), vec![0, 2]);
+    // Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2, source 12) whose id
+    // matches, which the sort puts first in its hit: the hit's heading and line are that Bioseq's.
+    let mut joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
+    joined.sorted_table = true;
+    let sorted = HitOrder::Sorted(vec![vec![1, 0], vec![2]], Vec::new());
+    assert_eq!(
+        shown_runs(&joined, &sorted, 2, shown_plainly()),
+        vec![(2, true), (0, false), (1, true)]
+    );
+    assert_eq!(described_sources(&joined, &sorted, 2), vec![12, 11]);
+    // Unsorted, a run's first Seq-align is its own subject's and heads its hit; the joined Bioseq
+    // is read at its own Seq-align.
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 2, shown_plainly()),
+        vec![(0, true), (2, false), (1, true)]
+    );
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 1, shown_plainly()),
+        vec![(0, true), (2, false)]
+    );
+    assert_eq!(shown_aligns(&joined, &HitOrder::Runs, 1), vec![0, 1]);
+    // The Seq-aligns of one subject that follow each other in a hit give it once; where the sort
+    // does not reach its end, every run is read whatever the count.
+    let many = plan_of(vec![0, 0, 0, 1], vec![10, 11], 2, Vec::new());
+    assert_eq!(
+        shown_runs(&many, &HitOrder::Runs, 2, shown_plainly()),
+        vec![(0, true), (1, true)]
+    );
+    assert_eq!(
+        shown_runs(&many, &HitOrder::Every, 0, shown_plainly()),
+        vec![(0, true), (1, true)]
+    );
+    assert_eq!(shown_aligns(&many, &HitOrder::Every, 0), vec![0, 1, 2, 3]);
+}
+
+// Review m5r o1 of #2271: NCBI's display extracts a heading's definition lines only at a Seq-align
+// whose per-Seq-align `try` reaches `x_PrintDefLine` (showalign.cpp:1950-1981, 3956-3966) and whose
+// id does not `Match` `previousId`, which a skipped Seq-align does not set: the writer's rule
+// (`x_pairwise_par::DisplayedHits`), which `shown_runs` takes.
+#[test]
+fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothing() {
+    use crate::report::x_pairwise_par::HeadingStarts;
+    let once = |_: u32| HeadingStarts::Once;
+    let apart = |_: usize, _: usize| false;
+    // (a) A hit whose every shown Seq-align is skipped: its Bioseq is loaded, at no heading; with a
+    // second Seq-align, the heading is there.
+    let one = plan_of(vec![0], vec![10], 1, Vec::new());
+    assert_eq!(
+        shown_runs(&one, &HitOrder::Runs, 1, (&[0], apart, once)),
+        vec![(0, false)]
+    );
+    let two = plan_of(vec![0, 0, 1], vec![10, 11], 2, Vec::new());
+    assert_eq!(
+        shown_runs(&two, &HitOrder::Runs, 2, (&[0], apart, once)),
+        vec![(0, false), (0, true), (1, true)]
+    );
+    // (b) Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2) whose id matches;
+    // its first Seq-align skipped, the heading is that Bioseq's, unsorted and sorted.
+    let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 2, (&[0], apart, once)),
+        vec![(0, false), (2, true), (1, true)]
+    );
+    let sorted = HitOrder::Sorted(vec![vec![0, 1], vec![2]], Vec::new());
+    assert_eq!(
+        shown_runs(&joined, &sorted, 1, (&[0], apart, once)),
+        vec![(0, false), (2, true)]
+    );
+    // (c) The runs A, B, A' (ids of A and A' `Match`), B's one Seq-align skipped: A' continues A's
+    // alignments (no heading), unsorted and sorted; where B is shown, A' heads its own hit.
+    let aba = plan_of(vec![0, 1, 2], vec![10, 11, 12], 3, Vec::new());
+    let a_ids = |a: usize, b: usize| matches!((a, b), (0, 2) | (2, 0));
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[1], a_ids, once)),
+        vec![(0, true), (1, false), (2, false)]
+    );
+    let sorted = HitOrder::Sorted(vec![vec![2], vec![1], vec![0]], Vec::new());
+    assert_eq!(
+        shown_runs(&aba, &sorted, 3, (&[1], a_ids, once)),
+        vec![(2, true), (1, false), (0, false)]
+    );
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[], a_ids, once)),
+        vec![(0, true), (1, true), (2, true)]
+    );
+    // A heading that throws at each try (the `-html` registry's read, `EachAlignment`) sets no
+    // `previousId`: each shown Seq-align tries its own subject's, the joined Bioseq's too, and A'
+    // continues nothing. A subject that no Bioseq holds (`Never`) tries none and sets none.
+    let each = |_: u32| HeadingStarts::EachAlignment;
+    assert_eq!(
+        shown_runs(&joined, &HitOrder::Runs, 2, (&[], apart, each)),
+        vec![(0, true), (2, true), (1, true)]
+    );
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[1], a_ids, each)),
+        vec![(0, true), (1, false), (2, true)]
+    );
+    let no_bioseq = |subject: u32| {
+        if subject == 1 {
+            HeadingStarts::Never
+        } else {
+            HeadingStarts::Once
+        }
+    };
+    assert_eq!(
+        shown_runs(&aba, &HitOrder::Runs, 3, (&[], a_ids, no_bioseq)),
+        vec![(0, true), (1, false), (2, false)]
+    );
+}
+
+// I-2271o1b of #2271 (review m5r o1): NCBI's `x_PrintDefLine` extracts the definition lines
+// (`CSeqDB::ExtractBlastDefline`, showalign.cpp:2299-2302) before the title, whose throw the
+// per-Seq-align `try` takes (1950-1981) without setting `previousId`: the next Seq-align of the
+// hit tries a heading again. The plan asks the writer's heading of a query or `-subject` Bioseq
+// (`report::pairwise::parsed_heading_starts`) whether its title can be made (`display_starts`).
+#[test]
+fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::defline::{BioseqTitles, Defline, UnknownEncoding};
+    use crate::report::x_pairwise_par::HeadingStarts;
+    use crate::seqid::model::ObjectId;
+    let ids = BelievedIds::new(
+        vec![ParsedSeqId::Local(ObjectId::Str(b"s1".to_vec()))],
+        SeqLocStrand::Unknown,
+    );
+    let shown_of = |titles: BioseqTitles| SourceShown {
+        title: Arc::from(&b"t"[..]),
+        parsed: Some(Arc::new(
+            ParsedSubject::of_record(&ids, b"t").with_bioseq_titles(titles),
+        )),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let made = || {
+        Ok(Defline {
+            text: b"t".to_vec(),
+            reads_past_end: false,
+        })
+    };
+    let titled = shown_of(BioseqTitles::new(made(), made()));
+    let untitled = shown_of(BioseqTitles::new(
+        Err(UnknownEncoding),
+        Err(UnknownEncoding),
+    ));
+    let (bioseq, query) = (SubjectSource::Bioseq(0), SubjectSource::Query(0));
+    assert_eq!(
+        display_starts(&bioseq, &titled, false, false),
+        HeadingStarts::Once
+    );
+    assert_eq!(
+        display_starts(&bioseq, &untitled, false, false),
+        HeadingStarts::EachAlignment
+    );
+    assert_eq!(
+        display_starts(&query, &untitled, true, false),
+        HeadingStarts::EachAlignment
+    );
+    assert_eq!(
+        display_starts(&bioseq, &titled, false, true),
+        HeadingStarts::EachAlignment
+    );
+    // Run 0 shows at its Seq-align 1 a joined `-subject` Bioseq (subject 2): where run 0's title
+    // cannot be made, the joined Bioseq's Seq-align tries (and extracts) its own heading.
+    let joined = plan_of(vec![0, 0, 1], vec![10, 11, 12], 2, vec![(1, 0)]);
+    let first_untitled = |subject: u32| {
+        if subject == 0 {
+            HeadingStarts::EachAlignment
+        } else {
+            HeadingStarts::Once
+        }
+    };
+    assert_eq!(
+        shown_runs(
+            &joined,
+            &HitOrder::Runs,
+            2,
+            (&[], |_, _| false, first_untitled)
+        ),
+        vec![(0, true), (2, true), (1, true)]
+    );
 }
 
 #[test]
@@ -913,8 +1137,7 @@ fn refuse_writer_groups_refuses_runs_the_writer_joins() {
 }
 
 #[test]
-fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
-    use crate::report::hit_sort::ReportSort;
+fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows() {
     let of_runs = |runs: &[u32]| bioseq_in_hits(runs.iter().copied().enumerate());
     assert!(of_runs(&[0, 2, 0]));
     assert!(of_runs(&[1, 1]));
@@ -933,56 +1156,28 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(with_joined(&runs));
     assert!(!with_joined(&[8, 9]));
     assert!(!bioseq_in_hits([(1, 7), (1, 7), (0, 8)]));
-    assert!(refuse_bioseq_in_hits(true, ReportSort::default()).is_err());
-    assert!(refuse_bioseq_in_hits(false, ReportSort::default()).is_ok());
-    let sorted = ReportSort {
-        hits: Some(4),
-        ..ReportSort::default()
-    };
-    assert!(sorted.sorts());
-    assert!(refuse_bioseq_in_hits(false, sorted).is_err());
-    // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats and the
-    // sorts, not the pairwise format unsorted. A subject that no sequence holds (source 0) in two
-    // hits is not counted; under a sort the sort's join (asked only then) decides.
+    assert!(refuse_bioseq_in_hits(true).is_err());
+    assert!(refuse_bioseq_in_hits(false).is_ok());
+    // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats, not
+    // the pairwise format, sorted or not (the writer joins the hits of matching Seq-align ids that
+    // a sort puts next to each other). A subject that no sequence holds (source 0) in two hits is
+    // not counted.
     let anchored = PairwiseView::QueryAnchored {
         identity: true,
         anchored: true,
     };
-    let unsorted = ReportSort::default();
-    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
-        hits_of_one_subject((runs, joined), sources, shown, || join)
+    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], view| {
+        hits_of_one_subject((runs, joined), sources, view)
     };
-    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    let (held, refusal) = of(&runs, &joined, &[], anchored);
     assert!(held && refusal.is_err());
-    let (held, refusal) = of(
-        &runs,
-        &joined,
-        &[],
-        (PairwiseView::Pairwise, unsorted),
-        false,
-    );
+    let (held, refusal) = of(&runs, &joined, &[], PairwiseView::Pairwise);
     assert!(held && refusal.is_ok());
-    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
-    assert!(held && refusal.is_err());
     let none = JoinedBioseqs::default();
     let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
-    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
+    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, anchored);
     assert!(!held && refusal.is_ok());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        true,
-    );
-    assert!(!held && refusal.is_err());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        false,
-    );
+    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, PairwiseView::Pairwise);
     assert!(!held && refusal.is_ok());
 }
 
@@ -1259,6 +1454,74 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     let subject = unshown.parsed.expect("a record subject");
     assert!(!subject.shown_as_record());
     assert!(subject.description(true).1.reads_past_end);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2417-2422
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` (row
+// `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): the heading of a `-subject` Bioseq
+// `lcl|Subject_1` that holds binary definition lines (a user object ASN1_BlastDefLine, its line
+// of `lcl|Subject_1` and `s1 subject one`) is `>Subject_1 s1 subject one`, by the branch of the
+// Blast-def-lines; one without them keeps `> s1 subject one`, by the branch of a Bioseq.
+#[test]
+fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let user = "user { type str \"ASN1_BlastDefLine\", data { { label str \"ASN1_BlastDefLine\", \
+                num 1, data oss { '30803080A0801A0E7331207375626A656374206F6E650000A1803080A080A18\
+                01A095375626A6563745F310000000000000000A280020100000000000000'H } } } }, ";
+    let bioseq = |n: u32, user: &str| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_{n}\" }}, descr {{ {user}title \"s{n} \
+             subject one\" }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    };
+    let values = [bioseq(1, user), bioseq(2, "")];
+    let subjects = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect::<Vec<_>>();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
+    let mut records = BioseqRecords::of(
+        &sources,
+        &scope,
+        false,
+        false,
+        false,
+        PAIRWISE_FORMATS,
+        TitlesRead::Shown(&[true, true]),
+    )
+    .expect("records");
+    let mut heading = |at: usize| {
+        let shown = source_shown(
+            &mut sources[at],
+            at,
+            None,
+            &mut records,
+            &scope,
+            None,
+            false,
+            false,
+            false,
+        )
+        .expect("a shown subject");
+        let subject = shown.parsed.expect("a record subject");
+        assert!(subject.shown_as_record(), "{at}");
+        let lines = subject.heading(false, false, None).unwrap().unwrap();
+        (
+            subject.heading_of_bioseq(),
+            String::from_utf8(lines).unwrap(),
+        )
+    };
+    assert_eq!(
+        heading(0),
+        (false, ">Subject_1 s1 subject one\n".to_owned())
+    );
+    assert_eq!(heading(1), (true, "> s2 subject one\n".to_owned()));
 }
 
 /// The pre-pass (`other_query_rows`) keeps a query row of the other molecule than the section's
@@ -1700,13 +1963,13 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     assert!(plan.runs_differ(&[gi, record]));
 }
 
-// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
-// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
-// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` gives the
+// row whose read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
+// exception of NCBI's sequence vector, which the display's `catch` takes) and none where every
 // row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
 // Bioseq of the request is not read.
 #[test]
-fn rows_unread_is_false_where_every_row_reads() {
+fn rows_unread_gives_the_row_that_throws_and_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;
     let nucleotide = |id: &str, length: usize, held: usize| {
         format!(
@@ -1737,8 +2000,115 @@ fn rows_unread_is_false_where_every_row_reads() {
         })
         .expect("no refusal")
     };
-    assert!(!unread([Some(0), Some(0)]));
-    assert!(unread([Some(0), Some(1)]));
-    assert!(unread([Some(1), None]));
-    assert!(!unread([Some(0), None]));
+    assert_eq!(unread([Some(0), Some(0)]), None);
+    assert_eq!(unread([Some(0), Some(1)]), Some(1));
+    assert_eq!(unread([Some(1), Some(1)]), Some(0));
+    assert_eq!(unread([Some(1), None]), Some(0));
+    assert_eq!(unread([Some(0), None]), None);
+}
+
+// `read_aln_rows` gives the row whose translation throws `TranslateNAToAA`, the query's first
+// (`DisplaySkips::before_subject`); `translation_error` finds the query row's by the lengths alone.
+#[test]
+fn read_aln_rows_gives_the_first_row_that_does_not_translate() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::tabular_seqalign::{pair_denseg, RowSequence, RowSource};
+    let pair = PairDenseg::new(&[0, 0], [10], [Strand::Plus, Strand::Plus], [3, 3]);
+    let denseg = pair_denseg(&pair);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+    let codes = GeneticCodes::new(1, 1).display_for_widths(pair.widths);
+    let held = [b'A'; 30];
+    // Ten codons of each row; 29 letters clip the last one.
+    for (sizes, throws) in [
+        ([30, 30], None),
+        ([30, 29], Some(1)),
+        ([29, 30], Some(0)),
+        ([29, 29], Some(0)),
+    ] {
+        let [query, subject] = sizes.map(|size| RowSequence {
+            letters: RowSource::Held(&held[..size], 0),
+            size: size as u64,
+            protein: false,
+            gap_letters: false,
+        });
+        let letters = RowLetters {
+            query,
+            subject,
+            codes,
+        };
+        let Ok(rows) = read_aln_rows(&aln, &letters) else {
+            panic!("{sizes:?}: refused");
+        };
+        assert_eq!(rows.err(), throws, "{sizes:?}");
+        let query_throws = translation_error(&aln, 0, sizes.map(|size| size as u64), codes);
+        assert_eq!(query_throws.is_some(), throws == Some(0), "{sizes:?}");
+    }
+}
+
+// Under `-html`, outfmt 0's display asks the taxid of a subject row of a local id before it reads
+// the row (showalign.cpp:1262-1268), which extracts its Bioseq's definition lines: also at a
+// Seq-align that it then skips for a throw of that row (`DisplaySkips::skipped`), but not where the
+// throw comes first (`DisplaySkips::before_subject`), nor without `-html` or for another id.
+#[test]
+fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_own_row() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let (value, count) = parse_query_bioseqs(&["seq { id { local str \"s1\" }, descr { user { \
+         type str \"ASN1_BlastDefLine\", data { { label str \"ASN1_BlastDefLine\", num 1, \
+         data oss { '30'H } } } } }, inst { repr raw, mol aa, length 4, \
+         seq-data iupacaa \"ACDE\" } }"
+        .to_string()]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let sources = [SubjectSource::Query(0)];
+    let shown = [SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: None,
+        source: SourceTaxname::default(),
+        length: 4,
+        oid: None,
+    }];
+    let sort = ReportSort {
+        hits: None,
+        hsps: None,
+    };
+    let config = crate::report::pairwise::PairwiseConfig::default();
+    let local = identity_align("s1", 9, (None, false));
+    let gi = {
+        use crate::report::serial::asn_input::Names;
+        use crate::report::serial::asn_types::read_document;
+        let text = "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 1, \
+                    ids { local str \"q1\", gi 7 }, starts { 0, 0 }, lens { 10 } } }";
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let reads = |align, html: bool, skips: &DisplaySkips| {
+        let set = [V::new(named::SEQ_ALIGN, align)];
+        let mut pq: PlannedQuery<'_> = plan_of(vec![0], vec![0], 1, Vec::new());
+        pq.aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let run = LoaderRun::default();
+        note_shown_subjects_read(
+            &[pq],
+            (sort, false, 0),
+            (1, PairwiseView::Pairwise, html),
+            (skips, &config, true),
+            (&sources, &shown, &scope, &run),
+        );
+        run.subjects_read()
+    };
+    let at_subject = DisplaySkips {
+        skipped: vec![(0, vec![0])],
+        before_subject: Vec::new(),
+    };
+    let before_subject = DisplaySkips {
+        skipped: vec![(0, vec![0])],
+        before_subject: vec![(0, vec![0])],
+    };
+    assert!(reads(&local, true, &at_subject));
+    assert!(!reads(&local, false, &at_subject));
+    assert!(!reads(&gi, true, &at_subject));
+    assert!(!reads(&local, true, &before_subject));
+    // One that the display does not skip reads them for its heading.
+    assert!(reads(&gi, false, &DisplaySkips::default()));
 }

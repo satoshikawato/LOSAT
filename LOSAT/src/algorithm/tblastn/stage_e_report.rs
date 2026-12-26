@@ -741,31 +741,19 @@ pub(super) fn render(
         };
         // The subjects whose description lines the reports of query `q_idx` show (`view`'s
         // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
-        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
-        // (`rank_joins_in_hit`).
+        // one sequence or the `-subject` records of one hit, and after a sort the subjects whose
+        // Seq-align ids match (`rank_search_joins`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(formatting.report_sort()),
+                (view.report_sort(formatting.report_sort()), false),
                 None,
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                |previous, s_idx| match shown {
-                    ShownSubjects::Database { reported, .. } => {
-                        crate::report::db_subject::rank_joins_as_copy(
-                            &reported.parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                    ShownSubjects::Fasta { parsed, .. } => {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    }
-                },
+                crate::report::db_subject::rank_search_joins(match shown {
+                    ShownSubjects::Database { reported, .. } => &reported.parsed[..],
+                    ShownSubjects::Fasta { parsed, .. } => &parsed[..],
+                }),
             )
         };
         let oid_of = |rank: u32| {
@@ -785,41 +773,6 @@ pub(super) fn render(
                         |q_idx| Ok(described(view, q_idx)),
                         parsed,
                         false,
-                        program,
-                    )?;
-                    // The records that the sort puts side by side where NCBI groups them
-                    // otherwise, or whose HSP starts a hit that NCBI names by it (review 5 B1
-                    // and review 6 B1-lead of line DBID item s7v).
-                    let sort = view.report_sort(formatting.report_sort());
-                    let shown_parts = crate::report::db_subject::ShownParts {
-                        view,
-                        num_descriptions: report_counts.num_descriptions,
-                        num_alignments: report_counts.num_alignments,
-                        protein: false,
-                        html: tabular.html.as_ref(),
-                    };
-                    crate::algorithm::common::database::refuse_sorted_record_joins(
-                        query_records.len(),
-                        shown_parts,
-                        sort,
-                        reported_ranks,
-                        |q_idx, alike| {
-                            Ok(crate::report::pairwise::sorted_rejoin(
-                                sort,
-                                (shown_parts.hits(), false),
-                                q_idx,
-                                rows,
-                                |previous, s_idx| {
-                                    crate::report::db_subject::rank_joins_in_hit(
-                                        parsed,
-                                        previous as usize,
-                                        s_idx as usize,
-                                    )
-                                },
-                                alike,
-                            ))
-                        },
-                        parsed,
                         program,
                     )
                 }

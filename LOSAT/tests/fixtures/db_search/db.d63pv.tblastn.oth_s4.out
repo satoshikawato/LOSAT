@@ -1,0 +1,62 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nv6
+           3 sequences; 2,880 total letters
+
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+JHT00002.1 record two                                                 275      483    60%    1e-95  82%       
+1ABC_A record one                                                     275      716    53%    1e-95  82%       
+
+
+Sequence with id JHT00002 no longer exists in database...alignment skipped
+Sequence with id JHT00002 no longer exists in database...alignment skipped
+Sequence with id JHT00002 no longer exists in database...alignment skipped
+Sequence with id JHT00002 no longer exists in database...alignment skipped
+Sequence with id JHT00002 no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC_A no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0420    0.140     1.90     42.6     43.6 
+
+Effective search space used: 243675
+
+
+  Database: nv6
+    Posted date:  Dec 22, 2026  10:18 PM
+  Number of letters in database: 2,880
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

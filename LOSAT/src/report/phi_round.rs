@@ -53,23 +53,24 @@ pub(crate) enum PhiFooter {
 
 /// The `pattern` row of an occurrence's alignments: `*` over the alignment columns of the query's
 /// positions `from..=to` (the occurrence's offsets, which NCBI's feature takes as positions of the
-/// query's record also under `-query_loc`), on the query's row and, in outfmt 0, on the subject's
-/// where its Seq-id matches the query's (`subject_matches`; `x_GetQueryFeatureList` takes the
-/// feature to every row of the query's Seq-id; the query-anchored sections test each row
-/// themselves, `query_anchored::prepare_rows`).
+/// query's record also under `-query_loc`), on the query's row and, in outfmt 0, on an HSP's
+/// subject row where the HSP's subject's Seq-id matches the query's (`subject_matches`;
+/// `x_GetQueryFeatureList` takes the feature to every row of the query's Seq-id; the
+/// query-anchored sections test each row themselves, `query_anchored::prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2150
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
 #[derive(Clone, Copy)]
-pub(crate) struct PatternRow {
+pub(crate) struct PatternRow<'a> {
     pub(crate) from: u32,
     pub(crate) to: u32,
-    /// Whether the subject's Seq-id matches the query's (`query_anchored::Sequences::rows_match`
-    /// of the query and the subject), which the HSPs' outfmt 0 rows read.
-    pub(crate) subject_matches: bool,
+    /// Whether subject `s_idx`'s Seq-id matches the query's (`query_anchored::Sequences::rows_match`
+    /// of the query and the subject), which each HSP's outfmt 0 rows ask for the HSP's own subject
+    /// (`RowDecoration::subject_feature`).
+    pub(crate) subject_matches: &'a dyn Fn(u32) -> bool,
 }
 
-impl RowDecoration for PatternRow {
+impl RowDecoration for PatternRow<'_> {
     const FEATURE_ID: &'static str = "pattern";
     const FEATURE_CHAR: u8 = b'*';
 
@@ -80,8 +81,9 @@ impl RowDecoration for PatternRow {
     fn subject_feature(
         &self,
         rows: &crate::report::query_anchored::HspAlnVec,
+        subject: u32,
     ) -> Option<(usize, usize)> {
-        if !self.subject_matches {
+        if !(self.subject_matches)(subject) {
             return None;
         }
         rows.feature_columns(1, self.from, self.to)
@@ -216,14 +218,16 @@ pub(crate) fn write_phi_round_report(
         match group {
             Some(group) => write_description_table(
                 writer,
-                group.described(report.num_descriptions),
+                (group.described(report.num_descriptions), &|key| {
+                    group.description_subject(key)
+                }),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
                 crate::report::pairwise::GivenRows::none(),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
                 None,
-                |s_idx| sections.label(group, s_idx),
+                |key| sections.label(group, key, group.description_subject(key)),
                 &mut place,
                 sections.html_rows(&sections.parsed_of(group)),
                 None,
@@ -234,6 +238,16 @@ pub(crate) fn write_phi_round_report(
     writeln!(writer)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     let occurrences = info.map_or(&[][..], |info| &info.occurrences[..]);
+    // An HSP's subject row shows the pattern too where the Seq-id of the HSP's own subject matches
+    // the query's, by the query-anchored rows' test (`query_anchored::prepare_rows`): NCBI makes
+    // each Seq-align's `CAlnVec` and tests its rows, so an HSP of another subject that a hit shows
+    // (`QuerySections::joins`: a `-subject` record whose Seq-align id matches that of the one
+    // before; copies of one database record have one Seq-id) tests that subject's Seq-id, not
+    // the hit's.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1942-1973
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3961-3965
+    let of_query = crate::report::query_anchored::OfQuery::new(sequences, q_idx);
+    let subject_matches = |s_idx| of_query.rows_match(SeqKey::Query, SeqKey::Subject(s_idx));
     for (index, (group, &(offset, length))) in groups.iter().zip(occurrences).enumerate() {
         write!(
             writer,
@@ -245,7 +259,7 @@ pub(crate) fn write_phi_round_report(
             let pattern = PatternRow {
                 from: offset,
                 to: (offset + length).saturating_sub(1),
-                subject_matches: false,
+                subject_matches: &subject_matches,
             };
             let aligned = group.aligned(report.num_alignments);
             let end = crate::report::x_pairwise_par::alignment_end(&sections, group);
@@ -255,13 +269,13 @@ pub(crate) fn write_phi_round_report(
             // 0`).
             let mut display = DisplaySeqalign::default();
             let merges = sections.merges_alignments();
-            for (position, &s_idx) in aligned.iter().enumerate() {
+            for (position, &key) in aligned.iter().enumerate() {
                 let started = crate::report::x_pairwise_par::alignment_start(
                     &sections,
                     group,
                     end,
                     position,
-                    s_idx,
+                    key,
                     &mut *writer,
                     &mut place,
                 );
@@ -277,20 +291,11 @@ pub(crate) fn write_phi_round_report(
                 }
                 if !merges {
                     display.enter(writer)?;
-                    // The subject's rows show the pattern too where its Seq-id matches the
-                    // query's, by the query-anchored rows' test (`query_anchored::prepare_rows`).
-                    let pattern = PatternRow {
-                        subject_matches: crate::report::query_anchored::OfQuery::new(
-                            sequences, q_idx,
-                        )
-                        .rows_match(SeqKey::Query, SeqKey::Subject(s_idx)),
-                        ..pattern
-                    };
                     sections.phi_subject(
                         writer,
                         probe.as_deref_mut(),
                         group,
-                        s_idx,
+                        key,
                         &mut place,
                         &pattern,
                     )?;

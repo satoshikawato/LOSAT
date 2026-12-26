@@ -4208,6 +4208,15 @@ compares their bytes).
 - `q65.faa` (`qxy`'s first 65 residues, one occurrence) as its own subject with `-parse_deflines`: the subject's
   row has the query's Seq-id, and NCBI writes the pattern row below it too (outfmt 1 and 3), below the `Sbjct`
   row in outfmt 0.
+- `qpdb.faa` (`pdb|1ABC|B`, `q65.faa`'s residues) with `sp_pdbae.fa` (`pdb|1ABC|A` of the same residues, then
+  `pdb|1ABC|`, a blank chain, whose last residue differs) or `sp_pdbea.fa` (the two ids swapped: `pdb|1ABC|` first,
+  with the query's residues, then `pdb|1ABC|A`, whose last residue differs), `-parse_deflines` (rows
+  `db.hlb.px.pdbae.*`, `db.hlb.px.pdbea.*`, line WQA D63-sh1, #2271): a PDB id of a
+  blank chain matches one of every chain and two chains do not match each other, so the two records are one hit and
+  the query's Seq-id matches the blank chain's record alone. NCBI tests each HSP's own subject (each Seq-align's
+  `CAlnVec`) and writes the pattern row below the `Sbjct` row of the blank chain's HSP only (outfmt 0), below the
+  blank chain's row only in outfmt 3; in outfmt 0 a test of the hit's heading subject would write it below neither
+  HSP (`sp_pdbae.fa`) or below both (`sp_pdbea.fa`).
 - `qxyd.faa` (`qxy`: `q65.faa`'s residues twice) with `-query_loc 1-65` against itself: the second HSP's subject
   row (66..130) of the query's Seq-id lies right of the pattern's positions (31..35), and NCBI writes no pattern
   row below it (outfmt 1). Without `-query_loc` NCBI 2.17.0 writes one byte before the pattern line's string

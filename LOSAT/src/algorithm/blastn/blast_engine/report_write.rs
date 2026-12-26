@@ -70,22 +70,17 @@ pub(super) fn refuse_pairwise_reports(
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
     // The subjects whose description lines the reports of query `q_idx` show (`view`'s
     // `-sorthits` and `-sorthsps`, `PairwiseView::report_sort`). The records shown in one hit
-    // (`db_subject::joins_in_hit`) show one description line, the first's.
+    // (`db_subject::joins_in_hit`; after a sort, those whose Seq-align ids match,
+    // `rejoins_in_hit`) show one description line, the first's.
     let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
         let rows = rows_of_query(q_idx)?;
         Ok(crate::report::pairwise::blastp_described_subjects(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             None,
             report.num_descriptions,
             q_idx,
             &rows,
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    report.database_parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            crate::report::db_subject::rank_search_joins(report.database_parsed),
         ))
     };
     let database = report.database_ordinals.zip(report.database_reader);
@@ -145,7 +140,7 @@ pub(super) fn refuse_pairwise_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                (&rows, &[]),
+                (&rows, &[], &[]),
                 subject_titles,
                 report.database_parsed,
                 is_query,
@@ -258,41 +253,6 @@ pub(super) fn refuse_pairwise_reports(
                 |q_idx| described(view, q_idx),
                 report.database_parsed,
                 false,
-                report.app.name(),
-            )?;
-            // The records that the sort puts side by side where NCBI groups them otherwise, or
-            // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
-            // line DBID item s7v).
-            let shown = crate::report::db_subject::ShownParts {
-                view,
-                num_descriptions: report.num_descriptions,
-                num_alignments: report.num_alignments,
-                protein: false,
-                html: report.html.as_ref(),
-            };
-            crate::algorithm::common::database::refuse_sorted_record_joins(
-                hit_lists.len(),
-                shown,
-                view.report_sort(sort),
-                reported_ranks,
-                |q_idx, alike| {
-                    let rows = rows_of_query(q_idx)?;
-                    Ok(crate::report::pairwise::sorted_rejoin(
-                        view.report_sort(sort),
-                        (shown.hits(), false),
-                        q_idx,
-                        &rows,
-                        |previous, s_idx| {
-                            crate::report::db_subject::rank_joins_in_hit(
-                                report.database_parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        },
-                        alike,
-                    ))
-                },
-                report.database_parsed,
                 report.app.name(),
             )?;
         }

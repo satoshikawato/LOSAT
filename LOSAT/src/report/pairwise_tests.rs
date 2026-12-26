@@ -646,16 +646,19 @@ fn heading_of(title: &[u8]) -> String {
     });
     hit.subject_length = Some(142);
     let mut written = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut written,
         None,
-        DatabaseHeading::Title(title, &crate::report::defline::UNNAMED_SOURCE),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::Title(
+                title,
+                &crate::report::defline::UNNAMED_SOURCE,
+            ))
+        },
         true,
-        &[],
-        None,
-        (0, AlignIds::NONE),
-        &[&hit],
-        &[0],
+        (&[], None),
+        AlignIds::NONE,
+        (&[&hit], &[0]),
         0..1,
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
@@ -2315,16 +2318,14 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 Ok(())
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
-            write_database_subject_alignments_part(
+            write_subject_alignments_part(
                 &mut out,
                 None,
-                DatabaseHeading::Title(&[], &bad_source),
+                &|_| SubjectHeading::Database(DatabaseHeading::Title(&[], &bad_source)),
                 false,
-                &[],
-                Some(&[0]),
-                (0, AlignIds::NONE),
-                &hits,
-                &indices,
+                (&[], Some(&[0])),
+                AlignIds::NONE,
+                (&hits, &indices),
                 part.clone(),
                 Some(html),
                 &mut hook,
@@ -2476,16 +2477,14 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             if is_db {
-                write_database_subject_alignments_part(
+                write_subject_alignments_part(
                     &mut out,
                     None,
-                    DatabaseHeading::Title(b"a0_r2", &source),
+                    &|_| SubjectHeading::Database(DatabaseHeading::Title(b"a0_r2", &source)),
                     false,
-                    &[],
-                    Some(&[0]),
-                    (0, AlignIds::NONE),
-                    &hits,
-                    &indices,
+                    (&[], Some(&[0])),
+                    AlignIds::NONE,
+                    (&hits, &indices),
                     part.clone(),
                     Some(html),
                     &mut hook,
@@ -2496,12 +2495,11 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                 write_subject_alignments_part(
                     &mut out,
                     None,
-                    (0, AlignIds::NONE),
-                    &[],
-                    b"a0_r2",
+                    &|_| SubjectHeading::Record(RecordTitle::of(b"a0_r2", &[], 0)),
                     false,
-                    &hits,
-                    &indices,
+                    (&[], None),
+                    AlignIds::NONE,
+                    (&hits, &indices),
                     part.clone(),
                     Some(html),
                     &mut hook,
@@ -2533,6 +2531,187 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
     assert_eq!(db_str.matches("alignment skipped").count(), 2);
     assert_eq!(db_str.matches("<a name=BL_ORD_ID:0></a>").count(), 1);
     assert_eq!(db_str.matches("<hsp>").count(), 2);
+}
+
+// Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): a heading that throws sets no
+// `previousId`, so the next HSP of the hit tries its own subject's heading. In a hit of two
+// `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode, write
+// NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
+// under which its HSPs follow (the line with the first's id for every HSP before the fix). Every
+// split of the hit's HSPs into parts writes the same bytes (`heading_state` of each part's start).
+#[test]
+fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
+    let titles: [&[u8]; 2] = [b"two \x81", b"one"];
+    let owned: Vec<PairwiseHit> = [0, 0, 1, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let heading_of =
+        |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
+    let run_parts = |parts: &[std::ops::Range<usize>]| -> Vec<u8> {
+        let mut out = Vec::new();
+        for part in parts {
+            let mut at = |_: crate::report::query_warnings::ReportPlace,
+                          _: &mut Vec<u8>|
+             -> io::Result<()> { Ok(()) };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+            write_subject_alignments_part(
+                &mut out,
+                None,
+                &heading_of,
+                true,
+                (&[], None),
+                AlignIds::NONE,
+                (&hits, &indices),
+                part.clone(),
+                None,
+                &mut hook,
+                |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+            )
+            .unwrap();
+        }
+        out
+    };
+    let skipped = "Sequence with id Subject_1 no longer exists in database...alignment skipped\n";
+    let serial = run_parts(&[0..4]);
+    assert_eq!(
+        String::from_utf8_lossy(&serial),
+        format!("{skipped}{skipped}> one\nLength=59\n\n<hsp 2>\n<hsp 3>\n")
+    );
+    for split in 1..4 {
+        assert_eq!(run_parts(&[0..split, split..4]), serial, "split at {split}");
+    }
+}
+
+// Review r4 of line WQA D63-sh1, M1 (showalign.cpp:1976-1981): an HSP skipped before the display
+// (`PairwiseHit::skips_pairwise_hsp`) writes NCBI's line with the id of its own Seq-align's
+// subject. In a hit of two `-subject` records whose ids `Match`, where the report holds no
+// Seq-align ids (a search, `AlignIds::NONE`), the second record's skipped HSP names that record
+// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading
+// (`write_subject_alignments_part`) and without one (`write_continued_subject_part`).
+#[test]
+fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
+    let owned: Vec<PairwiseHit> = [0, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            if s_idx == 1 {
+                hit.edge = PairwiseEdge::NullbSkipTranslate;
+            }
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let skipped = "Sequence with id Subject_2 no longer exists in database...alignment skipped\n";
+    let titles: [&[u8]; 2] = [b"one", b"two"];
+    let heading_of =
+        |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
+    let mut out = Vec::new();
+    let mut at = |_: crate::report::query_warnings::ReportPlace,
+                  _: &mut Vec<u8>|
+     -> io::Result<()> { Ok(()) };
+    let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+    write_subject_alignments_part(
+        &mut out,
+        None,
+        &heading_of,
+        true,
+        (&[], None),
+        AlignIds::NONE,
+        (&hits, &indices),
+        0..2,
+        None,
+        &mut hook,
+        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        format!("> one\nLength=59\n\n<hsp 0>\n{skipped}")
+    );
+    let mut out = Vec::new();
+    write_continued_subject_part(
+        &mut out,
+        None,
+        (AlignIds::NONE, (&[], None)),
+        &hits,
+        &indices,
+        0..2,
+        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+    )
+    .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+}
+
+// NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
+// psiblast -in_pssm of it -subject d63pv/pdb.faa (rows db.d63pv.tblastn.oth_s2,
+// db.d63pv.psiblast.oth_pdb): where the query cannot be read, the line in place of each HSP of
+// a hit of two sequences whose ids match names that HSP's own sequence (oth_s2: `1ABC` x 5, then
+// `1ABC_A` x 5; oth_pdb: `1ABC_A` x 5, then `1ABC` x 5), as the catch writes the subject id of
+// each Seq-align (showalign.cpp:1976-1981).
+#[test]
+fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
+    let owned: Vec<PairwiseHit> = [0, 0, 1, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let line = |id: &str| {
+        format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+    };
+    for (query, [first, second]) in [
+        (UnreadableQuery::default(), ["Subject_1", "Subject_2"]),
+        (
+            UnreadableQuery {
+                oids: Some(Arc::from([45_u32, 481])),
+                program: "PSIBLAST".into(),
+            },
+            ["BL_ORD_ID:45", "BL_ORD_ID:481"],
+        ),
+    ] {
+        let expected = [first, first, second, second].map(line).concat();
+        for parts in [
+            vec![0..4],
+            vec![0..1, 1..4],
+            vec![0..2, 2..4],
+            vec![0..3, 3..4],
+        ] {
+            let mut out = Vec::new();
+            for part in parts {
+                query
+                    .write_part(
+                        &mut out,
+                        None,
+                        true,
+                        (AlignIds::NONE, &[]),
+                        (&hits, &indices),
+                        part,
+                        &mut crate::report::query_warnings::ReportHooks::new(
+                            &mut crate::report::query_warnings::no_places,
+                            false,
+                        ),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(String::from_utf8_lossy(&out), expected);
+        }
+    }
 }
 
 #[test]
@@ -2604,7 +2783,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         };
         let group = QueryGroup::for_sections(&[(0, &hit)], &subject_titles, &sections).unwrap();
         let mut out = Vec::new();
-        sections.subject_densegs(&mut out, &group, 0)
+        sections.subject_densegs(&mut out, &group, HitKey::of_subject(0))
     };
 
     // Outfmt 0 `-html` (`!merges_alignments`): throws alnmap.cpp:753 (left=false) or :732 (left=true).
@@ -2974,8 +3153,9 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
 // `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the reports show the hits of `-subject` records whose
 // Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, so `-num_alignments 1`
 // aligns both records' HSPs, each in its own row. The crash models join as the report does
-// (`section_joins`): an ungapped HSP of length 0 of the second record, which a model that did not
-// join cut away, is in the section whose merge frees its segment (`blastp_section_frees`), and
+// (`db_subject::rank_search_joins`): an ungapped HSP of length 0 of the second record, which a
+// model that did not join cut away, is in the section whose merge frees its segment
+// (`blastp_section_frees`), and
 // not where the cut falls before the family or the records do not join.
 #[test]
 fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
@@ -3037,11 +3217,11 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     type Parsed = [Option<Arc<crate::report::db_subject::ParsedSubject>>];
     let group = |parsed: &Parsed| {
         blastp_report_group(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
-            section_joins(parsed),
+            crate::report::db_subject::rank_search_joins(parsed),
         )
         .expect("hits")
     };
@@ -3056,7 +3236,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -3095,8 +3275,9 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hits: Some(3),
         hsps: None,
     };
+    let none = |_: u32, _: u32| false;
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        blastp_report_group((sort, false), 0, (&rows, seq, &[]), &titles, (none, none))
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -3104,6 +3285,52 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
     assert_eq!(order(&[]), [0, 1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+// Line WQA D63-sh1: the group that the query-anchored refusals model reads its hits again after
+// the sort by the Seq-align ids that the writer's does (`ReportRows`): blast_formatter's runs 0
+// and 2 of one subject id, which `-sorthits 1` puts next to each other, are one aligned subject
+// with both HSPs; without the ids (a search's rows) the subjects' `joins` decide.
+#[test]
+fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
+    let hit = |s_idx: u32, bit_score: f64| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score,
+            e_value: 0.01,
+            ..make_hit()
+        })
+    };
+    let id = |accession: &[u8]| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(accession.to_vec()),
+            release: None,
+            version: None,
+        })
+    };
+    let rows = [hit(0, 90.0), hit(1, 10.0), hit(2, 50.0)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let none = |_: u32, _: u32| false;
+    let joined = blastp_report_group((sort, false), 0, (&rows, &[], &ids), &titles, (none, none))
+        .expect("hits");
+    assert_eq!(joined.aligned(3), [0, 1]);
+    assert_eq!(joined.subject_hits[&0].len(), 2);
+    let apart = blastp_report_group((sort, false), 0, (&rows, &[], &[]), &titles, (none, none))
+        .expect("hits");
+    assert_eq!(apart.aligned(3), [0, 2, 1]);
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
@@ -3171,8 +3398,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, &[], &[]),
+            &titles,
+            (&parsed, found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -3252,11 +3487,11 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
     let is_query = |s_idx: u32| s_idx == 0;
     let section = |found: FoundRecords<'_>| {
         let group = blastp_report_group(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
-            section_joins(&parsed),
+            crate::report::db_subject::rank_search_joins(&parsed),
         )
         .expect("hits");
         blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {
@@ -3269,7 +3504,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, &[]),
+            (&rows, &[], &[]),
             &titles,
             &parsed,
             is_query,
@@ -3390,22 +3625,29 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
 // tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
 // 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's
 // (`x_GetQueryFeatureList` tests every row, `x_DisplayRowDataSet` writes a subject row's feature
-// after it); a subject of another Seq-id has the query's row alone.
+// after it); a subject of another Seq-id has the query's row alone. NCBI tests the rows of each
+// Seq-align's own `CAlnVec`, so each HSP asks for its own subject (`Hit::s_idx`): here subject 0
+// has the query's Seq-id and subject 1 not, as an HSP of another subject that a hit shows
+// (`QuerySections::joins`). This test holds the writer's part (each HSP's `s_idx` reaches the
+// decoration); the rows db.hlb.px.pdbae.0 and db.hlb.px.pdbea.0 (one hit of `pdb|1ABC|A` and
+// `pdb|1ABC|`, query `pdb|1ABC|B`) hold the PHI report's, whose test takes each HSP's subject.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3961-3965
 #[test]
 fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
     use super::psiblast_round::phi_round::PatternRow;
     let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
-    let hit = Hit {
-        length: 65,
-        q_start: 1,
-        q_end: 65,
-        s_start: 1,
-        s_end: 65,
-        ..make_hit()
-    };
-    let rows = |subject_matches| {
+    let rows = |s_idx| {
+        let hit = Hit {
+            s_idx,
+            length: 65,
+            q_start: 1,
+            q_end: 65,
+            s_start: 1,
+            s_end: 65,
+            ..make_hit()
+        };
         let mut output = Vec::new();
         write_alignment_with_sequences(
             &mut output,
@@ -3419,7 +3661,7 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
             &PatternRow {
                 from: 30,
                 to: 34,
-                subject_matches,
+                subject_matches: &|subject| subject == 0,
             },
         )
         .unwrap();
@@ -3431,10 +3673,10 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
     let subject = format!("Sbjct    1   {first}  60\n");
     let second = "\nQuery    61  SKYSG  65\n             SKYSG\nSbjct    61  SKYSG  65\n\n";
     assert_eq!(
-        rows(true),
+        rows(0),
         format!("{pattern}{query}{subject}{pattern}{second}")
     );
-    assert_eq!(rows(false), format!("{pattern}{query}{subject}{second}"));
+    assert_eq!(rows(1), format!("{pattern}{query}{subject}{second}"));
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2276. The query's record of the 65 residues twice against that
@@ -3458,7 +3700,7 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
     let pattern = PatternRow {
         from: 95,
         to: 99,
-        subject_matches: true,
+        subject_matches: &|_| true,
     };
     // The feature's columns: 30..=34 on the query's row (65..=129), none on the subject's
     // (0..=64).
@@ -3477,7 +3719,7 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
     )
     .unwrap();
     assert_eq!(
-        (pattern.feature(&rows), pattern.subject_feature(&rows)),
+        (pattern.feature(&rows), pattern.subject_feature(&rows, 0)),
         (Some((30, 34)), None)
     );
     let hit = Hit {
@@ -3510,4 +3752,31 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         " ".repeat(25),
     );
     assert_eq!(String::from_utf8(output).unwrap(), expected);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2368-2377
+// Finding N1 of #2271 (row `bl2_0d_o1a_ok_def_line`): a `-subject` record `lcl|Subject_1`
+// shown as a record (`ParsedSubject::shown_as_record`) whose Bioseq holds binary definition
+// lines is written by its definition lines (`>Subject_1 s1 subject one`, the branch of the
+// Blast-def-lines), not by the title of a Bioseq without them (`> s1 subject one`).
+#[test]
+fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![crate::seqid::model::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(b"Subject_1".to_vec()),
+        )],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let mut record =
+        crate::report::db_subject::ParsedSubject::of_record(&believed, b"s1 subject one");
+    assert!(record.shown_as_record());
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Record(_)
+    ));
+    record.set_binary_lines(true);
+    assert!(matches!(
+        SubjectHeading::of_parsed(&record, true, || (1, false)),
+        SubjectHeading::Database(DatabaseHeading::Parsed(_, false))
+    ));
 }

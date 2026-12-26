@@ -2353,7 +2353,9 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// What a pairwise report (outfmt 0 to 4) of the hit lists `hit_lists` reads, by the key that
 /// `hit_lists` names the subjects by (`QueryGroup::read_order` of the HSPs as the writer reads
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
-/// before as the writer joins it, `db_subject::joins_in_hit`). The rows that the writer reads are these HSPs (`pairwise::Rows::list`: shifted to the
+/// before as the writer joins it before the sort and in the reread after it,
+/// `db_subject::search_joins`). The rows that the writer reads are these HSPs
+/// (`pairwise::Rows::list`: shifted to the
 /// records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a
 /// negative Seq-align start is lifted by `-query_loc` or stays class N with an unsigned `TSeqPos`
 /// range; the rows name the subjects by rank, in the order of the ordinal ids).
@@ -2380,10 +2382,8 @@ pub(super) fn pairwise_read_order<'p>(
         |&(hsp, offset)| {
             crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
         },
-        |previous, oid| match (parsed(previous), parsed(oid)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
-        },
+        crate::report::db_subject::search_joins(&parsed),
+        &[],
         reading,
         false,
         None,

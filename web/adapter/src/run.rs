@@ -4070,6 +4070,51 @@ pub(crate) mod tests {
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
                     .unwrap_or_default(),
             );
+            // The run's other formats (outfmt 0, 6 and 7 and the archive, `outputs`) add to stream
+            // 3 the lines of their formatting handler that it does not hold yet (`search_all`,
+            // `Diagnostics::warnings`): the CLI's `-num_descriptions`, `-line_length` and
+            // `-sorthits` lines of a format above 4, its `Examining 5 or more matches` line of a
+            // format whose hit list size is below 5 and its `-sorthsps` line of a format other
+            // than 0 (`handler_warnings`, blast_args.cpp:2947-2989), which the argv's own standard
+            // error holds only where its format warns of them too, as
+            // `a_completed_run_gives_the_argv_s_standard_error_first` pins it. Here those of the
+            // formats above 4 come first (the archive last of them), then the archive's posts,
+            // then those of format 0. `search_all` adds them search by search, the argv's own
+            // first (`once(own).chain(others)`), each search's formats above 4 before format 0
+            // (`search_groups`): the same order, except that format 0's lines come before those of
+            // a later search where format 0 shares a search with the argv's format or with a
+            // format above 4 (`hit_list_size`); there format 0's one line, the few-matches line, is
+            // held already, as the format before it in that search has the same hit list size.
+            let (program, command, requested) = parse_run(&words).unwrap();
+            let others: Vec<Output> = outputs(program, &requested)
+                .into_iter()
+                .filter(|output| !output.requested)
+                .collect();
+            // A line of `text` goes to stream 3 where `text` holds it more times than stream 3 does.
+            fn add_unheld(stderr: &mut Vec<u8>, text: &[u8]) {
+                let mut copies: std::collections::HashMap<&[u8], usize> =
+                    std::collections::HashMap::new();
+                for line in text.split_inclusive(|byte| *byte == b'\n') {
+                    let copy = copies.entry(line).or_default();
+                    *copy += 1;
+                    let held = stderr
+                        .split_inclusive(|byte| *byte == b'\n')
+                        .filter(|held| *held == line)
+                        .count();
+                    if *copy > held {
+                        stderr.extend_from_slice(line);
+                    }
+                }
+            }
+            let handler_lines = |stderr: &mut Vec<u8>, above_4: bool| {
+                for output in others
+                    .iter()
+                    .filter(|output| (output.number > 4) == above_4)
+                {
+                    add_unheld(stderr, &handler_warnings(program, &command, output.number));
+                }
+            };
+            handler_lines(&mut stderr, true);
             // The run's archive (stream 13, line WUX's WUX-3 W1) is the argv's own `-outfmt 11`:
             // where that ends with an error, the archive alone is discarded and stream 3 adds its
             // error after the CLI's standard error of the argv, as it adds that of 6 and 7 (WUX-3
@@ -4109,7 +4154,8 @@ pub(crate) mod tests {
             );
             // A title with a byte that is not ASCII: NCBI's archive writes it and posts its
             // `Bad char`, which the archive adds to stream 3 (line WUX D-42-2): the standard error
-            // of the CLI's `-outfmt 11` of the argv, whose 0, 6 and 7 add nothing here (no frozen
+            // of the CLI's `-outfmt 11` of the argv, its formatting handler's lines (held already,
+            // above) and then the posts, whose lines stream 3 does not hold yet it adds (no frozen
             // NCBI `-outfmt 11` of these inputs; the bytes that are not UTF-8 compared as bytes).
             let undecodable = [&query, &subject].iter().any(|bytes| {
                 bytes
@@ -4119,13 +4165,16 @@ pub(crate) mod tests {
             if undecodable {
                 let own_11 = own_11.unwrap_or_else(|error| panic!("{id}: -outfmt 11: {error}"));
                 let post = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+                let handler = handler_warnings(program, &command, ARCHIVE);
                 assert!(
-                    post.starts_with(b"Error: (803.7) ["),
+                    post.strip_prefix(handler.as_slice())
+                        .is_some_and(|posts| posts.starts_with(b"Error: (803.7) [")),
                     "{id}: {}",
                     text(&post)
                 );
-                stderr.extend_from_slice(&post);
+                add_unheld(&mut stderr, &post);
             }
+            handler_lines(&mut stderr, false);
             let diagnostics = streams
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()

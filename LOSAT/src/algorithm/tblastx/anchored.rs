@@ -130,15 +130,11 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// The refusals of a pairwise format of a TBLASTX report call (outfmt 0 to 4), before
 /// any byte of it that is not NCBI's own prefix (the prolog, and with the stream of
 /// `report_stream` the earlier batches) (`run`, its final hits `hits` in report order with record coordinates and their
-/// Seq-aligns' identities `seqalign_identities`, the format `view` and its `-sorthits` and
-/// `-sorthsps` `sort`): a
+/// Seq-aligns' identities `seqalign_identities`, `-sorthits` and `-sorthsps` `sort`): a
 /// description line that shows what LOSAT does not write as NCBI
 /// (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
-/// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2,
-/// and those that the sort puts side by side where NCBI groups them otherwise or that start a
-/// hit that NCBI names by them, `refuse_sorted_record_joins`, review 5 B1 and review 6 B1-lead
-/// of line DBID item s7v, in the first
-/// `max(-num_descriptions, -num_alignments)` hits of `report_counts`), and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
+/// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2),
+/// and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
 /// (`common::database::refuse_display_ids_of_queries`, as BLASTN's, TBLASTN's and BLASTX's;
 /// line RG item X7-1; the Seq-align ids are checked per batch, `report::query_bioseq::check`):
 /// NCBI shows the query's title in its description line. With the stream of `report_stream` a call is
@@ -156,11 +152,8 @@ pub(crate) fn refuse_pairwise_reports(
     run: &super::blast_engine::TblastxReportRun<'_>,
     hits: &[super::blast_engine::TblastxHsp],
     seqalign_identities: Option<&[u32]>,
-    (view, sort): (
-        crate::report::pairwise::PairwiseView,
-        crate::report::hit_sort::ReportSort,
-    ),
-    report_counts: crate::blastinput::report_counts::ReportCounts,
+    sort: crate::report::hit_sort::ReportSort,
+    num_descriptions: usize,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> anyhow::Result<()> {
     if run.database.is_none() && records.is_empty() {
@@ -187,11 +180,12 @@ pub(crate) fn refuse_pairwise_reports(
         }
         ranks
     };
-    // The rows of the query's hits, which the report sorts (`QueryGroup::sorted`, with TBLASTX's
-    // alignment lengths in nucleotides), each with its Seq-align's identities.
-    let query_rows = |q_idx: usize| -> Vec<crate::report::pairwise::PairwiseHit> {
+    let described = |q_idx: usize| {
+        // The rows of the query's hits, each with its Seq-align's identities, as the report
+        // sorts them (`pairwise::blastp_described_subjects`, the other programs' model, with
+        // TBLASTX's alignment lengths in nucleotides).
         let range = query_hits(q_idx);
-        hits[range.clone()]
+        let rows: Vec<crate::report::pairwise::PairwiseHit> = hits[range.clone()]
             .iter()
             .zip(range)
             .map(|(hsp, index)| {
@@ -201,62 +195,25 @@ pub(crate) fn refuse_pairwise_reports(
                 }
                 row
             })
-            .collect()
-    };
-    let joins = |previous: u32, s_idx: u32| {
-        crate::report::db_subject::rank_joins_in_hit(joined, previous as usize, s_idx as usize)
-    };
-    let described = |q_idx: usize| {
-        let rows = query_rows(q_idx);
-        let indexed: Vec<_> = rows.iter().enumerate().collect();
-        Ok(crate::report::x_pairwise_par::QueryGroup::sorted(
-            &indexed,
-            &[],
-            joins,
-            sort,
-            (true, &[]),
-        )
-        .map_or_else(Vec::new, |group| {
-            group.described(report_counts.num_descriptions).to_vec()
-        }))
+            .collect();
+        Ok(crate::report::pairwise::blastp_described_subjects(
+            (sort, true),
+            None,
+            num_descriptions,
+            q_idx,
+            &rows,
+            crate::report::db_subject::rank_search_joins(joined),
+        ))
     };
     // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.
     let program = run.args.app().name();
     let Some(database) = run.database else {
-        crate::algorithm::common::database::refuse_described_records(
+        return crate::algorithm::common::database::refuse_described_records(
             run.queries.len(),
             reported_ranks,
             described,
             records,
             false,
-            program,
-        )?;
-        // The records that the sort puts side by side where NCBI groups them otherwise, or
-        // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
-        // line DBID item s7v).
-        let shown = crate::report::db_subject::ShownParts {
-            view,
-            num_descriptions: report_counts.num_descriptions,
-            num_alignments: report_counts.num_alignments,
-            protein: false,
-            html: run.args.html_links.as_ref(),
-        };
-        return crate::algorithm::common::database::refuse_sorted_record_joins(
-            run.queries.len(),
-            shown,
-            sort,
-            reported_ranks,
-            |q_idx, alike| {
-                Ok(crate::report::pairwise::sorted_rejoin(
-                    sort,
-                    (shown.hits(), true),
-                    q_idx,
-                    &query_rows(q_idx),
-                    joins,
-                    alike,
-                ))
-            },
-            records,
             program,
         );
     };

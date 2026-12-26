@@ -1707,9 +1707,10 @@ pub(super) fn after_throw(
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
 /// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
-/// a key, which joins the hit before as the writer joins it, `db_subject::joins_in_hit`): the one
-/// model of those reads, for the loads of a database's subjects and the reads of the `-subject`
-/// records (`tblastn_app::refuse_parsed_records`).
+/// a key, which joins the hit before as the writer joins it before the sort and in the reread
+/// after it, `db_subject::search_joins`): the one model of those reads, for the loads of a
+/// database's subjects and the reads of the `-subject` records
+/// (`tblastn_app::refuse_parsed_records`).
 pub(super) fn pairwise_read_order<'l, 'p>(
     lists: impl IntoIterator<Item = &'l KappaResultList>,
     length: impl Fn(usize) -> Result<usize>,
@@ -1738,10 +1739,8 @@ pub(super) fn pairwise_read_order<'l, 'p>(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         hits,
         |scores| *scores,
-        |previous, key| match (parsed(previous as usize), parsed(key as usize)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
-        },
+        crate::report::db_subject::search_joins(|key: u32| parsed(key as usize)),
+        &[],
         reading,
         false,
         None,

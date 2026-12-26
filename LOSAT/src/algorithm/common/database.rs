@@ -5845,9 +5845,13 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
 /// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
-/// first row (`N/A` on the other), which LOSAT does only for copies. `subjects` gives the ordinal
-/// id and the parsed subject of each HSP list of the hit list, in its order (`None` for a
-/// sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// first row (`N/A` on the other), which LOSAT does only for copies. Where a sort of the hits
+/// (`-sorthits`; `-sorthsps` orders HSPs inside a hit and makes no new neighbours) makes two such
+/// sequences neighbours, the pairwise reports (outfmt 0 to 4) join
+/// them in the reread after it as NCBI does (`report::db_subject::rejoins_in_hit`), so only the
+/// order before the sort is refused here. `subjects` gives the ordinal id and the parsed subject
+/// of each HSP list of the hit list, in its order (`None` for a sequence without parsed
+/// Seq-ids); `oids` the OIDs, by which the refusal names them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
@@ -6144,99 +6148,6 @@ pub(crate) fn refuse_described_records(
             .record_refusal(&reason, program)),
         None => Ok(()),
     }
-}
-
-/// LOSAT's refusal of two `-subject` records whose ids `-parse_deflines` read (`records`, by
-/// subject index, as `refuse_described_records` takes them) that the outfmt 0 to 4 report of a
-/// query (`0..num_queries`; `shown`, what the report shows of its hits: its format, its
-/// `-num_descriptions` and `-num_alignments` and its `-html` links) sorted by `sort`
-/// (`-sorthits`, `-sorthsps`) groups or names otherwise than NCBI: `rejoined` of the query,
-/// `pairwise::sorted_rejoin` of its report's group (review 5 B1 of line DBID item s7v, probe
-/// `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/`, p_adj and p_adjn: NCBI BLAST+ 2.17.0 shows
-/// `gb|AAA00001|` and `gb|AAA00001.1|`, or `emb||LOCUSY` and `gb||LOCUSY`, apart in the hit list
-/// and side by side after `-sorthits 3`, as one hit; review 6 B1-lead, probe
-/// `R/ad128/s7v/rv6/work/probe/`, v_xy and s_xy: the same records side by side in the hit list,
-/// one hit, which `-sorthsps 3` starts with the later record's HSP, and NCBI's description line
-/// and alignment heading name that record, where it reads otherwise under the two records:
-/// `db_subject::leads_read_alike`, which `rejoined` is handed for its `sorted_rejoin`, of the
-/// parts that the report shows of the hit, `shown`; review 7b S1, probe
-/// `R/ad130/s7v/rv7b/work/`: `emb||LOCUSY t` and `gb||LOCUSY t` read `LOCUSY t` either way, as dev
-/// wrote NCBI's bytes; review 8 S1', probe `R/ad134/s7v/rv8/work/`: `emb||LOCUSY t` and
-/// `tpg||LOCUSY t`, whose outfmt 0 headings alone differ, read alike in outfmt 1 to 4). Asked
-/// before any byte of the format, only under a sort and only for a query of whose reported
-/// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
-/// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
-/// builds no rows of its own. Two records that join share a key (`db_subject::join_keys`, whose
-/// doc proves it of each branch of `joins_in_hit`), so only the records of one key's bucket (those
-/// sharing an accession, a name or another id value, case-blind) are paired: one pass over a
-/// query's records where no two share a key, not one test per pair. Line WQA item D63-sh1 owns
-/// the grouping after the sort (`db_subject::rejoins_in_hit`): whichever of the two reaches dev
-/// second replaces this refusal with it. A database's copies of one sequence, which the writer joins too
-/// (`db_subject::joins_as_copy`), are that item's, as on dev.
-pub(crate) fn refuse_sorted_record_joins(
-    num_queries: usize,
-    shown: crate::report::db_subject::ShownParts<'_>,
-    sort: crate::report::hit_sort::ReportSort,
-    mut reported: impl FnMut(usize) -> Vec<u32>,
-    mut rejoined: impl FnMut(
-        usize,
-        &dyn Fn(u32, u32, usize) -> bool,
-    )
-        -> Result<Option<(u32, u32, crate::report::db_subject::SortedRegroup)>>,
-    records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    program: &str,
-) -> Result<()> {
-    if !sort.sorts() || records.iter().flatten().nth(1).is_none() {
-        return Ok(());
-    }
-    let record = |index: u32| records.get(index as usize).and_then(Option::as_deref);
-    let joins = |a: u32, b: u32| {
-        crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
-    };
-    let alike = |hit: u32, first: u32, rank: usize| match (record(hit), record(first)) {
-        (Some(hit), Some(first)) => {
-            crate::report::db_subject::leads_read_alike(hit, first, rank, shown)
-        }
-        _ => false,
-    };
-    let mut buckets: rustc_hash::FxHashMap<crate::report::db_subject::JoinKey, Vec<u32>> =
-        rustc_hash::FxHashMap::default();
-    for query in 0..num_queries {
-        let mut ranks = reported(query);
-        ranks.sort_unstable();
-        ranks.dedup();
-        buckets.clear();
-        for &rank in &ranks {
-            if let Some(subject) = record(rank) {
-                crate::report::db_subject::join_keys(subject, |key| {
-                    let bucket = buckets.entry(key).or_default();
-                    // A record that repeats a key is in its bucket once.
-                    if bucket.last() != Some(&rank) {
-                        bucket.push(rank);
-                    }
-                });
-            }
-        }
-        let joinable = buckets.values().any(|bucket| {
-            bucket
-                .iter()
-                .enumerate()
-                .any(|(at, &a)| bucket[at + 1..].iter().any(|&b| joins(a, b) || joins(b, a)))
-        });
-        if !joinable {
-            continue;
-        }
-        // The pair's subjects are records with parsed ids: two that join, or two of one hit,
-        // which only joined records share.
-        if let Some((Some(earlier), Some(later), regroup)) = rejoined(query, &alike)?
-            .map(|(earlier, later, regroup)| (record(earlier), record(later), regroup))
-        {
-            return Err(crate::report::db_subject::sorted_join_refusal(
-                earlier, later, regroup, shown, query, program,
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// The first refused description line of `refuse_described_lines`: its rank and the reason.

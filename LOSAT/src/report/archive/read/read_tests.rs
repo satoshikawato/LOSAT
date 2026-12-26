@@ -151,9 +151,9 @@ const EDITED: [&str; 37] = [
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// database and `-subject` archives each followed by one whose message points to
-/// `:Blast-def-line` (the prefetch and `bl2_*_bdl_def_line` rows: read before any run has built
-/// that class, the second object is refused).
-const BROKEN: [&str; 28] = [
+/// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line`, `bl2_0d_o1*_def_line`, `d63r3_*` and
+/// `d63r5_*` rows: read before any run has built that class, that object is refused).
+const BROKEN: [&str; 45] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -182,6 +182,23 @@ const BROKEN: [&str; 28] = [
     "blast_formatter/in/tx_self_hit_lcl_gnl_def_line.asn",
     "blast_formatter/in/bx_minus_self_hit_def_line.asn",
     "blast_formatter/in/bx_plus_self_hit_def_line.asn",
+    "blast_formatter/in/bl2_o1a_bits_def_line.asn",
+    "blast_formatter/in/bl2_o1a_noid_def_line.asn",
+    "blast_formatter/in/bl2_o1a_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_def_line.asn",
+    "blast_formatter/in/bl2_o1c_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1c_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nb_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nbs_def_line.asn",
+    "blast_formatter/in/d63r3_b_oth.asn",
+    "blast_formatter/in/d63r3_c_s2.asn",
+    "blast_formatter/in/d63r3_u_tn.asn",
+    "blast_formatter/in/d63r3_q_cut.asn",
+    "blast_formatter/in/d63r3_sc_aa.asn",
+    "blast_formatter/in/d63r5_d_past.asn",
+    "blast_formatter/in/d63r5_d_pasts.asn",
+    "blast_formatter/in/d63r5_d_ins.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

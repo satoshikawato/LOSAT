@@ -147,11 +147,16 @@ impl Sender {
             .saturating_add(q.title.capacity())
             .saturating_add(q.local_id.capacity())
             .saturating_add(q.warnings.capacity())
-            .saturating_add(256);
-        if aa > c.caps.residues || weight > c.budget / 16 || q.source.is_some() {
-            return Err(bad(
-                "record exceeds staging limits or contains archive metadata",
-            ));
+            .saturating_add(256)
+            .saturating_add(q.source.as_ref().map_or(0, |src| {
+                src.defline
+                    .capacity()
+                    .saturating_add(64)
+                    .saturating_add(src.uncut_letters().map_or(0, |v| v.len()))
+                    .saturating_add(src.own_runs().map_or(0, std::mem::size_of_val))
+            }));
+        if aa > c.caps.residues || weight > c.budget / 16 {
+            return Err(bad("record exceeds staging limits"));
         }
         let mut s = shared.state.lock().unwrap();
         while !s.closed

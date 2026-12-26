@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for frozen_paths.py (no LOSAT binary is run)."""
+"""Tests for frozen_paths.py, and that a checkout has every tracked file with its committed bytes on
+Windows and macOS too (no LOSAT binary is run)."""
 from __future__ import annotations
 
 import hashlib
@@ -7,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -135,6 +137,74 @@ class WindowsReservedNameTests(unittest.TestCase):
     def test_no_tracked_path_has_a_windows_reserved_component(self):
         bad = [p for p in tracked_paths() if any(is_windows_reserved(c) for c in p.split("/"))]
         self.assertEqual(bad, [], "Windows cannot check these paths out; rename them: " + ", ".join(bad))
+
+
+def case_clashes(paths: list[str]) -> list[tuple[str, ...]]:
+    """The groups of names in `paths`, directories included, that differ in the case of letters only: one
+    file or directory on the file systems of Windows and macOS, where a checkout writes one over the other."""
+    names = {}
+    for path in paths:
+        while path and path not in names:
+            names[path] = path.lower()
+            path = path.rpartition("/")[0]
+    groups = {}
+    for name, key in names.items():
+        groups.setdefault(key, []).append(name)
+    return sorted(tuple(sorted(group)) for group in groups.values() if len(group) > 1)
+
+
+def converted_files(root: Path) -> list[str]:
+    """The tracked files of `root` whose `text` attribute is not unset: Git may change their line ends in a
+    checkout (core.autocrlf, core.eol)."""
+    names = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, stdout=subprocess.PIPE).stdout
+    out = subprocess.run(["git", "check-attr", "--stdin", "-z", "text"], cwd=root, check=True, input=names,
+                         stdout=subprocess.PIPE).stdout.decode("utf-8", "surrogateescape")
+    # Three fields for each file: its path, `text`, the value.
+    fields = out.split("\0")
+    return [path for path, value in zip(fields[0::3], fields[2::3]) if value != "unset"]
+
+
+def git_works() -> bool:
+    try:
+        return subprocess.run(["git", "rev-parse", "--git-dir"], cwd=REPO, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+class CheckoutTests(unittest.TestCase):
+    """The fixtures and the texts that the programs embed are compared byte for byte (`.gitattributes` at the
+    repository root says why no file is converted)."""
+
+    def test_names_that_differ_in_case_only_are_found(self):
+        self.assertEqual(case_clashes(["a/x.cbsD.out", "a/x.cbsd.out", "a/y", "b/y"]),
+                         [("a/x.cbsD.out", "a/x.cbsd.out")])
+        self.assertEqual(case_clashes(["Dir/one", "dir/two"]), [("Dir", "dir")])
+        self.assertEqual(case_clashes(["a/x.cbsD_uc.out", "a/x.cbsd.out"]), [])
+
+    def test_no_two_tracked_paths_differ_in_case_only(self):
+        clashes = case_clashes(tracked_paths())
+        self.assertEqual(clashes, [], "Windows and macOS check only one of each of these out; rename the others")
+
+    @unittest.skipUnless(git_works(), "needs a Git checkout")
+    def test_files_that_git_converts_are_found(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "sub").mkdir()
+            for name in ("a.txt", "sub/b.txt", "sub/c.bin", "d e.txt"):
+                (root / name).write_text("x\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            self.assertEqual(sorted(converted_files(root)), ["a.txt", "d e.txt", "sub/b.txt", "sub/c.bin"])
+            (root / ".gitattributes").write_text("* -text\n")
+            self.assertEqual(converted_files(root), [])
+            (root / "sub/.gitattributes").write_text("*.txt text\n*.bin binary\n")
+            self.assertEqual(converted_files(root), ["sub/b.txt"])
+
+    @unittest.skipUnless(git_works(), "needs a Git checkout")
+    def test_no_tracked_file_is_converted(self):
+        found = converted_files(REPO)
+        self.assertEqual(found[:20], [], f"{len(found)} files: their `text` attribute must be unset (.gitattributes)")
 
 
 if __name__ == "__main__":

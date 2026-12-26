@@ -147,7 +147,7 @@ class Compare(unittest.TestCase):
 class Fixtures(unittest.TestCase):
     def test_the_manifest_and_the_frozen_files_agree(self):
         _, rows = corpus.read_manifest()
-        expected = {".gitattributes", ".gitignore"}
+        expected = {".gitignore"}
         for one in rows:
             self.assertEqual(one["rc"], "0", one["row_id"])
             if one["check"].startswith("contains:"):

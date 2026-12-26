@@ -63,9 +63,10 @@ mod x_search_timing;
 // that context, so where it runs is scheduling only.
 #[path = "../x_query_frames.rs"]
 mod x_query_frames;
-// EXPERIMENT (LOSAT_X_TBXNEXT): the subjects of the parallel subject loop handed to the threads one
-// at a time, each thread taking the next subject when it is free, with one worker state per
-// thread (see tblastx/x_subject_next.rs). A child module of this file, as x_seed_release is.
+// EXPERIMENT (LOSAT_X_TBXNEXT): the subjects of the subject loop handed to its threads (or to the
+// calling thread alone) one at a time, each thread taking the next subject when it is free, with
+// one worker state per thread (see tblastx/x_subject_next.rs). A child module of this file, as
+// x_seed_release is.
 // No NCBI counterpart: scheduling only; NCBI's threads take the next subjects from the database
 // when they are free (blast_engine.c:1411-1413), which is what the module does.
 #[path = "../x_subject_next.rs"]

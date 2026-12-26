@@ -373,9 +373,10 @@ fn adopt_diag(
 /// `with_run_pool` find it, and the pool's threads take each call's diagnostic stream at the
 /// call's start. With 1 thread, or a build without threads, it holds no pool and no thread, and
 /// each call runs on its caller's thread. Dropping it ends the pool thread and joins it, after
-/// the pool's workers. Wasm: a build with threads (`wasm-threads`) starts the pool thread as the
-/// native build does; one without threads takes only 1 thread (`validate_threads`) and runs in
-/// place.
+/// the pool's workers. WebAssembly: each call runs on its caller's thread and each of its searches
+/// makes its own pool there, since only the main thread can start threads (the WASI thread hosts
+/// give a thread a `thread-spawn` that fails, `tests/wasi_thread_host.js`), so the pool thread
+/// could not start the pool's.
 pub(crate) struct HeldPool {
     requested: usize,
     program: &'static str,
@@ -396,15 +397,19 @@ impl HeldPool {
 
     /// Where the next call runs, a call of the run whose diagnostic stream is `diag` (`None`: the
     /// command line's): on the pool thread, which starts here at the first call, where
-    /// the pool has 2 or more threads of a count that `validate_threads` takes and the thread
-    /// starts; else in place, where the call's first search fails as it does without a held pool
-    /// (as `with_run_pool` does where its pool cannot be built).
+    /// the pool has 2 or more threads of a count that `validate_threads` takes, the build is not
+    /// WebAssembly and the thread starts; else in place, where the call's first search fails as it
+    /// does without a held pool (as `with_run_pool` does where its pool cannot be built).
     pub(crate) fn handle(
         &mut self,
         diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
     ) -> PoolHandle {
         #[cfg(feature = "parallel")]
-        if self.thread.is_none() && self.requested > 1 && validate_threads(self.requested).is_ok() {
+        if !cfg!(target_family = "wasm")
+            && self.thread.is_none()
+            && self.requested > 1
+            && validate_threads(self.requested).is_ok()
+        {
             self.thread = PoolThread::start(self.requested, self.program);
         }
         #[cfg(not(feature = "parallel"))]

@@ -258,7 +258,8 @@ pub struct Batches<'a> {
 /// batch, the run's own), what the command line writes to its standard error up to that end. A
 /// batch is searched by one `run_local` call; the batches of one call share one thread pool of
 /// `-num_threads` threads, which the call holds from its first batch to its end (on a thread of
-/// its own; none with 1 thread), as the formats of one `run` share theirs. Of a database, the
+/// its own; none with 1 thread, and in WebAssembly each batch makes its own pool), as the formats
+/// of one `run` share theirs. Of a database, the
 /// batches read the one that the call opened (`api::held`; for its first batch, or for the size
 /// of that batch where BLASTN's application reads the database for it), as the command line's
 /// batches read its run's one opening. Each batch reads the taxonomy database again, so what NCBI

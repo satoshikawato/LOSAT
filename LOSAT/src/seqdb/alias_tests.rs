@@ -2182,6 +2182,7 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
         super::OldDbFiles {
             files: (bytes(volumes), bytes(alias_files)),
             local_copies: bytes(local),
+            restarted: super::DbFiles::default(),
         }
     };
     let name = text(b.join("db"));
@@ -2263,6 +2264,79 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
         assert!(kept.contains(&held), "{held:?}");
     }
     assert!(!kept.contains(&b.join("db.01.pin")));
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+/// Of the volumes and alias files that the restart of a name found along `BLASTDB` or the
+/// registry's entry (`OldDbFiles::restarted`), the removal takes those in the output's folder,
+/// each once, and keeps the others, which the run's later look-ups take for absent: a volume's
+/// entry finds the files that NCBI's removal names for it, an alias file's entry that file. With
+/// nothing restarted it compares no folder (makeblastdb's removal of a database found in the
+/// output's folder reads none).
+#[test]
+fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-restart-split");
+    let (b, x) = (dir.join("b"), dir.join("x"));
+    for folder in [&b, &x] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap().into_bytes();
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
+    let (removed, kept) = output.removal(
+        super::OldDbFiles {
+            files: (vec![text(b.join("db.01"))], vec![text(b.join("db.pal"))]),
+            local_copies: Vec::new(),
+            restarted: (
+                vec![
+                    text(x.join("db.00")),
+                    text(b.join("v")),
+                    text(b.join("db.01")),
+                ],
+                vec![text(x.join("a.pal")), text(b.join("c.pal"))],
+            ),
+        },
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(
+        removed,
+        (
+            vec![text(b.join("db.01")), text(b.join("v"))],
+            vec![text(b.join("db.pal")), text(b.join("c.pal"))]
+        )
+    );
+    for held in [
+        x.join("db.00.pin"),
+        x.join("db.00.psq"),
+        b.join("..").join("x").join("db.00.phr"),
+        x.join("a.pal"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    for other in [
+        b.join("db.01.pin"),
+        b.join("v.pin"),
+        b.join("c.pal"),
+        x.join("db.01.pin"),
+        x.join("db.00.nin"),
+        x.join("db.pal"),
+    ] {
+        assert!(!kept.contains(&other), "{other:?}");
+    }
+
+    let mut output = super::OutputFolder::of(&name);
+    let (removed, kept) = output.removal(
+        super::OldDbFiles {
+            files: (vec![text(b.join("db"))], Vec::new()),
+            ..Default::default()
+        },
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(removed, (vec![text(b.join("db"))], Vec::new()));
+    assert_eq!(kept, super::AbsentFiles::default());
+    assert!(output.ids.0.is_empty(), "{:?}", output.ids.0);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840

@@ -268,7 +268,7 @@ Blast4-archive ::= {
           seq {
             id {
               local id 5,
-local str "5"
+              local str "5"
             },
             descr {
               user {
@@ -539,8 +539,8 @@ Blast4-archive ::= {
           seq {
             id {
               genbank {
- accession "AB000021"
- }
+                accession "AB000021"
+              }
             },
             descr {
               user {
@@ -565,10 +565,10 @@ Blast4-archive ::= {
           seq {
             id {
               local str "5",
-genbank {
- accession "AB000021",
- version 1
- }
+              genbank {
+                accession "AB000021",
+                version 1
+              }
             },
             descr {
               user {
@@ -789,8 +789,8 @@ BC26594FDC88'H
           numseg 1,
           ids {
             genbank {
- accession "AB000021"
- },
+              accession "AB000021"
+            },
             genbank {
               accession "AB000001",
               version 1
@@ -843,9 +843,9 @@ BC26594FDC88'H
           numseg 1,
           ids {
             genbank {
- accession "AB000021",
- version 1
- },
+              accession "AB000021",
+              version 1
+            },
             genbank {
               accession "AB000001",
               version 1

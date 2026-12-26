@@ -2370,8 +2370,8 @@ impl ScopeBindings {
 
     /// The bindings that the prefetch's bulk lookup makes of the handles that it asks (`ids`,
     /// `PrefetchRead::firsts`) and that the query data sources of objects 2..N find: each to the
-    /// first data source's Bioseq ([`SourceFinds::first`]), of those that the scope binds
-    /// nothing for yet (`unbound`), which it touches ([`ScopeSources::prefetch_finds`]).
+    /// first data source's Bioseq (also where a single lookup conflicts), of those that the scope
+    /// binds nothing for yet (`unbound`), which it touches ([`ScopeSources::prefetch_finds`]).
     fn prefetch_binds<'i>(
         &self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
@@ -2702,7 +2702,7 @@ impl<'a> OwnQueries<'a> {
     /// object 1's), whose report shows what the scope finds for that first id; the entry's own
     /// for any other query. Line RG-F3 item WKF-L3, rows `wkfl3_L2Rsgs_*` of WKFL3-17k4 (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 3's query `lcl|"5"`, bound to object 2's Bioseq
-    /// [`gb|AB000021.1|`, `lcl|"5"`], shows that Bioseq's `AB000021.1` and title.
+    /// \[`gb|AB000021.1|`, `lcl|"5"`\], shows that Bioseq's `AB000021.1` and title.
     fn seq_ids<'q>(&self, q: usize, entry: &'q QueryEntry<'_>) -> QueryIds<'q>
     where
         'a: 'q,
@@ -3376,8 +3376,8 @@ impl<'v> ScopeSources<'v> {
     /// that the scope bound a handle to, `x_IsBetter`, else the first added), and only where none
     /// of those has the id, of the whole data source (`whole_finds`); none where it finds none or
     /// several alike. Line RG-F3 item WKF-L3, WKFL3-17k5 and 17k6, rows `wkfl3_L2Esgp_*`,
-    /// `wkfl3_p*` and `wkfl3_q*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3 = [`gb|AB000021.1|`],
-    /// [`lcl|"5"`, `gb|AB000021.1|`] shows its second query for `gb|AB000021.1|` once a lookup
+    /// `wkfl3_p*` and `wkfl3_q*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3 = \[`gb|AB000021.1|`\],
+    /// \[`lcl|"5"`, `gb|AB000021.1|`\] shows its second query for `gb|AB000021.1|` once a lookup
     /// of `lcl|"5"` touched it, its first otherwise.
     fn source_finds(
         &self,

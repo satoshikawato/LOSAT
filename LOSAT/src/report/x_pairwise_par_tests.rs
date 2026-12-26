@@ -626,8 +626,14 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         let indexed: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
         let chain: fn(u32, u32) -> bool = |a, b| a.abs_diff(b) == 1;
         let sort = crate::report::hit_sort::ReportSort { hits, hsps };
-        let group =
-            QueryGroup::sorted(&indexed, &[], (chain, chain), sort, (false, &[], &[])).unwrap();
+        let group = QueryGroup::sorted(
+            &indexed,
+            &[],
+            (chain, chain),
+            sort,
+            (false, crate::report::hit_sort::GivenScores::NONE, &[]),
+        )
+        .unwrap();
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
             shown: crate::report::db_subject::Shown {

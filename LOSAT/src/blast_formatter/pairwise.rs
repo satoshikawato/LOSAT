@@ -453,6 +453,8 @@ struct PlannedQuery<'a> {
     sources_before: usize,
     row_ids: HashMap<usize, &'a ParsedSeqId>,
     mask_mismatch: bool,
+    /// The hits whose Seq-aligns carry a "use this seqid" list, by run (`plan_hit_lists`).
+    hit_lists: OnceLock<Vec<HitLists>>,
 }
 
 impl PlannedQuery<'_> {
@@ -524,7 +526,8 @@ impl PlannedQuery<'_> {
 
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
     /// first Seq-align's id shows it: `run_parsed`), by which the writers join following
-    /// subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
+    /// subjects in one hit (`db_subject::rank_joins_in_hit`), under the "use this seqid" lists of
+    /// its hit (`under_lists`). Where a hit
     /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
     /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
     /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
@@ -534,7 +537,8 @@ impl PlannedQuery<'_> {
         shown: &'s [SourceShown],
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
         self.runs.iter().enumerate().map(move |(at, &source)| {
-            let parsed = run_parsed(&shown[source as usize], self.run_ids[at])?;
+            let parsed =
+                self.under_lists(at, run_parsed(&shown[source as usize], self.run_ids[at])?);
             if !self.hits_by_runs {
                 return Some(parsed);
             }
@@ -793,105 +797,241 @@ fn shown_sources(
 /// own, by source index in order.
 type OwnLines = Vec<(usize, crate::seqid::BlastDefline)>;
 
+/// The Seq-aligns of a query's hit whose "use this seqid" lists NCBI's report reads, for the run
+/// (an index of `runs`) whose subject the hit shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HitLists {
+    run: u32,
+    /// The one that outfmt 0's heading heads (`ListReads::Scores`).
+    heading: Option<u32>,
+    /// The one that gives the description table its values (`ListReads::Table`).
+    description: Option<u32>,
+}
+
+/// LOSAT's reason where NCBI's conversion of a list string throws.
+pub(super) const LIST_THROWS: &str =
+    "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws";
+
+/// LOSAT's reason for a list of a database sequence without parsed Seq-ids.
+pub(super) const LISTED_ORDINAL: &str =
+    "a Seq-align with a use_this_seqid list (or use_this_gi scores) of a \
+     database sequence without parsed Seq-ids";
+
+/// LOSAT's reason where the two lists of a hit differ, or the Seq-aligns that a sort may put
+/// first in it have different ones.
+const LISTS_DIFFER: &str = "a hit whose Seq-aligns carry different use_this_seqid lists, where \
+     the description line reads another one than the alignment heading or the sort's order is not \
+     known here";
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984,2196-2202
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3978
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1545
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4315
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
-/// Refuses a subject Bioseq whose own definition line (`own_lines`) the "use this seqid" list that
-/// NCBI's report reads leaves out (`use_this_seq::shows`), where the report then writes other
-/// bytes than LOSAT, which writes the line's from the Bioseq:
-/// - outfmt 0's heading, by the list of the Seq-align that it heads: the first of the hit, in the
-///   display's order, whose display does not end before the heading (its scores do not read, or
-///   the read of its letters throws: `unread`, `unread_queries`);
-/// - the GI of the description line (`html` or `show_gis` write it), by the list of the hit's
-///   first Seq-align where its scores give an `hspNum` (else the table's values have no list).
+/// Sets each query's `hit_lists`: the "use this seqid" lists that choose the definition lines
+/// of a hit's subject, a database sequence or a Bioseq with a line of its own (`own_lines`):
+/// - outfmt 0's heading takes the list of the Seq-align that it heads: the first of the hit, in
+///   the display's order, whose display does not end before the heading (its scores do not read,
+///   or the read of its letters throws: `unread`, `unread_queries`);
+/// - the description line takes that of the hit's first Seq-align where its scores give an
+///   `hspNum` (else the table's values have no list).
 ///
-/// `table` and `display` are `HitReads::of`'s. Every hit counts as shown in a PSI-BLAST report
-/// (`every_hit`), and every Seq-align as its hit's first where LOSAT does not know the sort's
-/// order here (`sorted_hits`).
-fn refuse_unlisted_lines(
+/// `table` and `display` are `HitReads::of`'s; every hit of a PSI-BLAST report (`every_hit`) and,
+/// under a sort, every hit may be shown. Where LOSAT does not know the sort's order here
+/// (`sorted_hits`), every Seq-align may be its hit's first.
+fn plan_hit_lists(
     planned: &[PlannedQuery<'_>],
-    own_lines: &OwnLines,
+    (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &OwnLines),
     (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
-    (show_gis, every_hit): (bool, bool),
+    every_hit: bool,
     (unread, unread_queries): (&UnreadRows, &[bool]),
 ) -> Result<()> {
-    if own_lines.is_empty() {
-        return Ok(());
-    }
-    let (sort, tblastx, num_descriptions) = table;
-    let (num_alignments, view, html) = display;
-    let limit = |count: usize| if every_hit { usize::MAX } else { count };
+    let (sort, tblastx, _) = table;
+    let (num_alignments, view, _) = display;
     for (q, pq) in planned.iter().enumerate().filter(|(_, pq)| pq.hits > 0) {
-        let line_of = |i: usize| {
-            let source = pq.runs[pq.subject_of(i) as usize] as usize;
-            let found = own_lines.binary_search_by_key(&source, |&(at, _)| at);
-            found.ok().map(|found| &own_lines[found].1)
-        };
-        if !(0..pq.aligns.len()).any(|i| line_of(i).is_some()) {
-            continue;
-        }
-        let listed = |i: usize, line: &crate::seqid::BlastDefline, reads: ListReads| {
-            let list = pq.aligns[i].use_this_seq(reads).map_err(read_stop)?;
-            match crate::report::use_this_seq::shows(&list, line) {
-                Some(true) => Ok(()),
-                Some(false) => Err(refused(super::tabular::SEQID_LISTED_DEFLINES)),
-                None => Err(refused(
-                    "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it \
-                     throws",
-                )),
-            }
-        };
-        let sorted = if sort.sorts() {
-            sorted_hits(pq, (sort, tblastx))
-        } else {
-            None
-        };
-        let first_only = !sort.sorts() || sorted.is_some();
-        let hits = sorted.unwrap_or_else(|| {
-            let mut hits: Vec<Vec<usize>> = Vec::with_capacity(pq.hits);
-            for (i, s_idx) in pq.align_s_idx.iter().enumerate() {
-                if i == 0 || pq.align_s_idx[i - 1] != *s_idx {
-                    hits.push(Vec::new());
+        let shows_heading = view == PairwiseView::Pairwise && unread_queries.get(q) != Some(&true);
+        let unread = of_query(unread, q);
+        let mut lists: Vec<HitLists> = Vec::new();
+        let mut of_hit = |hit: &mut dyn Iterator<Item = usize>, headed: bool, first_only: bool| {
+            let firsts = if first_only { 1 } else { usize::MAX };
+            // The Seq-aligns of the hit (`first_only`: up to the one that heads it).
+            let mut found = HitLists {
+                run: u32::MAX,
+                heading: None,
+                description: None,
+            };
+            let mut heads = 0;
+            for (at, i) in hit.enumerate() {
+                let align = &pq.aligns[i];
+                if at == 0 {
+                    found.run = pq.subject_of(i);
                 }
-                hits.last_mut().expect("a hit").push(i);
-            }
-            hits
-        });
-        let firsts = if first_only { 1 } else { usize::MAX };
-        if (html || show_gis) && (pq.table_rows > 0 || pq.sorted_table) {
-            for hit in hits.iter().take(limit(num_descriptions)) {
-                for &i in hit.iter().take(firsts) {
-                    let Some(line) = line_of(i).filter(|line| line.gi() != 0) else {
-                        continue;
-                    };
-                    if pq.aligns[i].table_hsp_num().is_ok_and(|n| n != 0) {
-                        listed(i, line, ListReads::Table)?;
+                let index = u32::try_from(i).unwrap_or(u32::MAX);
+                if at < firsts && align.table_hsp_num().is_ok_and(|number| number != 0) {
+                    pq.join_list(&mut found.description, index, ListReads::Table)?;
+                }
+                if headed && heads < firsts {
+                    if pq.never_converted(i).is_some() {
+                        break;
+                    }
+                    if unread.binary_search(&i).is_err()
+                        && !matches!(align.scores(), Err(ReadStop::Stop(_)))
+                    {
+                        if heads == 0 {
+                            found.run = pq.subject_of(i);
+                        }
+                        heads += 1;
+                        pq.join_list(&mut found.heading, index, ListReads::Scores)?;
                     }
                 }
+                if first_only && (!headed || heads > 0) {
+                    break;
+                }
             }
-        }
-        if view != PairwiseView::Pairwise || unread_queries.get(q) == Some(&true) {
-            continue;
-        }
-        let unread = of_query(unread, q);
-        let heads = |i: &usize| {
-            unread.binary_search(i).is_err()
-                && !matches!(pq.aligns[*i].scores(), Err(ReadStop::Stop(_)))
+            let source = pq.runs[found.run as usize] as usize;
+            if pq.lists_choose_lines(found, source, (sources, shown, own_lines))? {
+                lists.push(found);
+            }
+            Ok::<(), anyhow::Error>(())
         };
-        'hits: for hit in hits.iter().take(limit(num_alignments)) {
-            for &i in hit.iter().filter(|&i| heads(i)).take(firsts) {
-                if pq.never_converted(i).is_some() {
-                    break 'hits;
+        if sort.sorts() {
+            let has_list = |align: &ReadAlign<'_>| !matches!(align.use_this_seq(ListReads::Scores), Ok(list) if list.is_empty());
+            if !pq.aligns.iter().any(has_list) {
+                continue;
+            }
+            if let Some(hits) = sorted_hits(pq, (sort, tblastx)) {
+                for hit in hits {
+                    of_hit(&mut hit.into_iter(), shows_heading, true)?;
                 }
-                if let Some(line) = line_of(i) {
-                    listed(i, line, ListReads::Scores)?;
-                }
+                pq.set_hit_lists(lists)?;
+                continue;
             }
         }
+        let mut start = 0;
+        while let Some(&s_idx) = pq.align_s_idx.get(start) {
+            let count = pq.align_s_idx[start..]
+                .iter()
+                .take_while(|&&at| at == s_idx)
+                .count();
+            let headed =
+                shows_heading && (sort.sorts() || every_hit || (s_idx as usize) < num_alignments);
+            of_hit(&mut (start..start + count), headed, !sort.sorts())?;
+            start += count;
+        }
+        pq.set_hit_lists(lists)?;
     }
     Ok(())
+}
+
+impl PlannedQuery<'_> {
+    /// The list of the Seq-align that `at` names, as `reads` reads it (none for `None`).
+    fn list_of(
+        &self,
+        at: Option<u32>,
+        reads: ListReads,
+    ) -> std::result::Result<Vec<std::borrow::Cow<'_, [u8]>>, ReadStop> {
+        match at {
+            Some(at) => self.aligns[at as usize].use_this_seq(reads),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Takes the Seq-align `index` as the one whose list a part of the report reads (`slot`);
+    /// refused where another one with a different list is taken.
+    fn join_list(&self, slot: &mut Option<u32>, index: u32, reads: ListReads) -> Result<()> {
+        if slot.is_none() {
+            *slot = Some(index);
+            return Ok(());
+        }
+        let taken = self.list_of(*slot, reads).map_err(read_stop)?;
+        if taken == self.list_of(Some(index), reads).map_err(read_stop)? {
+            return Ok(());
+        }
+        Err(refused(LISTS_DIFFER))
+    }
+
+    /// Whether the lists `found` of a hit of the source `source` can change what the report
+    /// writes: refused where LOSAT does not write it.
+    fn lists_choose_lines(
+        &self,
+        found: HitLists,
+        source: usize,
+        (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &OwnLines),
+    ) -> Result<bool> {
+        let heading = self
+            .list_of(found.heading, ListReads::Scores)
+            .map_err(read_stop)?;
+        let description = self
+            .list_of(found.description, ListReads::Table)
+            .map_err(read_stop)?;
+        let parsed = shown[source].parsed.as_deref();
+        if heading.is_empty() && description.is_empty() {
+            // The database's own positive list is not the report's.
+            return Ok(parsed.is_some_and(|subject| !subject.use_this_seqid().is_empty()));
+        }
+        if let SubjectSource::Database { .. } = sources[source] {
+            let Some(subject) = parsed else {
+                return Err(refused(LISTED_ORDINAL));
+            };
+            if subject.scope_finds_none() {
+                return Ok(false);
+            }
+            if !subject.list_reads(&heading) || !subject.list_reads(&description) {
+                return Err(refused(LIST_THROWS));
+            }
+        } else {
+            // A Bioseq without lines of its own is written from its ids, whatever the list.
+            let Ok(own) = own_lines.binary_search_by_key(&source, |&(at, _)| at) else {
+                return Ok(false);
+            };
+            let mut leaves_out = false;
+            for list in [&heading, &description] {
+                match crate::report::use_this_seq::shows(list, &own_lines[own].1) {
+                    Some(shows) => leaves_out |= !shows,
+                    None => return Err(refused(LIST_THROWS)),
+                }
+            }
+            if !leaves_out {
+                return Ok(false);
+            }
+            if parsed.is_none() {
+                return Err(refused(super::tabular::SEQID_LISTED_DEFLINES));
+            }
+        }
+        if !heading.is_empty() && !description.is_empty() && heading != description {
+            return Err(refused(LISTS_DIFFER));
+        }
+        Ok(true)
+    }
+
+    /// Keeps the hits' lists (`plan_hit_lists`) by run; refused where two hits of the sort's
+    /// order show one run.
+    fn set_hit_lists(&self, mut lists: Vec<HitLists>) -> Result<()> {
+        lists.sort_unstable_by_key(|list| list.run);
+        if lists.windows(2).any(|pair| pair[0].run == pair[1].run) {
+            return Err(refused(LISTS_DIFFER));
+        }
+        // A second validation (a query's table ends the object) finds the same lists.
+        let _ = self.hit_lists.set(lists);
+        Ok(())
+    }
+
+    /// The subject `parsed` of the run `run` under its hit's lists (`plan_hit_lists`; before
+    /// that, and for a hit without a list, as it is).
+    fn under_lists(&self, run: usize, parsed: Arc<ParsedSubject>) -> Arc<ParsedSubject> {
+        let Some(lists) = self.hit_lists.get().filter(|lists| !lists.is_empty()) else {
+            return parsed;
+        };
+        let Ok(at) = lists.binary_search_by_key(&run, |list| list.run as usize) else {
+            return parsed;
+        };
+        // Read once by the plan.
+        let read = |at, reads| self.list_of(at, reads).unwrap_or_default();
+        Arc::new(parsed.under_hit_lists(
+            &read(lists[at].heading, ListReads::Scores),
+            &read(lists[at].description, ListReads::Table),
+        ))
+    }
 }
 
 /// What the object's report reads of the run besides the hits (`report_parts`).
@@ -1699,14 +1839,14 @@ pub(super) fn print_object(
                 matrix,
                 stopped.as_ref().map_or(queries.len(), |(q, ..)| *q),
             )?;
-            refuse_unlisted_lines(
+            plan_hit_lists(
                 &planned,
-                &own_lines,
+                (&subjects.sources, &shown, &own_lines),
                 (
                     table,
                     (formatting.counts.num_alignments, view, formatting.html),
                 ),
-                (show_gis, psi_task),
+                psi_task,
                 (&validated_rows.1, &validated_rows.2),
             )?;
             Ok((
@@ -6266,7 +6406,6 @@ const UNREAD_SCORES: AlnScores = AlnScores {
     num_ident: -1,
     sum_n: -1,
     comp_adjustment_method: 0,
-    use_this_gi: false,
 };
 
 /// The plan `pq` of a query whose Seq-aligns `validate_object_hits` reads, under a sort where
@@ -6333,8 +6472,7 @@ const UNREAD: HspRead = (UNREAD_SCORES, -1, None, PairwiseEdge::NullbSkipTransla
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
-/// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
-/// NCBI BLAST+ chooses the definition lines by, is refused. With `table`, read with the
+/// and its `sum_n` (`None` where it has none) as `int`s. With `table`, read with the
 /// description table's scores (`ReadAlign::table_checked_scores`), whose values it takes (under a
 /// sort, where only the `seq_` scores do not read, without them: `TableSink::unread`). `UNREAD`:
 /// the scores do not read where only the alignment display reads them (`readers`,
@@ -6400,16 +6538,9 @@ fn stopped_scores(
     }
 }
 
-/// `hsp_scores`' read `scores`: refused with a `use_this_gi` score, else with the raw score and
-/// the `sum_n` as `int`s.
+/// `hsp_scores`' read `scores`, with the raw score and the `sum_n` as `int`s.
 #[inline(always)]
 fn shown_scores(scores: AlnScores) -> std::result::Result<HspRead, ReadStop> {
-    if scores.use_this_gi {
-        return Err(ReadStop::Unsupported(
-            "a Seq-align with a use_this_gi score, whose GIs NCBI BLAST+ chooses the definition \
-             lines by",
-        ));
-    }
     let raw_score = scores.int_score()?;
     let sum_n = match scores.sum_n {
         n if n > 0 => {

@@ -96,9 +96,11 @@ pub struct ParsedSubject {
     /// Whether it is a record that the reports show as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     local_record: bool,
-    /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`); empty without a
-    /// positive list.
+    /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`), or those that
+    /// blast_formatter reads of a hit's Seq-aligns (`under_hit_lists`); empty without a list.
     use_this_seqid: Vec<Vec<u8>>,
+    /// Whose list `use_this_seqid` is.
+    listed_by: ListedBy,
     /// `tabular_saccver`, kept for the reports of later query batches.
     saccver: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
     /// `reported_keys`, made at the first report that asks.
@@ -131,6 +133,21 @@ const _: () = assert!(
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
+
+/// Whose "use this seqid" list a subject has, and which parts of a pairwise report read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ListedBy {
+    /// The database's positive list: the heading of a Seq-align that is not split.
+    #[default]
+    Database,
+    /// The archive's Seq-align that the hit's heading heads.
+    Heading,
+    /// The archive's first Seq-align of the hit, by its scores in the description table: the
+    /// description line alone.
+    Description,
+    /// Both of the archive's.
+    HeadingAndDescription,
+}
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
 /// sequence without them has a `general` id of `BL_ORD_ID`, which is neither a text Seq-id nor a
@@ -5015,6 +5032,7 @@ impl ParsedSubject {
             record: false,
             local_record: false,
             use_this_seqid: Vec::new(),
+            listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
@@ -5063,6 +5081,7 @@ impl ParsedSubject {
             record: false,
             local_record: false,
             use_this_seqid: holder.use_this_seqid.clone(),
+            listed_by: holder.listed_by,
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
@@ -5191,6 +5210,7 @@ impl ParsedSubject {
             record: true,
             local_record: ids.subject_local(),
             use_this_seqid: Vec::new(),
+            listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
@@ -5244,6 +5264,7 @@ impl ParsedSubject {
             record: false,
             local_record: false,
             use_this_seqid: Vec::new(),
+            listed_by: ListedBy::Database,
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
@@ -5936,6 +5957,35 @@ impl ParsedSubject {
     /// The strings of the Seq-aligns' `use_this_seqid` (`under_positive_list`).
     pub fn use_this_seqid(&self) -> &Vec<Vec<u8>> {
         &self.use_this_seqid
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1961-1974,3166-3204
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1003-1012
+    /// This subject as blast_formatter shows it in a hit whose Seq-aligns carry the lists
+    /// `heading` (of the one that outfmt 0's heading or the organism report's rows read) and
+    /// `description` (of the one that the description line reads), each empty for none; in place
+    /// of the database's positive list, which NCBI's formatter does not ask. Two lists that both
+    /// have strings are the same (`blast_formatter::pairwise::plan_hit_lists`).
+    pub(crate) fn under_hit_lists<S: AsRef<[u8]>>(&self, heading: &[S], description: &[S]) -> Self {
+        let (list, listed_by) = match (heading.is_empty(), description.is_empty()) {
+            (_, true) => (heading, ListedBy::Heading),
+            (true, false) => (description, ListedBy::Description),
+            (false, false) => (heading, ListedBy::HeadingAndDescription),
+        };
+        Self {
+            use_this_seqid: list.iter().map(|text| text.as_ref().to_vec()).collect(),
+            listed_by,
+            ..self.clone()
+        }
+    }
+
+    /// Whether NCBI reads every string of `list` that it asks of the definition lines (else it
+    /// throws at one that is no GI: `use_this_seq::shows`).
+    pub(crate) fn list_reads<S: AsRef<[u8]>>(&self, list: &[S]) -> bool {
+        let lines = &self.set.deflines;
+        lines
+            .iter()
+            .all(|line| crate::report::use_this_seq::shows(list, line).is_some())
     }
 
     /// `Err` for a subject whose sequence NCBI's formatters cannot find by its Seq-align id
@@ -7026,9 +7076,17 @@ impl ParsedSubject {
     }
 
     /// The definition line whose id the description line shows (`DeflineSet::display_defline`
-    /// of the Seq-align id) and whether it holds the Seq-align id.
+    /// of the Seq-align id) and whether it holds the Seq-align id; where the hit's first
+    /// Seq-align gives the description table a "use this seqid" list, the line that it names.
     fn display_defline(&self) -> Option<(&BlastDefline, bool)> {
-        let shown = self.set.display_defline(&self.alignment_id)?;
+        let shown = match self.listed_by {
+            ListedBy::Description | ListedBy::HeadingAndDescription => self
+                .set
+                .display_defline_by(|defline| self.list_names(defline))?,
+            ListedBy::Database | ListedBy::Heading => {
+                self.set.display_defline(&self.alignment_id)?
+            }
+        };
         Some((&self.set.deflines[shown.index], shown.found))
     }
 
@@ -7063,8 +7121,8 @@ impl ParsedSubject {
     /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
     /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
     /// id and always writes the space) and its title wrapped at
-    /// 60 bytes. `every_line`: the Seq-align has no `ext` when the report is made, so nothing
-    /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
+    /// 60 bytes. `every_line` (of a search's own report: `lists_every_line`): the Seq-align has
+    /// no `ext` when the report is made, so nothing limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
     /// is made once, for the first line without a title; where it throws, `Err` with the Seq-id
     /// text of NCBI's line in place of each alignment (`heading_skipped_id`).
@@ -7086,6 +7144,7 @@ impl ParsedSubject {
         if self.scope_finds_none {
             return Ok(Err(self.skipped_id().to_vec()));
         }
+        let every_line = self.lists_every_line(every_line);
         let mut out = Vec::new();
         let mut generated = None;
         let mut first = true;
@@ -7191,6 +7250,7 @@ impl ParsedSubject {
         if self.scope_finds_none || self.has_lineless_line() {
             return Some(self.skipped_id().to_vec());
         }
+        let every_line = self.lists_every_line(every_line);
         let generated = self.set.deflines.iter().any(|defline| {
             (every_line || self.heading_shows(defline))
                 && self.heading_generates(defline.title.as_deref().unwrap_or_default())
@@ -7252,6 +7312,21 @@ impl ParsedSubject {
     /// that `use_this_seqid` names (a line of a local id alone is not shown, nor one without a
     /// GI when the strings are GIs; probe G05 of line DI-8).
     fn heading_shows(&self, defline: &BlastDefline) -> bool {
+        self.listed_by == ListedBy::Description || self.list_names(defline)
+    }
+
+    /// Whether the heading shows every definition line: `every_line` where the list is the
+    /// database's; blast_formatter's lists are those of the Seq-aligns as the report splits them.
+    fn lists_every_line(&self, every_line: bool) -> bool {
+        match self.listed_by {
+            ListedBy::Database => every_line,
+            ListedBy::Heading | ListedBy::HeadingAndDescription => false,
+            ListedBy::Description => true,
+        }
+    }
+
+    /// Whether `use_this_seqid` names `defline` (or is empty).
+    fn list_names(&self, defline: &BlastDefline) -> bool {
         crate::report::use_this_seq::shows(&self.use_this_seqid, defline) == Some(true)
     }
 

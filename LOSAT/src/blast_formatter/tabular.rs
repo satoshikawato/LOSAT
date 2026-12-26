@@ -3603,8 +3603,8 @@ pub(super) enum LinesRead {
 /// Bioseq gives none; where a description line reads the lines, lines that are the Bioseq's own
 /// (`deflines_are_the_bioseqs_own`); where outfmt 0's heading reads them, such lines whose
 /// heading is the Bioseq's (`heading_gives_the_bioseqs_bytes`, of the report's `heading`).
-/// LOSAT writes those from the Bioseq, but where the "use this seqid" list that a part reads
-/// leaves the line out (`pairwise::refuse_unlisted_lines`); every other readable set is refused
+/// LOSAT writes those from the Bioseq, without the line where the "use this seqid" list that a
+/// part reads leaves it out (`pairwise::plan_hit_lists`); every other readable set is refused
 /// (`UNREAD_DEFLINES`).
 fn deflines_give_the_bioseqs_bytes(
     set: &crate::seqid::defline_set::DeflineSet,
@@ -3640,7 +3640,7 @@ pub(super) struct ShownHeading {
 /// Whether outfmt 0's heading of a subject Bioseq whose one definition line is its own (`line`,
 /// `deflines_are_the_bioseqs_own`: its ids, title and taxid 0) has the bytes of NCBI's branch of
 /// a Bioseq without lines, which LOSAT writes. Where the heading's "use this seqid" list does not
-/// leave the line out (`pairwise::refuse_unlisted_lines`), the lines' branch takes the same id (`FindBestChoice` of the same ids), GI, link and
+/// leave the line out (`pairwise::plan_hit_lists`), the lines' branch takes the same id (`FindBestChoice` of the same ids), GI, link and
 /// title, but prints the id where its FASTA form
 /// holds no `gnl|BL_ORD_ID` or holds `lcl|Subject_` (`!(A) || B` where the Bioseq's branch has
 /// `!((A) || B)`: a `lcl|Subject_` id is shown; `defline_set::alignment_line_id` of each branch),
@@ -3674,13 +3674,8 @@ fn heading_gives_the_bioseqs_bytes(
     line.gi() != 0 || anchor(true) == anchor(false)
 }
 
-/// Whether the organism report shows each of the definition lines given under the "use this
-/// seqid" lists that it reads of the subject's Seq-aligns (`use_this_seq::shows`), by subject
-/// index: asked only of a Bioseq whose own lines the report reads.
-pub(super) type SeqidsName<'a> = &'a dyn Fn(usize, &[crate::seqid::BlastDefline]) -> bool;
-
-/// LOSAT's reason for a subject Bioseq whose own definition lines a report reads under a
-/// Seq-align's "use this seqid" list that does not name each of them.
+/// LOSAT's reason for a subject Bioseq with an unparsed id (its record has no parsed Seq-ids)
+/// whose own definition line the "use this seqid" list that a report reads does not name.
 pub(super) const SEQID_LISTED_DEFLINES: &str = "a subject Bioseq with definition lines of its own \
      (an ASN1_BlastDefLine user object) that a Seq-align's use_this_seqid list leaves out";
 
@@ -3744,11 +3739,7 @@ pub(super) enum TitlesRead<'a> {
     /// line's taxid (`CSeqDB::GetTaxInfo`) find `taxdb.bti`: on the database's search path in a
     /// database object, else on that of the run's settings (asked only of a Bioseq with
     /// definition lines of its own).
-    /// `seqids_name`: whether the report shows each of a subject's lines (`SeqidsName`).
-    Every {
-        taxdb_found: &'a dyn Fn() -> bool,
-        seqids_name: SeqidsName<'a>,
-    },
+    Every { taxdb_found: &'a dyn Fn() -> bool },
     /// Those of the subjects that the report shows, by subject index (`shown`: the pairwise
     /// formats', `pairwise::shown_subjects`), what the report reads of each one's definition
     /// lines (`lines`, by subject index: `pairwise::shown_lines`, asked only of a Bioseq with
@@ -4028,15 +4019,9 @@ impl BioseqRecords {
                 // An empty list takes the branch of a Bioseq without lines, whose lookup of
                 // taxid 0 throws (`catch`: the next subject): nothing is listed of it.
                 (Some(Ok(set)), TitlesRead::Every { .. }) if set.deflines.is_empty() => None,
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
-                // A line that the Seq-align's "use this seqid" list leaves out is not listed.
-                (Some(Ok(set)), TitlesRead::Every { seqids_name, .. })
-                    if !seqids_name(index, &set.deflines) =>
-                {
-                    return Err(refused(SEQID_LISTED_DEFLINES));
-                }
-                // Where it is found, the report lists each line by its taxid's names as a
-                // database sequence's lines (`ParsedSubject::tax_deflines`).
+                // Where it is found, the report lists each line that the Seq-align's "use this
+                // seqid" list keeps by its taxid's names as a database sequence's lines
+                // (`ParsedSubject::tax_deflines`, `organism::listed_subject`).
                 (Some(Ok(set)), TitlesRead::Every { .. }) => Some(set),
                 // Outfmt 0 to 4 write from the Bioseq a set that gives the Bioseq's own bytes in
                 // what the report reads of it (`deflines_give_the_bioseqs_bytes`: a set that is
@@ -4044,7 +4029,7 @@ impl BioseqRecords {
                 // a description line reads it, and where outfmt 0's heading does, one whose
                 // heading is the Bioseq's), and refuse every other set. Where a description line
                 // or the heading reads the lines, the "use this seqid" lists that they read are
-                // asked of the line later (`own_lines`, `pairwise::refuse_unlisted_lines`).
+                // asked of the line later (`own_lines`, `pairwise::plan_hit_lists`).
                 (Some(Ok(set)), TitlesRead::Shown { heading, .. })
                     if shown_read.is_some_and(|read| {
                         deflines_give_the_bioseqs_bytes(&set, read, &ids, titles.as_ref(), heading)

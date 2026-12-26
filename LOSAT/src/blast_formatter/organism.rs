@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
+use super::pairwise::{
+    covered_program, PostOut, SinkCell, StreamOut, LISTED_ORDINAL, LIST_THROWS, UNCOVERED_PROGRAM,
+};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
@@ -36,7 +38,6 @@ use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
 use crate::report::tax_report::{
     report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
-use crate::report::use_this_seq::shows;
 use crate::seqid::defline_set::{compare, match_keys, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -136,22 +137,37 @@ fn read_texts_by_query(
     taxdb: &TaxdbRun,
     planned: &[&[TaxHsp]],
     sources: &[SubjectSource],
+    source_of: impl Fn(usize) -> usize,
 ) -> Result<Vec<QueryReads>> {
     let reads = planned
         .iter()
         .flat_map(|hsps| hsps.iter())
-        .map(|hsp| hsp.subject);
-    let mut query_of: HashMap<usize, usize> = HashMap::new();
+        .map(|hsp| source_of(hsp.subject));
+    // The query whose report reads each source first, and the report's subject that reads it.
+    let mut first_of: HashMap<usize, (usize, usize)> = HashMap::new();
     for (q, hsps) in planned.iter().enumerate() {
         for hsp in hsps.iter() {
-            query_of.entry(hsp.subject).or_insert(q);
+            let source = source_of(hsp.subject);
+            first_of.entry(source).or_insert((q, hsp.subject));
         }
     }
     let mut by_query: Vec<QueryReads> = vec![Vec::new(); planned.len()];
-    for read in first_read_texts(db, taxdb, reads, sources, RowLookups::Every)? {
-        by_query[query_of[&(read.subject as usize)]].push(read);
+    for mut read in first_read_texts(db, taxdb, reads, sources, RowLookups::Every)? {
+        let (q, subject) = first_of[&(read.subject as usize)];
+        read.subject = u32::try_from(subject).unwrap_or(u32::MAX);
+        by_query[q].push(read);
     }
     Ok(by_query)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
+/// `subject` with the definition lines that the "use this seqid" list `list` of a Seq-align
+/// keeps in the organism report; refused where NCBI throws at a string of the list.
+fn listed_subject(subject: &ParsedSubject, list: &[Cow<'_, [u8]>]) -> Result<Arc<ParsedSubject>> {
+    if !subject.list_reads(list) {
+        return Err(refused(LIST_THROWS));
+    }
+    Ok(Arc::new(subject.under_hit_lists(list, &[])))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1455-1467
@@ -220,9 +236,11 @@ pub(super) fn print_object(
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
     let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
-    // The "use this seqid" list of each HSP read that has one: its subject and whether it is the
-    // first of its run of matching ids (`TitlesRead::Every`'s `seqids_name`).
-    let mut listed: Vec<(usize, bool, Vec<Cow<'_, [u8]>>)> = Vec::new();
+    // The HSPs whose Seq-aligns carry a "use this seqid" list (query and position), each with the
+    // index in `lists` of its source and list: a report subject of its own (below).
+    let mut listed: Vec<(usize, usize, usize)> = Vec::new();
+    let mut lists: Vec<(usize, Vec<Cow<'_, [u8]>>)> = Vec::new();
+    let mut list_of: HashMap<(usize, Vec<Cow<'_, [u8]>>), usize> = HashMap::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
     // (`QueryLookups::block_query`, after the loads before it), as in the other formats: the
@@ -261,7 +279,6 @@ pub(super) fn print_object(
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
         let mut query_unread: Vec<usize> = Vec::new();
         let mut query_stops: Vec<Stop> = Vec::new();
-        let mut previous: Option<&ParsedSeqId> = None;
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -319,16 +336,8 @@ pub(super) fn print_object(
                 }
                 Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
             };
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
-            if scores.use_this_gi {
-                return Err(refused(
-                    "use_this_gi scores (the GIs of the definition lines that the report shows)",
-                ));
-            }
             distinct.insert((id, subject));
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
-            let first = previous.is_none_or(|before| compare(before, id) != Sic::Yes);
-            previous = Some(id);
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949,989-993
             let list = align
                 .use_this_seq(ListReads::Scores)
                 .map_err(|stop| match stop {
@@ -336,7 +345,14 @@ pub(super) fn print_object(
                     ReadStop::Stop(stop) => super::archive::stop_error(stop),
                 })?;
             if !list.is_empty() {
-                listed.push((subject, first, list));
+                let next = lists.len();
+                let at = *list_of
+                    .entry((subject, list))
+                    .or_insert_with_key(|(_, list)| {
+                        lists.push((subject, list.clone()));
+                        next
+                    });
+                listed.push((planned.len(), hsps.len(), at));
             }
             hsps.push(TaxHsp {
                 subject,
@@ -380,19 +396,6 @@ pub(super) fn print_object(
         inputs.formats(),
         TitlesRead::Every {
             taxdb_found: &taxdb_found,
-            seqids_name: &|at: usize, lines: &[crate::seqid::BlastDefline]| {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-1036
-                // A later HSP of a run is read only where the lookup of a line's taxid threw at
-                // the one before it. Of one line nothing is listed then, whatever the later
-                // list; of several, every list of the run is asked.
-                listed
-                    .iter()
-                    .filter(|&&(subject, first, _)| subject == at && (first || lines.len() > 1))
-                    .all(|(_, _, list)| {
-                        let shown = |line| shows(list, line) == Some(true);
-                        lines.iter().all(shown)
-                    })
-            },
         },
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
@@ -445,6 +448,42 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
+    // The subjects of the HSPs with a list follow the sources' own (`listed_subject`): NCBI reads
+    // the list of each Seq-align that starts a run, so one source may show other lines in
+    // another query. The database's own positive list is not the report's.
+    let sources = subjects.sources.len();
+    for subject in parsed.iter_mut().flatten() {
+        if !subject.use_this_seqid().is_empty() {
+            *subject = Arc::new(subject.under_hit_lists::<&[u8]>(&[], &[]));
+        }
+    }
+    let mut listed_lines: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(lists.len());
+    for (source, list) in &lists {
+        let own = parsed[*source].clone();
+        let (subject, lines) = match &subjects.sources[*source] {
+            SubjectSource::Database { .. } => {
+                let own = own.ok_or_else(|| refused(LISTED_ORDINAL))?;
+                (Some(listed_subject(&own, list)?), None)
+            }
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => (
+                own,
+                records
+                    .request_deflines(*source)
+                    .map(|lines| listed_subject(lines, list))
+                    .transpose()?,
+            ),
+            SubjectSource::NoBioseq(_) => (own, None),
+        };
+        parsed.push(subject);
+        listed_lines.push(lines);
+    }
+    for (query, hsp, at) in listed {
+        planned[query][hsp].subject = sources + at;
+    }
+    let source_of = |subject: usize| match subject.checked_sub(sources) {
+        Some(at) => lists[at].0,
+        None => subject,
+    };
     let names: Option<TabularNames> = match db {
         Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
         None => subject_taxdb.map(|taxdb| taxdb.report_names(None)),
@@ -462,37 +501,44 @@ pub(super) fn print_object(
             reads_past_end: false,
         }),
     );
-    let plain = |s: usize| match &subjects.sources[s] {
-        SubjectSource::Database {
-            ordinal, header, ..
-        } => {
-            let oid = db.expect("a database subject").oid(*ordinal);
-            match header {
-                ReportedHeader::Stored(stored) => TaxPlain::Stored {
-                    oid,
-                    title: &stored.title,
-                    source: &stored.source,
-                    taxid: stored.taxid,
-                },
-                ReportedHeader::Parsed(_) => TaxPlain::Stored {
-                    oid,
-                    title: &[],
-                    source: &empty_source,
-                    taxid: 0,
-                },
+    let plain = |subject: usize| {
+        let s = source_of(subject);
+        let lines = match subject.checked_sub(sources) {
+            Some(at) => listed_lines[at].as_ref(),
+            None => records.request_deflines(s),
+        };
+        match &subjects.sources[s] {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => {
+                let oid = db.expect("a database subject").oid(*ordinal);
+                match header {
+                    ReportedHeader::Stored(stored) => TaxPlain::Stored {
+                        oid,
+                        title: &stored.title,
+                        source: &stored.source,
+                        taxid: stored.taxid,
+                    },
+                    ReportedHeader::Parsed(_) => TaxPlain::Stored {
+                        oid,
+                        title: &[],
+                        source: &empty_source,
+                        taxid: 0,
+                    },
+                }
             }
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+                titles: records.titles_of(s).unwrap_or(&untitled),
+                lines: lines.map(Arc::as_ref),
+            },
+            // No Bioseq to title: its parsed subject (above) gives its lines and its name.
+            SubjectSource::NoBioseq(_) => TaxPlain::Record {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+            },
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-            titles: records.titles_of(s).unwrap_or(&untitled),
-            lines: records.request_deflines(s).map(Arc::as_ref),
-        },
-        // No Bioseq to title: its parsed subject (above) gives its lines and its name.
-        SubjectSource::NoBioseq(_) => TaxPlain::Record {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-        },
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()
@@ -557,7 +603,7 @@ pub(super) fn print_object(
                     }
                 })
                 .collect();
-            read_texts_by_query(db, inputs.taxdb, &reached, &subjects.sources)?
+            read_texts_by_query(db, inputs.taxdb, &reached, &subjects.sources, source_of)?
         }
         _ => Vec::new(),
     };

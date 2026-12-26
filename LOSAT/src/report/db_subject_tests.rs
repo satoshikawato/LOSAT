@@ -12065,3 +12065,40 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         }
     }
 }
+
+/// `under_hit_lists`: blast_formatter's lists take the place of the database's positive list, in
+/// a report that splits an ungapped Seq-align too (`every_line` is the searches'), and the
+/// organism report's lines are those of the heading's list; a string that NCBI cannot convert to
+/// a GI does not read.
+#[test]
+fn a_hits_lists_take_the_place_of_the_positive_list() {
+    let subject = titled(vec![
+        (vec![gb("A00001", 1)], Some("a")),
+        (vec![gb("A00002", 1)], Some("b")),
+    ]);
+    let mut listed = subject.clone();
+    listed.use_this_seqid = vec![b"seqid:A00001.1".to_vec()];
+    let lines = |subject: &ParsedSubject| {
+        let heading = subject.heading(true, true, None).unwrap().unwrap();
+        let organism = subject.tax_deflines(true);
+        let labels: Vec<Vec<u8>> = organism.into_iter().map(|line| line.label).collect();
+        (text(&heading).to_owned(), labels)
+    };
+    let both = ">A00001.1 a\n A00002.1 b\n";
+    assert_eq!(lines(&listed).0, both);
+    let second = listed.under_hit_lists(&[&b"seqid:A00002.1"[..]], &[]);
+    assert_eq!(
+        lines(&second),
+        (">A00002.1 b\n".to_owned(), vec![b"A00002".to_vec()])
+    );
+    let none = listed.under_hit_lists::<&[u8]>(&[], &[]);
+    assert_eq!(
+        lines(&none),
+        (
+            both.to_owned(),
+            vec![b"A00001".to_vec(), b"A00002".to_vec()]
+        )
+    );
+    assert!(subject.list_reads(&[b"seqid:X"]));
+    assert!(!subject.list_reads(&[&b"gi:x"[..]]));
+}

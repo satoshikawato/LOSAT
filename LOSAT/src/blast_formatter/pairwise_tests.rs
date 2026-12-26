@@ -750,6 +750,7 @@ fn plan_of(
         sources_before: 0,
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
+        hit_lists: OnceLock::new(),
     }
 }
 
@@ -1301,7 +1302,6 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
                     html: false,
                     show_gis: false,
                 },
-                seqids_name: &|_, _| true,
             },
         )
         .expect("records");
@@ -1812,4 +1812,152 @@ fn rows_unread_is_false_where_every_row_reads() {
     assert!(unread([Some(0), Some(1)]));
     assert!(unread([Some(1), None]));
     assert!(!unread([Some(0), None]));
+}
+
+/// A Seq-align with the scores `scores` after its `e_value` and `bit_score` and, where `seqid` is
+/// not empty, a `use_this_seqid` list of that id.
+fn listed_align(scores: &str, seqid: &str) -> crate::report::serial::asn_types::Value {
+    let ext = match seqid {
+        "" => String::new(),
+        _ => format!(
+            ", ext {{ {{ type str \"use_this_seqid\", data {{ {{ label str \"SEQIDS\", data strs {{ \
+             \"seqid:{seqid}\" }} }} }} }} }}"
+        ),
+    };
+    let text = format!(
+        "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 10 }}, \
+         {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
+         {{ id str \"bit_score\", value real {{ 20, 10, 0 }} }}{scores} }}, segs denseg {{ dim 2, \
+         numseg 1, ids {{ local str \"q1\", local str \"s\" }}, starts {{ 0, 0 }}, \
+         lens {{ 10 }}, strands {{ plus, plus }} }}{ext} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.unwrap()
+}
+
+/// A database sequence of the lines `A00001.1 a` and `A00002.1 b`, as a source and as shown.
+fn two_line_source() -> (SubjectSource, SourceShown) {
+    let line = |id: &str, title: &str| crate::seqid::BlastDefline {
+        title: Some(title.as_bytes().to_vec()),
+        ids: vec![accession_id(id)],
+        ..Default::default()
+    };
+    let subject = Arc::new(
+        ParsedSubject::new(crate::seqid::DeflineSet {
+            deflines: vec![line("A00001", "a"), line("A00002", "b")],
+            utf8: false,
+        })
+        .unwrap(),
+    );
+    let shown = SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(&subject)),
+        source: SourceTaxname::default(),
+        length: 10,
+        oid: None,
+    };
+    let source = SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(subject),
+    };
+    (source, shown)
+}
+
+fn accession_id(accession: &str) -> ParsedSeqId {
+    ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(accession.as_bytes().to_vec()),
+        version: Some(1),
+        ..Default::default()
+    })
+}
+
+/// The heading and the description line's id of each hit of the queries `queries` (one hit of
+/// the one database sequence each, by its Seq-aligns) in `view`, with the HSPs `unread` of the
+/// first query whose display ends before the heading.
+fn listed_headings(
+    queries: &[Vec<crate::report::serial::asn_types::Value>],
+    view: PairwiseView,
+    unread: &[usize],
+) -> Result<Vec<(String, String)>> {
+    let (source, shown) = two_line_source();
+    let shown = [shown];
+    let planned: Vec<PlannedQuery<'_>> = queries
+        .iter()
+        .map(|aligns| {
+            let set: Vec<V<'_>> = aligns
+                .iter()
+                .map(|align| V::new(named::SEQ_ALIGN, align))
+                .collect();
+            PlannedQuery {
+                aligns: read_set(&set, false),
+                ..plan_of(vec![0; aligns.len()], vec![0], 1, Vec::new())
+            }
+        })
+        .collect();
+    plan_hit_lists(
+        &planned,
+        (&[source], &shown, &Vec::new()),
+        ((ReportSort::default(), false, 500), (250, view, false)),
+        false,
+        (&vec![(0, unread.to_vec())], &vec![false; planned.len()]),
+    )?;
+    Ok(planned
+        .iter()
+        .map(|pq| {
+            let subject = pq.subjects_parsed(&shown).next().unwrap().unwrap();
+            let heading = subject.heading(true, false, None).unwrap().unwrap();
+            let mut id = Vec::new();
+            let (display, _) = subject.description_ids().unwrap();
+            crate::seqid::label::content(display, true, &mut id);
+            (
+                String::from_utf8(heading).unwrap(),
+                String::from_utf8(id).unwrap(),
+            )
+        })
+        .collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1961-1974
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1003-1012
+/// `plan_hit_lists` (R-D74r8 O1, M2): a hit's heading takes the list of the Seq-align that it
+/// heads, so one database sequence shows other lines in two queries; a later HSP's list counts
+/// only where the first one's display ends before the heading; the description line takes a list
+/// only where the scores give an `hspNum` other than 0; the merged view reads no heading.
+#[test]
+fn a_hits_lines_are_those_of_its_seq_aligns_list() {
+    const BOTH: &str = ">A00001.1 a\n A00002.1 b\n";
+    const SECOND: &str = ">A00002.1 b\n";
+    let hsp_num = |n: i64| format!(", {{ id str \"seq_hspnum\", value int {n} }}");
+    let pairwise = |queries: &[Vec<_>], unread: &[usize]| {
+        listed_headings(queries, PairwiseView::Pairwise, unread).unwrap()
+    };
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let row = |heading: &str, id: &str| (heading.to_owned(), id.to_owned());
+    // Without a list the description line shows the Seq-align id's line.
+    let first = "A00001.1";
+    let two = [
+        vec![listed_align("", "")],
+        vec![listed_align("", "A00002.1"), listed_align("", "")],
+    ];
+    assert_eq!(pairwise(&two, &[]), [row(BOTH, first), row(SECOND, first)]);
+    let later = [vec![listed_align("", ""), listed_align("", "A00002.1")]];
+    assert_eq!(pairwise(&later, &[]), [row(BOTH, first)]);
+    assert_eq!(pairwise(&later, &[0]), [row(SECOND, first)]);
+    for (n, id) in [(0, first), (1, "A00002.1")] {
+        let hit = [vec![listed_align(&hsp_num(n), "A00002.1")]];
+        assert_eq!(pairwise(&hit, &[]), [row(SECOND, id)], "{n}");
+        let merged = listed_headings(&hit, view, &[]).unwrap();
+        assert_eq!(merged[0].1, id, "{n}");
+    }
+    let differ = [vec![
+        listed_align(&hsp_num(1), "A00002.1"),
+        listed_align("", "A00001.1"),
+    ]];
+    let refusal = listed_headings(&differ, PairwiseView::Pairwise, &[0]).unwrap_err();
+    assert!(format!("{refusal:#}").contains("different use_this_seqid lists"));
 }

@@ -172,8 +172,6 @@ pub(crate) struct AlnScores {
     pub(crate) sum_n: i64,
     /// The "comp_adjustment_method" score (outfmt 0's `Method:`).
     pub(crate) comp_adjustment_method: i64,
-    /// Whether the list holds a "use_this_gi" score (the GIs the description lines show).
-    pub(crate) use_this_gi: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
@@ -703,7 +701,6 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            use_this_gi: false,
         };
         let mut named = false;
         if let Some(list) = self.own_scores() {
@@ -815,7 +812,6 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            use_this_gi: false,
         };
         let (lists, segment_list) = self.sam_lists();
         let mut has_score = false;
@@ -1533,8 +1529,8 @@ fn read_scores_of<const TABLE: bool>(
                 has_score = true;
             }
             b"use_this_gi" => {
+                // `use_this_seq` lists it.
                 int()?;
-                scores.use_this_gi = true;
             }
             b"sum_n" => {
                 scores.sum_n = int()?;

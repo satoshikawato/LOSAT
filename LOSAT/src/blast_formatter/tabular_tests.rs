@@ -1735,11 +1735,9 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
             html: false,
             show_gis: false,
         },
-        seqids_name: &|_, _| true,
     });
     let every = records_of(TitlesRead::Every {
         taxdb_found: &|| false,
-        seqids_name: &|_, _| true,
     });
     assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
     assert_eq!(some.title_refusal(1), None);
@@ -1833,7 +1831,6 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
     assert_eq!(
         read(TitlesRead::Every {
             taxdb_found: &|| false,
-            seqids_name: &|_, _| true,
         }),
         (vec![true, true, false, true, false, true], refused_ones)
     );

@@ -2033,6 +2033,16 @@ impl SubjectFinds {
         let refuses_display = reports(&pairwise) && !writers.describes_found();
         let looks_display_id_up =
             reports(&|writer| pairwise(writer) || matches!(writer, FoundWriter::Sam { .. }));
+        let writes_id_types = reports(&|writer| match writer {
+            FoundWriter::Table(spec) => spec.is_some_and(|spec| spec.writes_id_types()),
+            FoundWriter::Sam { .. } | FoundWriter::TaxReport => false,
+            writer => !pairwise(writer),
+        });
+        // The Seq-loc id of each query at hand.
+        let best_of = |item: usize| {
+            let query = record(item)?;
+            Some(&query.own.or(query.believed)?.best)
+        };
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
@@ -2062,11 +2072,19 @@ impl SubjectFinds {
             // So is one whose display id is that query's, which a description line and SAM look up
             // and whose find no scope here keeps (review RVPPOE E2).
             let first_with = |id: &crate::seqid::ParsedSeqId| {
-                scopes?.later_own_handle(id)?;
+                scopes?.later_own_handle(id, &best_of)?;
                 scopes?.first_with_own_key(id)
             };
             let display = (subject.display_other_id()).filter(|_| looks_display_id_up);
-            let shown = first_with(subject.alignment_id()).or_else(|| first_with(display?));
+            // Nor does LOSAT follow the type of an id that such a query shares with the record.
+            let typed = || {
+                let id = Some(subject.alignment_id()).filter(|_| writes_id_types)?;
+                scopes?.first_of_another_type(id, &best_of)?;
+                scopes?.first_with_own_key(id)
+            };
+            let shown = first_with(subject.alignment_id())
+                .or_else(|| first_with(display?))
+                .or_else(typed);
             if let Some(first) = shown {
                 if refusal
                     .as_ref()
@@ -4344,15 +4362,16 @@ impl QueryScopes {
     /// (`later_own_handle`), as the first query with its own key, one of the first batch. The run is
     /// read by them (`keep_finds_ahead`) and refused where its reports do not tell them before
     /// that later query's batch (`record_find_untold`).
-    pub(crate) fn record_finds_to_expect<'s>(
+    pub(crate) fn record_finds_to_expect<'s, 'r>(
         &self,
         records: impl IntoIterator<Item = &'s crate::seqid::ParsedSeqId>,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Vec<KeptFind> {
         if !self.record_finds || self.reading.query_range.is_some() {
             return Vec::new();
         }
         let expected = records.into_iter().filter_map(|id| {
-            self.later_own_handle(id)?;
+            self.later_own_handle(id, best)?;
             let query = (self.first_with_own_key(id)).filter(|&first| first < self.first_end)?;
             let mut handle = Vec::new();
             crate::seqid::relation::query_handle_into(id, &mut handle)
@@ -4365,22 +4384,46 @@ impl QueryScopes {
     /// (`record_finds_to_expect`) that its reports did not tell as the first of that record
     /// before the batch of the later query that it decides: `told`, the finds in the order of the
     /// reports, each with the end of the input records of its report's batch.
-    pub(crate) fn record_find_untold(
+    pub(crate) fn record_find_untold<'r>(
         &self,
         id: &crate::seqid::ParsedSeqId,
         told: &[(KeptFind, usize)],
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> bool {
         let (true, Some(query)) = (self.finds_ahead, self.record_kept(id)) else {
             return false;
         };
         let mut handle = Vec::new();
-        let later = self.adding.handles.first_past_another_handle(id);
+        let later = self.first_read_by(id, best);
         let first = (crate::seqid::relation::query_handle_into(id, &mut handle))
             .then(|| told.iter().find(|(find, _)| find.handle == handle))
             .flatten();
         !first
             .zip(later)
             .is_some_and(|((find, end), later)| find.query == query && *end <= later)
+    }
+
+    /// The first query whose Seq-loc id has the handle of the `-subject` record's id `id`, a
+    /// GenBank, EMBL or DDBJ accession, as another type of Seq-id, where an earlier query holds the
+    /// accession by another handle: NCBI's reports give the query the record's type
+    /// (`mixed_type`'s rule; the record's id made the handle, as NCBI reads the records first).
+    fn first_of_another_type<'r>(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
+    ) -> Option<usize> {
+        crate::seqid::mask_handle::packed_genbank_family(id)?;
+        let first = self.adding.handles.first_past_another_handle(id)?;
+        let (mut handle, mut own) = (Vec::new(), Vec::new());
+        crate::seqid::relation::query_handle_into(id, &mut handle);
+        (first..self.input_records).find(|&item| {
+            own.clear();
+            best(item).is_some_and(|best| {
+                crate::seqid::relation::query_handle_into(best, &mut own)
+                    && own == handle
+                    && best.alternative() != id.alternative()
+            })
+        })
     }
 
     /// The query as which a report of an earlier batch showed the `-subject` record of the
@@ -4421,14 +4464,39 @@ impl QueryScopes {
         self.first_end..self.input_records
     }
 
-    /// The query past the run's first batch (its number in the run's scope, `read_items`) that is
-    /// the first to hold the handle of the Seq-id `id`, whose own key an earlier query holds by
-    /// another handle, where the scope does not keep the find of `id` (`SubjectFinds::resolve`).
-    pub(crate) fn later_own_handle(&self, id: &crate::seqid::ParsedSeqId) -> Option<usize> {
-        self.adding
-            .handles
-            .first_past_another_handle(id)
-            .filter(|&item| item >= self.first_end && !self.keeps(id))
+    /// The first query past the run's first batch (its number in the run's scope, `read_items`)
+    /// whose Seq-loc id has the handle of the Seq-id `id` (`best(item)`: that id of each query
+    /// at hand), where an earlier query holds the own key of `id` by another handle and the scope
+    /// does not keep the find of `id` (`SubjectFinds::resolve`): what a report found for `id`
+    /// decides how NCBI reads it. A query that has the handle by another id only is read by its
+    /// Seq-loc id (`gi|5|gb|X.1|` by the gi).
+    pub(crate) fn later_own_handle<'r>(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
+    ) -> Option<usize> {
+        if self.adding.kept.is_empty() || !self.keeps(id) {
+            return self.first_read_by(id, best);
+        }
+        None
+    }
+
+    /// `later_own_handle`, whether or not the scope keeps the find of `id`.
+    fn first_read_by<'r>(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
+    ) -> Option<usize> {
+        use crate::seqid::relation::query_handle_into;
+        let first = self.adding.handles.first_past_another_handle(id)?;
+        let (mut handle, mut own) = (Vec::new(), Vec::new());
+        if !query_handle_into(id, &mut handle) {
+            return None;
+        }
+        (first.max(self.first_end)..self.input_records).find(|&item| {
+            own.clear();
+            best(item).is_some_and(|best| query_handle_into(best, &mut own) && own == handle)
+        })
     }
 
     /// The first query with an own key of the Seq-id `id` (its number in the run's scope).

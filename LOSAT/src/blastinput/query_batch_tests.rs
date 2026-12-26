@@ -3053,16 +3053,19 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     read(&mut unfollowed, 0, 5);
     assert!(!unfollowed.may_keep_finds());
     assert_eq!(unfollowed.find_to_keep(0, id, 0), None);
-    // As the `-subject` records ask (`SubjectFinds::resolve`): the later query of the handle, not a
-    // query of the first batch, nor an id whose handle the first query of its own key holds.
-    assert_eq!(none.later_own_handle(id), Some(2));
+    // As the `-subject` records ask (`SubjectFinds::resolve`): the later query whose Seq-loc id has
+    // the handle (not query 2, whose gi is that), not a query of the first batch, nor an id whose
+    // handle the first query of its own key holds.
+    let run = records.concat();
+    let best = |item: usize| Some(&run.get(item)?.believed()?.best);
+    assert_eq!(none.later_own_handle(id, &best), Some(3));
     let held_first = &records[0][0].believed().expect("a parsed id").best;
-    assert_eq!(none.later_own_handle(held_first), None);
+    assert_eq!(none.later_own_handle(held_first, &best), None);
     let mut together = scopes(true);
     together
         .add_batch(&records[..3].concat(), &[false; 3], 0)
         .unwrap();
-    assert_eq!(together.later_own_handle(id), None);
+    assert_eq!(together.later_own_handle(id, &best), None);
     // Kept from the first batch (a run read again) and after two batches (as the search goes).
     let of_a = |past_end| RepeatQuery {
         past_end,
@@ -3075,7 +3078,7 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert_eq!(read(&mut again, 0, 5), [4, 2, 2, 4, 5, 4]);
     assert_eq!(repeats(&again), expected);
     assert!(!again.later_batch_holds(0, id), "the find is kept");
-    assert_eq!(again.later_own_handle(id), None, "the find is kept");
+    assert_eq!(again.later_own_handle(id, &best), None, "the find is kept");
     let mut searching = scopes(true).with_whole_run_of(&records.concat());
     assert_eq!(read(&mut searching, 0, 2), [4, 2]);
     assert!(searching.later_batch_holds(0, id));
@@ -3100,7 +3103,6 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(ahead.later_batch_holds(0, id));
     // The find that the reports may tell, before the walk: none where the search holds no sequence
     // of the id, or where the scope keeps the find.
-    let run = records.concat();
     assert_eq!(none.finds_to_expect(&run, |_| true), [find]);
     assert!(none.finds_to_expect(&run, |_| false).is_empty());
     assert!(again.finds_to_expect(&run, |_| true).is_empty());
@@ -3117,6 +3119,7 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     use super::{QueryScopeSpan, QueryScopes};
     let records = parsed_records(b">gb|KCW91010.1|KCNA a\nMKVL\n>gb|KCW91010.1| b\nMKV\n");
     let id = &records[1].believed().expect("a parsed id").best;
+    let best = |item: usize| Some(&records.get(item)?.believed()?.best);
     let read = |range, finds, ahead| {
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
             .with_query_range(range)
@@ -3129,22 +3132,22 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
         scopes
     };
     let base = read(None, Vec::new(), false);
-    let expected = base.record_finds_to_expect([id]);
+    let expected = base.record_finds_to_expect([id], &best);
     assert_eq!(expected.len(), 1);
     assert_eq!(expected[0].query, 0);
-    assert!(!base.record_find_untold(id, &[]));
+    assert!(!base.record_find_untold(id, &[], &best));
     let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 };
     let ranged = read(Some(range), Vec::new(), false);
-    assert!(ranged.record_finds_to_expect([id]).is_empty());
+    assert!(ranged.record_finds_to_expect([id], &best).is_empty());
     let run = read(None, expected.clone(), true);
     assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
     assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
     let told = run.record_find_to_keep(id, 0).expect("told again");
     assert_eq!(told, expected[0]);
-    assert!(!run.record_find_untold(id, &[(told.clone(), 1)]));
+    assert!(!run.record_find_untold(id, &[(told.clone(), 1)], &best));
     // Told by no report, or by one of the later query's own batch.
-    assert!(run.record_find_untold(id, &[]));
-    assert!(run.record_find_untold(id, &[(told, 2)]));
+    assert!(run.record_find_untold(id, &[], &best));
+    assert!(run.record_find_untold(id, &[(told, 2)], &best));
 }
 
 // Fuzz x3 750 of line RG-XT item pp-names-distinct-bioseq (row search-mixed-alternative-sseqid): a

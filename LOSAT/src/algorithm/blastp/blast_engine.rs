@@ -7213,7 +7213,7 @@ impl<'r> RunReader<'r> {
         let expected = (batches.query_scopes.as_ref())
             .filter(|_| database.is_none() && !self.finds_ahead)
             .map_or_else(Vec::new, |scopes| {
-                expected_record_finds(args, &subjects.records, scopes)
+                expected_record_finds(args, (&subjects.records, query_records), scopes)
             });
         if !expected.is_empty() {
             self.finds_ahead = true;
@@ -7945,7 +7945,7 @@ fn resolve_subject_finds(
 #[inline(never)]
 fn expected_record_finds(
     args: &ResolvedBlastpArgs,
-    subjects: &[FastaRecord],
+    (subjects, queries): (&[FastaRecord], &[FastaRecord]),
     scopes: &crate::blastinput::query_batch::QueryScopes,
 ) -> Vec<crate::blastinput::query_batch::KeptFind> {
     let Some(scope) = args.id_scope.as_deref().filter(|scope| scope.differs()) else {
@@ -7965,7 +7965,9 @@ fn expected_record_finds(
     let ids = (parsed.iter().flatten())
         .filter(|subject| differs(subject.bioseq_ids()))
         .map(|subject| subject.alignment_id());
-    scopes.record_finds_to_expect(ids)
+    scopes.record_finds_to_expect(ids, &|item| {
+        Some(&queries.get(item)?.seq_loc_believed()?.best)
+    })
 }
 
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of
@@ -13141,7 +13143,8 @@ fn check_subject_finds(
     for &index in finds.finds() {
         let subject = records_parsed.get(index as usize).and_then(Option::as_ref);
         if let Some(id) = subject.map(|subject| subject.alignment_id()) {
-            if scopes.run().record_find_untold(id, &told) {
+            let best = |item: usize| Some(&query_records.get(item)?.seq_loc_believed()?.best);
+            if scopes.run().record_find_untold(id, &told, &best) {
                 let name = args.app.name();
                 return Err(crate::seqid::id_scope::subject_find_refusal(id, name));
             }

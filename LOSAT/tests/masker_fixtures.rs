@@ -1121,6 +1121,57 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "picks one by the memory addresses of its records of those Seq-ids",
     },
+    // The same tie, and two or more query Bioseqs with one Seq-id, in a later object of XML2/JSON's
+    // one scope, where no earlier lookup settled which is meant (D108-2): NCBI's pick changes with
+    // the format and the allocator's settings.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_M2_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_M2_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_T2_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_T2_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_p05_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_p05_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
     // The same tie in the second object after a first object that LOSAT writes as NCBI does: the
     // refusal comes after the first object's rows (`refused/wkfl3_M8_c.out`, NCBI's first lines).
     RefusedRow {

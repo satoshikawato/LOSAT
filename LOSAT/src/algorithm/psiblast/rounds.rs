@@ -364,10 +364,13 @@ pub(crate) struct RoundOutcome {
     pub(crate) has_alignments: bool,
     pub(crate) set: InclusionSet,
     pub(crate) next: Option<Result<super::pssm::QueryPssm>>,
-    /// NCBI's messages of the next PSSM's reads (`pssm::PssmReadMessages`: `Failed to retrieve
-    /// sequence` for each Seq-align whose read fails, the taxonomy texts of its loads), which
-    /// come after the round's report, before the PSSM's error.
+    /// NCBI's warnings of the next PSSM's reads (`Failed to retrieve sequence` for each Seq-align
+    /// whose read fails), which come after the round's report, before the PSSM's error, with the
+    /// texts of its loads (`read_messages`).
     pub(crate) next_warnings: super::pssm::PssmReadMessages,
+    /// The taxonomy texts of the next PSSM's loads in the run of some formats of the call (their
+    /// positions), by read (`report_prep::give_round_texts`; none for the other formats).
+    pub(crate) load_texts: Vec<(Vec<usize>, Vec<(u32, Vec<u8>)>)>,
     pub(crate) searched: Option<(crate::core::psi::KarlinBlk, crate::core::psi::KarlinBlk)>,
     /// The result sets of the round (BLAST XML's `Iteration`s): 1, or PHI-BLAST's results (item
     /// PS8b, `PhiCall::results`: its pattern occurrences, one for a query that is not searched).
@@ -400,6 +403,32 @@ pub(crate) struct RoundOutcome {
     /// makes no PSSM or the call keeps no reads.
     pub(crate) archive_keys:
         Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
+}
+
+impl RoundOutcome {
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+    /// What the run alone of each of the call's `formats` formats writes while it makes its next
+    /// PSSM (a call of no format: one entry, the call's): the warnings of the reads of that
+    /// format's PSSM (`next_warnings`, or an apart one's) with the texts of its loads in that
+    /// format's run (`load_texts`). The one place that tells whose lines they are.
+    pub(crate) fn read_messages(&self, formats: usize) -> Vec<Vec<u8>> {
+        (0..formats.max(1))
+            .map(|format| {
+                let apart = (self.apart.iter()).find(|apart| apart.formats.contains(&format));
+                let warnings = apart.map_or(&self.next_warnings, |apart| &apart.next_warnings);
+                let texts = (self.load_texts.iter()).find(|(of, _)| of.contains(&format));
+                match texts {
+                    Some((_, texts)) => {
+                        let mut messages = warnings.clone();
+                        messages.add_load_texts(texts.iter().cloned());
+                        messages.bytes()
+                    }
+                    None => warnings.bytes(),
+                }
+            })
+            .collect()
+    }
 }
 
 /// A next PSSM of some formats of a round's call (`RoundOutcome::apart`): their positions in the

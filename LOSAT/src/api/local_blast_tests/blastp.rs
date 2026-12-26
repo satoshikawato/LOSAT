@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
+    assert_later_batch_find_as_alone, assert_later_receivers_as_alone,
+    assert_marked_receivers_as_alone, assert_observer_ranges,
     assert_once_per_process_warning_as_alone, assert_receivers_as_alone, assert_refusals_as_alone,
     assert_refused_beside_outfmt_5, assert_tabular_ranges, db_search_volumes, field,
     fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
@@ -2375,6 +2376,94 @@ fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
     );
     assert!(refused[0].is_none() && refused[1].is_some(), "{refused:?}");
     assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+// `Failed to retrieve sequence` of a next PSSM's read is a line of the runs that make that PSSM:
+// on `db.ldo.ps.q1late.it2` outfmt 8's run writes it and outfmt 6's, 0's and 5's do not. Each
+// format's receiver holds its own, whichever format is the call's first, also where that one fails
+// alone at the second query's prefetch (LOSAT Web's search of formats other than the argv's own).
+#[test]
+fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
+    let test = "a_formats_receiver_holds_the_read_warnings_of_its_own_pssm";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let database = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/mix2_q.faa",
+        "-db",
+        &database,
+        "-evalue",
+        "1e-10",
+        "-num_iterations",
+        "2",
+    ];
+    let warning = "Failed to retrieve sequence lcl|Query_1";
+    for formats in [
+        &["6", "8"][..],
+        &["8", "6", "9"],
+        &["6", "8", "9"],
+        &["0", "9", "6"],
+        &["5", "8"],
+    ] {
+        let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+        let (refused, later) = assert_marked_receivers_as_alone(&argv, &marked);
+        for ((outfmt, refused), receiver) in formats.iter().zip(&refused).zip(&later) {
+            let reads = matches!(*outfmt, "8" | "9");
+            assert_eq!(refused.is_none(), reads, "{formats:?}: outfmt {outfmt}");
+            assert_eq!(
+                String::from_utf8_lossy(receiver).matches(warning).count(),
+                usize::from(reads),
+                "outfmt {formats:?}: outfmt {outfmt}'s receiver"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396,507-516,569-577
+// deltablast's next PSSM and the last one that it saves (after the batch with one round), and
+// psiblast's saved last one: the lines of their reads are each format's own too.
+#[test]
+fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
+    let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";
+    if !in_taxdb_child(test, "offset_last_past_end") {
+        return;
+    }
+    let file = TempFasta(temp_path("last_pssm.pssm"));
+    let path = file.0.display().to_string();
+    let multi = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let mut written = 0;
+    for (query, database) in [
+        ("tests/db_search/multidb/mix2_q.faa", multi.as_str()),
+        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi"),
+    ] {
+        for (program, rounds, saves) in [
+            ("deltablast", "1", true),
+            ("deltablast", "2", false),
+            ("deltablast", "2", true),
+            ("psiblast", "1", true),
+            ("psiblast", "2", true),
+        ] {
+            let mut argv = vec!["losat", program, "-query", query, "-db", database];
+            argv.extend_from_slice(&["-evalue", "1e-10", "-num_iterations", rounds]);
+            if program == "deltablast" {
+                argv.extend_from_slice(&["-rpsdb", "tests/db_search/delta/deltatest"]);
+            }
+            if saves {
+                argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
+            }
+            for formats in [["8", "6"], ["8", "9"]] {
+                eprintln!("{program} {database} {rounds} {saves} {formats:?}");
+                let (_, later) = assert_receivers_as_alone(&argv, &formats);
+                written += usize::from(!later[1].is_empty());
+            }
+        }
+    }
+    assert!(written > 0, "a receiver holds a line");
 }
 
 #[test]

@@ -497,8 +497,20 @@ pub(super) fn assert_receivers_as_alone(
         .enumerate()
         .map(|(at, &outfmt)| (outfmt, at > 0))
         .collect();
+    assert_marked_receivers_as_alone(argv, &marked)
+}
+
+/// [`assert_receivers_as_alone`] of the formats `marked`, each with whether it fails alone. Where
+/// the first ones do, the call's diagnostics hold what the first written format's receiver and
+/// those before it copy (LOSAT Web's count, `Searched::copied`), each line at most as often as
+/// they hold it.
+pub(super) fn assert_marked_receivers_as_alone(
+    argv: &[&str],
+    marked: &[(&str, bool)],
+) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
+    let formats: Vec<&str> = marked.iter().map(|&(outfmt, _)| outfmt).collect();
     let mut later = vec![Vec::new(); formats.len()];
-    let called = search_called(argv, &marked, false, Some(&mut later), None);
+    let called = search_called(argv, marked, false, Some(&mut later), None);
     let what = format!("outfmt {formats:?}");
     assert_eq!(called.result, Ok(()), "{what}: the call");
     let lines = |bytes: &[u8]| -> Vec<String> {
@@ -510,12 +522,19 @@ pub(super) fn assert_receivers_as_alone(
         lines
     };
     let mut shared = lines(&called.posts);
-    for line in lines(&later[0]) {
-        let at = shared
-            .iter()
-            .position(|held| *held == line)
-            .unwrap_or_else(|| panic!("{what}: the first format's line {line:?} in the posts"));
-        shared.remove(at);
+    let first = (called.refused.iter())
+        .position(Option::is_none)
+        .expect("a written format");
+    for line in later[..=first].iter().flat_map(|own| lines(own)) {
+        match shared.iter().position(|held| *held == line) {
+            Some(at) => {
+                shared.remove(at);
+            }
+            None => assert!(
+                first > 0,
+                "{what}: the first format's line {line:?} in the posts"
+            ),
+        }
     }
     for (at, &outfmt) in formats.iter().enumerate() {
         let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);

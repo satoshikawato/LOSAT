@@ -5012,8 +5012,10 @@ impl ListedTitles<'_> {
     /// each query's batch prefetches (the round's), which reads them all by their own ids before
     /// the PSSM; one whose prefetch is off or fails reads them one by one
     /// (`shared::BatchPrefetch::loads_one_by_one`, `ParsedSubject::pssm_read`'s `one_by_one`).
+    /// `other`: the batches of the call's formats that prefetch by the other answer
+    /// (`report_prep::OtherBatches`), whose own run makes the PSSM's loads by them.
     /// `taxids`: whether the batches look the subjects' taxids up (`taxdb.bti` on the search
-    /// path); only then, and only for the queries whose batch loads one by one, does
+    /// path); only then, and only for the queries whose batch loads one by one in either, does
     /// `pssm_load_texts` make the PSSM's loads of a query, from its reads in their order (every
     /// included subject of its input list, also those beyond the formatter's cut that no report
     /// shows) and the blobs of the reads that do not load the subject's own, kept here
@@ -5023,14 +5025,18 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
-        prefetch: &shared::BatchPrefetch,
+        (prefetch, other): (&shared::BatchPrefetch, Option<&shared::BatchPrefetch>),
         inclusion_ethresh: f64,
         (taxids, domain): (bool, bool),
     ) -> Result<PssmReads> {
         let mut reads = PssmReads::default();
         // The queries whose PSSM's reads can load a sequence that the batch did not read before
         // (`pssm_load_texts`).
-        let keeps_loads = |query: usize| taxids && prefetch.loads_one_by_one(query);
+        let keeps_loads = |query: usize| {
+            taxids
+                && (prefetch.loads_one_by_one(query)
+                    || other.is_some_and(|other| other.loads_one_by_one(query)))
+        };
         let any_loads = (0..hit_lists.len()).any(keeps_loads);
         // Every load of a sequence with a positive taxid throws (`shared::TaxdbRun::load_throws`):
         // the read of such a subject gets no letters, with parsed Seq-ids or without.
@@ -5543,11 +5549,13 @@ impl ListedTitles<'_> {
     /// with the run's `TaxdbRun`; empty for none, and for a read that loads no blob), for
     /// `psiblast::pssm::PssmReadMessages::add_load_texts`; empty for a query whose loads
     /// `pssm_reads` does not make. Only this query's reads are made, here: none are kept for the
-    /// batch. The lookups are the run's from then on.
+    /// batch. The lookups are the run's from then on. `held`: the reads that another sequence
+    /// holds in the run of another throw answer than the lead walk's (`PssmReads::is_held`).
     pub(super) fn pssm_load_texts(
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
+        held: Option<&PssmHeld>,
         query: usize,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
         let Some(Some(loads)) = reads.loads.get(query) else {
@@ -5558,7 +5566,7 @@ impl ListedTitles<'_> {
             // A read that another sequence holds writes nothing (`pssm_held_load_reason`), nor
             // one that a found query's Bioseq answers, which no loader is asked for
             // (`PssmReads::found`).
-            if reads.is_held(None, query, rank as usize) || reads.found.contains(&(rank as usize)) {
+            if reads.is_held(held, query, rank as usize) || reads.found.contains(&(rank as usize)) {
                 texts.push((rank, Vec::new()));
                 continue;
             }

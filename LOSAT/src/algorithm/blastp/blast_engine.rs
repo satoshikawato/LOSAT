@@ -16006,7 +16006,9 @@ fn report_call(
             && error.is::<crate::cli::NativeError>()
     });
     if output_result.is_ok() || ended_by_load {
-        prefetched.add_pssm_texts(outputs);
+        if psiblast_pssms.is_some() {
+            prefetched.add_pssm_texts(outputs);
+        }
         pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     output_result?;

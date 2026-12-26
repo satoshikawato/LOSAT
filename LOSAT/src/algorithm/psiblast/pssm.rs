@@ -1561,7 +1561,7 @@ impl std::fmt::Debug for PssmFiles {
 /// the volume looks up then (`add_load_texts`). The scope loads a subject's sequence at the
 /// subject's first Seq-align (`CSeqVector`) before the letters are read, so the subject's texts
 /// come before its warnings and after those of the subjects read before it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PssmReadMessages {
     lines: Vec<(u32, Vec<u8>)>,
 }

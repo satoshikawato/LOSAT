@@ -33,15 +33,15 @@ use crate::report::serial::encoder::ReplacedChar;
 pub(crate) struct InPssmRounds {
     object: Option<PssmWithParameters>,
     /// LOSAT's refusal of a file NCBI would write back in a way LOSAT does not (`rounds_input`),
-    /// made once the database is opened (`refuse_written_back`).
+    /// made after the formatter and the prologs (`refuse_written_back`).
     refusal: Option<String>,
 }
 
 /// The input PSSM of a run of psiblast's rounds or PSSM files with `-in_pssm` (`request`: the
 /// files), with LOSAT's refusal of a file NCBI would write back in a way LOSAT does not, which the
-/// run makes once the database is opened, before any output (`InPssmRounds::refuse_written_back`:
-/// NCBI's error of a database it cannot open comes first, and so do the errors that stop NCBI
-/// before round 1, `PsiSearch::stop_before_search`):
+/// run makes where NCBI writes the file, after its formatter, its prolog and the refusal of the
+/// search strategy's file (`InPssmRounds::refuse_written_back`: NCBI's errors before round 1 come
+/// first, `PsiSearch::stop_before_search`):
 /// - with `-out_pssm`, a PSSM of frequency ratios only without `rpsdbparams` (NCBI writes part of
 ///   the file, then stops with a C++ exception: "cannot write unassigned member matrixName",
 ///   rc 255); every member that the file holds is written back (`report::serial::pssm`);
@@ -279,8 +279,8 @@ impl InPssmRounds {
         self.object.as_ref()
     }
 
-    /// LOSAT's refusal of the input PSSM's files (`rounds_input`), made once the database is opened
-    /// for a run that searches (`blastp::blast_engine` `search_cli`).
+    /// LOSAT's refusal of the input PSSM's files (`rounds_input`), made before round 1 of a
+    /// run that writes them (`blastp::blast_engine::check_psiblast_pssm_files`).
     pub(crate) fn refuse_written_back(&self) -> Result<()> {
         match &self.refusal {
             Some(refusal) => bail!("{refusal}"),

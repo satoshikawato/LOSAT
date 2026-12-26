@@ -7,11 +7,11 @@
 //! residues, instead of one record (ASCII letters and title) per listed subject. These tests
 //! compare the reports with the switch off and on (one search of all queries and the block search
 //! of `LOSAT_X_BPQBLOCK`; pairwise, tabular with `stitle` and the rendered rows, Seq-align text and
-//! XML); the reach rows of the run with the switch on (`LOSAT_X_REACH`, `tests/reach_support`)
-//! show that the lean path ran. The switch reads the titles search by search
-//! (`x_read_titles_lean` once per search), the same for a block of the block search and for the
-//! search of all queries, so three queries of the fixture are enough; the block search runs them
-//! in two blocks (`BLOCKS`).
+//! XML); with `LOSAT_TIMING`, the `[TIMING] x_bplistedlean` line of each search of a run by default
+//! shows that the lean path ran (and of a run with the switch off, that the records did). The
+//! switch reads the titles search by search (`x_read_titles_lean` once per search), the same for a
+//! block of the block search and for the search of all queries, so three queries of the fixture are
+//! enough; the block search runs them in two blocks (`BLOCKS`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
 
@@ -20,8 +20,6 @@ use std::process::Command;
 
 mod temp_support;
 use temp_support::TempFile;
-
-mod reach_support;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -140,6 +138,17 @@ fn blastp(query: &Path, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: 
     run
 }
 
+/// How each search of a run with `LOSAT_TIMING` held its titles (`[TIMING] x_bplistedlean`), one
+/// entry per search.
+fn titles_held(run: &Run) -> Vec<&str> {
+    run.stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("[TIMING] x_bplistedlean: titles="))
+        .collect()
+}
+
+const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
+
 /// The one search of all queries.
 const ALL: &[(&str, &str)] = &[("LOSAT_X_BPQBLOCK", "0")];
 /// The block search in two blocks of one query batch each: BDT62583.1 and BDT62584.1 (the batch
@@ -176,24 +185,34 @@ fn lean_reports_are_the_records_reports() {
             outfmt,
         );
         assert!(!off.stdout.is_empty(), "{what}: the queries have rows");
-        let reach = reach_support::Reach::new("listed_lean");
-        let mut on_vars: Vec<(&str, &str)> = with(("LOSAT_X_BPLISTEDLEAN", "1"));
-        on_vars.push(reach.var());
-        let on = blastp(&query, &db, threads, &on_vars, outfmt);
+        let on = blastp(
+            &query,
+            &db,
+            threads,
+            &with(("LOSAT_X_BPLISTEDLEAN", "1")),
+            outfmt,
+        );
         assert!(on.stdout == off.stdout, "{what}: report");
         assert_eq!(on.stderr, off.stderr, "{what}: standard error");
-        let sides = reach.sides("LOSAT_X_BPLISTEDLEAN");
-        assert!(sides.0, "{what}: the lean path did not run: {sides:?}");
-        if base == BLOCKS {
-            // Outfmt 5 and 7 have rules of their own for blocks: this case runs in two blocks, a
-            // `[TIMING] blastp_total` line each.
-            let timing = blastp(&query, &db, threads, &with(("LOSAT_TIMING", "1")), outfmt);
-            let blocks = timing
-                .stderr
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            assert_eq!(blocks, 2, "{what}: {}", timing.stderr);
-        }
+        // By default every search holds the lean titles. Outfmt 5 and 7 have rules of their own
+        // for blocks: a case of `BLOCKS` runs in two blocks, a `[TIMING] blastp_total` line each.
+        let timing = blastp(&query, &db, threads, &with(TIMING), outfmt);
+        assert!(timing.stdout == off.stdout, "{what}: report by default");
+        let searches = timing
+            .stderr
+            .lines()
+            .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+            .count();
+        let expected = if base == BLOCKS { 2 } else { 1 };
+        assert_eq!(searches, expected, "{what}: {}", timing.stderr);
+        assert_eq!(
+            titles_held(&timing),
+            vec!["lean"; expected],
+            "{what}: {}",
+            timing.stderr
+        );
     }
+    let off = [ALL, &[("LOSAT_X_BPLISTEDLEAN", "0"), TIMING]].concat();
+    let off = blastp(&query, &db, 1, &off, "6");
+    assert_eq!(titles_held(&off), ["records"], "=0: {}", off.stderr);
 }

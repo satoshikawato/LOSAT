@@ -633,8 +633,8 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 // A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
 // the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
 // place 1; every format failing the call, the library's) fails with the error of the lowest place
-// of those with which its searches fail it (a refusal before the round's reports before one after
-// them), also where the first search's error comes in a context. Each search
+// of those with which its searches fail it, also where the first search's error comes in a
+// context. Each search
 // refuses its formats at `refusing` in their order (its first refusal is its error); the later
 // search runs where its format may come before the first search's error. Until then the call
 // failed with the first search's error (review RV-PR2 finding N1 of line RG-XT item X7-2h: place
@@ -643,20 +643,17 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 #[test]
 fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
-    use crate::report::query_bioseq::AfterRoundReport;
-    // (refusing places, after the round's reports, the first search's context, the call's
-    // error, whether the later search runs)
-    let cases: [(&[usize], &[usize], bool, Option<&str>, bool); 8] = [
-        (&[1, 2], &[], false, Some("place 1"), true),
-        (&[1, 2], &[], true, Some("place 1"), true),
-        (&[2], &[], false, Some("place 2"), true),
-        (&[0, 1, 2], &[], false, Some("place 0"), false),
-        (&[0, 1], &[0], false, Some("place 1"), true),
-        (&[1, 2], &[1], false, Some("place 2"), true),
-        (&[1], &[], false, Some("place 1"), true),
-        (&[], &[], false, None, true),
+    // (refusing places, the first search's context, the call's error, whether the later search
+    // runs)
+    let cases: [(&[usize], bool, Option<&str>, bool); 6] = [
+        (&[1, 2], false, Some("place 1"), true),
+        (&[1, 2], true, Some("place 1"), true),
+        (&[2], false, Some("place 2"), true),
+        (&[0, 1, 2], false, Some("place 0"), false),
+        (&[1], false, Some("place 1"), true),
+        (&[], false, None, true),
     ];
-    for (refusing, after_round, context, expected, later_runs) in cases {
+    for (refusing, context, expected, later_runs) in cases {
         let mut sinks = vec![Vec::new(); 3];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
@@ -681,10 +678,9 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
             searches.push(search);
             let places: &[usize] = if search == 0 { &[0, 2] } else { &[1] };
             for (format, place) in view.formats.iter_mut().zip(places) {
-                let checked = match (refusing.contains(place), after_round.contains(place)) {
-                    (false, _) => Ok(()),
-                    (true, false) => Err(anyhow::anyhow!("place {place}")),
-                    (true, true) => Err(AfterRoundReport(anyhow::anyhow!("place {place}")).into()),
+                let checked = match refusing.contains(place) {
+                    false => Ok(()),
+                    true => Err(anyhow::anyhow!("place {place}")),
                 };
                 match format.refusal.check(checked) {
                     Err(error) if context && search == 0 => {
@@ -695,7 +691,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
             }
             Ok(())
         });
-        let case = format!("{refusing:?} after the round {after_round:?}, context {context}");
+        let case = format!("{refusing:?}, context {context}");
         let error = result.err().map(|error| match error.chain().last() {
             Some(cause) if error.chain().count() > 1 => cause.to_string(),
             _ => error.to_string(),

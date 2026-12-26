@@ -622,8 +622,9 @@ impl Posts {
     }
 
     /// `write`, with `shared_posts` on while the posts other than the first format's own
-    /// (`first_format`) and those that not every format's run writes (`once`) are written: those are the lines that the run of every format writes,
-    /// which the copy of the first format's standard error to its receiver leaves out
+    /// (`first_format`) and those that not every format's run writes (`once`) are written: the
+    /// lines that the run of every format writes, which the copy of the first format's standard
+    /// error to its receiver leaves out
     /// (`api::local_blast::ReportStderr::Copied`; line WQA's walk F2, plan C', 2026-12-24).
     pub(crate) fn write_with(
         &self,

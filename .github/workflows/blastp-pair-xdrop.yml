@@ -4,12 +4,11 @@ on:
     branches: ['codex/blastp-pair-xdrop-88b8b330']
 permissions:
   contents: read
+  actions: read
 env:
   RUSTFLAGS: "-C target-cpu=x86-64-v3 -C target-feature=-avx512f"
   LOSAT_X_NEWTONEXACT_LEVEL: "1"
   GLIBC_TUNABLES: "glibc.cpu.hwcaps=-AVX512F,-AVX512VL,-AVX512BW,-AVX512DQ,-AVX512CD,-AVX512VBMI,-AVX512_VBMI2"
-  CARGO_PROFILE_TEST_DEBUG: "0"
-  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -18,25 +17,42 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  parity-unit:
+  run:
+    if: always() && !cancelled()
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [real, biased]
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           sparse-checkout: |
-            LOSAT
-            docs/evidence/tlosan_stage_d
-            docs/evidence/tlosan_stage_b
-            docs/evidence/tlosan_stage_a
-            docs/evidence/losatx_stage_d
-            docs/evidence/spouge_x87_20261027
-            docs/agents
-            docs/manual/src
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
+            scripts
+      - uses: actions/download-artifact@v4
         with:
-          toolchain: 1.92.0
-      - run: |
-          cargo test --manifest-path LOSAT/Cargo.toml --locked --lib pair_lab -- --nocapture
-          cargo test --manifest-path LOSAT/Cargo.toml --locked --lib bfilter -- --nocapture
+          github-token: ${{ github.token }}
+          run-id: 51932661541
+          pattern: cli-*
+          merge-multiple: true
+          path: bin
+      - name: Trials
+        run: |
+          set -eu
+          chmod +x bin/*
+          export PATH="$PWD/bin:$PATH"
+          sha256sum bin/*
+          lscpu
+          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max || true
+          test -x bin/base && test -x bin/trial || exit 1
+          bash scripts/pair_controls.sh ${{ matrix.panel }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.panel }}
+          path: results/
+          retention-days: 14

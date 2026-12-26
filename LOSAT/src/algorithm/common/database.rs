@@ -6737,7 +6737,7 @@ impl<'d> ShownHolders<'d> {
         if tables.light_length && loads.read_alone(key) && !self.one_length_for_id(ordinal, subject)
         {
             return Err(refuse(
-                "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run, and the sequences that may hold that id are not all as long as the subject)",
+                "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences that the batch has loaded, and the sequences that may hold that id are not all as long as the subject)",
             ));
         }
         if differs_in_case_only(

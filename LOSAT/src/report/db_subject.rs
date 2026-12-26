@@ -13261,8 +13261,9 @@ impl HitLoads {
     /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
     /// `pairwise::anchored_section_row`), `Some(None)` where LOSAT does not merge its rows as NCBI
     /// does (no one row of that Bioseq, or a subject that joins another row in one query or batch
-    /// than in another): only a subject whose loads give another sequence, which the programs
-    /// refuse before any report (`common::database::ShownHolders::shown`,
+    /// than in another): only a subject whose loads give another sequence (its own record, which
+    /// an earlier load of the run holds, is an own row, [`AnchoredRow::of_shown`]), which the
+    /// programs refuse before any report (`common::database::ShownHolders::shown`,
     /// `ParsedSubject::shown_reason`); a copy that loads its own record joins its rows of every
     /// query ([`HitLoads::note_row`]).
     pub fn anchored_row(&self, key: usize) -> Option<Option<usize>> {
@@ -13276,7 +13277,9 @@ impl HitLoads {
     /// sequence by one line of the scope (step 2 finds it before step 3 could load another blob);
     /// the prefetch skips step 2, so each Seq-align id handle loads a blob of its own, and one
     /// handle is one Bioseq. The copies of one record that load one Bioseq as their own share the
-    /// first's row ([`HitLoads::bioseq_row`]). Where a subject's load gives another sequence's
+    /// first's row ([`HitLoads::bioseq_row`]); a subject whose lookup alone would leave its handle
+    /// empty is such an own row by the line that its load gave ([`AnchoredRow::of_shown`]). Where a
+    /// subject's load gives another sequence's
     /// Bioseq, it joins the row of the first subject that loads that Bioseq as its own record (by
     /// its record's line), or, where none does, of the first of those whose Seq-align id is its
     /// handle; where neither is so (own loads of two handles, one by another line, two handles, a

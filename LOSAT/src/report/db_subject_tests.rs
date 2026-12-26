@@ -8069,6 +8069,56 @@ fn an_empty_handle_whose_sequence_another_load_holds_is_shown_as_itself() {
         ScopeWalk::answer(&subject, Some(Resolved::Blob(b, ShownBy::Order, 0))),
         HitLoad::Shown(ShownInstead::new(None, ShownBy::Order, 0))
     );
+    // The row of an anchored section: B's own, by the line of the load; another sequence's stays
+    // a held row, and one that LOSAT does not name none (outfmt 1 to 4).
+    let of_shown = |load: HitLoad| match load {
+        HitLoad::Shown(shown) => AnchoredRow::of_shown(shown, &subject),
+        load => panic!("{load:?}"),
+    };
+    assert_eq!(
+        of_shown(shown_at(1, ShownBy::Holder, 1)),
+        AnchoredRow::Own {
+            sequence: Some(b),
+            line: 1,
+            target: 1,
+        }
+    );
+    assert_eq!(
+        of_shown(shown_at(0, ShownBy::Holder, 1)),
+        AnchoredRow::Shown(Some((c, 1)))
+    );
+    assert_eq!(of_shown(shown_named(1)), AnchoredRow::Shown(None));
+}
+
+// Line DBID item pdbblank: the description table's second lookup (`ScopeWalk::display`) of a
+// subject with an empty handle whose sequence an earlier load holds finds the subject's own Bioseq
+// by its display id: its own title, no other sequence's.
+#[test]
+fn the_display_lookup_of_an_empty_handles_own_record_names_no_other_sequence() {
+    let b = DbSequence::of_unrestricted(1);
+    let c = DbSequence::of_unrestricted(0);
+    let own = || {
+        lines(vec![
+            vec![ParsedSeqId::Gi(9101), gb("AAA00001", 1)],
+            vec![gb("BBB00001", 1)],
+        ])
+        .in_database(b)
+    };
+    let c_record = sequence(vec![gb("CCC00001", 1)], 0);
+    let keys = own().shown_keys(&c_record.set, c);
+    let subject = own().resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(c)),
+        gives: Some(c),
+        gives_keys: Some(keys),
+        gives_build: GivenBuild::Null(150),
+        ..ScopeResolution::default()
+    });
+    assert!(subject.empty_handle());
+    assert!(subject.display_keys().is_some());
+    let mut walk = ScopeWalk::new(recorded(0, &[&own()], Some(1), false), Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&subject), shown_at(1, ShownBy::Holder, 0));
+    assert_eq!(walk.display(&subject), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082

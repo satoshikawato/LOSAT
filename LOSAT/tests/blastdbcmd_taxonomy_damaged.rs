@@ -474,8 +474,9 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("b_integdr", Ncbi::Intact),
     ("t_realcol", Ncbi::Intact),
     // children sought by a text or a real key (`taxid TEXT` or `REAL`, `parent` of no type) in an
-    // index with one byte changed in the header of a record, which SQLite's comparison with such a
-    // key does not look at (T44)
+    // index where one changed byte makes one entry another record (`t_textkey_header`: the pointer
+    // to its cell, `t_realkey_header`: the serial type of its `parent`), which SQLite's comparison
+    // with such a key takes for a number or a text and goes on (T44)
     ("t_textkey_header", Ncbi::Intact),
     ("t_realkey_header", Ncbi::Intact),
     // a key on `parent` alone (one child of each parent; `ASC`, `DESC`, 68 columns) is sought in
@@ -492,6 +493,21 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     // root page is damaged (T47)
     ("w_nocase_page", Ncbi::Intact),
     ("w_rtrim_desc_page", Ncbi::Intact),
+    // a key on `taxid COLLATE NOCASE` and `parent` with a constraint `UNIQUE` on `parent` and `taxid`,
+    // whose index NCBI seeks and LOSAT does not know, beside an index on `taxid` that the SQLite that
+    // wrote the file gave `taxid` twice: LOSAT reads the table (review 3 of #2346, 2026-12-27)
+    ("w_unique_tidx", Ncbi::Intact),
+    // NCBI's index on a table whose key has 63 columns: its records have 64, with a header of 65
+    // bytes (review 3)
+    ("w_long_ncbi", Ncbi::Intact),
+    // the payload size of the first entry of a parent passes its page: SQLite reads the columns of
+    // that entry, not its whole key (`taxid INT PRIMARY KEY`; review 3)
+    ("b_first_over", Ncbi::Intact),
+    // a key on `parent` and `taxid`, and `parent` the rowid (one child of each parent), without
+    // NCBI's index: sought by the parent, so a damaged page that holds no parent of the query's
+    // changes nothing (review 3)
+    ("w_pt_page", Ncbi::Intact),
+    ("t_prow_page", Ncbi::T2),
     // `foo2` with 9606 under 9605 and 7776, 7955 under 7954 and 7776: a taxid met twice is no
     // cycle (T44)
     ("w_foo2_diamond", Ncbi::Intact),

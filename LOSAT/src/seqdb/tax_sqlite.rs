@@ -68,27 +68,28 @@
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
 //!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`Tail`]), the
 //!   one loaded last of several whose collations the query can use ([`Coll`], [`Schema::plan`]),
-//!   whether `taxid` is the rowid or not, but not where `parent` is the rowid, where the primary key
-//!   of a table made `WITHOUT ROWID` is `parent` alone (the key is sought, [`Plan::Key`]), or where
-//!   `taxid` or `parent` is at the 64th place or later; without one, an automatic index on the
-//!   column `parent` of `TaxidInfo`, which SQLite makes at each query from one walk of the table
-//!   and this reader once, reading `parent` and `taxid` where the table's statement puts them
-//!   ([`TaxonomySqlite::table_plan`], [`Layout`]); without the table `TaxidInfo`, or without its
-//!   column `taxid` or `parent`, the query fails when it is prepared ("\[1\] no such table:
-//!   TaxidInfo", "\[1\] no such column: T.taxid"); a table `TaxidInfo` of the temporary schema,
-//!   which SQLite's lookup finds first, has no page in the file, and the query's first step fails
-//!   ("\[11\] database disk image is malformed"). The query seeks the index with SQLite's binary
-//!   search and steps through it entry by entry; the whole key of each entry is read (the end test,
-//!   and the rowid where that is the taxid), then its columns. When the root page of the index is 0 or below, SQLite takes the
-//!   index for the table's rowid: the query seeks the taxid among the rowids of the table
-//!   `TaxidInfo` and reads the `parent` of the row it finds (also for an index of another form
-//!   whose first column is `parent`);
+//!   whether `taxid` is the rowid or not, but not where `parent` is the rowid (the row is sought,
+//!   [`Plan::Row`]), where the primary key of a table made `WITHOUT ROWID` is `parent` alone (the
+//!   key is sought, [`Plan::Key`]), or where `taxid` or `parent` is at the 64th place or later of a
+//!   table with a rowid; without one, an automatic index on the column `parent` of `TaxidInfo`,
+//!   which SQLite makes at each query from one walk of the table and this reader once, reading
+//!   `parent` and `taxid` where the table's statement puts them ([`TaxonomySqlite::table_plan`],
+//!   [`Layout`]); without the table `TaxidInfo`, or without its column `taxid` or `parent`, the
+//!   query fails when it is prepared ("\[1\] no such table: TaxidInfo", "\[1\] no such column:
+//!   T.taxid"); a table `TaxidInfo` of the temporary schema, which SQLite's lookup finds first, has
+//!   no page in the file, and the query's first step fails ("\[11\] database disk image is
+//!   malformed"). The query seeks the index with SQLite's binary search and steps through it entry
+//!   by entry; the whole key of each entry is read (by the end test of each after the first, and
+//!   for the rowid where that is the taxid), then its columns. When the root page of the index is 0
+//!   or below, SQLite takes the index for the table's rowid: the query seeks the taxid among the
+//!   rowids of the table `TaxidInfo` and reads the `parent` of the row it finds (also for an index
+//!   of another form whose first column is `parent`);
 //! * a table `TaxidInfo` made `WITHOUT ROWID` is the b-tree of its primary key, whose records hold
-//!   the key's columns first ([`KeyHead`]); the query seeks it by the parent, or reads it whole for
-//!   each taxid ([`Plan::Scan`]). Where neither the key nor an index can be sought by the parent, or
-//!   the key has a collation that SQLite does not have, so that no plan can open the table, SQLite's
-//!   cost estimates say which index is read alone, or that the prepare fails
-//!   ([`Schema::keyed_plan`]). A virtual table fails the prepare by its module's name ("\[1\] no
+//!   the key's columns first ([`KeyHead`]); the query seeks it by the parent ([`Plan::Key`]), or
+//!   reads it whole for each taxid ([`Plan::Scan`]). Where neither the key nor an index can be
+//!   sought by the parent, or the key has a collation that SQLite does not have, so that no plan can
+//!   open the table, SQLite's cost estimates say which index is read alone, or that the prepare
+//!   fails ([`Schema::keyed_plan`]). A virtual table fails the prepare by its module's name ("\[1\] no
 //!   such module: ..."), and a view is refused in LOSAT's words;
 //! * a column past the end of a row's header reads as the column's default, as SQLite's
 //!   `OP_Column` reads it: the value that `sqlite3ValueFromExpr` makes of the last `DEFAULT` of the
@@ -127,7 +128,8 @@
 //! each index key), so a payload as long as SQLite allows (1e9 bytes, or a chain that loops) costs
 //! the page reads NCBI also makes and no memory, but for a column's definition in the statement of
 //! `TaxidInfo` ([`CreateWords::def`]) and a text or blob in `taxid` or `parent`
-//! ([`TaxonomySqlite::full_value`]), which are held whole. In a database with auto-vacuum, a page that a
+//! ([`TaxonomySqlite::full_value`], and [`SeekKey::bytes_order`] while it compares one), which are
+//! held whole. In a database with auto-vacuum, a page that a
 //! column read passes over is not read when the pointer map names the page after it as its
 //! successor, as in SQLite.
 //!
@@ -163,10 +165,11 @@
 //!   one on the column `parent` alone), where this reader takes the table plan. Where the costs
 //!   decide ([`Schema::keyed_plan`]) this reader takes the index SQLite takes, but reads one that
 //!   is not of NCBI's form whole and once, and the table alone where SQLite reads an index and the
-//!   table. Both read the same children unless the contents of that index differ from the table,
-//!   which SQLite's `PRAGMA integrity_check` reports as a damaged file: line RL4 probe p_parent_t2
-//!   (an index on the column `parent` alone that holds the entries of another table) gives 2 sequences for
-//!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. Of several indexes the query can seek by the
+//!   table (of a table made `WITHOUT ROWID` whose `taxid` or `parent` is at the 64th place or later,
+//!   NCBI's index alone). Both read the same children unless the contents of that index differ from
+//!   the table, which SQLite's `PRAGMA integrity_check` reports as a damaged file: line RL4 probe
+//!   p_parent_t2 (an index on the column `parent` alone that holds the entries of another table)
+//!   gives 2 sequences for `blastdbcmd -taxids` in NCBI and 3 in LOSAT. Of several indexes the query can seek by the
 //!   parent at a root page of 0 or below, SQLite's planner compares their costs, where this reader
 //!   takes the one loaded last. An approved difference: `PD-LOSAT-NCBI-DEFECTS #2346` (Owner
 //!   2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
@@ -1589,8 +1592,11 @@ impl Sought for SeekKey {
         match self {
             SeekKey::Int(x) => Ok(key.seek_order(*x)),
             SeekKey::Text(_) => {
-                let (t, _) = varint32_padded(&key.head[1..]);
-                self.bytes_order(db, pl, t, u64::from(key.head[0]))
+                // SQLite keeps this serial type in an `int`: from 2^31 on it is below 12
+                match varint32_padded(&key.head[1..]).0 {
+                    0x8000_0000.. => Ok(Some(Ordering::Less)),
+                    t => self.bytes_order(db, pl, t, u64::from(key.head[0])),
+                }
             }
             _ => self.end_order(db, pl, key),
         }
@@ -1616,8 +1622,14 @@ impl Sought for SeekKey {
     }
 }
 
-/// A key sought in a primary key of `parent` alone.
+/// A key sought in an index or a primary key of this form.
 struct RowKey<'a>(&'a SeekKey, KeyForm);
+
+impl RowKey<'_> {
+    fn directed(&self, order: Option<Ordering>) -> Option<Ordering> {
+        order.map(|o| if self.1.desc { o.reverse() } else { o })
+    }
+}
 
 impl Sought for RowKey<'_> {
     fn seek_order<R: ReadAt + ?Sized>(
@@ -1626,13 +1638,10 @@ impl Sought for RowKey<'_> {
         pl: &Payload,
         key: &Key,
     ) -> Result<Option<Ordering>, ReadError> {
-        let RowKey(x, form) = self;
-        let order = if form.many {
-            x.end_order(db, pl, key)?
-        } else {
-            x.seek_order(db, pl, key)?
-        };
-        Ok(order.map(|o| if form.desc { o.reverse() } else { o }))
+        if self.1.many {
+            return self.end_order(db, pl, key);
+        }
+        Ok(self.directed(self.0.seek_order(db, pl, key)?))
     }
 
     fn end_order<R: ReadAt + ?Sized>(
@@ -1641,7 +1650,7 @@ impl Sought for RowKey<'_> {
         pl: &Payload,
         key: &Key,
     ) -> Result<Option<Ordering>, ReadError> {
-        self.seek_order(db, pl, key)
+        Ok(self.directed(self.0.end_order(db, pl, key)?))
     }
 }
 
@@ -2760,6 +2769,8 @@ enum Pk {
 struct TableCols {
     /// The columns read so far.
     n: u32,
+    /// A constraint `UNIQUE` was read, on a column or of the table.
+    unique: bool,
     /// The places of `taxid` and `parent` among the columns.
     taxid: Option<u32>,
     parent: Option<u32>,
@@ -2796,30 +2807,33 @@ struct Layout {
     /// index's column takes without a `COLLATE` of its own ([`Schema::plan`]).
     taxid_coll: Coll,
     parent_coll: Coll,
+    /// An index of NCBI's form on the table holds more than 13 columns ([`KeyForm::many`]).
+    index_many: bool,
     /// Of a table made `WITHOUT ROWID`, whose b-tree is the index of its primary key: what that key
     /// is to the query. `None` for a table with a rowid.
     key: Option<KeyHead>,
 }
 
-// SQLite 3.26.0: src/where.c:2843-2844 (whereLoopAddBtree: the primary key of such a table is one
-// of its indexes) and :271-286 (the collation of the term, as of an index: [`Schema::plan`])
-/// How the seek of a primary key of `parent` alone compares ([`KeyHead::Parent`]).
+/// How the seek by the parent compares, in a primary key whose first column is `parent`
+/// ([`KeyHead::Parent`]) or in an index of NCBI's form.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct KeyForm {
-    /// The key is `DESC`.
+    /// The key is `parent` alone: it holds one row at most of a parent.
+    one: bool,
+    /// The first column is `DESC`.
     desc: bool,
     /// The records have more than 13 columns, which SQLite's seek compares as its end test does
     /// (src/vdbeaux.c:4501-4535, sqlite3VdbeFindCompare).
     many: bool,
 }
 
+// SQLite 3.26.0: src/where.c:2843-2844 (whereLoopAddBtree: the primary key of such a table is one
+// of its indexes) and :271-286 (the collation of the term, as of an index: [`Schema::plan`])
 /// The primary key of a table `TaxidInfo` made `WITHOUT ROWID`, as the query can seek it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum KeyHead {
-    /// `parent` alone, under `BINARY`: the key holds one row at most of a parent.
+    /// `parent`, under `BINARY`, alone or before others.
     Parent(KeyForm),
-    /// `parent`, under `BINARY`, and then others.
-    ParentAnd,
     /// Another column first, or `parent` under another collation: not sought by the parent.
     Other,
     /// A key with a collation SQLite does not have, so that no plan can open the table
@@ -2836,6 +2850,8 @@ struct KeyedTable {
     /// The name of the key's last collation that SQLite does not have, as written: the one SQLite's
     /// error names. `None` where SQLite has them all.
     coll: Option<String>,
+    /// A constraint `UNIQUE` makes an index of the table that this reader does not know.
+    unique: bool,
     /// The key's columns: the place of each among the table's, and its collation.
     key: Vec<(usize, Coll)>,
     /// The table's columns: the name of each, the collation of its definition and the estimate of
@@ -3104,6 +3120,7 @@ const NCBI_LAYOUT: Layout = Layout {
     wide: None,
     taxid_coll: Coll::Binary,
     parent_coll: Coll::Binary,
+    index_many: false,
     key: None,
 };
 
@@ -3120,6 +3137,7 @@ impl TableCols {
     /// A word (`quoted` false) or quoted name `tok` at `at`, between the definitions.
     fn token(&mut self, at: Def, tok: &[u8], quoted: bool) -> Def {
         let word = |w: &[u8]| !quoted && tok == w;
+        self.unique |= word(b"unique") && !matches!(at, Def::PkList { .. });
         match at {
             Def::Start
                 if !quoted
@@ -3234,6 +3252,7 @@ impl TableCols {
             wide,
             taxid_coll: self.taxid_coll,
             parent_coll: self.parent_coll,
+            index_many: false,
             key: None,
         }
     }
@@ -3614,6 +3633,7 @@ impl CreateWords {
             table: TableTail::Open,
             cols: TableCols {
                 n: 0,
+                unique: false,
                 taxid: None,
                 parent: None,
                 ty: TypeText::None,
@@ -3704,16 +3724,20 @@ impl CreateWords {
             && colls[0] == Coll::Binary;
         layout.key = Some(match key.len() {
             _ if colls.contains(&Coll::Other) => KeyHead::Foreign,
-            1 if by_parent => KeyHead::Parent(KeyForm {
+            terms if by_parent => KeyHead::Parent(KeyForm {
+                one: terms == 1,
                 desc: match self.cols.pk {
                     Pk::Column { desc, .. } => desc,
                     _ => self.pk_desc,
                 },
                 many: self.cols.n > 13,
             }),
-            _ if by_parent => KeyHead::ParentAnd,
             _ => KeyHead::Other,
         });
+        // the key's other columns follow the two of the index (src/build.c:3440-3465)
+        let own = [self.cols.taxid, self.cols.parent].map(|c| c.map(|c| c as usize));
+        let more = key.iter().filter(|&&k| !own.contains(&Some(k)));
+        layout.index_many = 2 + more.count() > 13;
         let place = |col: Col| match col {
             Col::At(at) => {
                 let before = |k: &&usize| **k < at as usize;
@@ -3784,6 +3808,7 @@ impl CreateWords {
         let size = |at: usize| self.sizes.get(at).copied().unwrap_or(1);
         Some(KeyedTable {
             coll: last.map(|(_, coll)| String::from_utf8_lossy(coll).into_owned()),
+            unique: self.cols.unique,
             key: key.iter().map(|(at, coll)| (*at, of(coll))).collect(),
             columns: self
                 .names
@@ -5053,10 +5078,12 @@ impl Schema {
     /// `COLLATE`, else that of the column `parent`) is `BINARY` or `parent` is the rowid; an index
     /// at a root page above 0, which the plan opens, also needs collations SQLite has on both
     /// columns (an index with another is left out). An index of NCBI's form is read before the
-    /// primary key of a table made `WITHOUT ROWID` that starts with `parent`, but not where that
-    /// key is `parent` alone, or `parent` is the rowid (one row at most, src/where.c:2487-2497),
-    /// nor where `taxid` or `parent` is at the 64th place or later, which no index is taken to
-    /// hold (src/build.c:2060-2075), so that the query reads the rows. Of a table made `WITHOUT
+    /// primary key of a table made `WITHOUT ROWID` that starts with `parent`, which is sought
+    /// without one, but not where that key is `parent` alone, or `parent` is the rowid (one row at
+    /// most, src/where.c:2487-2497: it is sought). Where `taxid` or `parent` is at the 64th place or
+    /// later, which no index is taken to hold (src/build.c:2060-2075), SQLite reads the rows beside
+    /// the index; this reader reads the rows of a table with a rowid, else the index.
+    /// Of a table made `WITHOUT
     /// ROWID`, which gets no automatic index (src/where.c:2882), where neither the key nor an index
     /// can be sought by the parent, the query reads the cheapest whole for each taxid
     /// ([`Self::keyed_plan`]).
@@ -5093,7 +5120,7 @@ impl Schema {
                 let mut indexes = self.indexes.iter().rev();
                 let index = indexes.find(|ix| seeks(ix) && (ix.ncbi || ix.root <= 0));
                 match (index, layout.key) {
-                    (_, Some(KeyHead::Parent(form))) => Plan::Key { root: table, form },
+                    (_, Some(KeyHead::Parent(form))) if form.one => Plan::Key { root: table, form },
                     (Some(ix), _)
                         if ix.root <= 0
                             || (layout.parent != Col::Rowid && layout.wide.is_none()) =>
@@ -5103,6 +5130,8 @@ impl Schema {
                             table,
                         }
                     }
+                    (_, Some(KeyHead::Parent(form))) => Plan::Key { root: table, form },
+                    _ if layout.parent == Col::Rowid => Plan::Row(table),
                     _ => Plan::Table(table),
                 }
             }
@@ -5132,14 +5161,19 @@ impl Schema {
     /// are weighed again; so does a key of such a collation where the plan opens the table, and the
     /// next such plan fails the prepare by that collation; without an index there is no plan. A
     /// plan that opens the table under a key SQLite can open reads the table whole here, also where
-    /// SQLite reads an index beside it. The same as SQLite 3.26.0 on 40,000 random schemas of keys
-    /// it cannot open and 30,000 of any key. An index of NCBI's form that the query seeks is sought here too; of another
-    /// form, or read whole, every entry is read once. `table` is the root page of `TaxidInfo`.
+    /// SQLite reads an index beside it, and where the table has a constraint `UNIQUE`, whose index
+    /// SQLite can seek. The same as SQLite 3.26.0 on 40,000 random schemas of keys it cannot open
+    /// and 30,000 of any key. An index of NCBI's form that the query seeks is sought here too; of
+    /// another form, or read whole, every entry is read once. `table` is the root page of
+    /// `TaxidInfo`.
     fn keyed_plan(&self, table: i32) -> (Plan, Option<(u32, u32)>) {
         let none = (Plan::NoColumn(NO_SOLUTION), None);
         let Some(keyed) = self.keyed.as_ref() else {
             return none;
         };
+        if keyed.unique && keyed.coll.is_none() {
+            return (Plan::Scan(table), None);
+        }
         let (width, key) = keyed.table();
         let indexes = self.indexes.iter().rev();
         let mut left: Vec<(i32, IndexRead)> =
@@ -5234,9 +5268,13 @@ enum Plan {
     /// root page, that the query reads whole for each taxid: [`Plan::Table`], but for a text in a
     /// numeric column `parent` that reads as a number, which equals that number here.
     Scan(i32),
-    /// The primary key `parent` alone of a table made `WITHOUT ROWID` ([`KeyHead::Parent`]) at this
-    /// root page, sought by each taxid: one row at most.
+    /// The primary key of a table made `WITHOUT ROWID` that starts with `parent`
+    /// ([`KeyHead::Parent`]), at this root page, sought by each taxid.
     Key { root: i32, form: KeyForm },
+    // SQLite 3.26.0: src/vdbe.c:4318-4362 (OP_SeekRowid)
+    /// The table `TaxidInfo` at this root page, whose `parent` is the rowid, sought by each taxid:
+    /// one row at most.
+    Row(i32),
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
     /// `TaxidInfo` is a view (of the main or the temporary schema), which this reader does not
@@ -6599,13 +6637,14 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // entry the query then reads the taxid and the first column; the equality is not tested again.
     /// Gives `entry` the payload and the key of each index entry of parent `x`, in index order, in
     /// the index whose root page is `index_root` (2 or more: `open_named`, `descendants`); `one`:
-    /// the first alone.
+    /// the first alone. SQLite reads the whole key of the first entry only for its rowid
+    /// (src/vdbeaux.c:4536-4600, sqlite3VdbeIdxRowid): without `rowid` that key is not read here.
     #[inline(always)]
     fn scan(
         &self,
         index_root: u32,
         x: &impl Sought,
-        one: bool,
+        (rowid, one): (bool, bool),
         mut entry: impl FnMut(Payload, &Key) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
         let mut cur = Cursor {
@@ -6665,7 +6704,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             if !first && pl.size + 1 >= MAX_ALLOC {
                 return Err(format!("{NOMEM}: an index key read whole in the end test").into());
             }
-            let key = self.whole_key(&mut pl)?;
+            let key = if rowid || !first {
+                self.whole_key(&mut pl)?
+            } else {
+                Key::new(pl.size)
+            };
             // The end test (`IdxGT`): a corrupt record compares as 0, which ends the scan too.
             if !first
                 && matches!(
@@ -6689,7 +6732,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// Appends the rowids of the index entries of parent `x` to `out` ([`Self::scan`]).
     #[inline(never)]
     fn rowid_children(&self, root: u32, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
-        self.scan(root, &x, false, |pl, key| {
+        self.scan(root, &x, (true, false), |pl, key| {
             let rowid = key.rowid()?;
             let mut header = Header::start(&key.head, key.size, self.on_page(&pl))?;
             if header.needs(0) {
@@ -6705,7 +6748,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // OP_RealAffinity), src/wherecode.c:1766-1767 (WHERE_ONEROW: no next entry)
     /// Appends the taxid of the entries of parent `x` ([`Self::scan`]) to `out`: of an index of
     /// NCBI's form (`key` `None`) its second column, where `taxid` is not the table's rowid; of
-    /// the primary key `parent` alone (`key` its form) the column of the one row.
+    /// a primary key that starts with `parent` (`key` its form) the column of the row.
     fn column_children(
         &self,
         root: u32,
@@ -6714,6 +6757,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         out: &mut Vec<Child>,
     ) -> Result<(), ReadError> {
         let place = key.map_or(Col::At(1), |_| self.layout.taxid);
+        let form = key.unwrap_or(KeyForm {
+            one: false,
+            desc: false,
+            many: self.layout.index_many,
+        });
         let entry = |pl: Payload, _: &Key| {
             let mut row = self.row(pl)?;
             let default = self.key_cols.taxid_default.as_ref();
@@ -6722,10 +6770,36 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             out.push(self.taxid_child(taxid));
             Ok(())
         };
-        match (x, key) {
-            (SeekKey::Int(x), None) => self.scan(root, x, false, entry),
-            (x, None) => self.scan(root, x, false, entry),
-            (x, Some(form)) => self.scan(root, &RowKey(x, form), true, entry),
+        self.scan(root, &RowKey(x, form), (false, form.one), entry)
+    }
+
+    /// Appends the taxid of the row whose rowid is `x` to `out` ([`Plan::Row`]).
+    fn row_child(&self, root: i32, x: i64, out: &mut Vec<Child>) -> Result<(), ReadError> {
+        if let Some(pl) = self.seek_rowid(root, x)? {
+            let default = self.key_cols.taxid_default.as_ref();
+            let (taxid, _) = self.full_value(&mut self.row(pl)?, self.layout.taxid, default, x)?;
+            let key = taxid.clone().and_then(|v| self.rowid_key(v));
+            out.push(Child {
+                key: key.map(SeekKey::Int),
+                ..self.taxid_child(taxid)
+            });
+        }
+        Ok(())
+    }
+
+    // SQLite 3.26.0: src/vdbe.c:4318-4334 (OP_SeekRowid), src/vdbemem.c:611-634
+    // (sqlite3VdbeIntegerAffinity: no real of -2^63 becomes an integer)
+    /// The rowid that the seek of a row takes a `taxid` for, if any: an integer, or a text or a
+    /// real of an integer value, but no real of -2^63.
+    fn rowid_key(&self, v: Value) -> Option<i64> {
+        let int = match &v {
+            Value::Int(_) => self.key_cols.taxid_aff != Aff::Real,
+            Value::Text(z) => atoi64(&narrow(z, self.enc).0).1 == 0,
+            _ => false,
+        };
+        match seek_key(v, Aff::Numeric, self.enc) {
+            SeekKey::Int(i) if int || i > i64::MIN => Some(i),
+            _ => None,
         }
     }
 
@@ -6771,8 +6845,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let default = Dflt::of(cols.parent_default.as_ref());
             self.int_key(&mut row, layout.parent, default, at)?;
             out.push(taxid.as_ref().map_or(0, |v| column_int(v, self.enc)));
-            let Some(SeekKey::Int(next)) = taxid.map(|v| seek_key(v, Aff::Numeric, self.enc))
-            else {
+            let Some(next) = taxid.and_then(|v| self.rowid_key(v)) else {
                 break;
             };
             if !seen.insert(next) {
@@ -7033,10 +7106,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// order, i.e. ascending taxid). The order does not matter to NCBI: the caller
     /// (`s_GetTaxIDList`) puts the result into a `std::set`; tests compare sorted.
     ///
-    /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form, the
-    /// primary key `parent` alone of a table made `WITHOUT ROWID`, or without them SQLite's
-    /// automatic index on the table ([`Self::table_plan`]); without the
-    /// table `TaxidInfo` the query fails when it is prepared ("\[1\] no such table: TaxidInfo",
+    /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form, a
+    /// primary key that starts with `parent`, the row whose rowid is the parent, or without them
+    /// SQLite's automatic index on the table ([`Self::table_plan`]); without the table `TaxidInfo`
+    /// the query fails when it is prepared ("\[1\] no such table: TaxidInfo",
     /// [`QueryReadFailure`]); a view `TaxidInfo` is refused ([`VIEW_REFUSAL`]).
     ///
     /// `taxid <= 0` gives an empty list without a query; a taxid that is not in
@@ -7097,6 +7170,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     self.column_children(root, Some(form), key, kids)
                 })
             }
+            Plan::Row(root) => self.key_walk(taxid, |key, _, kids: &mut Vec<Child>| match key {
+                &SeekKey::Int(x) => self.row_child(root, x, kids),
+                _ => Ok(()),
+            }),
             Plan::Table(table) | Plan::Scan(table) => {
                 let index = self.table_plan(table, matches!(self.plan, Plan::Scan(_)))?;
                 if self.layout.key == Some(KeyHead::Index) && index.never_ends(taxid) {

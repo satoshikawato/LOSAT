@@ -1974,6 +1974,7 @@ fn the_table_primary_key_is_its_name_inside_parentheses() {
         wide: None,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
+        index_many: false,
         key: None,
     };
     for (pk, want) in [
@@ -2259,6 +2260,13 @@ fn the_plan_takes_an_index_by_the_collations_of_its_columns() {
         ]),
         at(0)
     );
+    assert_eq!(
+        plan(&[
+            swapped("INTEGER", "INTEGER PRIMARY KEY"),
+            index(6, "parent,taxid")
+        ]),
+        Ok(Plan::Row(2))
+    );
     let pk_foo = "INTEGER PRIMARY KEY COLLATE foo";
     assert_eq!(
         plan(&[swapped(pk_foo, "INTEGER"), index(6, "parent,taxid")]),
@@ -2353,6 +2361,7 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         wide: None,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
+        index_many: false,
         key: None,
     };
     for (text, want) in [
@@ -2891,6 +2900,16 @@ fn a_default_nested_past_sqlites_parser_stack_fails_the_schema_load() {
 fn the_first_term_of_a_primary_key_is_descending_by_its_own_words() {
     for (columns, desc, many) in [
         (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent DESC, taxid)",
+            true,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent, taxid DESC)",
+            false,
+            false,
+        ),
+        (
             "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent)",
             false,
             false,
@@ -2937,14 +2956,87 @@ fn the_first_term_of_a_primary_key_is_descending_by_its_own_words() {
         ),
     ] {
         let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
+        let one = !columns.contains(", taxid");
         assert_eq!(
             plan_of(&[("TaxidInfo", 2, &table)]),
             Ok(Plan::Key {
                 root: 2,
-                form: KeyForm { desc, many }
+                form: KeyForm { one, desc, many }
             }),
             "{table}"
         );
+    }
+}
+
+/// The records of an index of NCBI's form on a table made `WITHOUT ROWID` hold the primary key's
+/// other columns too (SQLite 3.26.0 src/build.c:3440-3465): with more than 13 columns the seek
+/// compares them the other way ([`KeyForm`]), which a record header of 64 bytes or more needs.
+#[test]
+fn ncbis_index_holds_the_other_columns_of_the_primary_key() {
+    for (key, many) in [
+        ("c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10", false),
+        ("c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11", true),
+    ] {
+        for head in ["", "taxid, ", "taxid, parent, "] {
+            let columns = "c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, taxid, parent";
+            let table = format!(
+                "CREATE TABLE TaxidInfo ({columns}, PRIMARY KEY({head}{key})) WITHOUT ROWID"
+            );
+            assert_eq!(layout_of(&table).index_many, many, "{table}");
+        }
+    }
+}
+
+/// SQLite 3.26.0's seek of a text keeps the serial type of a record's first column in an `int`
+/// (src/vdbeaux.c:4421-4500): from 2^31 on it is below that of every text.
+#[test]
+fn the_seek_of_a_text_takes_a_huge_serial_type_for_a_number() {
+    let data = load("p512.sqlite3");
+    let db = TaxonomySqlite::open(&data).unwrap();
+    for (serial, want) in [
+        ([0x87, 0xff, 0xff, 0xff, 0x7f], None),
+        ([0x88, 0x80, 0x80, 0x80, 0x0d], Some(Ordering::Less)),
+        ([0x88, 0x80, 0x80, 0x80, 0x0c], Some(Ordering::Less)),
+    ] {
+        let page = [&[6u8], &serial[..], b"5"].concat();
+        let size = page.len() as u64;
+        let key = Key::on_page(&page, 0, size);
+        let pl = Payload {
+            page: Arc::new(page),
+            start: 0,
+            size,
+            local: size,
+            at: None,
+        };
+        let text = SeekKey::Text(b"5".as_slice().into());
+        assert_eq!(
+            text.seek_order(&db, &pl, &key).unwrap(),
+            want,
+            "{serial:x?}"
+        );
+    }
+}
+
+/// The seek of a row takes an integer, or a text or a real of an integer value, for the rowid, but
+/// no real of -2^63 (SQLite 3.26.0 src/vdbe.c:4318-4334, src/vdbemem.c:611-634).
+#[test]
+fn the_seek_of_a_row_takes_no_real_of_the_least_integer() {
+    let data = load("p512.sqlite3");
+    let db = TaxonomySqlite::open(&data).unwrap();
+    let text = |z: &str| Value::Text(z.into());
+    for (v, want) in [
+        (Value::Int(i64::MIN), Some(i64::MIN)),
+        (Value::Real(i64::MIN as f64), None),
+        (Value::Real(-9.223372036854774784e18), Some(i64::MIN + 1024)),
+        (Value::Real(9.223372036854775808e18), None),
+        (Value::Real(5.5), None),
+        (text("-9223372036854775808"), Some(i64::MIN)),
+        (text("-9.223372036854775808e18"), None),
+        (text(" 5.0"), Some(5)),
+        (text("5x"), None),
+        (Value::Blob(b"5".to_vec()), None),
+    ] {
+        assert_eq!(db.rowid_key(v.clone()), want, "{v:?}");
     }
 }
 
@@ -3013,13 +3105,15 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
     let taxid = "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(taxid)";
     let (ti, pi) = ("taxid INTEGER", "parent INTEGER");
     let zero = Plan::Index { index: 0, table: 2 };
-    let key = Plan::Key {
+    let key = |one| Plan::Key {
         root: 2,
         form: KeyForm {
+            one,
             desc: false,
             many: false,
         },
     };
+    let alone = key(true);
     for (columns, places, by_taxid, at_zero) in [
         (
             format!("{ti} PRIMARY KEY, {pi}"),
@@ -3054,7 +3148,7 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         (
             format!("{ti}, {pi}, PRIMARY KEY(parent, Parent, taxid)"),
             (1, 0),
-            Plan::Table(2),
+            key(false),
             &zero,
         ),
         (
@@ -3066,8 +3160,8 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         (
             format!("{ti}, {pi}, PRIMARY KEY(parent)"),
             (1, 0),
-            key.clone(),
-            &key,
+            alone.clone(),
+            &alone,
         ),
     ] {
         // the index on `taxid` holds the key's `parent` too
@@ -3086,9 +3180,10 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         let table = ("TaxidInfo", 2, table.as_str());
         assert_eq!(
             plan_of(&[table, index(3, ncbi)]).as_ref(),
-            Ok(match by_taxid {
-                Plan::Key { .. } => &key,
-                _ => &Plan::Index { index: 3, table: 2 },
+            Ok(if by_taxid == alone {
+                &alone
+            } else {
+                &Plan::Index { index: 3, table: 2 }
             }),
             "{table:?}"
         );
@@ -3307,6 +3402,17 @@ fn a_table_whose_key_and_indexes_cannot_be_sought_is_read_by_the_cheapest() {
             format!("{ti} COLLATE NOCASE, x TEXT"),
             &[(3, "parent,taxid"), (4, "parent COLLATE foo")],
             scan(3, 1, 0),
+        ),
+        // a constraint `UNIQUE`, whose index this reader does not know: the table
+        (
+            format!("{ti} COLLATE NOCASE, UNIQUE(parent,taxid)"),
+            ncbi,
+            table(0, 1),
+        ),
+        (
+            format!("{ti} COLLATE NOCASE, x TEXT NOT NULL UNIQUE"),
+            ncbi,
+            table(0, 1),
         ),
         // the collation SQLite does not have is of a later column
         (

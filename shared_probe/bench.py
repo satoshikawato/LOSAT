@@ -300,7 +300,7 @@ def main():
     os.environ['BLAST_USAGE_REPORT']='false'
     start=CLOCK()
     log('INFO',dict(options=vars(opts),runner=platform.platform(),python=platform.python_version(),
-        cpu=next(line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),
+        cpu=next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),platform.machine()+' '+platform.processor()),
         cpus=sorted(os.sched_getaffinity(0)),builds={bin:digest(Path(bin).read_bytes()) for bin in ['devbin','newbin']},
         commit=os.getenv('GITHUB_SHA'),run=os.getenv('GITHUB_RUN_ID'),arena=os.getenv('MALLOC_ARENA_MAX'),
         ncbi=sp.check_output(['blastp','-version'],text=True).strip() if shutil.which('blastp') else None,

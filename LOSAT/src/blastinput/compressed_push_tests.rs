@@ -482,11 +482,88 @@ fn bzip2_pieces_inflate_as_the_reader_reads() {
         checked(Compression::Bzip2, &bzip2_streams(&[&big])),
         Ok(big)
     );
-    for tail in [&b"junk"[..], b"B", b"BZh9", b"\n"] {
+    // Bytes after the last stream: another magic number fails the read; a stream's header cut
+    // short at the end of the file ends the data with what the streams before it gave
+    // (`bzip2_files_cut_short_give_what_makeblastdb_reads`).
+    for tail in [&b"junk"[..], b"\n"] {
         assert!(checked(Compression::Bzip2, &[&small[..], tail].concat()).is_err());
+    }
+    for tail in [&b"B"[..], b"BZh9"] {
+        assert_eq!(
+            checked(Compression::Bzip2, &[&small[..], tail].concat()),
+            Ok(b">q1\nACGT\n>q2\nTTTT\n".to_vec())
+        );
     }
     assert!(checked(Compression::Bzip2, b">q1\nACGT\n").is_err());
     assert_eq!(words(checked(Compression::Bzip2, b"")), "the file is empty");
+}
+
+/// The plain bytes of a bzip2 fixture, by bzip2's own reader (the reference of the cut files).
+fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    std::io::Read::read_to_end(&mut bzip2::read::BzDecoder::new(compressed), &mut plain).unwrap();
+    plain
+}
+
+// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841, 858-872
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// makeblastdb ends a `.bz2` file's data at the end of the file, wherever it falls: libbzip2 is
+// called on the rest of each 16 KiB read of the file, with room for 16,384 bytes of output and
+// 16,383 after the first output, and gives a block's output only once it has decoded the
+// block's last symbol; so a file cut short gives the output of every block whose last symbol
+// lies before the cut, but where the file ends with the byte of that symbol: that block gives
+// only what the room of the call that took the byte held, after what the call first gave of
+// the block before. makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item
+// compressed-cut-gz-bz2; each database byte for byte the one makeblastdb builds from the plain
+// bytes given): `cut_blocks.fa.bz2` (level 1: nine blocks of 98,146 to 98,165 bytes and a tenth
+// of 76,807, their last symbols in the bytes 2031, 4023, 5968, 8068, 10033, ..., 18122, 19782,
+// counted from 0) cut in the stream's header or the first block's magic gives nothing; at the
+// end of block 1's byte, 16,384 bytes (one call's room); at the end of block 2's, block 1 and
+// the 153 bytes of block 2 that the call which gave block 1's last bytes held; inside block 5,
+// blocks 1-4; in the stream's trailer, all. `one_block.fa.bz2` (level 9, one block of 8,415
+// bytes) cut at the end of its block's byte gives all of it, which one call's room holds.
+//
+// LOSAT: makeblastdb reads no later stream; LOSAT reads each one from its own start, as makeblastdb
+// reads a file that starts with it (`PD-LOSAT-NCBI-DEFECTS`, exception 7; `NcbiReads`), so the same
+// cuts give the same bytes after a stream of 2,419 bytes and after one of 19,793, more than a read.
+#[test]
+fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
+    let blocks = fixture("compressed/cut_blocks.fa.bz2");
+    let one = fixture("compressed/one_block.fa.bz2");
+    let (blocks_plain, one_plain) = (bzip2_plain(&blocks), bzip2_plain(&one));
+    assert_eq!(
+        (blocks.len(), blocks_plain.len(), one.len(), one_plain.len()),
+        (19_793, 960_182, 2_419, 8_415)
+    );
+    // The length of the cut stream, the plain bytes makeblastdb read from it.
+    let cuts: [(&[u8], &[u8], usize, usize); 14] = [
+        (&blocks, &blocks_plain, 2, 0),
+        (&blocks, &blocks_plain, 4, 0),
+        (&blocks, &blocks_plain, 7, 0),
+        (&blocks, &blocks_plain, 2_032, 16_384),
+        (&blocks, &blocks_plain, 4_024, 98_299),
+        (&blocks, &blocks_plain, 5_969, 196_597),
+        (&blocks, &blocks_plain, 8_069, 294_895),
+        (&blocks, &blocks_plain, 9_050, 392_614),
+        (&blocks, &blocks_plain, 10_034, 393_193),
+        (&blocks, &blocks_plain, 19_783, 883_520),
+        (&blocks, &blocks_plain, 19_784, 960_182),
+        (&blocks, &blocks_plain, 19_793, 960_182),
+        (&one, &one_plain, 2_409, 8_415),
+        (&one, &one_plain, 2_419, 8_415),
+    ];
+    let befores: [(&[u8], &[u8]); 3] = [(b"", b""), (&one, &one_plain), (&blocks, &blocks_plain)];
+    for (before, before_plain) in befores {
+        for (stream, plain, len, given) in cuts {
+            assert_eq!(
+                checked(Compression::Bzip2, &[before, &stream[..len]].concat()),
+                Ok([before_plain, &plain[..given]].concat()),
+                "a stream of {} bytes cut to {len}, after {} bytes",
+                stream.len(),
+                before.len()
+            );
+        }
+    }
 }
 
 // Output past the push buffer for gzip (the other `.gz` cases are those of `tests::gzip`), an
@@ -512,9 +589,9 @@ fn pushed_pieces_end_and_fail_as_the_reader_does() {
             ),
             "{compression:?}"
         );
-        // Text of more than the 4 KiB of a gzip header check, so that every format fails on
-        // the push.
-        let text = fasta(1, 5000);
+        // Text of more than a bzip2 read (16 KiB, `NcbiReads`) and the 4 KiB of a gzip header
+        // check, so that every format fails on the push.
+        let text = fasta(1, 20_000);
         let mut inflater = PushInflater::new(compression);
         let first = inflater.push(&text, &mut |_| {}).unwrap_err();
         let again = inflater.push(b"more", &mut |_| {}).unwrap_err();

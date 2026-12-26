@@ -155,6 +155,16 @@ FASTA files:
         makeblastdb -in tests/fasta/outfmt0/bf_ins.faa -dbtype prot -parse_seqids \
             -out tests/db_search/bf_ins -title "bf ins subject" -blastdb_version 4
 
+- The database `bn_cutq` (rows `bn_cutq_*` of `LOSAT/tests/blast_formatter/cases.d/d64-insreads.tsv`, line WQA item
+  D64-insreads, 2026-12-24; title `bn cutq subjects`, `-parse_seqids -blastdb_version 4`) is the two subjects
+  `tests/fasta/outfmt0/bn_cutq.fna`: `s1` (260 letters) and `q1` (402 letters), the first of the two queries
+  `bn_cutq_q.fna` there (random letters; `q2` is q1's last 200 letters with two of them changed, and s1 is q2 between
+  30 letters on each side); NCBI's blastn `-parse_deflines -outfmt 11` archive of the pair, edited (its rows'
+  comment), is `LOSAT/tests/blast_formatter/in/bn_cutq_c400.asn` and `bn_cutq_c400r.asn`:
+
+        makeblastdb -in tests/fasta/outfmt0/bn_cutq.fna -dbtype nucl -parse_seqids \
+            -out tests/db_search/bn_cutq -title "bn cutq subjects" -blastdb_version 4
+
 - The database `x2d_a0m` (rows `db.x2d.*`, line RG item X2d; title `x2d a0m subjects`, `-blastdb_version 4`) is the
   two subjects `LOSAT/tests/fasta/outfmt0/x2d_a0m_s.fna`: `x2d_a0_r0`, whose frame +1 ends with the word W V K and
   two letters, and `x2d_motif`, a match of the PSSM `LOSAT/tests/fixtures/pssm/x2d_d50.asn.gz`'s rows 18 to 29 (rows from 0).

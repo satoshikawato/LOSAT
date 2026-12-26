@@ -1769,7 +1769,7 @@ pub(crate) struct QueryScopes {
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
     /// With `QueryScopeSpan::Run`: those of `repeats` that `add_batch_records` added, by input
-    /// record, ascending (`repeats_read`).
+    /// record, ascending (`read_items`).
     repeats_read: Vec<RepeatRead>,
 }
 
@@ -1783,7 +1783,7 @@ pub(crate) struct RepeatRead {
     batch: usize,
 }
 
-/// The repeats that `SubjectFinds::resolve` judges (`QueryScopes::repeats_read`): `by_batch`, those
+/// The repeats that `SubjectFinds::resolve` judges (`QueryScopes::read_items`): `by_batch`, those
 /// of the last batch read, in a program that resolves the finds of each batch before it reads the
 /// next; else every one of the run.
 #[derive(Clone, Copy, Debug, Default)]
@@ -3111,22 +3111,6 @@ impl QueryScopes {
         &repeats[from..to.max(from)]
     }
 
-    /// The repeats of the run's scope for `SubjectFinds::resolve`: with `by_batch`, those of the
-    /// last batch added, where the batches before were resolved before it was read (no read before
-    /// the search added it, `read_ahead`).
-    pub(crate) fn repeats_read(&self, by_batch: bool) -> RepeatsRead<'_> {
-        let by_batch = by_batch && !self.read_ahead;
-        let last = (self.batch_firsts.last()).filter(|_| by_batch);
-        let from = last.map_or(0, |&(_, batch)| {
-            self.repeats_read
-                .partition_point(|repeat| repeat.batch < batch)
-        });
-        RepeatsRead {
-            repeats: &self.repeats_read[from..],
-            by_batch,
-        }
-    }
-
     /// The query of the run's XML failure `failure`, of the batches added (`scopes`: the run's
     /// scopes, `None` without `-parse_deflines`), the one answer of every program: the run's first
     /// searched query (`FirstQuery`), or where the report is held (`SecondQueryOrEnd`) the run's
@@ -3516,9 +3500,21 @@ impl QueryScopes {
 
     /// The scope's numbers (input records, skipped ones too) of the queries read: those of the
     /// run's first batch end at `start` (0 in a call after others of one run, `after_calls`),
-    /// those of the batches added at `end` (`SubjectFinds::resolve`).
-    pub(crate) fn read_items(&self) -> std::ops::Range<usize> {
-        self.first_end..self.input_records
+    /// those of the batches added at `end` (`SubjectFinds::resolve`), with the repeats that it
+    /// judges: with `by_batch`, those of the last batch added, where the batches before were
+    /// resolved before it was read (no read before the search added it, `read_ahead`).
+    pub(crate) fn read_items(&self, by_batch: bool) -> (std::ops::Range<usize>, RepeatsRead<'_>) {
+        let by_batch = by_batch && !self.read_ahead;
+        let last = (self.batch_firsts.last()).filter(|_| by_batch);
+        let from = last.map_or(0, |&(_, batch)| {
+            self.repeats_read
+                .partition_point(|repeat| repeat.batch < batch)
+        });
+        let repeats = RepeatsRead {
+            repeats: &self.repeats_read[from..],
+            by_batch,
+        };
+        (self.first_end..self.input_records, repeats)
     }
 
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
@@ -4230,7 +4226,7 @@ impl QueryBatches {
             match SubjectFinds::resolve(
                 scope,
                 scopes.of_query(first.1),
-                (scopes.read_items(), scopes.repeats_read(false)),
+                scopes.read_items(false),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

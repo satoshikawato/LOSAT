@@ -30,6 +30,7 @@ import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
+import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -268,7 +269,7 @@ onUnmounted(() => {
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  heading.value?.scrollIntoView({ block: 'start' });
+  if (heading.value !== undefined) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
@@ -283,6 +284,16 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
+// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
+// as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
+// is above it was updated, and measure the plot where that had moved it.
+const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
+onUnmounted(props.results.state.subscribe(keepReadersPlace));
+// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel; the lines
+// under "Download All" come and go with their jobs, and say why a download failed. Only the coordinator and the saver tell
+// these changes; the watch runs before Vue updates the panel and what it holds.
+watch([madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem], keepReadersPlace);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 

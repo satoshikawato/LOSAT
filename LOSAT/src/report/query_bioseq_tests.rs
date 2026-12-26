@@ -7593,7 +7593,7 @@ fn finds_by_batch(batches: &str, writer: FoundWriter<'static>, ahead: bool) -> S
         let finds = SubjectFinds::resolve(
             &scope,
             scopes.of_query(first),
-            (scopes.read_items(), scopes.repeats_read(!ahead)),
+            scopes.read_items(!ahead),
             [(0, &sequence)],
             &record,
             &writers,

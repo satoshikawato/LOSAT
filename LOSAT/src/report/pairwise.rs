@@ -256,10 +256,9 @@ pub struct UnreadableQuery {
     /// `gnl|BL_ORD_ID|<oid>`. `None` for `-subject` records.
     pub oids: Option<Arc<[u32]>>,
     /// The program that LOSAT's refusal of a failed merge of the query's query-anchored sections
-    /// names (`query_anchored::write_unreadable_section`): the program run, in LOSAT's words, as
-    /// its other refusals name it: the search's own (`PSIBLAST`, `TBLASTN`), `BLAST_FORMATTER`
-    /// for blast_formatter's report of an archive, whose `PairwiseConfig::program` is the
-    /// archive's.
+    /// names (`query_anchored::write_unreadable_section`): the search's own, in LOSAT's words, as
+    /// its other refusals name it (`PSIBLAST`, `TBLASTN`; blast_formatter names itself,
+    /// `query_anchored::Hsps::set_unreadable_program`).
     pub program: Box<str>,
 }
 
@@ -5122,14 +5121,14 @@ pub(crate) fn section_aborts(
     Ok(stop == Some(super::query_anchored::MergeStop::Aborts))
 }
 
-/// The merged groups of the query-anchored section (`view`) of query `q_idx` whose display throws
-/// at a read of its rows' letters (`query_anchored::unread_groups`, `reads_throw` asked of each
-/// group's map as the view's display reads it, anchored in outfmt 1 and 2): the section of
-/// `section_merge_stop`, with the arguments it takes, its HSPs
+/// The merged groups of the query-anchored section (`view`) of query `q_idx` whose display ends
+/// at a read of its rows' letters that throws, with where (`query_anchored::group_ends`,
+/// `group_end` asked of each group's map as the view's display reads it, anchored in outfmt 1
+/// and 2): the section of `section_merge_stop`, with the arguments it takes, its HSPs
 /// `hsps_of` makes from it (the program's `section_hsps`). None for the pairwise view and a query
 /// without hits.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn section_unread_groups<E>(
+pub(crate) fn section_group_ends<E>(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
@@ -5137,8 +5136,10 @@ pub(crate) fn section_unread_groups<E>(
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
-    reads_throw: impl FnMut(&super::query_anchored::aln_vec::AlnMap<'_>) -> Result<bool, E>,
-) -> Result<Vec<usize>, E> {
+    group_end: impl FnMut(
+        &super::query_anchored::aln_vec::AlnMap<'_>,
+    ) -> Result<Option<super::query_anchored::GroupEnd>, E>,
+) -> Result<Vec<(usize, super::query_anchored::GroupEnd)>, E> {
     if view == PairwiseView::Pairwise {
         return Ok(Vec::new());
     }
@@ -5152,7 +5153,7 @@ pub(crate) fn section_unread_groups<E>(
         return Ok(Vec::new());
     };
     let anchored = matches!(view, PairwiseView::QueryAnchored { anchored: true, .. });
-    super::query_anchored::unread_groups(&hsps_of(&group), anchored, reads_throw)
+    super::query_anchored::group_ends(&hsps_of(&group), anchored, group_end)
 }
 
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).
@@ -5199,10 +5200,9 @@ pub(crate) fn section_merge_stop(
 /// of the writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
 /// with `rows_nucleotide`), the subjects that are the query's own record `is_query` and each
 /// HSP's query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope
-/// finds for each (`found`, `Hsps::set_subject_proteins`). The same for a query whose letters
-/// NCBI's display cannot read in the report of `unreadable` (its program in LOSAT's words;
-/// `UnreadableQuery`), whose section the writer merges with the query as not a protein
-/// (`archive_section_hsps`). Asked before the object's first byte.
+/// finds for each (`found`, `Hsps::set_subject_proteins`). `unreadable`: the program that the
+/// refusal names where a query row is of the molecule `other` (`archive_section_hsps`). Asked
+/// before the object's first byte.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
@@ -5218,7 +5218,7 @@ pub(crate) fn refuse_other_row_section(
     (other_rows, unreadable): (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
     found: &[bool],
 ) -> io::Result<()> {
-    if view == PairwiseView::Pairwise || (other_rows.is_empty() && unreadable.is_none()) {
+    if view == PairwiseView::Pairwise || other_rows.is_empty() {
         return Ok(());
     }
     let Some(group) = blastp_report_group(
@@ -5243,12 +5243,12 @@ pub(crate) fn refuse_other_row_section(
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
 /// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
 /// `rows_nucleotide`), with the subjects' rows of their found molecules `found`
-/// (`Hsps::set_subject_proteins`), then the query that NCBI's display cannot read marked so, with
-/// the program `unreadable` that the refusal of its failed merge names
-/// (`Hsps::set_query_unreadable`, `UnreadableQuery::program`), else the query rows `other_rows` of
-/// the other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_rows`),
-/// as `write_anchored_section` marks them: one producer for the checks before the object's first
-/// byte (blast_formatter's `archive_hsps`, `refuse_other_row_section`).
+/// (`Hsps::set_subject_proteins`) and the query rows `other_rows` of the other molecule than the
+/// subjects' or the section's rows' marked (`Hsps::set_other_query_rows`), as
+/// `write_anchored_section` marks them, and the program `unreadable` that the refusal of a failed
+/// merge names where such a row is of the molecule `other` (`Hsps::set_unreadable_program`): one
+/// producer for the checks before the object's first byte (blast_formatter's `archive_hsps`,
+/// `refuse_other_row_section`).
 pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -5282,14 +5282,14 @@ pub(crate) fn archive_section_hsps(
         )
     };
     hsps.set_subject_proteins(found);
-    match unreadable {
-        Some(program) => hsps.set_query_unreadable(program),
-        None => hsps.set_other_query_rows(|query| {
-            other_rows
-                .iter()
-                .find(|&&(key, _)| key == query)
-                .map(|&(_, protein)| protein)
-        }),
+    hsps.set_other_query_rows(|query| {
+        other_rows
+            .iter()
+            .find(|&&(key, _)| key == query)
+            .map(|&(_, protein)| protein)
+    });
+    if let Some(program) = unreadable {
+        hsps.set_unreadable_program(program);
     }
     hsps
 }

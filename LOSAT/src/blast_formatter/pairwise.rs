@@ -819,9 +819,29 @@ struct HitLists {
 const LIST_THROWS: &str =
     "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws";
 
-/// LOSAT's reason for a list of a database sequence without parsed Seq-ids.
+/// LOSAT's reason for a list that leaves the one line of a database sequence without parsed
+/// Seq-ids out of outfmt 0's heading (`refuse_ordinal_lists`).
 const LISTED_ORDINAL: &str = "a Seq-align with a use_this_seqid list (or use_this_gi scores) of a \
      database sequence without parsed Seq-ids";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2196-2202
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
+/// Refuses the lists of a hit of the database sequence `oid` without parsed Seq-ids where they
+/// change the report: a list whose string throws, and a list of the heading (`heading`) that does
+/// not name the sequence's one line. The description line's (`description`) changes nothing: the
+/// one line is also the last, whose id it shows, without a GI either way.
+fn refuse_ordinal_lists(
+    oid: crate::seqdb::Oid,
+    heading: &[std::borrow::Cow<'_, [u8]>],
+    description: &[std::borrow::Cow<'_, [u8]>],
+) -> Result<()> {
+    let shows = |list| super::organism::list_shows_ordinal(oid, list);
+    match (shows(heading), shows(description)) {
+        (None, _) | (_, None) => Err(refused(LIST_THROWS)),
+        (Some(false), _) => Err(refused(LISTED_ORDINAL)),
+        _ => Ok(()),
+    }
+}
 
 /// LOSAT's reason where the two lists of a hit differ, or the Seq-aligns that a sort may put
 /// first in it have different ones.
@@ -1003,7 +1023,8 @@ impl PlannedQuery<'_> {
         let differ = !heading.is_empty() && !description.is_empty() && heading != description;
         if let SubjectSource::Database { .. } = sources[source] {
             let Some(subject) = shown[source].parsed.as_deref() else {
-                return Err(refused(LISTED_ORDINAL));
+                let oid = shown[source].oid.expect("a database subject");
+                return refuse_ordinal_lists(oid, &heading, &description).map(|()| false);
             };
             if subject.scope_finds_none() {
                 return Ok(false);

@@ -171,7 +171,7 @@ fn listed_subject(subject: &ParsedSubject, list: &[Cow<'_, [u8]>]) -> Arc<Parsed
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
 /// `use_this_seq::shows` of the one line, `gnl|BL_ORD_ID|<oid>`, of the database sequence `oid`
 /// without parsed Seq-ids.
-fn list_shows_ordinal(oid: crate::seqdb::Oid, list: &[Cow<'_, [u8]>]) -> Option<bool> {
+pub(super) fn list_shows_ordinal(oid: crate::seqdb::Oid, list: &[Cow<'_, [u8]>]) -> Option<bool> {
     let id = ParsedSeqId::General(Dbtag {
         db: b"BL_ORD_ID".to_vec(),
         tag: ObjectId::Str(oid.get().to_string().into_bytes()),

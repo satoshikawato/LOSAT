@@ -2160,6 +2160,31 @@ fn two_line_source() -> (SubjectSource, SourceShown) {
     (source, shown)
 }
 
+/// `refuse_ordinal_lists`: a list of a database sequence without parsed Seq-ids is refused where
+/// outfmt 0's heading reads it and it does not name the one line, by its ordinal id or by the GI
+/// 0 that the line has, and where a string of either list throws.
+#[test]
+fn a_list_of_an_ordinal_sequence_is_refused_only_where_it_changes_the_report() {
+    use std::borrow::Cow;
+    let oid = crate::seqdb::Oid::of_unrestricted(0);
+    let list = |text: &'static str| vec![Cow::Borrowed(text.as_bytes())];
+    let why = |heading: &[Cow<'_, [u8]>], description: &[Cow<'_, [u8]>]| {
+        refuse_ordinal_lists(oid, heading, description)
+            .err()
+            .map(|error| error.to_string())
+    };
+    let other = list("seqid:AB000002.1");
+    for named in ["seqid:0", "gi:0"].map(list) {
+        assert_eq!(why(&named, &named), None);
+        assert_eq!(why(&named, &other), None);
+    }
+    assert_eq!(why(&[], &other), None);
+    assert!(why(&other, &[]).is_some_and(|text| text.contains(LISTED_ORDINAL)));
+    let throws = list("gi:abc");
+    assert!(why(&throws, &[]).is_some_and(|text| text.contains(LIST_THROWS)));
+    assert!(why(&[], &throws).is_some_and(|text| text.contains(LIST_THROWS)));
+}
+
 fn accession_id(accession: &str) -> ParsedSeqId {
     ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
         accession: Some(accession.as_bytes().to_vec()),

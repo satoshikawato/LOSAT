@@ -334,6 +334,9 @@ pub(super) struct Store {
 }
 
 impl Store {
+    pub(super) fn x_trace_bytes(&self) -> usize {
+        self.seeds.capacity() * size_of::<Seed>() + self.pos.capacity() * 4
+    }
     /// The regions of `slots` slots of `len` seeds each (the buffers allocated anew when they
     /// are too small).
     #[allow(clippy::type_complexity)]

@@ -1045,6 +1045,15 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     // batch; then the diagonal table's offset moves on after the chunk, also after a chunk
     // without an initial hit (`Blast_ExtendWordExit` runs inside the word finder, before
     // NCBI's `continue`).
+    use crate::utils::x_trace as tr;
+    use std::sync::atomic::Ordering::Relaxed;
+    let tr_key = (s_idx * 1000 + chunk.offset / 4_999_900) as i64;
+    if tr::on() {
+        tr::hold(&tr::T_UNG, &tr::UNG, (subject_scratch.ungapped_hits.len() * 32) as i64, true);
+        tr::ev("scan_end", tr_key, subject_scratch.ungapped_hits.len() as i64, 0);
+        tr::SCANNING.fetch_sub(1, Relaxed);
+        tr::GAPPED.fetch_add(1, Relaxed);
+    }
     let chunk_prelim_hits = chunk_hsp_list::<UNGAPPED>(
         batch,
         subject,
@@ -1481,9 +1490,16 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
             SubjectScratch::new(batch.offset_array_size, batch.window_size),
         )
     };
+    use crate::utils::x_trace as tr;
+    use std::sync::atomic::Ordering::Relaxed;
+    let s_key = subject.s_idx as i64 * 1000;
+    let comb0 = std::sync::atomic::AtomicI64::new(0);
     let search = |(gap_scratch, subject_scratch): &mut (GapAlignScratch, SubjectScratch),
                   i: usize| {
-        prelim_chunk_hits::<UNGAPPED>(
+        let key = s_key + (chunks[i].offset / 4_999_900) as i64;
+        tr::ev("claim", key, i as i64, chunks.len() as i64);
+        tr::SCANNING.fetch_add(1, Relaxed);
+        let hits = prelim_chunk_hits::<UNGAPPED>(
             scan,
             subject,
             &chunks[i],
@@ -1491,12 +1507,35 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
             gap_scratch,
             subject_scratch,
             true,
-        )
+        );
+        if tr::rel() {
+            subject_scratch.ungapped_hits = Vec::new();
+            tr::hold(&tr::T_UNG, &tr::UNG, 0, false);
+        }
+        if tr::on() {
+            tr::GAPPED.fetch_sub(1, Relaxed);
+            tr::hold(&tr::T_TREE, &tr::TREE, subject_scratch.x_tree.x_trace_bytes(), false);
+            tr::LISTS.fetch_add(hits.capacity() as i64 * 64, Relaxed);
+            tr::WAITING.fetch_add(1, Relaxed);
+            tr::ev("gap_end", key, hits.len() as i64, hits.capacity() as i64);
+        }
+        hits
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
     let merge = |combined: &mut Vec<PrelimHit>, i: usize, hits: Vec<PrelimHit>| {
         // An empty list is neither merged nor followed by the best-hit filter.
+        let cap = hits.capacity() as i64 * 64;
+        let done = |combined: &Vec<PrelimHit>| {
+            if tr::on() {
+                tr::LISTS.fetch_sub(cap, Relaxed);
+                tr::WAITING.fetch_sub(1, Relaxed);
+                let c = combined.capacity() as i64 * 64;
+                tr::COMB.fetch_add(c - comb0.swap(c, Relaxed), Relaxed);
+                tr::ev("merged", s_key + (chunks[i].offset / 4_999_900) as i64, combined.len() as i64, 0);
+            }
+        };
         if hits.is_empty() {
+            done(combined);
             return true;
         }
         let chunk = &chunks[i];
@@ -1517,6 +1556,7 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
         if batch.subject_besthit {
             prelim_subject_best_hit(combined, batch.query_lengths);
         }
+        done(combined);
         true
     };
     let (merged, every) = super::x_bnunits::x_claim_chunks(
@@ -1529,6 +1569,10 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
         &merge,
     );
     *combined = merged;
+    if tr::on() {
+        tr::COMB.fetch_sub(comb0.load(Relaxed), Relaxed);
+        tr::ev("subject_end", s_key, combined.len() as i64, combined.capacity() as i64);
+    }
     every
 }
 

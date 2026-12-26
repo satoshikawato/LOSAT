@@ -492,6 +492,13 @@ impl PartPool {
     /// The free scratches freed: the batch has no more stages.
     pub(in super::super) fn clear(&self) {
         let free = std::mem::take(&mut *lock(&self.0));
+        for f in &free {
+            use crate::utils::x_trace as tr;
+            let (h, o) = f.x_trace_bytes();
+            tr::PART_HITS.fetch_sub(h, std::sync::atomic::Ordering::Relaxed);
+            tr::PART_OTHER.fetch_sub(o, std::sync::atomic::Ordering::Relaxed);
+            tr::PARTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
         drop(free);
     }
 }
@@ -504,13 +511,43 @@ pub(in super::super) struct FoldScratch<'a> {
     pub(in super::super) pool: Option<&'a PartPool>,
 }
 
+impl PartScratch {
+    fn x_trace_bytes(&self) -> (i64, i64) {
+        let hits: usize = self.parts.iter().map(|p| p.hits.capacity() * 32).sum();
+        let other: usize = self
+            .parts
+            .iter()
+            .map(|p| {
+                p.hash.chain.capacity() * std::mem::size_of_val(&p.hash.chain[..]).checked_div(p.hash.chain.len()).unwrap_or(0)
+                    + p.out.hit_keys.capacity() * 8
+                    + p.out.appends.capacity() * 16
+                    + p.map.capacity() * 4
+            })
+            .sum::<usize>()
+            + self.order.capacity() * 16
+            + self.apps.capacity() * 16
+            + self.raw.iter().map(|r| r.capacity() * std::mem::size_of::<Seed>()).sum::<usize>()
+            + self.spare.iter().map(|s| (s.seeds.capacity() + s.lists.iter().map(|l| l.seeds.capacity()).sum::<usize>()) * (std::mem::size_of::<Seed>() + 4)).sum::<usize>()
+            + self.store.x_trace_bytes();
+        (hits as i64, other as i64)
+    }
+}
+
 impl<'a> FoldScratch<'a> {
     /// The scratch of a stage that runs (a chunk that goes to the reference scan takes none, and no
     /// lock), given back when the stage ends.
     pub(super) fn take(self) -> StageScratch<'a> {
         if let Some(pool) = self.pool {
+            use crate::utils::x_trace as tr;
+            use std::sync::atomic::Ordering::Relaxed;
             let free = lock(&pool.0).pop();
+            if free.is_none() {
+                tr::PARTS.fetch_add(1, Relaxed);
+            }
             *self.own = free.unwrap_or_default();
+            let (h, o) = self.own.x_trace_bytes();
+            tr::PART_HITS.fetch_sub(h, Relaxed);
+            tr::PART_OTHER.fetch_sub(o, Relaxed);
         }
         StageScratch(self)
     }
@@ -539,6 +576,14 @@ impl Drop for StageScratch<'_> {
     fn drop(&mut self) {
         if let Some(pool) = self.0.pool {
             let scratch = std::mem::take(self.0.own);
+            {
+                use crate::utils::x_trace as tr;
+                use std::sync::atomic::Ordering::Relaxed;
+                let (h, o) = scratch.x_trace_bytes();
+                tr::PART_HITS.fetch_add(h, Relaxed);
+                tr::PART_OTHER.fetch_add(o, Relaxed);
+                tr::ev("stage_end", h, o, scratch.parts.len() as i64);
+            }
             if !std::thread::panicking() {
                 lock(&pool.0).push(scratch);
             }

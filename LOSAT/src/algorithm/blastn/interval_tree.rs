@@ -473,6 +473,14 @@ pub struct BlastIntervalTree {
 }
 
 impl BlastIntervalTree {
+    pub fn x_trace_bytes(&self) -> i64 {
+        (self.nodes.capacity() * std::mem::size_of::<IntervalNode>()
+            + self.hsps.capacity() * std::mem::size_of::<TreeHsp>()
+            + self.x.head.capacity() * 4
+            + self.x.used_cells.capacity() * 4
+            + self.x.entries.capacity() * std::mem::size_of::<XCellEntry>()
+            + self.x.overflow.capacity() * 4) as i64
+    }
     /// Initialize a new interval tree
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:96-166 Blast_IntervalTreeInit
     ///

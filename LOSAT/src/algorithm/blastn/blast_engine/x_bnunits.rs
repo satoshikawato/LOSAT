@@ -172,6 +172,7 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// stage took up (`offers`, `XOffers`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
+    crate::utils::x_trace::dump();
     if crate::utils::xstats::on() {
         let [at_start, splits, none] = CHUNK_STAGES
             .each_ref()
@@ -1341,6 +1342,16 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             }
         }
         drop(busy);
+        if state.is_some() {
+            // (the state leaves here in the measured form too)
+            use crate::utils::x_trace as tr;
+            tr::ev("claimant_end", 0, 0, 0);
+            if tr::rel() {
+                drop(state);
+                tr::hold(&tr::T_UNG, &tr::UNG, 0, false);
+                tr::hold(&tr::T_TREE, &tr::TREE, 0, false);
+            }
+        }
         if own {
             self.wait_for_merges();
         }

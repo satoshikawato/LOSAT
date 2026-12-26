@@ -58,6 +58,7 @@ pub mod winmask;
 pub(crate) mod x87;
 pub(crate) mod x_frame;
 pub mod x_logclone;
+pub mod x_trace;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
 // No NCBI counterpart: where the arrays of a lookup table lie (cited in the module).

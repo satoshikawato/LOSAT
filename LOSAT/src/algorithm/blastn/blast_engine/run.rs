@@ -7712,37 +7712,6 @@ fn run_local_formats(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
-/// Runs one BLASTN search of the records `query_records` against the database of `args` and
-/// writes every requested output format from the same result (the library API's entry; the
-/// command line's is `run`). `settings` are the NCBI application settings, which find the
-/// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
-/// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
-/// ends as the command line's does: an error archive follows a failure and messages that no
-/// archive carried.
-/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
-/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
-    mut args: BlastnArgs,
-    query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
-    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    outputs: &mut ReportOutputs<'_>,
-) -> Result<()> {
-    // `-filtering_db`'s repeat search, looked up with the caller's settings, one for this call's
-    // searches (a library call keeps its own, `api::held`).
-    args.resolve_repeat_filter(&settings);
-    run_local_database_held(
-        args,
-        query_records,
-        query_end,
-        settings,
-        &mut HeldBlastn::default(),
-        outputs,
-    )
-}
-
 /// The refusal of a search with `-filtering_db` whose caller has not resolved its repeat search
 /// (`BlastnArgs::resolve_repeat_filter`), which would else search without the repeats' masks.
 fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
@@ -7754,10 +7723,23 @@ fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
     Ok(())
 }
 
-/// [`run_local_database`] of a call whose searches share their database (`held`, the library
-/// call's: `api::held`): every search of the call reads the database that its first opened, or
-/// that the mixer's size opened (`HeldBlastn::total_length`).
-pub(crate) fn run_local_database_held(
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
+/// Runs one BLASTN search of the records `query_records` against the database of `args` and
+/// writes every requested output format from the same result (the library API's entry; the
+/// command line's is `run`). `settings` are the NCBI application settings, which find the
+/// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
+/// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
+/// ends as the command line's does: an error archive follows a failure and messages that no
+/// archive carried.
+/// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
+/// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
+/// The searches of one run (a library call or a run of LOSAT Web) share their
+/// database (`held`, `api::held`): every search of the run reads the database that its first
+/// opened, or that the mixer's size opened (`HeldBlastn::total_length`).
+/// The caller has resolved `-filtering_db`'s repeat search with its settings
+/// (`BlastnArgs::resolve_held_repeat_filter`; `api::run::search_database` does).
+pub(crate) fn run_local_database(
     args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
@@ -8009,7 +7991,7 @@ fn search_database(
     args.resolve_dust()?;
     args.window_masker_registry = Some(settings.window_masker_registry.clone());
     args.resolve_window_masker()?;
-    // The caller resolved `-filtering_db` (`run_local_database`, the library call's held filter:
+    // The caller resolved `-filtering_db` (`api::run::search_database`, the run's held filter:
     // `api::held`); the repeat search's own arguments have none.
     repeat_filter_resolved(&args)?;
     let query_range = parse_query_range(&args)?;

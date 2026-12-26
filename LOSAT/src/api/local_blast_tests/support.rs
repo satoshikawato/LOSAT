@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::api::held::HeldDatabases;
 use crate::api::local_blast::{FormatObserver, FormatOutput, HspIndex, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
 use crate::report::PairwiseHit;
@@ -505,13 +506,54 @@ pub(super) fn search_called_to(
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    side_files: bool,
+) -> Called {
+    let mut databases = HeldDatabases::default();
+    search_called_on(
+        &mut databases,
+        argv,
+        formats,
+        hits,
+        later,
+        observer,
+        side_files,
+    )
+}
+
+/// One search of `command` against the database of its `-db`, through the dispatch of the library
+/// and LOSAT Web (`api::run::search_database`), with the default application settings and on
+/// databases of its own.
+pub(super) fn search_database_alone(
+    command: crate::cli::Commands,
+    query: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    crate::api::search_database(
+        command,
+        query,
+        query_end,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        &mut HeldDatabases::default(),
+        outputs,
+    )
+}
+
+/// [`search_called_to`] on the databases `databases` of a run, which its searches share
+/// (`api::held`).
+pub(super) fn search_called_on(
+    databases: &mut HeldDatabases,
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
     mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     side_files: bool,
 ) -> Called {
     use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
+        FormatRefusal,
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::{try_parse_from, Commands};
@@ -607,45 +649,34 @@ pub(super) fn search_called_to(
         }),
     };
     let database = !argv.iter().any(|word| word == "-subject");
-    let settings = ApplicationSettings::default;
+    if let Commands::Psiblast(args) = command {
+        command = Commands::Blastp(args.into_blastp_args().expect("psiblast args"));
+    }
     let result = match command {
-        Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, &query, &query_end, settings(), &mut outputs)
-        }
+        command if database => crate::web_adapter::run_database(
+            command,
+            &query,
+            &query_end,
+            ApplicationSettings::default(),
+            databases,
+            &mut outputs,
+        ),
         Commands::Blastn(args) => {
             run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
-        }
-        Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
         }
         Commands::Blastx(args) => {
             run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
         }
-        Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
-        }
         Commands::Tblastn(args) => {
             run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
-        }
-        Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
         }
         Commands::Tblastx(args) => {
             run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
         }
-        command => {
-            let args = match command {
-                Commands::Blastp(args) => args,
-                Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's or psiblast's arguments"),
-            };
-            match database {
-                true => {
-                    run_local_database_blastp(args, &query, &query_end, settings(), &mut outputs)
-                }
-                false => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
-            }
+        Commands::Blastp(args) => {
+            run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs)
         }
+        _ => unreachable!("the five programs' arguments, psiblast's as blastp's"),
     };
     let refused: Vec<Option<String>> = outputs
         .formats

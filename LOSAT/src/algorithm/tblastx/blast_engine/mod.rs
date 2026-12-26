@@ -23,8 +23,7 @@ pub use run_impl::check_options;
 pub(crate) use run_impl::library_batch_sizes;
 pub use run_impl::run;
 pub use run_impl::run_local;
-pub use run_impl::run_local_database;
-pub(crate) use run_impl::run_local_database_held;
+pub(crate) use run_impl::run_local_database;
 // The database of a call, which its searches share (`api::held`).
 pub(crate) use super::database::HeldTblastx;
 // EXPERIMENT (PAIRPAR): the summary line `main` prints at exit.

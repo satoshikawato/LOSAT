@@ -5,7 +5,9 @@
 //! (every format failing the call), in either order, and the later search of the formats of one
 //! batch's scope gives their queries' warnings to their receivers.
 
-use super::support::{search_called, search_refusing, search_refusing_posts, TempFasta};
+use super::support::{
+    search_called, search_called_on, search_refusing, search_refusing_posts, TempFasta,
+};
 use crate::api::local_blast::{FormatObserver, HspIndex};
 use crate::report::blast_xml::XmlStats;
 
@@ -1313,4 +1315,53 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
         both < xml + archive,
         "the call opens the files {both} times, its formats alone {xml} and {archive}"
     );
+
+// A run of LOSAT Web searches its format groups one after another, each with its own parse of the
+// argv, on one set of databases (`web_adapter::RunDatabases`, `api::run::search_database`; line
+// LIB-SESSION `Held`): two hit list sizes (`-num_alignments 5`: the tables' 5, the pairwise
+// report's 500) open the database of `-db` once, and that of `-filtering_db` once, and each group
+// writes the report, the posts and the hits of its search on databases of its own. Until then each
+// group of a run opened both.
+#[test]
+fn the_searches_of_a_web_run_open_their_databases_once() {
+    let test = "the_searches_of_a_web_run_open_their_databases_once";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let repeats = ["-filtering_db", "tests/db_search/rpt_d4"];
+    let runs = DUP2
+        .iter()
+        .map(|&run| (run, &[][..], 1))
+        .chain([(DUP2[1], &repeats[..], 2)]);
+    for ((program, db, query), more, databases) in runs {
+        let query = format!("tests/db_search/q1c/{query}");
+        let mut argv = argv_of(program, db, &query)[..6].to_vec();
+        argv.extend_from_slice(&["-num_alignments", "5"]);
+        argv.extend_from_slice(more);
+        let groups: [&[(&str, bool)]; 2] = [&[("6", false), ("7", true)], &[("0", true)]];
+        let mut held = crate::api::held::HeldDatabases::default();
+        let mut called = Vec::new();
+        let mut opened = [0; 2];
+        let searched = searches(|| {
+            opened = openings(|| {
+                for group in groups {
+                    called.push(search_called_on(
+                        &mut held, &argv, group, true, None, None, false,
+                    ));
+                }
+            });
+        });
+        let context = format!("{program} {more:?}");
+        assert_eq!(opened[0], databases, "{context}: the openings of the run");
+        assert_eq!(searched, 2 * databases, "{context}: both groups search");
+        for (group, called) in groups.into_iter().zip(called) {
+            let alone = search_called(&argv, group, true, None, None);
+            assert_eq!(called.result, Ok(()), "{context} {group:?}");
+            assert_eq!(called.refused, alone.refused, "{context} {group:?}");
+            assert!(called.sinks == alone.sinks, "{context} {group:?}: reports");
+            assert_eq!(called.posts, alone.posts, "{context} {group:?}");
+            assert!(!called.hit_records.is_empty(), "{context} {group:?}: hits");
+            assert_eq!(called.hit_records.len(), alone.hit_records.len());
+        }
+    }
 }

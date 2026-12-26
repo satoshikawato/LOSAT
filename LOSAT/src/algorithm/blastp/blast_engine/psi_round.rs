@@ -4284,6 +4284,49 @@ pub(super) struct SubjectKeys<'a> {
     /// answer whose PSSM this is (`ListedTitles::pssm_held`): `None` for the call's lead walk's
     /// (`PssmReads::held`), else an apart answer's (`RoundOutcome::apart`).
     pub(super) held: Option<&'a super::database::PssmHeld>,
+    /// The query Bioseqs that NCBI's scope finds for the subjects' Seq-align ids, by the call's
+    /// query (`report::query_bioseq::FoundShown`: a database's `ListedTitles::seen`, the
+    /// `-subject` records' `ReportPrep::subject_seen`), whose letters the PSSM reads in the
+    /// subjects' places (`letters`, line RG-XT item X7-2d), with whether LOSAT holds those
+    /// letters as NCBI's Bioseq does (`FoundReads::Refused`: a PSSM query of iupacaa letters with
+    /// one in lower case, `BioseqLetters::LowerCasePssm`). The keys of the inclusion sets read
+    /// none of it (`FoundReads::Keys`).
+    pub(super) found: FoundReads<'a>,
+}
+
+/// What [`SubjectKeys::letters`] reads of the found queries ([`SubjectKeys::found`]).
+#[derive(Clone, Copy)]
+pub(super) enum FoundReads<'a> {
+    /// The finds of the call's queries, whose letters the PSSM reads.
+    Letters(crate::report::query_bioseq::FoundFrom<'a>),
+    /// The finds of a call whose found Bioseqs' letters LOSAT does not hold as NCBI's: a PSSM
+    /// read of one is refused.
+    Refused(crate::report::query_bioseq::FoundFrom<'a>),
+    /// No letters are read: the keys of the subjects alone (`report_prep::report_values`'s
+    /// inclusion sets and PSSM rows).
+    Keys,
+}
+
+impl<'a> FoundReads<'a> {
+    /// The reads of the finds `found` of a call of `args`.
+    pub(super) fn of(
+        args: &ResolvedBlastpArgs,
+        found: crate::report::query_bioseq::FoundFrom<'a>,
+    ) -> Self {
+        let lower_case_pssm = args.psi_search.as_deref().is_some_and(|psi| {
+            matches!(
+                psi.bioseq_letters,
+                Some(crate::algorithm::pssm_search::BioseqLetters::LowerCasePssm(
+                    _
+                ))
+            )
+        });
+        if lower_case_pssm {
+            FoundReads::Refused(found)
+        } else {
+            FoundReads::Letters(found)
+        }
+    }
 }
 
 impl<'a> SubjectKeys<'a> {
@@ -4304,6 +4347,9 @@ impl<'a> SubjectKeys<'a> {
     where
         'a: 's,
     {
+        if let Some(found) = self.found_letters(query, s_idx)? {
+            return Ok(Some(Cow::Owned(found)));
+        }
         self.reads.letters(self.held, query, s_idx, || {
             let letters = match shown_subjects.letters(s_idx as usize) {
                 // A subject's letters are never a query's Bioseq letters; they would read as these.
@@ -4320,26 +4366,79 @@ impl<'a> SubjectKeys<'a> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-447 (cited at
+    // `psiblast::pssm::input_msa`)
+    // The read is a `CSeqVector` of the Seq-align's subject range by its Seq-align id in the scope
+    // that the round's reports left, which finds a query's Bioseq for the id before any data
+    // loader is asked (`report::query_bioseq::FoundFrom::read_by_id`, as the reports find it): the
+    // read then takes that query's letters, also where they are not the subject's, and loads
+    // nothing of the subject (`database::PssmReads::after_reads`). Where they end before the range
+    // does, the read throws and warns as for any other sequence (`input_msa`).
+    /// The letters of the query whose Bioseq NCBI's scope finds for the Seq-align id of subject
+    /// `s_idx` in the scope of the call's query `query` (`found`), in NCBIstdaa as the query's
+    /// Bioseq holds them (`report::shown_bioseq::FoundBioseq::letters`: its record's letters in
+    /// upper case); `None` where the scope finds no query for it. LOSAT refuses a read of a found
+    /// query whose letters it does not hold as NCBI's Bioseq does (`FoundReads::Refused`, a find
+    /// whose Bioseq it did not make).
+    fn found_letters(&self, query: usize, s_idx: u32) -> Result<Option<Vec<u8>>> {
+        let (found, letters) = match self.found {
+            FoundReads::Letters(found) => (found, true),
+            FoundReads::Refused(found) => (found, false),
+            FoundReads::Keys => return Ok(None),
+        };
+        // The finds are numbered by the subjects' ordinal ids: a database's, or a `-subject`
+        // record's index.
+        let ordinal = match self.listed_ordinals {
+            Some((ordinals, _)) => ordinals[s_idx as usize],
+            None => s_idx,
+        };
+        match found.read_by_id(query, ordinal) {
+            None => Ok(None),
+            Some(_) if !letters => bail!(
+                "a subject whose Seq-align id NCBI BLAST+'s scope finds as the PSSM query of -in_pssm, whose letters in lower case NCBI BLAST+'s PSSM reads as that query's Bioseq holds them, is not supported by LOSAT's PSIBLAST"
+            ),
+            Some(Some(bioseq)) if bioseq.letters().len() == bioseq.length() => {
+                Ok(Some(ncbistdaa_letters(bioseq.letters())))
+            }
+            Some(_) => {
+                bail!("LOSAT internal error: subject {s_idx} of the PSSM is found as a query whose letters LOSAT does not hold")
+            }
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:445-450
     /// NCBI's warning for each Seq-align whose letters the PSSM cannot read, by subject
-    /// (`query_pssm`'s `unread`): the Seq-align id as a FASTA string, each with its subject. Only
-    /// a database's subjects can fail to be read: one with parsed Seq-ids by that id, one without
-    /// them by its ordinal id `gnl|BL_ORD_ID|<oid>` where its load throws (`PssmReads`).
+    /// (`query_pssm`'s `unread`): the Seq-align id as a FASTA string, each with its subject. A
+    /// database's subject is named by its parsed Seq-align id, else by its ordinal id
+    /// `gnl|BL_ORD_ID|<oid>` (a load that throws, `PssmReads`, or a found query's letters that end
+    /// before the range); a `-subject` record of `shown_subjects`, which fails only where NCBI's
+    /// scope finds a query whose letters end before the range (`found_letters`, line RG-XT item
+    /// X7-2d), by the id of its Seq-loc (`blast_engine::held_query_id`: the reader makes it as a
+    /// query's, the best of the ids that `-parse_deflines` read, else `lcl|Subject_N`).
     pub(super) fn unread_warnings(
         &self,
         program: &str,
         unread: &[u32],
+        shown_subjects: ShownSubjects<'_>,
         out: &mut crate::algorithm::psiblast::pssm::PssmReadMessages,
     ) {
         for &s_idx in unread {
             let id = match self.parsed.get(s_idx as usize).and_then(Option::as_deref) {
                 Some(subject) => subject.alignment_fasta(),
-                None => match self.listed_ordinals {
-                    Some((ordinals, oids)) => {
+                None => match (self.listed_ordinals, shown_subjects) {
+                    (Some((ordinals, oids)), _) => {
                         format!("gnl|BL_ORD_ID|{}", oids.oid(ordinals[s_idx as usize]).get())
                             .into_bytes()
                     }
-                    None => continue,
+                    (None, ShownSubjects::Records(records)) => {
+                        let Some(record) = records.get(s_idx as usize) else {
+                            continue;
+                        };
+                        let mut id = Vec::new();
+                        crate::seqid::label::fasta(&super::held_query_id(record), &mut id);
+                        id
+                    }
+                    (None, ShownSubjects::Listed { .. }) => continue,
                 },
             };
             let mut text = b"Failed to retrieve sequence ".to_vec();
@@ -4497,7 +4596,7 @@ fn next_pssm(
         args.archive.is_some(),
         args.app,
     );
-    keys.unread_warnings(args.app.ncbi_name(), &unread, warnings);
+    keys.unread_warnings(args.app.ncbi_name(), &unread, shown_subjects, warnings);
     pssm
 }
 
@@ -4540,10 +4639,10 @@ pub(super) struct PssmMaking<'a> {
 
 impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
-    /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
-    /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
-    /// found query's letters, line RG item X7; `passes` whether NCBI's run passes a query's
-    /// report, `HitLoads::passes`), and the round's next PSSM into its outcome
+    /// `ListedTitles::pssm_holds`, and `found`, the query Bioseqs that NCBI's scope finds for the
+    /// subjects, `SubjectKeys::found`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is
+    /// the call's error; `passes` whether NCBI's run passes a query's report,
+    /// `HitLoads::passes`), and the round's next PSSM into its outcome
     /// (`RoundOutcome::next`, with its read warnings, `next_warnings`, and for a call whose archive
     /// shares the search the reads that make it, `archive_keys`), of the round `io`, with the
     /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
@@ -4558,14 +4657,14 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        (reads, found_refusal, passes): (
+        (reads, found, passes): (
             &super::database::PssmReads,
-            &dyn Fn(usize) -> Option<anyhow::Error>,
+            crate::report::query_bioseq::FoundFrom<'_>,
             &dyn Fn(usize) -> bool,
         ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
-        let keys = self.keys(database, reads, None);
+        let keys = self.keys(database, reads, None, FoundReads::of(args, found));
         if let (Some(aligns), Some(request)) = (&self.files, args.psi_pssm.as_ref()) {
             *files = Some(super::psiblast_pssms(
                 args,
@@ -4575,7 +4674,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                (keys, found_refusal, passes),
+                (keys, passes),
             )?);
         }
         if let Some(io) = io {
@@ -4591,13 +4690,14 @@ impl PssmMaking<'_> {
         Ok(())
     }
 
-    /// The keys of the call's subjects whose PSSM reads give what `reads` and `held` say
+    /// The keys of the call's subjects whose PSSM reads give what `reads`, `held` and `found` say
     /// (`SubjectKeys`), with the call's `database`.
     fn keys<'k>(
         &'k self,
         database: Option<&'k super::database::BlastpDatabase>,
         reads: &'k super::database::PssmReads,
         held: Option<&'k super::database::PssmHeld>,
+        found: FoundReads<'k>,
     ) -> SubjectKeys<'k> {
         SubjectKeys {
             listed_ordinals: self
@@ -4607,6 +4707,7 @@ impl PssmMaking<'_> {
             parsed: self.parsed,
             reads,
             held,
+            found,
         }
     }
 
@@ -4654,17 +4755,22 @@ impl PssmMaking<'_> {
 
     /// The next PSSM of the round `io` whose reads another sequence holds as `held` says (the walk
     /// of a throw answer apart from the call's lead walk, `report_prep::PssmApart`), for the
-    /// formats `formats` (`RoundOutcome::apart`, whose rounds search it apart).
+    /// formats `formats` (`RoundOutcome::apart`, whose rounds search it apart), with the found
+    /// query Bioseqs `found` (`make`'s).
     pub(super) fn make_apart(
         &self,
         args: &ResolvedBlastpArgs,
         (gapped, database): (&KarlinParams, Option<&super::database::BlastpDatabase>),
         ranges: &BlastpRanges<'_>,
         io: &PsiRoundIo,
-        (reads, held): (&super::database::PssmReads, &super::database::PssmHeld),
+        (reads, held, found): (
+            &super::database::PssmReads,
+            &super::database::PssmHeld,
+            crate::report::query_bioseq::FoundFrom<'_>,
+        ),
         formats: Vec<usize>,
     ) {
-        let keys = self.keys(database, reads, Some(held));
+        let keys = self.keys(database, reads, Some(held), FoundReads::of(args, found));
         if let Some(made) = self.next_of(args, (gapped, database), ranges, io, keys) {
             if let Some(outcome) = io.outcome.lock().expect("the round's outcome").as_mut() {
                 outcome

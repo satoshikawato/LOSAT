@@ -27,8 +27,9 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularHsp, TabularKind,
-    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, RowStop, StoppedSubject,
+    SubjectCoverage, TabularHsp, TabularKind, TabularNames, TabularNeeds, TabularQuery,
+    TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
 };
 use crate::utils::lower_bound::lower_bound_by;
 
@@ -70,6 +71,33 @@ pub(crate) struct BlastnTabular<'a> {
     pub names: Option<&'a TabularNames>,
 }
 
+impl BlastnTabular<'_> {
+    /// The length of the query `q_idx` that its rows and coverages read: the `-query_loc`
+    /// range's, else the shown length.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+    fn query_length(&self, q_idx: usize) -> usize {
+        self.range_length
+            .unwrap_or(self.shown_lengths.get(q_idx).copied().unwrap_or_default())
+    }
+
+    /// Where the record of the query `q_idx` starts in the searched letters (0 without one).
+    fn query_offset(&self, q_idx: usize) -> usize {
+        self.query_records.record(q_idx).map_or(0, |r| r.offset)
+    }
+
+    /// The query `q_idx` as its rows show it: its ids and length.
+    fn query(&self, q_idx: usize) -> TabularQuery<'_> {
+        TabularQuery::of_ids(
+            self.queries.get(q_idx).and_then(FastaRecord::believed),
+            self.query_ids
+                .get(q_idx)
+                .map_or(&b"unknown"[..], |id| id.as_ref()),
+            self.query_length(q_idx),
+        )
+    }
+}
+
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastn_app.cpp:258): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
@@ -99,17 +127,45 @@ pub(crate) fn write_blastn_tabular(
     tab: &BlastnTabular<'_>,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut dyn crate::report::ostream::ReportWrite,
-    mut warnings: Option<&mut QueryWarnings<'_>>,
-    mut probe: Option<&mut FormatProbe<'_>>,
+    warnings: Option<&mut QueryWarnings<'_>>,
+    probe: Option<&mut FormatProbe<'_>>,
+) -> Result<()> {
+    check_refusals(tab, hit_lists)?;
+    let version = report_version();
+    let mut lines = TabularLines::new(tab, &version);
+    let mut sink = SerialLines {
+        writer,
+        warnings,
+        probe,
+        hsp_index: 0,
+    };
+    for (q_idx, hit_list) in hit_lists.iter().enumerate() {
+        sink.before_query(&lines, q_idx)?;
+        lines.write_query_lines(q_idx, hit_list.as_ref(), QueryPart::WHOLE, None, &mut sink)?;
+    }
+    let SerialLines {
+        writer, warnings, ..
+    } = sink;
+    lines.write_epilog(writer, warnings)
+}
+
+/// The `# BLASTN 2.17.0+` line's program and version (`TabularLines::new`).
+pub(crate) fn report_version() -> String {
+    format!("BLASTN {}", crate::wording::REPORT_VERSION)
+}
+
+/// The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) of the subjects of `hit_lists`,
+/// which come before the first byte of the report; those of the other ids are the reader's
+/// (`ShownSubjects`). None where no field shows them (`TabularNeeds::all_deflines`, read once).
+pub(crate) fn check_refusals(
+    tab: &BlastnTabular<'_>,
+    hit_lists: &[Option<BlastnHitList>],
 ) -> Result<()> {
     let spec = tab.spec;
-    let needs = spec.needs();
-    // Whether the rows read their subject (`TabularSpec::subject_fetch`).
-    let fetches = spec.subject_fetch(crate::blastinput::app::Program::Blastn)
-        != crate::report::tabular::SubjectFetch::Never;
-    // The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) come before the first byte;
-    // those of the other ids are the reader's (`ShownSubjects`).
-    for (q_idx, hit_list) in hit_lists.iter().enumerate().filter(|_| needs.all_deflines) {
+    if !spec.needs().all_deflines {
+        return Ok(());
+    }
+    for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
                 tab.subjects
@@ -117,181 +173,480 @@ pub(crate) fn write_blastn_tabular(
             }
         }
     }
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
-    let table = TabularWriter::new(
-        spec,
-        crate::blastinput::app::Program::Blastn,
-        &version,
-        None,
-    );
-    // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
-    // when the field list asks for a name of the taxonomy database that it cannot find.
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.app.ncbi_name());
-    let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
-        if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
+    Ok(())
+}
+
+/// A query's `query_coverage`: its rows' coverages, or the exception that ends the run before
+/// its first row.
+pub(crate) type QueryCoverage =
+    std::result::Result<Vec<SubjectCoverage>, crate::ncbi_exception::NcbiException>;
+
+/// What the rows of each list of the query `q_idx`'s hit list `hit_list` show for `qcovs` and
+/// `qcovus` (`report::tabular::subject_coverage`) in a report of the needs `needs` whose fields
+/// show them (`TabularNeeds::joins_subjects`: its callers make none for the other reports),
+/// made once per query before its first row; the exception where `InsertSubjectScores` throws,
+/// which ends the run before the query's first row (every part of the query's report ends
+/// there).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+/// The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a subject
+/// once), with those of the subjects that follow it in its hit
+/// (`report::tabular::subject_coverage`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
+/// `InsertSubjectScores` computes `qcovs` / `qcovus` over the query's pruned hits after the
+/// query header and before any row is formatted; a gapped (`Dense-seg`) class N HSP throws
+/// `CDense_seg::GetSeqStop(): Row is empty`.
+pub(crate) fn query_coverage(
+    tab: &BlastnTabular<'_>,
+    needs: TabularNeeds,
+    q_idx: usize,
+    hit_list: &BlastnHitList,
+) -> QueryCoverage {
+    debug_assert!(needs.joins_subjects());
+    if !tab.ungapped {
+        if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
+            hit_list,
+            tab.query_offset(q_idx),
+            tab.query_length(q_idx),
+            needs.qcovs,
+            needs.qcovus,
+        ) {
+            return Err(exception);
+        }
+    }
+    let parsed = tab.subjects.parsed();
+    Ok(crate::report::tabular::subject_coverage(
+        &hit_list.hsplist_array,
+        |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+        |previous, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx),
+        |previous, s_idx| crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx),
+    ))
+}
+
+/// The rows of one query that a call of `TabularLines::write_query_lines` writes: from the HSP
+/// `hsp` of the list `list` of the query's hit list, `rows` of them at most, after the query's
+/// header where `header` (a part that writes the query's first lines). The serial writer writes
+/// each query in one part (`WHOLE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QueryPart {
+    pub header: bool,
+    pub list: usize,
+    pub hsp: usize,
+    pub rows: usize,
+}
+
+impl QueryPart {
+    /// The whole query: its header and every row.
+    pub(crate) const WHOLE: QueryPart = QueryPart {
+        header: true,
+        list: 0,
+        hsp: 0,
+        rows: usize::MAX,
+    };
+}
+
+/// Where the lines of a query go (`TabularLines::write_query_lines`) with the posts between
+/// them: the report's stream, the query warnings' standard error and the format observer. The
+/// serial writer's sink (`SerialLines`) makes each call where it comes.
+pub(crate) trait LineSink {
+    /// The stream of the query's lines: its header, and the bytes before a post.
+    fn lines(&mut self) -> &mut dyn crate::report::ostream::ReportWrite;
+
+    /// One printed row (one HSP), `row`.
+    fn row(&mut self, row: &[u8]) -> Result<()>;
+
+    /// The read of the subject `oid` at the first row of its list in the report of the query
+    /// `q_idx`, in a table whose rows read the subject (`QueryWarnings::subject_read`).
+    fn subject_read(&mut self, q_idx: usize, oid: u32) -> Result<()>;
+
+    /// The titles whose reads post (`QueryWarnings::title_decodes`): `None` where none does.
+    fn title_decodes(&self) -> Option<&crate::report::query_warnings::TitleDecodes>;
+
+    /// A row's read of the definition line of the subject `oid` that posts
+    /// (`TabularWriter::title_posts`, `QueryWarnings::title_read`).
+    fn title_read(&mut self, oid: u32) -> Result<()>;
+
+    /// The lookups of a row that sets its subject, of taxonomy `taxonomy`, for the fields of
+    /// `spec` in `names` (`TabularNames::row_lookups`), whose texts follow the rows before it.
+    fn lookups(
+        &mut self,
+        names: &TabularNames,
+        spec: &TabularSpec,
+        taxonomy: &TabularTaxonomy,
+    ) -> Result<()>;
+
+    /// The end of the run at `exception` (`report::tabular::run_end`).
+    fn run_end(&mut self, exception: &crate::ncbi_exception::NcbiException) -> anyhow::Error;
+
+    /// The end of the run at a row where NCBI has no result, after `written`, the bytes of the
+    /// row before its stop (`report::tabular::row_stop_end`).
+    fn row_stop_end(
+        &mut self,
+        written: &[u8],
+        stop: RowStop,
+        subject: StoppedSubject,
+        program: &str,
+    ) -> anyhow::Error;
+}
+
+/// The serial writer's sink (`write_blastn_tabular`): each write, flush and post on `writer`
+/// and `warnings` where it comes, each printed row marked by `probe`.
+pub(crate) struct SerialLines<'s, 'w, 'p> {
+    pub writer: &'s mut dyn crate::report::ostream::ReportWrite,
+    pub warnings: Option<&'s mut QueryWarnings<'w>>,
+    pub probe: Option<&'s mut FormatProbe<'p>>,
+    /// The index of the next printed row (`probe`).
+    pub hsp_index: HspIndex,
+}
+
+impl SerialLines<'_, '_, '_> {
+    /// What comes before the lines of the query `q_idx`: its warnings (`QueryWarnings`), then the
+    /// warning of its formatter (`TabularLines::warn`).
+    pub(crate) fn before_query(
+        &mut self,
+        lines: &TabularLines<'_, '_>,
+        q_idx: usize,
+    ) -> Result<()> {
+        if let Some(warnings) = self.warnings.as_deref_mut() {
+            warnings.before_query(q_idx, &mut *self.writer)?;
+        }
+        lines.warn(&mut *self.writer, self.warnings.as_deref_mut())
+    }
+
+    /// The texts of a row's lookups `lookups` (`TabularNames::row_lookups`) in `names`, after
+    /// the report written before them (`LineSink::lookups`; a pool's piece replays them here).
+    pub(crate) fn lookup_texts(&mut self, names: &TabularNames, lookups: &[i32]) -> Result<()> {
+        if let Some(warnings) = self.warnings.as_deref_mut() {
+            let text = names.lookup_messages(lookups);
+            if !text.is_empty() {
+                self.writer.flush()?;
+                warnings.sink.write_all(&text)?;
+                warnings.sink.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LineSink for SerialLines<'_, '_, '_> {
+    fn lines(&mut self) -> &mut dyn crate::report::ostream::ReportWrite {
+        &mut *self.writer
+    }
+
+    fn row(&mut self, row: &[u8]) -> Result<()> {
+        // One printed row is one HSP; the probe marks it without changing it.
+        if let Some(probe) = self.probe.as_deref_mut() {
+            self.writer.flush()?;
+            probe.begin(self.hsp_index);
+        }
+        self.writer.write_all(row)?;
+        if let Some(probe) = self.probe.as_deref_mut() {
+            self.writer.flush()?;
+            probe.end(self.hsp_index);
+        }
+        self.hsp_index += 1;
+        Ok(())
+    }
+
+    fn subject_read(&mut self, q_idx: usize, oid: u32) -> Result<()> {
+        if let Some(warnings) = self.warnings.as_deref_mut() {
+            if warnings.reads_with_texts(q_idx) {
+                warnings.subject_read(q_idx, oid, &mut *self.writer)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn title_decodes(&self) -> Option<&crate::report::query_warnings::TitleDecodes> {
+        self.warnings
+            .as_deref()
+            .and_then(QueryWarnings::title_decodes)
+    }
+
+    fn title_read(&mut self, oid: u32) -> Result<()> {
+        if let Some(warnings) = self.warnings.as_deref_mut() {
+            warnings.title_read(oid, &mut *self.writer)?;
+        }
+        Ok(())
+    }
+
+    fn lookups(
+        &mut self,
+        names: &TabularNames,
+        spec: &TabularSpec,
+        taxonomy: &TabularTaxonomy,
+    ) -> Result<()> {
+        if self.warnings.is_some() {
+            self.lookup_texts(names, &TabularNames::row_lookups(spec, taxonomy))?;
+        }
+        Ok(())
+    }
+
+    fn run_end(&mut self, exception: &crate::ncbi_exception::NcbiException) -> anyhow::Error {
+        let warnings = &mut self.warnings;
+        crate::report::tabular::run_end(&mut *self.writer, &[], exception, || {
+            if let Some(warnings) = warnings.as_deref_mut() {
+                warnings.end_run();
+            }
+        })
+    }
+
+    fn row_stop_end(
+        &mut self,
+        written: &[u8],
+        stop: RowStop,
+        subject: StoppedSubject,
+        program: &str,
+    ) -> anyhow::Error {
+        let warnings = &mut self.warnings;
+        crate::report::tabular::row_stop_end(
+            &mut *self.writer,
+            written,
+            stop,
+            subject,
+            program,
+            || {
+                if let Some(warnings) = warnings.as_deref_mut() {
+                    warnings.end_run();
+                }
+            },
+        )
+    }
+}
+
+/// The writer of the lines of the queries of one report (`write_query_lines`): its table
+/// (`TabularWriter`) and the buffers that its rows reuse, from query to query (and from piece
+/// to piece of the pieces of one job of a pool, `x_tab_par::write_lines_on_pool`).
+pub(crate) struct TabularLines<'t, 'a> {
+    tab: &'t BlastnTabular<'a>,
+    table: TabularWriter<'t>,
+    needs: TabularNeeds,
+    /// Whether the rows read their subject (`TabularSpec::subject_fetch`).
+    fetches: bool,
+    /// NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
+    /// when the field list asks for a name of the taxonomy database that it cannot find.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
+    taxdb_warning: Option<String>,
+    buf: Vec<u8>,
+    query_row: Vec<u8>,
+    subject_row: Vec<u8>,
+    query_ranges: Vec<(u64, u64)>,
+    group_hsps: Vec<BlastnHsp>,
+}
+
+impl<'t, 'a> TabularLines<'t, 'a> {
+    /// The writer of the report `tab`, whose `# BLASTN 2.17.0+` line names `version`.
+    pub(crate) fn new(tab: &'t BlastnTabular<'a>, version: &'t str) -> Self {
+        let spec = tab.spec;
+        TabularLines {
+            tab,
+            table: TabularWriter::new(spec, crate::blastinput::app::Program::Blastn, version, None),
+            needs: spec.needs(),
+            fetches: spec.subject_fetch(crate::blastinput::app::Program::Blastn)
+                != crate::report::tabular::SubjectFetch::Never,
+            taxdb_warning: spec.formatter_warning(tab.taxdb_found, tab.app.ncbi_name()),
+            buf: Vec::new(),
+            query_row: Vec::new(),
+            subject_row: Vec::new(),
+            query_ranges: Vec::new(),
+            group_hsps: Vec::new(),
+        }
+    }
+
+    /// The bytes of the ids of the query `q_idx` in a row (`TabularWriter::query_bytes`; an
+    /// estimate for the cut of a parallel writer).
+    pub(crate) fn query_bytes(&self, q_idx: usize) -> usize {
+        self.table.query_bytes(&self.tab.query(q_idx))
+    }
+
+    /// The bytes of a query's header lines of outfmt 7 besides its title, at most: those of a
+    /// header of no title and the largest count (`TabularWriter::query_header`; an estimate for
+    /// the cut of a parallel writer).
+    pub(crate) fn header_bytes(&self) -> usize {
+        let mut out = Vec::new();
+        self.table
+            .query_header(&mut out, b"", self.tab.database, Some(usize::MAX))
+            .expect("a Vec takes every byte");
+        out.len()
+    }
+
+    /// The bytes of the fields of the subject of `values` in a row of a subject whose lookups
+    /// find what they ask (`TabularWriter::subject_bytes`; an estimate for the cut of a parallel
+    /// writer).
+    pub(crate) fn subject_bytes(
+        &self,
+        values: &crate::algorithm::common::tabular::SubjectValues<'_>,
+    ) -> usize {
+        self.table
+            .subject_bytes(&values.nucleotide_subject(self.tab.names, -1, -1))
+    }
+
+    /// Writes the taxonomy database's warning of a formatter (`taxdb_warning`) to the standard
+    /// error of `warnings`, after what `writer` holds.
+    pub(crate) fn warn(
+        &self,
+        writer: &mut dyn Write,
+        warnings: Option<&mut QueryWarnings<'_>>,
+    ) -> Result<()> {
+        if let (Some(line), Some(warnings)) = (self.taxdb_warning.as_deref(), warnings) {
             writer.flush()?;
             warnings.sink.write_all(line.as_bytes())?;
             warnings.sink.flush()?;
         }
         Ok(())
-    };
-    let mut buf: Vec<u8> = Vec::new();
-    let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
-    let mut query_ranges: Vec<(u64, u64)> = Vec::new();
-    let mut hsp_index: HspIndex = 0;
-    for (q_idx, hit_list) in hit_lists.iter().enumerate() {
-        // The query's warnings come before its lines (`QueryWarnings`), then the warning of its
-        // formatter.
-        if let Some(warnings) = warnings.as_deref_mut() {
-            warnings.before_query(q_idx, &mut *writer)?;
+    }
+
+    /// Writes outfmt 7's last line after the last query's lines where the report has it
+    /// (`BlastnTabular::epilog`), after the warning of its formatter (`warn`).
+    pub(crate) fn write_epilog(
+        &mut self,
+        writer: &mut dyn crate::report::ostream::ReportWrite,
+        warnings: Option<&mut QueryWarnings<'_>>,
+    ) -> Result<()> {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
+        if let (TabularKind::Commented, Some(num_queries)) = (self.tab.spec.kind, self.tab.epilog) {
+            self.warn(&mut *writer, warnings)?;
+            self.table.epilog(&mut *writer, num_queries)?;
+            writer.ncbi_flush()?;
         }
-        warn(&mut *writer, warnings.as_deref_mut())?;
-        let hit_list = hit_list.as_ref();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
-        let query_length = tab
-            .range_length
-            .unwrap_or(tab.shown_lengths.get(q_idx).copied().unwrap_or_default());
-        let query = TabularQuery::of_ids(
-            tab.queries.get(q_idx).and_then(FastaRecord::believed),
-            tab.query_ids
-                .get(q_idx)
-                .map_or(&b"unknown"[..], |id| id.as_ref()),
-            query_length,
-        );
-        buf.clear();
-        // A query of a batch that NCBI did not search has no count (`write_query_header`).
-        table.query_header(
-            &mut buf,
-            tab.query_titles
-                .get(q_idx)
-                .map_or(&b"unknown"[..], |title| title.as_ref()),
-            tab.database,
-            (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
-                .then(|| blastn_hsp_count(hit_list)),
-        )?;
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
-        // NCBI's formatter inserts the header and each row's fields into the stream as it prints
-        // them: inserted here as they are made, standard output's writes are NCBI's
-        // (`report::ostream`; a query's rows inserted at once would be one write of their whole
-        // blocks where NCBI writes each block as it fills).
-        writer.write_all(&buf)?;
-        buf.clear();
+        Ok(())
+    }
+
+    /// Writes to `sink` the part `part` of the report of the query `q_idx`, whose final hit list
+    /// is `hit_list`: its header where `part.header`, then the end of the run where
+    /// `InsertSubjectScores` throws (in every part), else its rows from `part.list` and
+    /// `part.hsp`, `part.rows` at most, and the query's last flush where the part reaches its end
+    /// (where no row is left). `coverage` is the query's `query_coverage` (`None`: made here,
+    /// after the header and before the first row). Each posts where the whole query's writer
+    /// would: the read of a subject at its list's first row (none for a part that starts after
+    /// it), the read of a title and the lookups at each row. A part that starts in a group of
+    /// lists after its first takes the group's `qcovs` and `qcovus` from its first list, as the
+    /// rows before it left them. A part that starts after the query's first row starts the
+    /// query's formatter afresh (`TabularRows`), which only the rows of a subject whose lookups
+    /// fail read (`TabularRows::last_found`): the report of a query with such a subject is one
+    /// part.
+    pub(crate) fn write_query_lines<S: LineSink>(
+        &mut self,
+        q_idx: usize,
+        hit_list: Option<&BlastnHitList>,
+        part: QueryPart,
+        coverage: Option<&QueryCoverage>,
+        sink: &mut S,
+    ) -> Result<()> {
+        let (tab, needs) = (self.tab, self.needs);
+        let spec = tab.spec;
+        let query = tab.query(q_idx);
+        let query_length = query.length;
+        // A part after one that ended the run (with its row's bytes, `LineSink::row_stop_end`)
+        // starts empty: a pool's writer formats the pieces after it, which no one writes.
+        self.buf.clear();
+        if part.header {
+            // A query of a batch that NCBI did not search has no count (`write_query_header`).
+            self.table.query_header(
+                &mut self.buf,
+                tab.query_titles
+                    .get(q_idx)
+                    .map_or(&b"unknown"[..], |title| title.as_ref()),
+                tab.database,
+                (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
+                    .then(|| blastn_hsp_count(hit_list)),
+            )?;
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+            // NCBI's formatter inserts the header and each row's fields into the stream as it
+            // prints them: inserted here as they are made, standard output's writes are NCBI's
+            // (`report::ostream`; a query's rows inserted at once would be one write of their
+            // whole blocks where NCBI writes each block as it fills).
+            sink.lines().write_all(&self.buf)?;
+            self.buf.clear();
+        }
         let Some(hit_list) = hit_list else {
             // `~CBlastTabularInfo` of the query's report flushes the stream.
-            writer.ncbi_flush()?;
-            continue;
+            sink.lines().ncbi_flush()?;
+            return Ok(());
         };
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
-        let q_offset = tab.query_records.record(q_idx).map_or(0, |r| r.offset);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
-        // `InsertSubjectScores` computes `qcovs` / `qcovus` over the query's pruned hits after the
-        // query header and before any row is formatted; a gapped (`Dense-seg`) class N HSP throws
-        // `CDense_seg::GetSeqStop(): Row is empty`.
-        if !tab.ungapped && (needs.qcovs || needs.qcovus) {
-            if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
-                hit_list,
-                q_offset,
-                query_length,
-                needs.qcovs,
-                needs.qcovus,
-            ) {
-                return Err(crate::report::tabular::run_end(
-                    writer,
-                    &[],
-                    &exception,
-                    || {
-                        if let Some(warnings) = warnings.as_deref_mut() {
-                            warnings.end_run();
-                        }
-                    },
-                ));
+        let q_offset = tab.query_offset(q_idx);
+        // The query's coverages, made after its header and before its first row as
+        // `InsertSubjectScores` makes them; where it throws, every part of the query's report
+        // ends the run here, before any row or coverage of the part is made (only the first
+        // part's end is written: the run ends there).
+        // No field shows them (`TabularNeeds::joins_subjects`): no coverage, none made.
+        let made;
+        let coverage = match coverage {
+            Some(coverage) => Some(coverage),
+            None if needs.joins_subjects() => {
+                made = query_coverage(tab, needs, q_idx, hit_list);
+                Some(&made)
             }
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-        // subject once), with those of the subjects that follow it in its hit
-        // (`report::tabular::subject_coverage`).
-        let lists = &hit_list.hsplist_array[..];
-        let coverage = if needs.qcovs || needs.qcovus {
-            let parsed = tab.subjects.parsed();
-            crate::report::tabular::subject_coverage(
-                lists,
-                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
-            )
-        } else {
-            Vec::new()
+            None => None,
         };
-        let mut group_hsps: Vec<BlastnHsp> = Vec::new();
+        let coverage = match coverage {
+            Some(Ok(coverage)) => &coverage[..],
+            Some(Err(exception)) => return Err(sink.run_end(exception)),
+            None => &[],
+        };
+        let lists = &hit_list.hsplist_array[..];
         let (mut group_qcovs, mut group_qcovus) = (-1, -1);
-        for (list_index, hsp_list) in hit_list.hsplist_array.iter().enumerate() {
+        // The rows left to write, and whether a list has been visited.
+        let mut left = part.rows;
+        let mut visited = false;
+        for (list_index, hsp_list) in lists.iter().enumerate().skip(part.list) {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
+            if left == 0 {
+                return Ok(());
+            }
+            // The part's first row of the list: a part that starts after the list's first row
+            // made none of the list's first row's posts and checks.
+            let from = if list_index == part.list { part.hsp } else { 0 };
+            if !visited {
+                visited = true;
+                // A part that starts in a group after its first list: the coverages of the
+                // group's first list (`SubjectCoverage::Kept`).
+                if let Some(SubjectCoverage::Kept) = coverage.get(list_index) {
+                    let group = coverage[..list_index]
+                        .iter()
+                        .zip(&lists[..list_index])
+                        .rev()
+                        .find_map(|(coverage, list)| match coverage {
+                            SubjectCoverage::Group(range) if !list.hsps.is_empty() => Some(range),
+                            _ => None,
+                        });
+                    if let Some(range) = group {
+                        (group_qcovs, group_qcovus) =
+                            self.group_coverage(lists, range, q_offset, query_length);
+                    }
+                }
+            }
             let s_idx = first.s_idx as usize;
+            // The query Bioseq that the scope finds for the subject (`TabularSubjects::seen_at`),
+            // looked up once for its values and its rows' letters.
+            let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_for(q_idx, s_idx, spec, tab.app.name())?;
-            // The HSPs of the group that this list starts (`SubjectCoverage::Group`), else none.
-            let group: &[BlastnHsp] = match coverage.get(list_index) {
-                Some(crate::report::tabular::SubjectCoverage::Group(range)) if range.len() == 1 => {
-                    &hsp_list.hsps
+                .values_seen(seen, s_idx, spec, tab.app.name())?;
+            // The coverages of the group that this list starts (`SubjectCoverage::Group`).
+            let starts = match coverage.get(list_index) {
+                Some(SubjectCoverage::Group(range)) => {
+                    (group_qcovs, group_qcovus) =
+                        self.group_coverage(lists, range, q_offset, query_length);
+                    true
                 }
-                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
-                    group_hsps.clear();
-                    group_hsps.extend(
-                        lists[range.clone()]
-                            .iter()
-                            .flat_map(|list| list.hsps.iter().cloned()),
-                    );
-                    &group_hsps
-                }
-                _ => &[],
+                _ => false,
             };
-            let starts = matches!(
-                coverage.get(list_index),
-                Some(crate::report::tabular::SubjectCoverage::Group(_))
-            );
-            let kept = matches!(
-                coverage.get(list_index),
-                Some(crate::report::tabular::SubjectCoverage::Kept)
-            );
-            let qcovs = if needs.qcovs && starts {
-                query_ranges.clear();
-                query_ranges.extend(group.iter().filter_map(|hsp| {
-                    if hsp.starts_left_of_record(q_offset, tab.ungapped) {
-                        super::left_of_query::non_empty_record_query_range(
-                            hsp,
-                            q_offset,
-                            tab.ungapped,
-                        )
-                    } else {
-                        let from = hsp.q_start.min(hsp.q_end).saturating_sub(1) as u64;
-                        let to = hsp.q_start.max(hsp.q_end).saturating_sub(1) as u64;
-                        Some((from, to))
-                    }
-                }));
-                group_qcovs =
-                    coverage_percent(subject_covered_length(&mut query_ranges), query_length);
-                group_qcovs
-            } else if needs.qcovs && kept {
+            let kept = matches!(coverage.get(list_index), Some(SubjectCoverage::Kept));
+            let qcovs = if needs.qcovs && (starts || kept) {
                 group_qcovs
             } else {
                 -1
             };
-            let qcovus = if needs.qcovus && starts {
-                group_qcovus = uniq_subject_coverage(group, query_length, q_offset, tab.ungapped);
-                group_qcovus
-            } else if needs.qcovus && kept {
+            let qcovus = if needs.qcovus && (starts || kept) {
                 group_qcovus
             } else {
                 -1
@@ -300,7 +655,7 @@ pub(crate) fn write_blastn_tabular(
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
-                Some(kept) if table.fails(&subject) => {
+                Some(kept) if self.table.fails(&subject) => {
                     Some(tab.subjects.values_for(q_idx, kept, spec, tab.app.name())?)
                 }
                 _ => None,
@@ -308,30 +663,24 @@ pub(crate) fn write_blastn_tabular(
             let kept = kept_values
                 .as_ref()
                 .map(|values| values.nucleotide_subject(tab.names, -1, -1));
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
-            // A table whose rows read the subject (every row or none in BLASTN,
-            // `TabularSpec::subject_fetch`) loads it at its first row where the query's batch
-            // did not prefetch it: the texts of its taxonomy lookups follow the rows before it
-            // (`QueryWarnings::subject_read`), before those of the row's own lookups. A table
-            // that reads a subject whose load throws outside the subject block ends the run at
-            // its first row (`TabularWriter::ends_run`).
-            if fetches {
-                if let Some(warnings) = warnings.as_deref_mut() {
-                    if warnings.reads_with_texts(q_idx) {
-                        warnings.subject_read(q_idx, hsp_list.oid, &mut *writer)?;
-                    }
+            if from == 0 {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
+                // A table whose rows read the subject (every row or none in BLASTN,
+                // `TabularSpec::subject_fetch`) loads it at its first row where the query's batch
+                // did not prefetch it: the texts of its taxonomy lookups follow the rows before
+                // it (`QueryWarnings::subject_read`), before those of the row's own lookups. A
+                // table that reads a subject whose load throws outside the subject block ends
+                // the run at its first row (`TabularWriter::ends_run`).
+                if self.fetches {
+                    sink.subject_read(q_idx, hsp_list.oid)?;
                 }
-            }
-            if let Some(end) = table.ends_run(
-                &subject,
-                crate::blastinput::app::Program::Blastn,
-                first.num_ident,
-            ) {
-                return Err(crate::report::tabular::run_end(writer, &[], end, || {
-                    if let Some(warnings) = warnings.as_deref_mut() {
-                        warnings.end_run();
-                    }
-                }));
+                if let Some(end) = self.table.ends_run(
+                    &subject,
+                    crate::blastinput::app::Program::Blastn,
+                    first.num_ident,
+                ) {
+                    return Err(sink.run_end(end));
+                }
             }
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
@@ -340,70 +689,57 @@ pub(crate) fn write_blastn_tabular(
                 searched_length as i32,
                 query_length as i32,
             );
-            for hsp in &hsp_list.hsps {
+            for hsp in hsp_list.hsps.iter().skip(from) {
+                if left == 0 {
+                    return Ok(());
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
                 // The row's read of the subject's definition line posts for the bytes of its
                 // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
                 // row's lookups.
-                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
-                    table.title_posts(&subject, warnings.title_decodes(), hsp_list.oid)
-                }) {
-                    writer.write_all(&buf)?;
-                    buf.clear();
-                    warnings.title_read(hsp_list.oid, &mut *writer)?;
+                if self
+                    .table
+                    .title_posts(&subject, sink.title_decodes(), hsp_list.oid)
+                {
+                    sink.lines().write_all(&self.buf)?;
+                    self.buf.clear();
+                    sink.title_read(hsp_list.oid)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
-                if let (Some(names), Some(warnings), true) = (
-                    tab.names,
-                    warnings.as_deref_mut(),
-                    table.sets_subject(&subject),
-                ) {
-                    let text = names.row_messages(spec, subject.taxonomy);
-                    if !text.is_empty() {
-                        writer.flush()?;
-                        warnings.sink.write_all(&text)?;
-                        warnings.sink.flush()?;
-                    }
+                if let (Some(names), true) = (tab.names, self.table.sets_subject(&subject)) {
+                    sink.lookups(names, spec, subject.taxonomy)?;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:877-1095
                 // After the subject block (when subject lookup fails, NCBI returns early,
                 // :877), an HSP whose query row starts below 0 in record coordinates throws
                 // `eInvalidDenseg` whenever the field list inspects row 0 through `CAlnVec`.
-                if !table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped) {
+                if !self.table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped)
+                {
                     if let Some(exception) =
                         super::left_of_query::tabular_exception(spec, hsp.num_ident)
                     {
-                        return Err(crate::report::tabular::run_end(
-                            writer,
-                            &[],
-                            &exception,
-                            || {
-                                if let Some(warnings) = warnings.as_deref_mut() {
-                                    warnings.end_run();
-                                }
-                            },
-                        ));
+                        return Err(sink.run_end(&exception));
                     }
                 }
                 // A row whose subject's load throws prints none of its letters. The row of a
                 // sequence whose Bioseq the scope finds as a query shows that query's letters
-                // (line RG item X7-2b, `TabularSubjects::seen_at`).
+                // (line RG item X7-2b, `seen`).
                 if needs.rows && !subject.throws() {
-                    match tab.subjects.seen_at(q_idx, s_idx) {
+                    match seen {
                         Some(found) => found_rows_into(
                             hsp,
                             tab.query_records,
                             found.letters(),
-                            &mut query_row,
-                            &mut subject_row,
+                            &mut self.query_row,
+                            &mut self.subject_row,
                         ),
                         None => xml_rows_into(
                             hsp,
                             tab.query_records,
                             tab.letters,
-                            &mut query_row,
-                            &mut subject_row,
+                            &mut self.query_row,
+                            &mut self.subject_row,
                         ),
                     }
                     .context("BLASTN tabular rows of a final HSP")?;
@@ -414,48 +750,72 @@ pub(crate) fn write_blastn_tabular(
                     qcovhsp.of_hsp(span, span),
                     needs
                         .rows
-                        .then_some((query_row.as_slice(), subject_row.as_slice())),
+                        .then_some((self.query_row.as_slice(), self.subject_row.as_slice())),
                 );
                 // A row where NCBI has no result ends the run after the bytes before its stop.
-                if let Some(stop) =
-                    table.row(&mut buf, &mut rows, &query, &subject, kept.as_ref(), &row)
-                {
-                    return Err(crate::report::tabular::row_stop_end(
-                        writer,
-                        &buf,
-                        stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        tab.app.name(),
-                        || {
-                            if let Some(warnings) = warnings.as_deref_mut() {
-                                warnings.end_run();
-                            }
-                        },
-                    ));
+                if let Some(stop) = self.table.row(
+                    &mut self.buf,
+                    &mut rows,
+                    &query,
+                    &subject,
+                    kept.as_ref(),
+                    &row,
+                ) {
+                    let stopped = tab.subjects.stopped_subject(stop.subject, stop.lineless);
+                    return Err(sink.row_stop_end(&self.buf, stop, stopped, tab.app.name()));
                 }
-                // One printed row is one HSP; the probe marks it without changing it.
-                if let Some(probe) = probe.as_deref_mut() {
-                    writer.flush()?;
-                    probe.begin(hsp_index);
-                }
-                writer.write_all(&buf)?;
-                buf.clear();
-                if let Some(probe) = probe.as_deref_mut() {
-                    writer.flush()?;
-                    probe.end(hsp_index);
-                }
-                hsp_index += 1;
+                sink.row(&self.buf)?;
+                self.buf.clear();
+                left -= 1;
             }
         }
-        writer.ncbi_flush()?;
+        sink.lines().ncbi_flush()?;
+        Ok(())
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
-    if let (TabularKind::Commented, Some(num_queries)) = (spec.kind, tab.epilog) {
-        warn(&mut *writer, warnings)?;
-        table.epilog(writer, num_queries)?;
-        writer.ncbi_flush()?;
+
+    /// `qcovs` and `qcovus` of the group of the lists `range` of `lists`
+    /// (`SubjectCoverage::Group`), -1 for one that no field shows.
+    fn group_coverage(
+        &mut self,
+        lists: &[super::hsp::BlastnHspList],
+        range: &std::ops::Range<usize>,
+        q_offset: usize,
+        query_length: usize,
+    ) -> (i32, i32) {
+        let (ungapped, needs) = (self.tab.ungapped, self.needs);
+        let group: &[BlastnHsp] = if range.len() == 1 {
+            &lists[range.start].hsps
+        } else {
+            self.group_hsps.clear();
+            self.group_hsps.extend(
+                lists[range.clone()]
+                    .iter()
+                    .flat_map(|list| list.hsps.iter().cloned()),
+            );
+            &self.group_hsps
+        };
+        let qcovs = if needs.qcovs {
+            self.query_ranges.clear();
+            self.query_ranges.extend(group.iter().filter_map(|hsp| {
+                if hsp.starts_left_of_record(q_offset, ungapped) {
+                    super::left_of_query::non_empty_record_query_range(hsp, q_offset, ungapped)
+                } else {
+                    let from = hsp.q_start.min(hsp.q_end).saturating_sub(1) as u64;
+                    let to = hsp.q_start.max(hsp.q_end).saturating_sub(1) as u64;
+                    Some((from, to))
+                }
+            }));
+            coverage_percent(subject_covered_length(&mut self.query_ranges), query_length)
+        } else {
+            -1
+        };
+        let qcovus = if needs.qcovus {
+            uniq_subject_coverage(group, query_length, q_offset, ungapped)
+        } else {
+            -1
+        };
+        (qcovs, qcovus)
     }
-    Ok(())
 }
 
 /// The values of one HSP's row: its Seq-align's coordinates, scores and lengths (`SetFields`),
@@ -516,8 +876,8 @@ fn uniq_subject_coverage(
     if query_length == 0 {
         return -1;
     }
-    // `uniq_coverage`, an `int`, of the `TSeqPos` length. Any gapped class N throw was already
-    // raised by `gapped_insert_subject_scores_throw` before the subject loop.
+    // `uniq_coverage`, an `int`, of the `TSeqPos` length. A gapped class N throw ends every part
+    // of the query's report before its first row (`query_coverage`), so none reaches here.
     let covered = uniq_seq_coverage(hsps, q_offset, ungapped)
         .expect("gapped qcovus throw handled before subject loop") as usize;
     coverage_percent(covered, query_length)

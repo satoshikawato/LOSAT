@@ -1166,6 +1166,26 @@ impl<'a> Queries<'a> {
         }
     }
 
+    /// The Seq-ids that `-parse_deflines` read of the input records `wanted` (ascending and
+    /// distinct) of the batches before (`query_batch::DustAsks::earlier`): of those that the loop
+    /// took out of a store, as its earlier records have them (`Store::earlier_records`: the file is
+    /// read again once for all of them); `None` for a record without them or not at hand.
+    pub(super) fn earlier_ids(
+        &self,
+        wanted: &[usize],
+    ) -> Vec<Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>> {
+        let read = match self {
+            Queries::Taken(store) => store.earlier_records(wanted).and_then(|read| read.ok()),
+            _ => None,
+        };
+        match read {
+            Some(records) => (records.iter())
+                .map(|record| record.as_ref()?.believed_shared())
+                .collect(),
+            None => wanted.iter().map(|&input| self.believed(input)).collect(),
+        }
+    }
+
     /// The number of input records (when known up front; 0 for `Mode::Live`).
     pub(super) fn input_count(&self) -> usize {
         match self {

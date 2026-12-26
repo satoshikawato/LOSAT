@@ -46,6 +46,10 @@ use crate::report::shown_bioseq::FoundBioseq;
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
+    /// The ids of the query's own record (`FastaRecord::seq_loc_believed`) where `believed` may
+    /// hold an earlier record's, as which NCBI reads the query (`query_batch::RepeatQuery`): the
+    /// query's own Bioseq has them in NCBI's scope ([`SpanHolders`]). `None`: `believed`.
+    pub own: Option<&'r BelievedIds>,
     pub local_id: &'r str,
     pub title: &'r [u8],
     pub length: usize,
@@ -69,12 +73,23 @@ impl<'r> QueryRecordRef<'r> {
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
             believed: record.believed(),
+            own: record.seq_loc_believed(),
             local_id: &record.local_id,
             title: &record.title,
             length: record.seq().len(),
             letters: record.seq(),
             source: None,
         }
+    }
+
+    /// Whether the record is an earlier one's view of this query (`own`).
+    fn reads_as_earlier(self) -> bool {
+        matches!((self.own, self.believed), (Some(own), Some(held)) if !std::ptr::eq(own, held))
+    }
+
+    /// The Seq-ids that the query's own Bioseq has in NCBI's scope.
+    fn scope_ids(self) -> &'r [crate::seqid::model::ParsedSeqId] {
+        (self.own.or(self.believed)).map_or(&[], |believed| &believed.ids)
     }
 
     /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
@@ -839,13 +854,14 @@ impl FoundShown {
 
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
     /// keys find, the id looked up, and whether that id matches another query of them weakly,
-    /// `QueryIndex::found_beside_weak`: the walk of the matching handles then takes one or none) ([`SpanHolders`], made at the span's first find and read
-    /// on as a later batch's caller has more of them; a searched query by its number, a skipped
-    /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
-    /// not hold the whole span, the scope finds no single query, or the query it finds is a
-    /// searched one past the skipped records that the holders hold
-    /// ([`SpanHolders::found_holder`]). A find of several records gives the first added under
-    /// `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`].
+    /// `QueryIndex::found_beside_weak`: the walk of the matching handles then takes one or none)
+    /// ([`SpanHolders`], made at the span's first find and read on as a later batch's caller has
+    /// more of them; a searched query by its number, a skipped record by [`SKIPPED_HOLDER`] and its
+    /// number), and whether weakly: `Err` where `known` does not hold the whole span, the scope
+    /// finds no single query, or the query it finds is a searched one past the skipped records that
+    /// the holders hold ([`SpanHolders::found_holder`]). A find of several records gives the first
+    /// added under `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`]. A query
+    /// that NCBI reads as an earlier one is none (`QueryRecordRef::own`).
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -867,7 +883,7 @@ impl FoundShown {
         let holders = self.span_holders(span, known, (record, skipped))?;
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
-        match find(&holders.index) {
+        let (holder, weak) = match find(&holders.index) {
             (Some(Found::Query { weak: false, .. }), id, true) => holders
                 .first_added(id, (record, skipped))
                 .map(|item| (item, false))
@@ -885,6 +901,12 @@ impl FoundShown {
                 .map(|item| (item, weak))
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
+        }?;
+        // A query that NCBI reads as an earlier one is still a Bioseq of its own in the scope,
+        // whose record the caller holds in the earlier one's view: its find is not written.
+        match record(holder) {
+            Some(found) if found.reads_as_earlier() => Err(NotNoted::NoHolder),
+            _ => Ok((holder, weak)),
         }
     }
 
@@ -1219,7 +1241,9 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 /// past the record's end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
 /// (`blast_input.cpp:153-155`): a description line's lookup by a display id finds a skipped
 /// record (line RG item X7-3 b-6b), and of several records that hold an id the scope finds the
-/// first added, skipped or searched (`first_added`). Cloned with the call's noted Bioseqs
+/// first added, skipped or searched (`first_added`). A query that NCBI reads as an earlier one
+/// stands in the scope under its own ids ([`QueryRecordRef::own`]), and a walk that ends at it is
+/// refused (`check`). Cloned with the call's noted Bioseqs
 /// (`FoundShown`), as deltablast's batch prefetch asks a later call's finds and puts them back
 /// (`ListedTitles::seen_state`).
 #[derive(Clone, Debug)]
@@ -1317,7 +1341,7 @@ impl SpanHolders {
     /// Adds the record `found` of the holder `holder` at the next place.
     fn add(&mut self, holder: usize, found: QueryRecordRef<'_>) {
         let place = self.holders.len();
-        for id in found.believed.iter().flat_map(|believed| &believed.ids) {
+        for id in found.scope_ids() {
             self.index.add(place, id);
         }
         self.holders.push(holder);
@@ -1376,10 +1400,7 @@ impl SpanHolders {
                     .ok()
                     .map(|at| skipped_records[at].record),
             };
-            found
-                .and_then(|found| found.believed)
-                .into_iter()
-                .flat_map(|believed| &believed.ids)
+            found.map_or(&[][..], QueryRecordRef::scope_ids).iter()
         };
         let places = self.holders.len();
         let found = self
@@ -3816,6 +3837,8 @@ pub(crate) fn check(
         Named::Database(_) if run.shows() && found_load_effect(run, subject).is_none() => scopes
             .dust_bound((query, first), subject.alignment_id())
             .filter(|_| !several_kept_refused(named, run, batch)),
+        // A `-subject` record that a report of an earlier batch showed as a query.
+        Named::Record(_) if run.shows() => scopes.record_kept(subject.alignment_id()),
         _ => None,
     };
     if let Some(holder) = bound {
@@ -3882,9 +3905,8 @@ pub(crate) fn check(
             run.protein,
             (named.of_several(), to),
         )
-        // A query that NCBI reads as an earlier one (`KeptFind`) is still a Bioseq of its own in
-        // the scope, whose record the caller may hold in the earlier one's view: refused where the
-        // walk of another handle of its own key ends at it.
+        // A query that NCBI reads as an earlier one, also where the caller holds its own record
+        // (as in `span_holder`).
         .and_then(|holder| {
             match crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder) {
                 Some(_) => Err(NotNoted::NoHolder),
@@ -3895,6 +3917,9 @@ pub(crate) fn check(
     let find = match noted {
         Some(Ok(holder)) if later_handle => {
             scopes.find_to_keep(first, subject.alignment_id(), holder)
+        }
+        Some(Ok(holder)) if matches!(named, Named::Record(_)) => {
+            scopes.record_find_to_keep(subject.alignment_id(), holder)
         }
         _ => None,
     };

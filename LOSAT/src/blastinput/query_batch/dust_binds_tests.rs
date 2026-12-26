@@ -28,7 +28,10 @@ fn read_batches(
     (requested, archive): (bool, bool),
 ) -> (Vec<usize>, Option<String>, String) {
     let mut warnings = Vec::new();
-    let ids = |record: usize| batches.iter().flatten().nth(record)?.believed_shared();
+    let ids = |wanted: &[usize]| {
+        let ids_of = |&record: &usize| batches.iter().flatten().nth(record)?.believed_shared();
+        wanted.iter().map(ids_of).collect::<Vec<_>>()
+    };
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
     let mut first = 0;

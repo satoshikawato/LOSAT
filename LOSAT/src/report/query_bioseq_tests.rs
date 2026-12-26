@@ -38,6 +38,7 @@ fn records<'a>(
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
                 believed: Some(believed),
+                own: None,
                 local_id: "",
                 title,
                 length: *length,
@@ -217,6 +218,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                 after: 1,
                 record: QueryRecordRef {
                     believed: Some(believed),
+                    own: None,
                     local_id: "",
                     title,
                     length: *length,
@@ -320,6 +322,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
                 after,
                 record: QueryRecordRef {
                     believed: Some(skipped_believed),
+                    own: None,
                     local_id: "",
                     title: b"SKIPPED short rec",
                     length: 5,
@@ -371,6 +374,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
                 after: 0,
                 record: QueryRecordRef {
                     believed: Some(skipped_believed),
+                    own: None,
                     local_id: "",
                     title: b"SKIPPED other id",
                     length: 5,
@@ -427,6 +431,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
     fn title<'a>(record: &'a (BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'a> {
         QueryRecordRef {
             believed: Some(&record.0),
+            own: None,
             local_id: "",
             title: record.1,
             length: record.2,
@@ -1216,6 +1221,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
     let records = |item: usize| {
         (item == 0).then_some(QueryRecordRef {
             believed: None,
+            own: None,
             local_id: "Query_1",
             title: b"q",
             length: 5,
@@ -2654,6 +2660,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     let records = |item: usize| {
         titled.get(item).map(|&(local_id, title)| QueryRecordRef {
             believed: None,
+            own: None,
             local_id,
             title,
             length: 5,
@@ -2751,6 +2758,7 @@ fn a_split_call_notes_each_scope_apart_and_outfmt_5_reads_the_runs() {
     use crate::blastinput::query_batch::QueryScopeSpan;
     let record = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
         believed: None,
+        own: None,
         local_id,
         title: b"",
         length: 5,
@@ -2849,6 +2857,7 @@ fn the_check_of_a_generated_find() {
     let record = |item: usize| {
         (item == 0).then_some(QueryRecordRef {
             believed: None,
+            own: None,
             local_id: "Query_1",
             title: b"pq",
             length: 5,
@@ -2960,6 +2969,7 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
         (item == 0).then_some(
             QueryRecordRef {
                 believed: None,
+                own: None,
                 local_id: "myprot",
                 title: b"pq",
                 length: 5,
@@ -3057,6 +3067,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
         (h == 0).then_some(
             QueryRecordRef {
                 believed: Some(&ids),
+                own: None,
                 local_id: "",
                 title: b"one",
                 length: 3,
@@ -3146,6 +3157,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
         (item == 0).then_some(
             QueryRecordRef {
                 believed: None,
+                own: None,
                 local_id: "myprot",
                 title: b"pq",
                 length: 5,
@@ -3175,6 +3187,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
         (h == 0).then_some(
             QueryRecordRef {
                 believed: Some(&ids),
+                own: None,
                 local_id: "",
                 title: b"one",
                 length: 3,
@@ -4148,6 +4161,7 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     // none in both, take no other letters.
     let generated = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
         believed: None,
+        own: None,
         local_id,
         title: b"",
         length: 5,

@@ -686,7 +686,10 @@ impl Batches<'_> {
                     masks: &|letters| dust.masks(letters),
                     requested: false,
                     archive: false,
-                    earlier: &|record| self.inputs.query.get(record)?.believed_shared(),
+                    earlier: &|records| {
+                        let ids = |&at: &usize| self.inputs.query.get(at)?.believed_shared();
+                        records.iter().map(ids).collect()
+                    },
                 };
                 dust_warnings = scopes.bind_dusted(counted, batch, skipped, first_searched, &asks);
             }

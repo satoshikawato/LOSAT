@@ -42,9 +42,14 @@ pub(crate) struct DustAsks<'r> {
     /// Whether a report of the run is the BLAST archive, which holds the warnings: refused where
     /// NCBI's lines are not determined.
     pub(crate) archive: bool,
-    /// The Seq-ids of an input record of an earlier batch, by its number in the run.
-    pub(crate) earlier: &'r dyn Fn(usize) -> Option<std::sync::Arc<BelievedIds>>,
+    /// The Seq-ids of input records of the batches before, by their numbers in the run (ascending
+    /// and distinct), in that order: asked once a batch, where its records share an accession
+    /// with them.
+    pub(crate) earlier: &'r dyn Fn(&[usize]) -> Vec<Option<std::sync::Arc<BelievedIds>>>,
 }
+
+/// The Seq-ids of the records of the batches before that share an accession with a batch's.
+pub(super) type EarlierIds = FxHashMap<usize, std::sync::Arc<BelievedIds>>;
 
 /// The query that a batch's DUST bound a handle to, for the reports that look a database sequence
 /// with that id up (`QueryScopes::dust_bound`), and with the run's span for the later batches'
@@ -265,8 +270,8 @@ impl QueryScopes {
             QueryScopeSpan::Run => self.adding.records,
         };
         let peers = peers_of(counted, records);
-        let existing = match self.span {
-            QueryScopeSpan::Batch => Vec::new(),
+        let (existing, earlier) = match self.span {
+            QueryScopeSpan::Batch => Default::default(),
             QueryScopeSpan::Run => self.earlier_handles(&peers, records, asks.earlier),
         };
         let mut walk = Walk {
@@ -353,11 +358,12 @@ impl QueryScopes {
         let texts = scope_warnings::Texts {
             batch: records,
             before,
-            earlier: asks.earlier,
+            earlier: &earlier,
+            read_earlier: asks.earlier,
         };
         let warnings = match texts.warnings(&mut walk.failed, self.program) {
-            Some(warnings) if !walk.unexplained && (warnings.exact || !asks.archive) => {
-                warnings.lines
+            Some(lines) if !walk.unexplained && (!asks.archive || texts.exact(&walk.failed)) => {
+                lines
             }
             _ => {
                 counted.refuse_dusted(peers[0].place, records);
@@ -401,16 +407,18 @@ impl QueryScopes {
     /// that the scope resolved each to: the one kept for it, or the record whose own Seq-loc id it
     /// is, which its batch looked up. `None` for another id of a record (`gb|X.1|` of
     /// `gi|7|gb|X.1|`), which nothing may have looked up, and under `-query_loc`, whose skipped
-    /// records nothing did.
+    /// records nothing did. And the Seq-ids of those records (`earlier`, `DustAsks::earlier`).
+    #[allow(clippy::type_complexity)]
     fn earlier_handles(
         &self,
         peers: &[Peer],
         records: &[FastaRecord],
-        earlier: &dyn Fn(usize) -> Option<std::sync::Arc<BelievedIds>>,
-    ) -> Vec<(Vec<u8>, Option<usize>)> {
-        let mut found: Vec<(usize, Vec<u8>, Option<usize>)> = Vec::new();
+        earlier: &dyn Fn(&[usize]) -> Vec<Option<std::sync::Arc<BelievedIds>>>,
+    ) -> (Vec<(Vec<u8>, Option<usize>)>, EarlierIds) {
+        // The record of each handle, and whether it is one that the scope resolved to it.
+        let mut found: Vec<(usize, Vec<u8>, bool)> = Vec::new();
         let mut seen: FxHashSet<Vec<u8>> = FxHashSet::default();
-        let ranged = self.reading.query_range.is_some();
+        let mut shares: Vec<usize> = Vec::new();
         for id in peers
             .iter()
             .filter_map(|peer| records[peer.place].believed())
@@ -431,21 +439,16 @@ impl QueryScopes {
                     if held_form.accession_key() != accession {
                         continue;
                     }
+                    shares.push(record);
                     if !self.adding.kept.contains_key(held) && seen.insert(held.to_vec()) {
-                        let looked_up = !ranged
-                            && earlier(record).is_some_and(|ids| {
-                                let mut best = Vec::new();
-                                crate::seqid::relation::query_handle_into(&ids.best, &mut best)
-                                    && best == held
-                            });
-                        found.push((record, held.to_vec(), looked_up.then_some(record)));
+                        found.push((record, held.to_vec(), false));
                     }
                     if !self.adding.masked_named.has(record) {
                         continue;
                     }
                     if let Some(nameless) = held_form.nameless() {
                         if seen.insert(nameless.clone()) {
-                            found.push((record, nameless, Some(record)));
+                            found.push((record, nameless, true));
                         }
                     }
                 }
@@ -453,15 +456,39 @@ impl QueryScopes {
             for handle in (self.adding.kept_accessions.get(&accession).into_iter()).flatten() {
                 if seen.insert(handle.clone()) {
                     let kept = self.adding.kept[handle];
-                    found.push((kept, handle.clone(), Some(kept)));
+                    shares.push(kept);
+                    found.push((kept, handle.clone(), true));
                 }
             }
         }
         found.sort_by_key(|&(record, ..)| record);
-        found
+        shares.sort_unstable();
+        shares.dedup();
+        let ids: EarlierIds = if shares.is_empty() {
+            EarlierIds::default()
+        } else {
+            (shares.iter().copied().zip(earlier(&shares)))
+                .filter_map(|(record, ids)| Some((record, ids?)))
+                .collect()
+        };
+        let ranged = self.reading.query_range.is_some();
+        let mut best = Vec::new();
+        let mut looked_up = |record: usize, handle: &[u8]| {
+            best.clear();
+            !ranged
+                && ids.get(&record).is_some_and(|ids| {
+                    crate::seqid::relation::query_handle_into(&ids.best, &mut best)
+                        && best == handle
+                })
+        };
+        let handles = found
             .into_iter()
-            .map(|(_, form, held)| (form, held))
-            .collect()
+            .map(|(record, handle, resolved)| {
+                let held = (resolved || looked_up(record, &handle)).then_some(record);
+                (handle, held)
+            })
+            .collect();
+        (handles, ids)
     }
 
     /// The query that DUST bound the reported Seq-id `id` to in the scope of the searched query
@@ -599,7 +626,8 @@ impl CountedBatch {
             records,
             "NCBI BLAST+'s BLASTN writes a warning of its scope where DUST masks one of them",
         );
-        self.refusal.get_or_insert(message);
+        // In place of the message of a repeat before it, which the search follows.
+        self.refusal = Some(message);
     }
 
     fn dusted_message(&self, place: usize, records: &[FastaRecord], why: &str) -> String {

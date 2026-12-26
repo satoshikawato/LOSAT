@@ -401,6 +401,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let record = |h: usize| {
         (h == 0).then_some(QueryRecordRef {
             believed: Some(&query),
+            own: None,
             local_id: "",
             title: b"query",
             length: 10,

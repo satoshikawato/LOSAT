@@ -9422,6 +9422,7 @@ fn blastn_query_scopes(
             // (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the
             // finds of the reports before it (`check_batch_found_queries`).
             .with_batch_starts(!subject_records)
+            .with_record_finds(subject_records)
             .with_finds_kept(
                 !subject_records
                     && formats
@@ -9496,7 +9497,7 @@ fn add_batch_to_scopes<'a>(
             masks: &|letters| dust.masks(letters),
             requested: request,
             archive,
-            earlier: &|record| queries.believed(record),
+            earlier: &|records| queries.earlier_ids(records),
         };
         *warnings = scopes.bind_dusted(counted, batch.input(), skipped, searched.start, &asks);
     }
@@ -9958,9 +9959,8 @@ fn resolve_subject_finds<'r>(
 /// records that NCBI's scope finds as a query with other contents (`finds`, their parsed records
 /// `parsed`; line RG-XT item X7-6), noting the found queries' Bioseqs in `query_bioseqs` where the
 /// run's reports write them (`report::query_bioseq::check` with `Named::Record`), as the check of
-/// a database's reported sequences (`check_batch_found_queries`) does. The batch's hit lists are
-/// not finished yet (`post_process_hits_and_write`): the check sees every pair that the reports
-/// may write, and a pair that they leave out writes nothing of its note. Each format of the call is
+/// a database's reported sequences (`check_batch_found_queries`) does, in the batch's finished hit
+/// lists (`finish_record_hit_lists`). Each format of the call is
 /// judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`,
 /// 1:1 with `output_formats`, fail the call or the format alone.
 #[cold]
@@ -10036,6 +10036,7 @@ fn check_batch_subject_finds(
                 Some(Before::Unrelated) => {
                     return Some(crate::report::query_bioseq::QueryRecordRef {
                         believed: None,
+                        own: None,
                         local_id: "",
                         title: &[],
                         length: *lengths.get(query)?,
@@ -10404,13 +10405,17 @@ impl SubjectFindRun {
         (start, ranged): (usize, bool),
         query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
-        program: &str,
+        args: &BlastnArgs,
     ) -> Result<()> {
         match (query_scopes, self.parsed.get()) {
             (Some(scopes), Some(parsed)) if !self.finds.finds().is_empty() => {
+                // The pairs that the reports show, whose lookups the scope keeps for the later
+                // batches (`QueryScopes::record_find_to_keep`).
+                let mut hit_lists = batch_hit_lists.to_vec();
+                finish_record_hit_lists(&mut hit_lists, batch_lengths, args);
                 check_batch_subject_finds(
                     (&self.finds, parsed),
-                    batch_hit_lists,
+                    &hit_lists,
                     (output_formats, refusals),
                     hits_collected,
                     (queries, kept_before(kept, &self.taken, start)),
@@ -10419,7 +10424,7 @@ impl SubjectFindRun {
                     (start, ranged),
                     scopes,
                     query_bioseqs,
-                    program,
+                    args.app().name(),
                 )
             }
             _ => Ok(()),
@@ -11385,11 +11390,13 @@ fn run_in_pool(
             (start, ranged),
             query_scopes.as_ref(),
             &mut query_bioseqs,
-            args.app().name(),
+            &args,
         ) {
             write_refusal_warnings!();
             return Err(error);
         }
+        // NCBI reads the next batch by what the scope found for the records reported.
+        query_bioseqs.hand_finds_to(query_scopes.as_mut());
         if let SubjectSource::Database(database) = source {
             for hit_list in batch_hit_lists.iter_mut().flatten() {
                 drop_hsps_of_score_zero(hit_list);

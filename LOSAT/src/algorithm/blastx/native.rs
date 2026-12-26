@@ -139,23 +139,6 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2537-2537
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2554-2557
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3468-3468
-/// The count of the run's query records into its batches (`BatchCount`), of a `-subject` search
-/// (`subject`) or one that writes outfmt 5 (`xml`) in the run's scope; its refusals name the name
-/// that the run's scopes (`QueryScopes`) name.
-fn run_batch_count(
-    args: &BlastxArgs,
-    program: super::args::ProgramName,
-    (subject, xml): (bool, bool),
-) -> Option<crate::blastinput::query_batch::BatchCount> {
-    crate::blastinput::query_batch::BatchCount::of_search(
-        args.parse_deflines,
-        subject,
-        xml,
-        program.upper,
-    )
-    .map(|count| count.named(program.refusal))
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3479-3479
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:198-200
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-735
@@ -182,6 +165,23 @@ fn open_subject_input(
         )),
         (None, None) => Err(crate::blastinput::app::missing_subject_error()),
     }
+}
+
+/// The count of the run's query records into its batches (`BatchCount`), of a `-subject` search
+/// (`subject`) or one that writes outfmt 5 (`xml`) in the run's scope; its refusals name the name
+/// that the run's scopes (`QueryScopes`) name.
+fn run_batch_count(
+    args: &BlastxArgs,
+    program: super::args::ProgramName,
+    (subject, xml): (bool, bool),
+) -> Option<crate::blastinput::query_batch::BatchCount> {
+    crate::blastinput::query_batch::BatchCount::of_search(
+        args.parse_deflines,
+        subject,
+        xml,
+        program.upper,
+    )
+    .map(|count| count.named(program.refusal))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:213-217
@@ -1503,6 +1503,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         let record = queries.get(query.checked_sub(first)?)?;
         Some(QueryRecordRef {
             believed: Some(record.believed()?),
+            own: record.seq_loc_believed(),
             local_id: &record.internal_id,
             title: &record.title,
             length: record.sequence.len(),
@@ -1913,6 +1914,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             let record = queries.get(query.checked_sub(first)?)?;
             Some(crate::report::query_bioseq::QueryRecordRef {
                 believed: Some(record.believed()?),
+                own: record.seq_loc_believed(),
                 local_id: &record.internal_id,
                 title: &record.title,
                 length: record.sequence.len(),
@@ -2502,6 +2504,7 @@ impl<'a> SubjectRecords<'a> {
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed: Some(believed?),
+                        own: None,
                         local_id: &skipped.internal_id,
                         title: &[],
                         length,
@@ -2622,6 +2625,7 @@ fn query_record_ref(
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
     Some(crate::report::query_bioseq::QueryRecordRef {
         believed: Some(record.believed()?),
+        own: record.seq_loc_believed(),
         local_id: &record.internal_id,
         title: &record.title,
         length: record.sequence.len(),

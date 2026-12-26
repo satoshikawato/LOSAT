@@ -895,6 +895,7 @@ fn a_found_subject_reads_the_found_query_letters() {
     let found = crate::report::shown_bioseq::FoundBioseq::of_generated(
         crate::report::query_bioseq::QueryRecordRef {
             believed: None,
+            own: None,
             local_id: "Query_1",
             title: b"q",
             length: 6,
@@ -1557,6 +1558,7 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
     let found = crate::report::shown_bioseq::FoundBioseq::of_query(
         crate::report::query_bioseq::QueryRecordRef {
             believed: Some(&query_ids),
+            own: None,
             local_id: "Query_1",
             title: b"q",
             length: 8,

@@ -1220,6 +1220,19 @@ the report after its prolog, with `-sorthits 0` too (rows `.hs.sp2.0.reject`, `.
 have `-evalue 1e-10`, which leaves out the chance hits of the random residues: one of them, of the first, would end the
 hit.
 
+Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
+`runend/q_ej*` of `runend/make_runend.py`): LOSAT refuses two such records next to each other only where NCBI's output
+shows them. In the rows `.end.sh2.0` (the m2 pair, `-sorthits 2`, five programs) the first query's report ends the run
+and a later query has the pair, which NCBI never writes: LOSAT writes NCBI's bytes, error and exit status. BLASTP and
+BLASTN need no environment variable there (`t5/ppig1`, `t5/npig1` with `t5/thr_qy.faa`, `t5/thr_nqy.fna`; exit status
+255); the other three end as the rows `db.runend.*` do (`ids/pdupe_at` or `ids/ndupe_at` in a list with a database
+without an accession table, `PRE_FETCH_SEQS_LIMIT=0`; exit status 2). `.end.pf.0` is the same with `ids/pfound_v5`'s
+pair in the search's order. In the rows `.end.one.*` one query has both, so the report that holds the pair ends the
+run. NCBI writes the description table before the first alignment ends the run, so the pair shows only in the lines
+of the table: LOSAT refuses it with BLASTN's 500 lines (`.end.one.0.reject`) and BLASTP's two
+(`.end.one.nd2.0.reject`), and writes NCBI's report with none (`.end.one.nd0.0`), with one, which comes before the pair
+(`.end.one.nd1.0`), and with `-html`, whose first line ends the run before it is written (`.end.one.nd2.html.0`).
+
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then
 `gnl|BL_ORD_ID|2`, its own number, `gnl|BL_ORD_ID|6`, the number of no sequence, and `gnl|BL_ORD_ID|1`, the
@@ -3552,6 +3565,10 @@ translations of ndq and nb3 hit `ids/pdupe_at`'s `gb|EEE00006.1|` copies and `id
 `.nvw.6s` run under `-negative_taxids 999999 -no_taxid_expansion`, a taxid list that applies (without
 `-no_taxid_expansion` and without `taxonomy4blast.sqlite3` both programs drop it), under which LOSAT refuses a title
 that a reached batch's Seq-aligns read: so they tell a subject that the run never reads from one that they read.
+`q_nhma.fna` (row `db.runend.tx.nhma.6s`, line WPUB SORT) is `q_ma.fna` after a query without hits
+(`ids/nsort_q4.fna`'s q0): TBLASTX writes a custom table in one report call for all queries, and a query without hits
+keeps its number there, so FAM A's titles are still those of a report after the run's end. The queries `q_ej*` are those
+of the rows `db.sortjoin.<program>.end.*` ("Two records that match, in a run that a load ends", above).
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

@@ -245,11 +245,13 @@ export class ThreadHost {
         if (Atomics.compareExchange(slot.state, 0, SLOT_READY, SLOT_RUNNING) === SLOT_READY) return slot;
       }
       // Also one that became ready since the look above: the wait then returns at once and the next look takes it.
+      // Past the deadline, only such a one.
+      const late = performance.now() > deadline;
       const coming = this.slots.find((slot) => {
         const state = Atomics.load(slot.state, 0);
-        return state === SLOT_PREPARING || state === SLOT_READY;
+        return state === SLOT_READY || (state === SLOT_PREPARING && !late);
       });
-      if (coming === undefined || performance.now() > deadline) return undefined;
+      if (coming === undefined) return undefined;
       Atomics.wait(coming.state, 0, SLOT_PREPARING, 50);
     }
   }

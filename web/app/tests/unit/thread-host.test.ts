@@ -195,13 +195,19 @@ describe('ThreadHost', () => {
     threads.terminate();
   });
 
-  it('takes a thread worker that becomes ready between its two looks at the slots', async () => {
+  it.each([
+    ['', 0],
+    [', also when the time to wait for it has just passed', 10_000],
+  ])('takes a thread worker that becomes ready between its two looks at the slots%s', async (_when, passesMs) => {
     const { threads, workers } = host('ready-and-start', 5_000);
     await threads.prepare(1);
     expect(threads.spawn(1000)).toBe(1);
     expect(workers[0]!.returns()).toBe(true);
     const state = workers[0]!.state!;
     const compareExchange = Atomics.compareExchange.bind(Atomics) as typeof Atomics.compareExchange;
+    const now = performance.now.bind(performance);
+    let passed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + passed);
     let looks = 0;
     const spy = vi.spyOn(Atomics, 'compareExchange').mockImplementation(((
       cells: Int32Array,
@@ -214,6 +220,7 @@ describe('ThreadHost', () => {
       if (cells.buffer === state.buffer && expected === SLOT_READY && ++looks === 1) {
         expect(found).toBe(SLOT_PREPARING);
         Atomics.store(state, 0, SLOT_READY);
+        passed = passesMs;
       }
       return found;
     }) as typeof Atomics.compareExchange);
@@ -221,6 +228,7 @@ describe('ThreadHost', () => {
       expect(threads.spawn(3000)).toBe(2);
     } finally {
       spy.mockRestore();
+      clock.mockRestore();
     }
     expect(looks).toBe(2);
     expect(workers[0]!.starts).toEqual([1, 2]);

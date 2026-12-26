@@ -52,6 +52,11 @@ pub(crate) struct SeqMap<'a> {
 }
 
 impl<'a> SeqMap<'a> {
+    /// Whether this sequence map reads a protein Bioseq.
+    pub(crate) fn is_protein(&self) -> bool {
+        self.protein
+    }
+
     /// Whether the map's letters can be the gap character `-`: a protein's (a stored gap, a gap
     /// residue), or a nucleotide's where a segment's data are IUPACna, whose bytes the letters are
     /// as they are (`data_range_letters`: a `-`, or on the minus strand a byte that is not an

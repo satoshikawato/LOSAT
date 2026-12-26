@@ -3430,7 +3430,7 @@ fn translated_sections_read_the_found_record_in_a_subjects_place() {
             let group = blastp_report_group(
                 view.report_sort(sort),
                 0,
-                (&rows, &[]),
+                (&rows, crate::report::hit_sort::GivenScores::NONE),
                 &titles,
                 section_joins(&parsed),
             )
@@ -3526,7 +3526,7 @@ fn subjects_found_as_one_query_share_its_row() {
         let group = blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(&parsed),
         )

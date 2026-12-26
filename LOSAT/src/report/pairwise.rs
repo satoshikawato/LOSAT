@@ -5231,8 +5231,8 @@ impl SectionRows {
 /// a program's merge reads. `is_query` tells which subjects are the query's own Bioseq and `found`
 /// whether the Bioseqs that NCBI's scope finds for the query and each subject are proteins
 /// (`OfQuery::molecules`, which the section's merge reads as the report does, `Hsps::set_found`).
-/// `hits` holds the section's hits with the `seq_` scores that `-sorthits 3` compares
-/// (`PairwiseConfig::seq_scores`: blast_formatter's archive; a search has none) and `strandless`
+/// `hits` holds the section's hits with what the archive's Seq-aligns give of them for its sorts
+/// (`GivenScores`: blast_formatter's archive; none for a search) and `strandless`
 /// those whose translated query row has neither strand (`PairwiseConfig::strandless_query_rows`:
 /// blast_formatter's archive of BLASTX or TBLASTX; a search has none). `parsed` holds
 /// the subjects with parsed Seq-ids by subject index and the records that the query's report
@@ -5245,7 +5245,7 @@ pub(crate) fn anchored_section_stop(
     num_alignments: usize,
     q_idx: usize,
     rows: SectionRows,
-    hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    hits: (&[PairwiseHit], super::hit_sort::GivenScores<'_>),
     strandless: &[u32],
     subject_titles: &[Arc<[u8]>],
     (parsed, records): (
@@ -6913,7 +6913,7 @@ impl<'a> AnchoredFinds<'a> {
                 num_alignments,
                 q_idx,
                 rows(q_idx),
-                (hits, &[]),
+                (hits, super::hit_sort::GivenScores::NONE),
                 &[],
                 titles,
                 (parsed, self.found),

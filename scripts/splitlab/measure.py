@@ -21,7 +21,7 @@ def delta(label,row,ref):
         return [label,k,pos,x[:pos].count(b'\n')+1,str(x[pos:pos+130]),str(y[pos:pos+130])]
 def run(case,parsed,surface,version=4,diag=False):
     casekey=case+'-'+str(parsed)+'-'+surface+'-'+str(version)
-    fast=case=="fast"
+    fast=case in ("fast","swiss")
     task="blastp-fast" if fast else "blastp"
     with tempfile.TemporaryDirectory(dir=".") as td:
         root=Path(td)
@@ -31,6 +31,11 @@ def run(case,parsed,surface,version=4,diag=False):
         if case in hashes: assert [info["db_fasta_sha"],info["query_sha"]]==hashes[case]
         mode=surface if surface in ("run","collect","batches","typed") else "cli"
         arms=[(k,mode,'base') for k in "ABCD"]
+        if surface=="consume":
+            arms=[("A",m,"base") for m in ("run","collect","typed","batches")]
+        if surface=="settings":
+            key="C" if parsed else "A"
+            arms=[(key,"cli",n) for n in ("base","20000","32000")]+[("D" if parsed else "B","cli","wide")]
         if surface=="controls":
             arms += [(k,mode,n) for k in "AC" for n in ('20000','32000','0')]
             arms += [(k,mode,n) for k in "BD" for n in ('wide','adapt','off')]

@@ -1710,8 +1710,8 @@ Rebuilding less:
   lookup hit to its word before it looks up the hit's query context (`pair_extend::extend_offset_pairs`, its form
   `EXT_FIRST`), as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
   that was found). The extension reads neither the context nor its bounds (the query's sentinels end it), so the same
-  hits extend to the same words; a hit whose word is not found does nothing more. The order before looked up the context,
-  its cutoff and the diagonal of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
+  hits extend to the same words; a hit whose word is not found does nothing more. The order before looks up the context
+  of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
   nothing to extend), the small-query table (its extension takes the context's bounds), nor with LOSAT_DEBUG_BLASTN, the
   debug window or blastn traces, which print or count a hit before its extension (`x_reach!` marks the form per batch).
   Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions

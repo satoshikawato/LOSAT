@@ -18,8 +18,9 @@
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `x_push_ungapped`, `mask_lookup_index`,
 //! `packed_kmer_at_seed_mask` and `X_HIT_AHEAD`). Its functions are the statements of the scan's
-//! closures that were there, in their order; the strips folds of `x_pair_seed.rs` and
-//! `x_pair_seed_disc.rs` copy those statements one by one, so their order is kept here. What the
+//! closures that were there. The strips folds of `x_pair_seed.rs` and `x_pair_seed_disc.rs` copy
+//! them, so the steps that read or write the diagonal table and save a hit keep their order here;
+//! a value is read where it is used (the ungapped cutoff after the ungapped extension). What the
 //! steps read that is the same for every pair of a chunk is the batch's word finder
 //! (`prelim_subject::ScanBatch`) and `PairExtendInputs` (the chunk's own values), and what they
 //! write is `PairExtendState`, both built once per chunk; what changes from pair to pair is

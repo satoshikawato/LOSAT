@@ -1406,7 +1406,7 @@ fn advise_partial(hashtable: Shared<u32>, ranges: &[(usize, usize)]) -> usize {
 /// in increasing query offset (reading) order, the prefault round's writes (`Touch`), the ranges
 /// it advised (`advised`: `select_advice`'s start addresses and bytes) and the chunks whose words
 /// its marks took (`marked_chunks`: the first, then the later ones up to the one after which every
-/// region was marked at half or more, or all of them; 0 without the round).
+/// region whole inside the table was marked at half or more, or all of them; 0 without the round).
 #[derive(Clone, Debug, Default)]
 pub(super) struct OnceStats {
     pub(super) chunks: usize,
@@ -1560,9 +1560,9 @@ fn fill_chunked(
     // The prefault round (module documentation) runs where `hashtable` holds a whole region of
     // `PREFAULT_RULE`'s pages (by address; a table of 4 MiB or more always does), before the first
     // phase B and after the marks (phase A of the first chunk of the processing order, then
-    // `Fill::mark` on the later chunks until every region is marked at half or more,
-    // `every_region_at_half`) and the choice they give (`choose`). Without it the readers' marks
-    // have no rows.
+    // `Fill::mark` on the later chunks until every region whole inside the table is marked at half
+    // or more, `every_region_at_half`) and the choice they give (`choose`). Without it the
+    // readers' marks have no rows.
     // (The words of `hashtable`: its cells, or with LOSAT_X_MB24 the words that hold them.)
     let offset = page_offset(shared.hashtable.ptr);
     let pages = pages_of(offset, shared.hashtable.len);
@@ -1709,9 +1709,9 @@ fn fill_chunked(
                 for k in 0..chunks {
                     let current = bounds(k);
                     // In the first chunk (with `round_on`) the readers mark their words' pages,
-                    // then those of the later chunks until every region is marked at half or more,
-                    // and the prefault round runs before phase B; the later chunks' phases run
-                    // neither.
+                    // then those of the later chunks until every region whole inside the table is
+                    // marked at half or more, and the prefault round runs before phase B; the later
+                    // chunks' phases run neither.
                     let mark = round_on && k == 0;
                     // SAFETY: phase C of the chunk before and phase A of reader `i < parts` (all
                     // phases; the span fits `shape.half`, `read`).
@@ -1799,9 +1799,9 @@ fn fill_chunked(
         for k in 0..chunks {
             let current = bounds(k);
             // In the first chunk (with `round_on`) the readers mark their words' pages, then those
-            // of the later chunks until every region is marked at half or more (`Fill::mark`), and
-            // the prefault round runs before phase B (`Fill::prefault`); the later chunks' phases
-            // run neither.
+            // of the later chunks until every region whole inside the table is marked at half or
+            // more (`Fill::mark`), and the prefault round runs before phase B (`Fill::prefault`);
+            // the later chunks' phases run neither.
             let mark = round_on && k == 0;
             run_phase(&mut clock, 0, parts, in_pool, |a| {
                 if k > 0 {

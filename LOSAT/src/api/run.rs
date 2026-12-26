@@ -1225,7 +1225,7 @@ fn refusal_end(
 /// an earlier error of the import, the call goes on with its records (`CallQueries::default`).
 pub(super) fn refused_inputs(
     command: &Commands,
-    refused: (Error, Option<Role>),
+    refused: (Error, bool),
     log: &mut RunLog,
     diagnostics: &mut (dyn Write + Send),
     before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,

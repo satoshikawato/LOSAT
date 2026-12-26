@@ -66,15 +66,28 @@ fn test_run() -> &'static str {
 }
 
 /// Whether cargo compiled the running test binary in the tree it runs in: cargo keeps its records
-/// of what it built (`.fingerprint`) in the profile directory whose `deps/` holds the test binary,
-/// and in the build directory when `build.build-dir` puts the test binaries there (cargo 1.92.0,
-/// tried on 2026-12-24 with and without it). An extracted nextest archive holds the test binaries
-/// without those records.
+/// of what it built beside the directory that holds the test binary, under the target directory or
+/// under `build.build-dir` where that is set. Tried with and without it:
+/// cargo 1.92.0 (2026-12-24): `debug/deps/common-<hash>` and `debug/.fingerprint/`;
+/// cargo 1.101.0 (2026-12-26): `debug/build/losat/<hash>/out/common-<hash>` and
+/// `debug/build/losat/<hash>/fingerprint/`, one directory for each unit.
+/// An extracted nextest archive holds the test binaries without those records.
 fn compiled_in_this_tree() -> bool {
     let exe = std::env::current_exe().expect("the path of the test binary");
-    exe.parent()
-        .and_then(Path::parent)
-        .is_some_and(|profile| profile.join(".fingerprint").is_dir())
+    has_cargos_records(&exe)
+}
+
+/// `compiled_in_this_tree` of the test binary `exe`.
+fn has_cargos_records(exe: &Path) -> bool {
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let records = if dir.ends_with("out") {
+        "fingerprint"
+    } else {
+        ".fingerprint"
+    };
+    dir.with_file_name(records).is_dir()
 }
 
 /// The example `name`, built by `cargo build --example` at the first call of a run of the tests
@@ -103,8 +116,8 @@ pub(crate) fn example_binary(name: &str) -> PathBuf {
     if !compiled_in_this_tree() {
         assert!(
             example.is_file(),
-            "{} is missing, and the test binary was not compiled in this tree (no `.fingerprint` \
-             beside its `deps/`), so cargo cannot build the example here without building every \
+            "{} is missing, and the test binary was not compiled in this tree (no records of cargo's \
+             beside its directory, `has_cargos_records`), so cargo cannot build the example here without building every \
              crate again: a nextest archive includes debug/examples (.github/nextest.toml)",
             example.display()
         );
@@ -211,7 +224,7 @@ fn every_feature_of_the_package_is_listed() {
 }
 
 /// `compiled_in_this_tree` reads where cargo keeps its records. The dep-info that rustc writes for
-/// the test binary (`<binary>.d`, beside it in `deps/`) is a second sign of the same fact, which an
+/// the test binary (`<binary>.d`, beside it) is a second sign of the same fact, which an
 /// extracted nextest archive does not carry either. A cargo that moves its records but leaves the
 /// dep-info beside the binary, or the reverse, fails here. A cargo that moves both passes here, and
 /// the examples then run without a build.
@@ -222,9 +235,31 @@ fn the_test_binary_has_cargos_records_exactly_when_it_has_its_dep_info() {
     assert_eq!(
         compiled_in_this_tree(),
         dep_info.is_file(),
-        "`.fingerprint` beside the `deps/` of {} and its dep-info {} disagree on whether cargo \
+        "cargo's records of {} (`has_cargos_records`) and its dep-info {} disagree on whether cargo \
          compiled it in this tree",
         exe.display(),
         dep_info.display()
     );
+}
+
+/// The test binary's place and its records in both layouts of cargo's build directory, and the same
+/// place without them, as in an extracted nextest archive.
+#[test]
+fn cargos_records_are_found_in_both_layouts_and_not_in_an_archive() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("library_examples_layouts_{}", std::process::id()));
+    for (exe, records) in [
+        ("debug/deps/common-1", "debug/.fingerprint"),
+        (
+            "debug/build/losat/1/out/common-1",
+            "debug/build/losat/1/fingerprint",
+        ),
+    ] {
+        let exe = root.join(exe);
+        std::fs::create_dir_all(exe.parent().unwrap()).expect("make the binary's directory");
+        assert!(!has_cargos_records(&exe), "{}", exe.display());
+        std::fs::create_dir_all(root.join(records)).expect("make the directory of the records");
+        assert!(has_cargos_records(&exe), "{}", exe.display());
+    }
+    std::fs::remove_dir_all(&root).expect("remove the test's directory");
 }

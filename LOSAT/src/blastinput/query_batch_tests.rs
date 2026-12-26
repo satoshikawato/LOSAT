@@ -234,7 +234,14 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             assert!(!scope.add_after_refusal(None, one(held), &made(one(held)), (0, 2)));
         } else {
             assert!(!scope
-                .add(None, one(held), &made(one(held)), (0, 2), program, program)
+                .add(
+                    None,
+                    &believed(held),
+                    &made(one(held)),
+                    (0, 2),
+                    program,
+                    program,
+                )
                 .unwrap());
         }
         scope
@@ -272,7 +279,14 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                     "{id:?} {refused}"
                 );
                 assert!(!scope
-                    .add(None, one(id), &made(one(id)), (1, 2), program, program)
+                    .add(
+                        None,
+                        &believed(id),
+                        &made(one(id)),
+                        (1, 2),
+                        program,
+                        program
+                    )
                     .unwrap());
             }
             let scope = holding(&pir_accession, program, refused);

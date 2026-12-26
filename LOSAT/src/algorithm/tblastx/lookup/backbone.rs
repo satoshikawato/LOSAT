@@ -216,7 +216,7 @@ pub trait XHit: Copy + Default + Send + Sync + 'static {
     unsafe fn x_copy(dst: *mut Self, src: &[i32]);
 
     /// The hit at `p` read with one volatile load (not taken out of a vector register by the
-    /// compiler, `x_cell_avx2_defer_masked`).
+    /// compiler, `x_pack_batch_avx2`).
     ///
     /// # Safety
     /// `p` must point to a hit.

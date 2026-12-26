@@ -29,7 +29,6 @@ fn cell_modes() -> Vec<XCellTest> {
     if x_avx2_available() {
         modes.push(XDiagMode::Avx2);
         modes.push(XDiagMode::Avx2Defer);
-        modes.push(XDiagMode::Avx2DeferMasked);
     } else {
         eprintln!("no AVX2 on this CPU: the AVX2 batch is not compared");
     }
@@ -334,22 +333,7 @@ fn run_cells(
                 assert!(x_avx2_available());
                 // SAFETY: the CPU has AVX2 (asserted above).
                 counted += unsafe {
-                    x_cell_avx2_defer(hits, *s, &mut table, test, &mut candidate, &mut buffer)
-                };
-            }
-            #[cfg(target_arch = "x86_64")]
-            XDiagMode::Avx2DeferMasked => {
-                assert!(x_avx2_available());
-                // SAFETY: the CPU has AVX2 (asserted above).
-                counted += unsafe {
-                    x_cell_avx2_defer_masked(
-                        hits,
-                        *s,
-                        &mut table,
-                        test,
-                        &mut candidate,
-                        &mut buffer,
-                    )
+                    x_cell_avx2_overlap(hits, *s, &mut table, test, &mut candidate, &mut buffer)
                 };
             }
             #[cfg(any(
@@ -542,82 +526,28 @@ fn batched_cells_equal_the_per_hit_test_at_every_edge_of_the_test() {
     assert!(calls > 1000, "the edges must give candidates: {calls}");
 }
 
-// ---- EXPERIMENT (LOSAT_X_BPMASKED): the masked batch against the deferred calls ----
+// ---- EXPERIMENT (LOSAT_X_BPDEFER): blastp's cell test against the per-hit test ----
 
-/// blastp's default cell test (the masked batch) against the one `LOSAT_X_BPMASKED=0` runs
-/// (LOSAT_X_BPDEFER's deferred calls), from the same table, on cells of every size, with
-/// entries at every edge of the test and random bits, and later cells on the entries earlier
-/// cells and their calls wrote: the same calls in the same order with the same arguments, and
-/// the same bits in every entry of the table.
+/// [`x_cell_avx2_overlap`] against the per-hit test on cells of every size to 40 and three longer
+/// ones, of `i32` and of `u16` hits, with entries at every edge of the test and random bits, and
+/// later cells on the entries earlier cells and their calls wrote: the same calls in the same
+/// order with the same arguments, and the same bits in every entry of the table.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn the_masked_batch_equals_the_deferred_calls() {
+fn the_overlapped_batches_equal_the_per_hit_test() {
     if !x_avx2_available() {
+        eprintln!("no AVX2 on this CPU: the overlapped batches are not compared");
         return;
     }
-    let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
-    let masked = XCellTest::Diag(XDiagMode::Avx2DeferMasked);
-    let mut seed = 0xa5ced_u64;
-    let size = 2048usize;
-    let mask = (size - 1) as i32;
-    let mut calls = 0;
-    for (window, word_size) in [(40, 3), (4, 3), (2, 2)] {
-        for diag_offset in DIAG_OFFSETS {
-            for n in HIT_COUNTS {
-                let test = XDiagTest {
-                    diag_offset,
-                    window,
-                    word_size,
-                    prefetch: 0,
-                };
-                let s0 = (next(&mut seed) % 4000) as i32;
-                let entries: Vec<DiagStruct> = (0..size)
-                    .map(|j| {
-                        let r = next(&mut seed);
-                        if r & 3 == 0 {
-                            entry_of(next(&mut seed))
-                        } else {
-                            entry_of(adversarial_entry(j + r as usize, s0, test))
-                        }
-                    })
-                    .collect();
-                let cells: Vec<(i32, Vec<i32>)> = [0, 1, 2, window]
-                    .iter()
-                    .map(|&step| (s0 + step, distinct_offsets(&mut seed, size, n, 0)))
-                    .collect();
-                let mut want_table = entries.clone();
-                let want = run_cells(deferred, 0, &mut want_table, mask, test, &cells);
-                let mut got_table = entries;
-                let got = run_cells(masked, 0, &mut got_table, mask, test, &cells);
-                assert_eq!(got, want, "{n} hits {test:?}: candidate calls");
-                let at = got_table
-                    .iter()
-                    .zip(&want_table)
-                    .position(|(a, b)| a.raw_bits() != b.raw_bits());
-                assert!(at.is_none(), "{n} hits {test:?}: entry {at:?}");
-                calls += want.len();
-            }
-        }
-    }
-    assert!(calls > 1000, "the tables must give candidates: {calls}");
-}
-
-/// [`x_cell_avx2_overlap`] (each small cells' form) against the deferred calls, on the tables and
-/// cells of `the_masked_batch_equals_the_deferred_calls`: the same calls in the same order with
-/// the same arguments, the same count and the same bits in every entry.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn the_overlapped_batches_equal_the_deferred_calls() {
-    if !x_avx2_available() {
-        return;
-    }
-    fn overlap<const SMALL: u8>(
+    /// The calls for `cells` with hits of type `H`; each cell's hits are followed by eight values
+    /// that are not hits, as a table's padding may be.
+    fn overlapped<H: XHit>(
         entries: &mut [DiagStruct],
         mask: i32,
         test: XDiagTest,
         cells: &[(i32, Vec<i32>)],
+        hit: fn(i32) -> H,
     ) -> Vec<Call> {
         let mut calls = Vec::new();
         let mut table = XDiagTable::new(entries, mask);
@@ -628,29 +558,23 @@ fn the_overlapped_batches_equal_the_deferred_calls() {
             extend(q, s, entry, test.diag_offset);
         };
         for (s, hits) in cells {
-            // SAFETY: the CPU has AVX2 (checked by the test).
+            let padded: Vec<H> = hits.iter().copied().chain(1990..1998).map(hit).collect();
+            let hits = &padded[..hits.len()];
+            // SAFETY: the CPU has AVX2 (checked by the test); eight values follow the hits.
             counted += unsafe {
-                x_cell_avx2_overlap::<SMALL, _, _>(
-                    hits,
-                    *s,
-                    &mut table,
-                    test,
-                    &mut candidate,
-                    &mut buffer,
-                )
+                x_cell_avx2_overlap(hits, *s, &mut table, test, &mut candidate, &mut buffer)
             };
         }
-        assert_eq!(counted as usize, calls.len());
+        assert_eq!(counted as usize, calls.len(), "{test:?}: candidate count");
         calls
     }
-    let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
     let mut seed = 0x0e41a_u64;
     let size = 2048usize;
     let mask = (size - 1) as i32;
     let mut calls = 0;
-    for (window, word_size) in [(40, 3), (4, 3), (2, 2)] {
+    for (window, word_size) in [(40, 3), (4, 3), (2, 2), (1, 0)] {
         for diag_offset in DIAG_OFFSETS {
-            for n in HIT_COUNTS {
+            for n in (0..=40).chain([64, 333, 1024]) {
                 let test = XDiagTest {
                     diag_offset,
                     window,
@@ -673,18 +597,18 @@ fn the_overlapped_batches_equal_the_deferred_calls() {
                     .map(|&step| (s0 + step, distinct_offsets(&mut seed, size, n, 0)))
                     .collect();
                 let mut want_table = entries.clone();
-                let want = run_cells(deferred, 0, &mut want_table, mask, test, &cells);
-                let arms: [fn(&mut [DiagStruct], i32, XDiagTest, &[(i32, Vec<i32>)]) -> Vec<Call>;
-                    3] = [overlap::<1>, overlap::<2>, overlap::<3>];
-                for (arm, run) in arms.into_iter().enumerate() {
-                    let mut got_table = entries.clone();
-                    let got = run(&mut got_table, mask, test, &cells);
-                    assert_eq!(got, want, "arm {arm} {n} hits {test:?}: candidate calls");
-                    let at = got_table
+                let want = run_cells(PER_HIT, 0, &mut want_table, mask, test, &cells);
+                let mut table32 = entries.clone();
+                let mut table16 = entries;
+                let got32 = overlapped(&mut table32, mask, test, &cells, |q| q);
+                let got16 = overlapped(&mut table16, mask, test, &cells, |q| q as u16);
+                for (what, got, table) in [("i32", got32, table32), ("u16", got16, table16)] {
+                    assert_eq!(got, want, "{n} {what} hits {test:?}: candidate calls");
+                    let at = table
                         .iter()
                         .zip(&want_table)
                         .position(|(a, b)| a.raw_bits() != b.raw_bits());
-                    assert!(at.is_none(), "arm {arm} {n} hits {test:?}: entry {at:?}");
+                    assert!(at.is_none(), "{n} {what} hits {test:?}: entry {at:?}");
                 }
                 calls += want.len();
             }
@@ -2287,7 +2211,7 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
     ];
     #[cfg(target_arch = "x86_64")]
     {
-        let masked = XCellTest::Diag(XDiagMode::Avx2DeferMasked);
+        let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
         let avx2 = XCellCpu {
             avx2: true,
             cross: true,
@@ -2310,10 +2234,10 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
             (avx2, true, true, 0, XCellTest::Cross { defer: true }),
             (avx2, true, true, 2, XCellTest::Cross128),
             (avx2, true, false, 2, XCellTest::Cross128),
-            (avx2, false, true, 1, masked),
-            (avx2, false, true, 2, masked),
-            (avx2_no_popcnt, true, true, 1, masked),
-            (avx2_no_popcnt, true, true, 2, masked),
+            (avx2, false, true, 1, deferred),
+            (avx2, false, true, 2, deferred),
+            (avx2_no_popcnt, true, true, 1, deferred),
+            (avx2_no_popcnt, true, true, 2, deferred),
             (sse41, true, true, 1, XCellTest::Cross128),
             (sse41, true, false, 1, XCellTest::Cross128),
             (sse41, true, true, 2, XCellTest::Cross128),

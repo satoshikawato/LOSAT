@@ -1,0 +1,67 @@
+name: Kappa reference build
+on:
+  push:
+    branches: ['codex/kappa-proteomes-bc779711']
+permissions:
+  contents: read
+  actions: read
+env:
+  RUST_MIN_STACK: "8388608"
+  NCBI_DONT_USE_NCBIRC: "1"
+  NCBI_DONT_USE_LOCAL_CONFIG: "1"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
+            LOSAT/src
+            LOSAT/build
+            scripts/kprof
+      - run: |
+          mkdir -p out
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          rustc +1.92.0 -Vv | tee out/rust
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat
+          cp LOSAT/target/release/losat out/dev
+          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/source.sha256
+          sha256sum out/dev
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baseline
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - run: |
+          set -euo pipefail
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          mkdir -p tune
+          makeblastdb -dbtype prot -in LOSAT/tests/fasta/AP027131.faa -out db
+          gcc -shared -fPIC -O2 scripts/kprof/pc.c -o pc.so -ldl
+          for t in blastp blastp-fast; do
+            args=(-task "$t" -query LOSAT/tests/fasta/AP027078.faa -db db -outfmt 6 -num_threads 4)
+            blastp "${args[@]}" -out ref
+            LOSAT_TIMING=1 out/dev blastp "${args[@]}" -out test 2> tune/$t.log
+            LD_PRELOAD=$PWD/pc.so out/dev blastp "${args[@]}" -out diag
+            python3 scripts/kprof/sym.py out/dev >tune/$t.pc
+            sha256sum ref test diag
+            head -20 tune/$t.pc
+            cmp test diag
+            cmp ref test || true
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference-profile
+          path: tune

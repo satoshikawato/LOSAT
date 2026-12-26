@@ -3010,8 +3010,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         losat_err: "database sequence without parsed Seq-ids",
     },
     // A -subject Bioseq's own definition lines of which a part of the report writes other bytes
-    // than of the Bioseq: outfmt 0's heading several lines (d74_otw, d74_ol2) or another title
-    // (d74_xe1); the description line another id (d74_d1; d74_ol2o, by a use_this_seqid list),
+    // than of the Bioseq: outfmt 0's heading several lines (d74_otw, d74_ol2, d74_xe1) or one of
+    // another title (d74_ti); the description line another id (d74_d1; d74_ol2o, by a use_this_seqid list),
     // whose title NCBI asks its servers for, another GI with -show_gis (d74_ogi), a link with the
     // line's taxid (d74_olt), or a set with a line without a Seq-id (d74_one).
     RefusedRow {
@@ -3033,6 +3033,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     RefusedRow {
         program: "blast_formatter",
         name: "d74_xe1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ti_0",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
@@ -3078,14 +3086,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "with definition lines of its own",
     },
-    // The same of a Bioseq whose title LOSAT does not make (d74_u1).
+    // Such lines of a Bioseq whose title LOSAT does not make (d74_u1): refused for the title.
     RefusedRow {
         program: "blast_formatter",
         name: "d74_u1_1",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "with definition lines of its own",
+        losat_err: "features of a Seq-table",
     },
     // -outfmt 18 titles an untitled line by its Bioseq, whose Seq-table NCBI's generator reads: it
     // may throw there (in/d74_ot1.asn: the columns stay narrow) or not (in/d74_u1.asn,

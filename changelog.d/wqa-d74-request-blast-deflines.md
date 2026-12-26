@@ -16,12 +16,13 @@
   ids and title, in `-outfmt 5` an empty `Hit_id` and `No definition line`, and nothing in the organism report.
   Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4` where a part of the report
   writes other bytes of the lines than of the Bioseq: a description line whose line (that of the alignment's subject id
-  or of its `use_this_seqid` list, else the last) has another id, with `-show_gis` or `-html` another GI, or under
+  or of its `use_this_seqid` list, else the last) shows another id, with `-show_gis` or `-html` another GI, or under
   `-html` a link of `[LOCAL_ID] TOOL_URL` with a taxid, or a set with a line without a Seq-id; the `-outfmt 0`
-  alignment heading of several lines, another title, an id `lcl|Subject_N` (also `gnl|BL_ORD_ID|N` without `-html`
+  alignment heading of several lines (those that its `use_this_seqid` list keeps), of one that shows another title,
+  id or, as in a description line, GI or link, or of an id `lcl|Subject_N` (also `gnl|BL_ORD_ID|N` without `-html`
   unless `-show_gis` shows a GI, and a versioned accession without a GI under `-html`); and either of a Bioseq whose
-  title LOSAT does not make (a PSI-BLAST archive's hits and a `-subject` Bioseq shown at a later Seq-align of its hit
-  count as shown in both). Also refused: the organism report of
+  title LOSAT does not make. Every hit of a PSI-BLAST archive counts as shown in each of the two that the report
+  prints (no heading with `-num_alignments 0`, no description line with `-num_descriptions 0`). Also refused: the organism report of
   definition lines NCBI's reader cannot read, or of a line without a title whose Bioseq has a title that LOSAT does
   not make (a descriptor stated as NULL, the features of a Seq-table, or a Bioseq that LOSAT's makeblastdb refuses or
   ends at), the tabular fields that read

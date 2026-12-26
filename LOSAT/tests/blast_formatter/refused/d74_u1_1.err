@@ -1,1 +1,1 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq with definition lines of its own (an ASN1_BlastDefLine user object), whose description and heading this report does not write as NCBI BLAST+ does are not supported by LOSAT's BLAST_FORMATTER
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq whose title NCBI BLAST+ may make with the features of a Seq-table in its annot (LOSAT does not read those features yet) are not supported by LOSAT's BLAST_FORMATTER

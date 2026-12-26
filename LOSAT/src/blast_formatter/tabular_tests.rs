@@ -1954,6 +1954,60 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
     assert!(some.titles[3].is_none());
 }
 
+/// A Bioseq with definition lines of its own whose title LOSAT does not make is refused for the
+/// title where a part of an outfmt 0 to 4 report writes of the lines, and for nothing where only
+/// the merged view reads them.
+#[test]
+fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = "Bioseq ::= { id { local str \"s1\" }, descr { source { org { taxname \
+                \"Homo sapiens\" } }, user { type str \"ASN1_BlastDefLine\", data { { label str \
+                \"ASN1_BlastDefLine\", num 1, data oss { \
+                '30803080A1803080A9803080A1801A094E4D5F3030303130310000A380\
+                02010100000000000000000000A280020100000000000000'H } } } } }, \
+                inst { repr raw, mol aa, length 0 } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let why = |lines: LinesRead| {
+        let shown = TitlesRead::Shown {
+            shown: &[true],
+            lines: &|_| lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        };
+        let formats = super::super::refusals::PAIRWISE_FORMATS;
+        let sources = [SubjectSource::Bioseq(0)];
+        BioseqRecords::of(&sources, &scope, false, false, false, formats, shown)
+            .map(|records| records.title_refusal(0).expect("no title"))
+            .map_err(|error| format!("{error:#}"))
+    };
+    let not = LinesRead::default();
+    let what = why(LinesRead {
+        merged: true,
+        ..not
+    })
+    .expect("lines of which nothing is written");
+    for read in [
+        LinesRead {
+            heading: true,
+            ..not
+        },
+        LinesRead {
+            described: true,
+            ..not
+        },
+    ] {
+        let text = why(read).expect_err("a title that LOSAT does not make");
+        assert!(text.contains(&format!("a subject Bioseq {what}")), "{text}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,828-840
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
 // The tabular rows read the generated title of a Bioseq that they print only through its subject

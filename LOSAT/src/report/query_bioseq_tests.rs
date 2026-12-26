@@ -7464,6 +7464,22 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
     ] {
         assert_eq!(resolve(queries, table(), blastp), expected, "{queries}");
     }
+    // A record with a GI, which the queries hold by its display id alone: refused only where a
+    // report looks that id up, else the record is its identical query and shows as itself.
+    for (writer, expected) in [
+        (table(), Ok(vec![])),
+        (FoundWriter::Pairwise, Err((Some(0), named()))),
+        (FoundWriter::Anchored, Err((Some(0), named()))),
+    ] {
+        let resolved = resolve_subject_finds(
+            ("gi|990001|gb|KCW91004|", "gb|KCW91004.1| / =gb|KCW91004|"),
+            vec![writer],
+            blastp,
+        )
+        .map(|finds| finds.finds().to_vec())
+        .map_err(|refused| (refused.query, refused.error.to_string()));
+        assert_eq!(resolved, expected, "{writer:?}");
+    }
     // The same where another pair of the run differs (`lcl|kco1`): only a query that may hold the
     // record weakly by another id refuses it (a name alone matches itself).
     for (subject, queries, named) in [

@@ -1377,6 +1377,9 @@ impl SubjectFinds {
     /// at the later query's; one that reads its queries before it searches
     /// (`QueryBatches::resolve_run_finds`) stops at the other query's batch, before it reports one
     /// with the find: its reports ask the run's scope, which holds the later query already.
+    /// Two queries that hold the record by its display id alone (a record with a GI) are told apart
+    /// only where a report looks that id up (the pairwise and query-anchored ones): in the other
+    /// formats NCBI shows the record as itself, and no find is hidden.
     /// `same_batch(a, b)`, with `read`: whether the queries `a < b` of the scope are of one batch,
     /// or were judged at the batch of `b` before.
     ///
@@ -1453,9 +1456,10 @@ impl SubjectFinds {
                     let hidden = if weak {
                         None
                     } else {
-                        queries
-                            .record_hidden(keys)
-                            .filter(|hidden| !same_batch(hidden.first, hidden.hider))
+                        queries.record_hidden(keys).filter(|hidden| {
+                            !same_batch(hidden.first, hidden.hider)
+                                && (hidden.find.own || reports(&pairwise))
+                        })
                     };
                     if let Some(hidden) = hidden {
                         found = Some(hidden.find);

@@ -481,21 +481,36 @@ fn a_blastn_call_opens_its_database_once() {
 
 // The same call of BLASTN's application running a TBLASTX strategy (`-import_search_strategy`,
 // the TBLASTX search of `tests/db_search/xslice` with `-db` and `-query` given): its mixer sizes
-// the first batch as BLASTN's own (`tblastx::blast_engine::library_batch_sizes`), and the search
-// takes the opening of the size (`common::database::open_for_total`). Until then the call opened
-// the database for the size and again for each search (review RV-PR2 finding m3 (i) of line RG-XT
-// item X7-2h, lead ad-RG-XT-96's FIX1 item 1).
+// the first batch as BLASTN's own (`tblastx::blast_engine::library_batch_sizes`), and the call
+// opens its database once (line LIB-SESSION `Held`, `tblastx::blast_engine::HeldTblastx`): the first
+// search takes the opening of the size (`HeldTblastx::total_length`) and the later search reads
+// it. Until then the call opened it once per search (and before line RG-XT item X7-2h's review
+// RV-PR2 finding m3 (i), for the size too).
 #[test]
-fn a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search() {
+fn a_tblastx_strategy_call_of_blastn_opens_its_database_once() {
     let (_, db, query) = DUP2[4];
     assert_call_opens_its_database_once_per_search(
-        "a_tblastx_strategy_call_of_blastn_opens_its_database_once_per_search",
+        "a_tblastx_strategy_call_of_blastn_opens_its_database_once",
         ("blastn", db, query),
         &[
             "-import_search_strategy",
             "tests/fixtures/strategy/import/ss/tblastx.db.ss",
         ],
-        false,
+        true,
+    );
+}
+
+// A TBLASTX call searched apart opens its database once, as BLASTN's
+// (`a_blastn_call_opens_its_database_once`; line LIB-SESSION `Held`,
+// `tblastx::blast_engine::HeldTblastx`): the later search reads the opening of the first, and each
+// format writes as its run alone. Until then the call opened it once per search.
+#[test]
+fn a_tblastx_call_opens_its_database_once() {
+    assert_call_opens_its_database_once_per_search(
+        "a_tblastx_call_opens_its_database_once",
+        DUP2[4],
+        &[],
+        true,
     );
 }
 
@@ -838,6 +853,50 @@ fn a_blastn_call_of_batches_and_groups_opens_its_database_once() {
         DUP2[1],
         crate::api::Program::Blastn,
     );
+}
+
+// The same for TBLASTX (line LIB-SESSION `Held`, `tblastx::blast_engine::HeldTblastx`): until then
+// each batch of `run_batches` and each format group of `run_collect` opened the database again.
+#[test]
+fn a_tblastx_call_of_batches_and_groups_opens_its_database_once() {
+    assert_batches_and_groups_open_the_database_once(
+        "a_tblastx_call_of_batches_and_groups_opens_its_database_once",
+        DUP2[4],
+        crate::api::Program::Tblastx,
+    );
+}
+
+// The batches of BLASTN's application running a TBLASTX strategy (`Inputs::strategy`, its three
+// queries one batch each with `BATCH_SIZE=1`) read one opening of the strategy's database, made for
+// the mixer's size (`HeldTblastx::total_length`), and hold the records of the call of all the
+// queries. Until then the size opened the database and each batch opened it again.
+#[test]
+fn the_batches_of_a_tblastx_strategy_of_blastn_open_the_database_once() {
+    let test = "the_batches_of_a_tblastx_strategy_of_blastn_open_the_database_once";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    use crate::api::{run_batches, run_collect, validate, Inputs, Program};
+    let file = "tests/fixtures/strategy/import/ss/tblastx.db.ss";
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let search = validate(Program::Blastn, &[]).unwrap();
+    let strategy = search.read_strategy(&std::fs::read(file).unwrap()).unwrap();
+    let inputs = Inputs::strategy(&strategy);
+    let (mut batches, mut hsps) = (0, Vec::new());
+    let opened = openings(|| {
+        for batch in run_batches(&search, inputs).unwrap() {
+            hsps.extend(batch.unwrap().hsps);
+            batches += 1;
+        }
+    });
+    assert_eq!(batches, 3, "one batch per query");
+    assert_eq!(
+        opened[0], 1,
+        "the size and the batches open the database once"
+    );
+    let call = run_collect(&search, inputs, &["6"]).unwrap();
+    assert!(!hsps.is_empty(), "the strategy finds records");
+    assert_eq!(hsps, call.hsps, "the records of the call");
 }
 
 /// In a child of the test binary `test` with `BATCH_SIZE=1`: `run_batches` of the query file

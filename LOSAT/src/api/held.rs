@@ -26,6 +26,9 @@ pub(crate) struct HeldDatabases {
     /// BLASTN's, megablast's too, and the total that BLASTN's mixer reads for its first batch
     /// size (`blastn::blast_engine::HeldBlastn`).
     pub(crate) blastn: crate::algorithm::blastn::blast_engine::HeldBlastn,
+    /// TBLASTX's, and that of a TBLASTX strategy run by another application, with the total that
+    /// BLASTN's mixer reads there (`tblastx::blast_engine::HeldTblastx`).
+    pub(crate) tblastx: crate::algorithm::tblastx::blast_engine::HeldTblastx,
     /// BLASTN's repeat search of `-filtering_db` with the database it holds
     /// (`blastn::repeat_filter::RepeatFilter`), made by the call's first search
     /// (`BlastnArgs::resolve_held_repeat_filter`) and read by every batch and chunk of each.

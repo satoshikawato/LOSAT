@@ -1,9 +1,9 @@
 //! The letters of an alignment's rows as NCBI's reports read and compare them: the query's
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
 //! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
-//! columns whose `-` is a residue (`stored_gap_columns`), the letters that a row shows of a
-//! subject's holder (`shown_subject_row`, `shown_subject_letter`), and a row's letters as the
-//! text of the reports (`row_text`).
+//! columns whose `-` is a residue (`stored_gap_columns`, `shown_gap_columns`), the letters that
+//! a row shows of a subject's holder (`shown_subject_row`, `shown_subject_letter`), and a row's
+//! letters as the text of the reports (`row_text`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2520-2521
@@ -200,7 +200,7 @@ impl<'a> QueryLetters<'a> {
     }
 }
 
-/// The sequence of a protein alignment that a row shows.
+/// The sequence of an alignment that a row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowSide {
     Query,
@@ -230,6 +230,72 @@ impl RowSide {
             .map(|op| op.num() as usize)
             .sum()
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:198-248
+    /// The segments of the Dense-seg of an alignment of the operations `ops` where this side's
+    /// row has letters (`reads`), in the order of the rows' columns: each one's first column and
+    /// its columns. NCBI makes one segment of each operation, whose start on a side is the gap
+    /// value where that side has no residue. `reversed`: the rows are shown reversed (a BLASTN
+    /// HSP of the query's minus strand, whose operations run on the query's context), so the
+    /// last operation's columns come first.
+    pub(crate) fn letter_segments(
+        self,
+        ops: &[GapEditOp],
+        reversed: bool,
+    ) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let forward = (!reversed).then(|| ops.iter()).into_iter().flatten();
+        let backward = reversed.then(|| ops.iter().rev()).into_iter().flatten();
+        let mut column = 0u32;
+        forward.chain(backward).filter_map(move |op| {
+            let first = column;
+            column += op.num();
+            self.reads(op).then_some((first, op.num()))
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+/// The columns (0-based, as runs) of the row `letters` where it shows the gap character `-` in
+/// a segment of `segments` (each one's first column and its columns, in the row's order) where
+/// the row has letters: residues that the row shows as `-` (`PairwiseHit::query_stored_gaps`,
+/// `subject_stored_gaps`; BLASTN's search keeps none there and asks for them only of a row that it
+/// read past its letters' end, `blastn::pairwise::PastEnd`, or of a subject row whose letters can
+/// hold `-`, `blastn::x_subject_store::SubjectLetters::gap_letters`).
+/// That is a PSSM query's gap residue, a database protein's stored gap, a database nucleotide's
+/// ambiguity run of NCBI4na 0, or a position that the Bioseq read for the row does not hold:
+/// `GetWholeAlnSeqString` fills the rest of a segment past the Bioseq's end with the gap character
+/// (a found record shorter than the Seq-align's row, a shorter holder, a BLASTN HSP past its
+/// query's end; on the minus strand a segment that reaches past the end is `-` in every column, so
+/// also at positions before the end, [`seq_string_range`]).
+/// `x_FillLocList` places a mask by the Seq-align's map, where these columns are residues of the
+/// row (`query_anchored::shown_residue`). The segments are those of the map (blast_formatter's
+/// `stored_gap_columns`) or of the HSP's edit script (`RowSide::letter_segments`, BLASTN's
+/// search); a segment is cut at the row's end.
+pub(crate) fn shown_gap_columns(
+    letters: &[u8],
+    segments: impl IntoIterator<Item = (u32, u32)>,
+) -> ColumnRuns {
+    if !letters.contains(&b'-') {
+        return ColumnRuns::new();
+    }
+    let mut columns = ColumnRuns::new();
+    for (start, len) in segments {
+        let start = (start as usize).min(letters.len());
+        let end = start.saturating_add(len as usize).min(letters.len());
+        let segment = &letters[start..end];
+        if !segment.contains(&b'-') {
+            continue;
+        }
+        for (at, _) in segment
+            .iter()
+            .enumerate()
+            .filter(|&(_, &letter)| letter == b'-')
+        {
+            columns.push((start + at) as u32);
+        }
+    }
+    columns
 }
 
 /// The columns (0-based) of the rows of an alignment, whose operations are `ops`, where the

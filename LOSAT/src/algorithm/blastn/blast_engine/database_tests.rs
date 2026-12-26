@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
 use crate::cli::NativeError;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// No report as line RG item X7 sorts them (`reported_subjects`' `writers`).
 fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
@@ -11,6 +12,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -74,7 +76,8 @@ fn soft_ranges_are_the_complement_of_the_masks_in_stored_order() {
 // NCBI4na 14 before `SeqDB_ncbina8_to_blastna8`, on the whole sequence and on each slice of
 // the partial decode; the other letters (and the fences, the sentinel bytes) stay. Against a
 // model of the C loop per slice, for random sorted masks and slices, then on a5's s1 (masks
-// 1000-1100 and 2000-2024) through `traceback_listed` (whole) and the ranged decode.
+// 1000-1100 and 2000-2024) through `traceback_listed` (on the ranges of a span over the whole
+// sequence, and whole after a fence) and the ranged decode.
 #[test]
 fn hard_masked_letters_are_b_in_each_decoded_part() {
     let model = |letters: &[u8], masks: &[(u32, u32)], slices: &[(usize, usize)]| {
@@ -138,34 +141,61 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let whole = stored.nucleotide_blastna(0).unwrap();
     let masked =
         |position: usize| (1000..1100).contains(&position) || (2000..2024).contains(&position);
-    let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        traceback_listed(
-            &database,
-            true,
-            Some(11),
-            pool,
-            false,
-            &[(0u32, ())],
-            &|| (),
-            &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
-                Some(subject.blastna.expect("the traceback's letters").to_vec())
-            },
-            &|_: &()| Vec::new(),
-            &|kept: &()| vec![*kept],
-            &|_: &()| 1,
-            false,
-        )
-    })
-    .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].len(), length);
-    for (position, &code) in found[0].iter().enumerate() {
-        let want = if masked(position) {
-            10
-        } else {
-            whole[1 + position]
+    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
+    // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
+    // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
+    // on the ranges of a span over the whole sequence, and on the whole sequence decoded again
+    // after the traceback on the ranges of no span met a fence. `calls` counts the tracebacks on
+    // the whole sequence and on the ranges.
+    for fence in [false, true] {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                Some(11),
+                pool,
+                false,
+                &[(0u32, ())],
+                &|| (),
+                &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
+                    Some(subject.blastna.expect("the traceback's letters").to_vec())
+                },
+                &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
+                &|kept: &()| vec![*kept],
+                &|_: &()| 1,
+                false,
+            )
+        })
+        .unwrap();
+        // The paths taken: the ranges (and the whole sequence after the fence), or below the
+        // minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        let ranged = super::super::x_bn_tb_range() && length >= super::super::x_tb_range_min();
+        let want = match (ranged, fence) {
+            (true, false) => [0, 1],
+            (true, true) => [1, 1],
+            (false, _) => [1, 0],
         };
-        assert_eq!(code, want, "position {position}");
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "fence {fence}"
+        );
+        assert_eq!(found.len(), 1, "fence {fence}");
+        assert_eq!(found[0].len(), length, "fence {fence}");
+        for (position, &code) in found[0].iter().enumerate() {
+            let want = if masked(position) {
+                10
+            } else {
+                whole[1 + position]
+            };
+            assert_eq!(code, want, "fence {fence}, position {position}");
+        }
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
@@ -803,8 +833,8 @@ fn blocks_give_every_sequence_once_and_merge_in_ordinal_order() {
 }
 
 // blast_traceback.c:819-828 and 1567-1573: the traceback reads each listed sequence
-// again by ordinal id, in BLASTNA with its ambiguity codes; the results come in the
-// order of the listed ordinal ids at every thread count.
+// again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges and whole after a
+// fence); the results come in the order of the listed ordinal ids at every thread count.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -815,7 +845,17 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     let entries = entries();
     // n02, n06 (every ambiguity code), n08 (all N), n12 (ambiguity at both ends).
     let listed: Vec<(u32, u32)> = vec![(1, 10), (5, 50), (7, 70), (11, 110)];
-    for threads in [1usize, 2, 4] {
+    // EXPERIMENT LOSAT_X_BNTBRANGE (a sequence of at least `x_tb_range_min` bases that is not
+    // damaged is decoded in the ranges of its kept HSPs first; these are shorter than the default
+    // 1 Mi, so their ranges run with `LOSAT_X_BNTBRANGEMIN=0`): on the ranges of a span over the
+    // whole sequence, and on the whole sequence decoded again after the traceback on the ranges of
+    // no span met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
+    let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
+    for (threads, fence) in [1usize, 2, 4]
+        .into_iter()
+        .flat_map(|t| [(t, false), (t, true)])
+    {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
@@ -827,6 +867,11 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 &|| (),
                 &|_: &mut (), ordinal: u32, subject: BlastnSubjectRef<'_>, kept: &u32| {
                     assert_eq!(*kept, ordinal * 10);
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
                     assert_eq!(subject.packed.len(), subject.length / 4 + 1);
@@ -836,7 +881,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                         .collect();
                     (ordinal != 7).then_some((ordinal, letters))
                 },
-                &|_: &u32| Vec::new(),
+                &|kept: &u32| if fence { Vec::new() } else { span(kept) },
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
                 true,
@@ -847,7 +892,26 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .iter()
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
-        assert_eq!(found, expected, "{threads} threads");
+        assert_eq!(found, expected, "{threads} threads, fence {fence}");
+        // None of the four is damaged: each of at least the minimum takes the ranges (and the
+        // whole sequence after the fence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
+        // whole sequence only.
+        let n = listed.len();
+        let ranged = if super::super::x_bn_tb_range() {
+            let min = super::super::x_tb_range_min();
+            listed
+                .iter()
+                .filter(|&&(ordinal, _)| entries[ordinal as usize].1.len() >= min)
+                .count()
+        } else {
+            0
+        };
+        let want = [n - ranged + if fence { ranged } else { 0 }, ranged];
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "{threads} threads, fence {fence}"
+        );
     }
 }
 
@@ -1626,4 +1690,80 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
         }
     }
     assert!(compared >= 20, "{compared} forms opened");
+}
+
+// Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run
+// reads of each reported subject (`run_reads`, `shared::RunReads::reads`), with the call's batches
+// numbered from its first query in the run (none: the call is one batch), as the reads take them
+// from the call's first hit list. Query 1's report ends the run at a load that throws; rank 2 only
+// query 3 reports: its batch's Seq-aligns read it where query 3 is in the batch of the reports
+// before (one batch of the call's four queries, given or not), nothing where it is in a later batch.
+#[test]
+fn the_run_reads_take_the_batches_numbered_from_the_calls_first_query() {
+    use crate::report::db_subject::{FoundInstead, LookupFailure};
+    use shared::RankReads::{Loaded, Never, SeqAligns};
+    let set = |accession: &str| crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(accession.as_bytes().to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let plain = |accession| ParsedSubject::new(set(accession)).unwrap();
+    let failure = LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO);
+    let thrown = plain("AAA00006").found_instead(Some(FoundInstead::Failed(failure)));
+    let (five, seven) = (plain("AAA00005"), plain("AAA00007"));
+    let parsed = |ordinal: usize| match ordinal {
+        5 => Some(&five),
+        6 => Some(&thrown),
+        7 => Some(&seven),
+        _ => None,
+    };
+    // Ranks 0, 1, 2 are the ordinal ids 5, 6, 7; the hit lists name them by rank.
+    let ordinals = [5u32, 6, 7];
+    let hit_lists = [
+        hit_list(vec![(0, 1e-5)], 1),
+        hit_list(vec![(1, 1e-5)], 1),
+        None,
+        hit_list(vec![(2, 1e-5)], 1),
+    ];
+    let loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(crate::report::db_subject::RunThrow::every_row(
+            crate::report::db_subject::AfterThrow::EndsRun,
+        )),
+        [
+            (true, vec![Some(5)]),
+            (true, vec![Some(6)]),
+            (true, vec![]),
+            (true, vec![Some(7)]),
+        ],
+        parsed,
+        |_, _| 0,
+    );
+    assert!(loads.leaves_unread());
+    let reads = |batches: &[std::ops::Range<usize>]| {
+        let prefetch = shared::BatchPrefetch::at(
+            Some(0),
+            shared::PrefetchFormat::of(6, false),
+            hit_lists.len(),
+            10,
+            batches,
+            (
+                |_: std::ops::Range<usize>| 0,
+                |_: std::ops::Range<usize>| false,
+            ),
+        );
+        run_reads(&loads, &prefetch, (batches, 10), &hit_lists, &ordinals)
+    };
+    assert_eq!(reads(&[10..14]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[10..12, 12..14]), Some(vec![Loaded, Loaded, Never]));
 }

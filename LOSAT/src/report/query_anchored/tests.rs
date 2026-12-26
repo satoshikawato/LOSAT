@@ -1704,6 +1704,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
     assert!(!subject_is_query_record(apart, subject, None));
     let record = QueryRecordRef {
         believed: None,
+        own: None,
         local_id: "Query_1",
         title: b"q",
         length: 8,
@@ -1739,6 +1740,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
     let query_record = |h: usize| {
         believed.get(h).map(|believed| QueryRecordRef {
             believed: Some(believed),
+            own: None,
             local_id: "",
             title: b"t",
             length: 8,

@@ -36,7 +36,8 @@ use super::stage_d_results::{
     PrelimCulling,
 };
 use super::stage_d_stats::{
-    LocalParameterCall, LocalParameterOptions, LocalSubjectParameters, LocalUngappedSearch,
+    LocalContextLength, LocalParameterCall, LocalParameterOptions, LocalSubjectParameters,
+    LocalUngappedSearch,
 };
 use super::x_subject_store::{SubjectLetters, XPrelimSubject, XSearchSubject};
 use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};
@@ -55,7 +56,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     compo_matrix_data, read_aa_composition, BlastCompositionWorkspace,
 };
 use crate::core::composition_adjustment::redo_alignment::{
-    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
+    build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoQuerySequence,
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
@@ -1826,10 +1827,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // c++/src/algo/blast/core/blast_kappa.c:2309-2337,3244-3248,515-526:
     // For TBLASTN s_ComputeNumIdentities passes the working query sequence.
     // Stage C uses these same hard-masked bytes for extension and traceback.
-    let encoded: Vec<Vec<u8>> = working_frames
-        .iter()
-        .map(|frames| frames[0].aa_seq[1..1 + frames[0].aa_len].to_vec())
-        .collect();
+    let query_infos = redo_query_infos(&working_frames, &parameters.lengths);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:983-1021:
     // The formatter reads the original query, not the hard-masked Kappa buffer.
     let report_queries: Vec<Vec<u8>> = queries
@@ -1840,17 +1838,6 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 .copied()
                 .map(|aa| aa_char_to_ncbistdaa(aa.to_ascii_uppercase()))
                 .collect()
-        })
-        .collect();
-    let query_infos: Vec<_> = encoded
-        .iter()
-        .enumerate()
-        .map(|(index, seq)| BlastCompoQueryInfo {
-            origin: 0,
-            seq: BlastCompoSequenceData::from_ncbistdaa(seq),
-            composition: read_aa_composition(seq),
-            eff_search_space: parameters.lengths[index].eff_searchsp as f64,
-            words: Some(build_query_word_hashes(seq)),
         })
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2428,2450-2479:
@@ -2016,7 +2003,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let (ident, positives, length, mismatches, gap_opens, gap_letters) =
                     postredo_converted_stats_with_matrix(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         scoring.matrix,
                     )?;
@@ -2025,7 +2012,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 let positives = match matrix_state.as_ref().filter(|_| profile.engine_positives) {
                     Some(adjusted) => postredo_engine_positives(
                         &converted,
-                        &encoded[context],
+                        query_infos[context].seq.data(),
                         &mut target,
                         adjusted,
                     )?,
@@ -5069,6 +5056,28 @@ fn finish_local_mode0_no_sum_stats(
         }
     }
     Ok(results)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+/// The redo's query information (`s_GetQueryInfo`); its letters are the working frames' own.
+fn redo_query_infos<'a>(
+    working_frames: &'a [Vec<crate::algorithm::tblastx::translation::QueryFrame>],
+    lengths: &[LocalContextLength],
+) -> Vec<BlastCompoQueryInfo<'a>> {
+    working_frames
+        .iter()
+        .zip(lengths)
+        .map(|(frames, length)| {
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(&frames[0].aa_seq);
+            BlastCompoQueryInfo {
+                origin: 0,
+                composition: read_aa_composition(seq.data()),
+                eff_search_space: length.eff_searchsp as f64,
+                words: Some(build_query_word_hashes(seq.data())),
+                seq,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

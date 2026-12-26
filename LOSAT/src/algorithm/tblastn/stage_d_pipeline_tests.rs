@@ -3783,3 +3783,25 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
     })
     .unwrap();
 }
+
+/// The redo reads each query's letters in its working frame, not in a copy.
+#[test]
+fn redo_query_infos_borrow_the_working_frames_letters() {
+    let frames = [b"MKVLAWUX".as_slice(), b"ACDEFG"].map(|query| {
+        vec![super::super::search_seed::encode_tblastn_lookup_query(
+            query, None, false,
+        )]
+    });
+    let lengths = [7, 9].map(|eff_searchsp| LocalContextLength {
+        length_adjustment: 0,
+        eff_searchsp,
+        subject_stat_length: 20,
+    });
+    let infos = redo_query_infos(&frames, &lengths);
+    assert_eq!(infos.len(), 2);
+    for (info, frame) in infos.iter().zip(&frames) {
+        let letters = &frame[0].aa_seq[1..1 + frame[0].aa_len];
+        assert_eq!(info.seq.data().as_ptr(), letters.as_ptr());
+        assert_eq!(info.seq, BlastCompoQuerySequence::from_ncbistdaa(letters));
+    }
+}

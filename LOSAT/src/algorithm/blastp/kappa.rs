@@ -25,8 +25,8 @@ use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, preliminary_test_near_identical, redo_calc_lambda,
     test_near_identical, windows_from_protein_aligns, x_whole_subject_composition,
     BlastCompoAlignment, BlastCompoAlignmentContext, BlastCompoMatchingSequence,
-    BlastCompoQueryInfo, BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks,
-    BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
+    BlastCompoQueryInfo, BlastCompoQuerySequence, BlastCompoSequenceData, BlastCompoSequenceRange,
+    BlastRedoAlignCallbacks, BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
 };
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
 use crate::stats::search_space::SearchSpace;
@@ -229,8 +229,9 @@ pub(crate) struct BlastpPostprocessResult {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:432-435
-pub(crate) struct BlastpKappaQueryWorkspace {
-    pub redo_query_info: BlastCompoQueryInfo,
+pub(crate) struct BlastpKappaQueryWorkspace<'a> {
+    /// Its `seq` borrows the query context's letters (`build_query_workspace`).
+    pub redo_query_info: BlastCompoQueryInfo<'a>,
     pub query_length: i32,
     pub length_adjustment: i32,
     /// What the adjustment of the query's E-values with a composition P-value reads
@@ -673,7 +674,7 @@ fn blastp_redo_alignment_context<'a>(
 fn blastp_get_range_callback<'seq>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -867,7 +868,7 @@ fn hsplist_from_distinct_alignments(
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1682-1704
 fn build_query_range_data(
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
 ) -> BlastCompoSequenceData {
     let query =
@@ -920,7 +921,7 @@ fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) 
 fn build_subject_range_data(
     matching_seq: &BlastCompoMatchingSequence<'_>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    orig_query: &BlastCompoQuerySequence<'_>,
     query_range: &BlastCompoSequenceRange,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
@@ -1122,19 +1123,23 @@ fn scaled_karlin_params(params: &KarlinParams, score_divisor: f64) -> KarlinPara
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2336
+/// `query_block` is the query context's sequence with its sentinel bytes (`QueryContext::aa_seq`):
+/// the workspace's sequence data points into it, as NCBI's `seq.data` points into the query block.
 pub(crate) fn build_query_workspace(
-    query: &[u8],
+    query_block: &[u8],
     query_length: i32,
     length_adjustment: i32,
     effective_space: f64,
     evalue_adjust_context: EvalueAdjustContext,
-) -> BlastpKappaQueryWorkspace {
+) -> BlastpKappaQueryWorkspace<'_> {
+    let seq = BlastCompoQuerySequence::in_ncbistdaa_block(query_block);
+    let query = seq.data();
     let redo_query_info = BlastCompoQueryInfo {
         origin: 0,
-        seq: BlastCompoSequenceData::from_ncbistdaa(query),
         composition: read_aa_composition(query),
         eff_search_space: effective_space,
         words: Some(build_query_word_hashes(query)),
+        seq,
     };
     BlastpKappaQueryWorkspace {
         redo_query_info,

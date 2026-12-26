@@ -58,8 +58,8 @@
 //!   moved by `right_d`) and the right walk those at and after it; the word loop's key only
 //!   decides `right_d`, its score is not added to a walk's. So the walks' scores stay below
 //!   `M * len` for the largest score `M` (11, or at most 31 for another matrix), the word loop's
-//!   below `M * W`, and `M * (len + 4)` bounds all of them for `W <= 4` (the bound of
-//!   `x_ungapped_sent.rs`, whose `+ 3` was the word of 3).
+//!   below `M * W`, and `M * (len + 4)` bounds all of them for `W <= 4` (within the bound of
+//!   `x_ungapped_sent.rs`, `M * (len + MAX_WORD_SIZE)` for its words of up to 7 letters).
 //! * The reference (the candidate outside `1..=127`, the shadow) is called with the same `W`
 //!   ([`XSent::two_hit`] passes it on to `extend_two_hit`'s `word_size`).
 //!
@@ -67,9 +67,10 @@
 //! the same walks with the keys of its byte table (blastp's `x_ungapped_sent::keys_of`, item SC2c),
 //! which exist only where that table gives the sentinel -128 against every code and the matrix's
 //! largest score is at most 31; the argument above then holds with 31 for BLOSUM62's 11 (blastp's
-//! module comment), so such a batch is on the path with at most `i32::MAX / 32` letters. Its
-//! reference (a candidate whose X-drop is outside `1..=127`, and the shadow's comparison) is the
-//! matrix's (`extend_two_hit`).
+//! module comment), so such a batch is on the path with at most `i32::MAX / 32` letters, and a
+//! word of at most 4 letters is within blastp's bound of the word loop (`127 / M` letters, at
+//! least 4 for `M <= 31`). Its reference (a candidate whose X-drop is outside `1..=127`, and the
+//! shadow's comparison) is the matrix's (`extend_two_hit`).
 
 use super::BxScoring;
 use crate::algorithm::blastp::extension::{

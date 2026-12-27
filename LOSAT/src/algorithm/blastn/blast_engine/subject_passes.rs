@@ -56,24 +56,20 @@ struct DbSequence {
 }
 
 impl DbSequence {
-    /// The sequence's HSPs and what its search on `scratch` hands over (`known`: `begin_first`
-    /// gave its table; no chunks on another table with the history); nothing when it has neither
-    /// an HSP nor a hit, as it then changes no hit list and only moves the table's offset
-    /// (`DiagHashTable::hand_over_kept`).
-    /// (A table that is not a worker's, `begin_worker`, leaves at one test: a one-thread search pays
-    /// no more.)
+    /// The HSPs of a sequence searched on the one-thread table, which hands nothing over; nothing
+    /// when it has none.
     #[inline(always)]
-    fn of(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
-        if !scratch.diag_hash.is_worker() {
-            return (!hits.is_empty()).then_some(Self {
-                hits,
-                chunks: diag_spec::HandOver::Nothing,
-            });
-        }
-        Self::of_worker(hits, scratch, known)
+    fn of_ordinal(hits: Vec<PrelimHit>) -> Option<Self> {
+        (!hits.is_empty()).then_some(Self {
+            hits,
+            chunks: diag_spec::HandOver::Nothing,
+        })
     }
 
-    /// `of` on a worker's table.
+    /// The HSPs of a sequence searched on a worker's table (`begin_worker`) and what its search on
+    /// `scratch` hands over (`known`: `begin_first` gave its table); nothing when it has neither
+    /// an HSP nor a hit, as it then changes no hit list and only moves the table's offset
+    /// (`DiagHashTable::hand_over_kept`).
     #[inline(never)]
     fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
@@ -842,10 +838,17 @@ impl SubjectPasses<'_> {
                                 |$state: &mut SubjectState,
                                  $ordinal: u32,
                                  $subject: BlastnSubjectRef<'_>| {
+                                    // A table that is not a worker's (a one-thread search's, or
+                                    // a kind that no history changes) hands nothing over: this
+                                    // test is all it pays.
+                                    if !$state.1.diag_hash.is_worker() {
+                                        let (_, prelim_hits) = $search;
+                                        return DbSequence::of_ordinal(prelim_hits);
+                                    }
                                     let known =
                                         is_first($ordinal) && $state.1.diag_hash.begin_first();
                                     let (_, prelim_hits) = $search;
-                                    DbSequence::of(prelim_hits, &mut $state.1, known)
+                                    DbSequence::of_worker(prelim_hits, &mut $state.1, known)
                                 },
                             ),
                             &mut |ordinal: u32, found: DbSequence| {

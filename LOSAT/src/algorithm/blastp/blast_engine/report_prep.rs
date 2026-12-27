@@ -4807,7 +4807,7 @@ pub(super) fn subject_read_end(hsp: &crate::algorithm::blastp::hsp::BlastpHsp) -
 /// (`DomainRecords::has`), and its ordinal id there.
 type BioseqKey = (bool, u32);
 
-/// The end of the positions that the rows and the recounts read of each held Bioseq
+/// The end of the positions that the rows and the recounts read of each held Bioseq that they read
 /// (`BioseqReads::ends`).
 pub(super) type BioseqEnds = std::collections::BTreeMap<BioseqKey, usize>;
 
@@ -4829,6 +4829,8 @@ pub(super) struct BioseqReads<'r> {
     domain: Option<&'r DomainRecords>,
     /// The held Bioseqs by the rank of a subject that shows them, ascending.
     held: Vec<(u32, BioseqKey)>,
+    /// The held Bioseqs, ascending.
+    bioseqs: Vec<BioseqKey>,
 }
 
 impl<'r> BioseqReads<'r> {
@@ -4842,17 +4844,26 @@ impl<'r> BioseqReads<'r> {
             .map(|(rank, ordinal)| (rank as u32, bioseq_of(domain, rank, ordinal)))
             .collect();
         held.sort_unstable();
-        Self { own, domain, held }
+        let mut bioseqs: Vec<BioseqKey> = held.iter().map(|&(_, bioseq)| bioseq).collect();
+        bioseqs.sort_unstable();
+        bioseqs.dedup();
+        Self {
+            own,
+            domain,
+            held,
+            bioseqs,
+        }
     }
 
     /// The end of the positions that the rows and the recounts of `lists` read of each held
-    /// Bioseq (`subject_read_end`), whichever subject shows it.
+    /// Bioseq (`subject_read_end`), whichever subject shows it; none for a Bioseq that they do
+    /// not read.
     pub(super) fn ends<'l>(
         &self,
         lists: impl Iterator<Item = &'l [Option<BlastpHitList>]>,
     ) -> BioseqEnds {
-        let mut ends: BioseqEnds = self.held.iter().map(|&(_, bioseq)| (bioseq, 0)).collect();
-        if ends.is_empty() {
+        let mut ends = BioseqEnds::new();
+        if self.bioseqs.is_empty() {
             return ends;
         }
         for hit_list in lists.flatten().flatten() {
@@ -4862,21 +4873,31 @@ impl<'r> BioseqReads<'r> {
                     continue;
                 };
                 let own = self.own.get(rank as usize).map(|&ordinal| (false, ordinal));
+                let own = own.filter(|own| self.bioseqs.binary_search(own).is_ok());
                 let from = self.held.partition_point(|&(at, _)| at < rank);
                 let of_rank = self.held[from..].iter().take_while(|&&(at, _)| at == rank);
-                let mut read = None;
-                for bioseq in own.into_iter().chain(of_rank.map(|&(_, bioseq)| bioseq)) {
-                    if let Some(end) = ends.get_mut(&bioseq) {
-                        let read = *read.get_or_insert_with(|| {
-                            let reads = hsp_list.hsps.iter().map(subject_read_end);
-                            reads.max().unwrap_or(0)
-                        });
-                        *end = (*end).max(read);
-                    }
+                let mut shown = own
+                    .into_iter()
+                    .chain(of_rank.map(|&(_, bioseq)| bioseq))
+                    .peekable();
+                if shown.peek().is_none() {
+                    continue;
+                }
+                let reads = hsp_list.hsps.iter().map(subject_read_end);
+                let read = reads.max().unwrap_or(0);
+                for bioseq in shown {
+                    let end = ends.entry(bioseq).or_insert(0);
+                    *end = (*end).max(read);
                 }
             }
         }
         ends
+    }
+
+    /// The end in `ends` for the subject of rank `rank` with the letters of sequence `ordinal`.
+    fn end_of(&self, ends: &BioseqEnds, rank: usize, ordinal: u32) -> usize {
+        let bioseq = bioseq_of(self.domain, rank, ordinal);
+        ends.get(&bioseq).copied().unwrap_or(0)
     }
 }
 
@@ -5088,7 +5109,7 @@ impl HeldLetters {
         let held = Self::holders(
             database.map(|database| (database, domain, next)),
             &shown,
-            &reads.ends(lists),
+            (&reads, &reads.ends(lists)),
             program,
         )?;
         let held = Self {
@@ -5127,7 +5148,7 @@ impl HeldLetters {
             Option<&database::BlastpDatabase>,
         )>,
         shown: &[(usize, u32)],
-        ends: &BioseqEnds,
+        (reads, ends): (&BioseqReads<'_>, &BioseqEnds),
         program: &str,
     ) -> Result<Vec<(u32, EncodedProtein)>> {
         let Some((database, domain, next)) = database else {
@@ -5135,7 +5156,7 @@ impl HeldLetters {
         };
         let mut held = Vec::with_capacity(shown.len());
         for &(rank, ordinal) in shown {
-            let end = ends[&bioseq_of(domain, rank, ordinal)];
+            let end = reads.end_of(ends, rank, ordinal);
             held.push((
                 rank as u32,
                 Self::read_holder((database, domain, next), (rank, ordinal, end), program)?,
@@ -5208,7 +5229,7 @@ impl HeldLetters {
                 let ends = ends_of.entry(query).or_insert_with(|| {
                     reads.ends(std::iter::once(std::slice::from_ref(&hit_lists[query])))
                 });
-                let end = ends[&bioseq_of(reads.domain, *rank, bioseq.ordinal())];
+                let end = reads.end_of(ends, *rank, bioseq.ordinal());
                 pairs.push((
                     (query as u32, *rank as u32),
                     read(*rank, bioseq.ordinal(), end)?,

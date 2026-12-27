@@ -397,6 +397,56 @@ fn a_volume_in_a_third_folder_stays_where_the_working_directory_holds_its_name()
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859,877-917
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+/// The input of the build is the database `g/v` that the old alias file reaches through `BLASTDB`:
+/// `w/db.pal` names `x`, `BLASTDB`'s `f/x.pal` names `g/v` from the root, and the working directory
+/// `w` holds a volume `v` (makeblastdb 2.17.0, probe of 2026-12-27, line WQA-LOG, case restart).
+/// NCBI's removal takes `w`'s `v` in place of `g`'s, which it leaves, so the build reads its input
+/// and ends with exit status 0. So does LOSAT, which also leaves `w`'s `v` (exception #2199-2) and
+/// `f/x.pal` (exception #2342). LOSAT took `g/v` for absent: exit status 2, "Unable to open input".
+#[test]
+fn a_database_that_the_removal_passes_over_is_read_as_the_input() {
+    let mut layout = Layout::new("mkdb-kept-input");
+    let [w, f, g] = ["w", "f", "g"].map(|name| layout.root.join("input").join(name));
+    for (dir, tag) in [(&g, 'A'), (&w, 'O')] {
+        let old = layout.build(dir, tag, "v", "old", &[]);
+        assert_eq!(old.status.code(), Some(0), "{old:?}");
+    }
+    std::fs::create_dir(&f).unwrap();
+    let input = g.join("v").to_str().unwrap().to_string();
+    std::fs::write(f.join("x.pal"), format!("TITLE x\nDBLIST \"{input}\"\n")).unwrap();
+    let kept = [&w, &f, &g].map(|dir| file_bytes(dir));
+    std::fs::write(w.join("db.pal"), "TITLE old\nDBLIST \"x\"\n").unwrap();
+    layout.blastdb = Some(f.clone());
+
+    let args = ["makeblastdb", "-in", &input, "-input_type", "blastdb"];
+    let output = layout.losat(
+        &w,
+        &[
+            &args[..],
+            &["-dbtype", "prot", "-out", "db", "-title", "new"],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (Some(0), String::new()),
+        "{output:?}"
+    );
+    let mut left = [&w, &f, &g].map(|dir| file_bytes(dir));
+    left[0].retain(|(name, _)| !name.starts_with("db."));
+    assert!(left == kept, "a file of another database changed");
+    let new = [
+        "pdb", "phr", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ];
+    assert_eq!(db_files(&w), new.map(|extension| format!("db.{extension}")));
+}
+
 // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// The replacing build of `tag` (`extra`) from `D2` in the layout of probe P-D41OA-TOTr1 case P1
 /// (2026-12-23, item D41OA-B4-RESTART): the old database's `db.00` is missing beside its alias

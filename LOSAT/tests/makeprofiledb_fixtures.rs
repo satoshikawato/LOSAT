@@ -1894,6 +1894,66 @@ fn makeprofiledb_keeps_what_the_restart_of_a_missing_volume_finds_along_blastdb(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-MKPDB=A)
+/// makeprofiledb with `-out 'a"b'` over an old alias file `a"b.pal` that names, from the root, the
+/// profile database `nr` of another folder `g` (makeprofiledb 2.17.0, probe of 2026-12-27, line
+/// WQA-LOG, case quote-mp). NCBI's removal splits the name, finds nothing and so leaves `g` and the
+/// old alias file, writes no line and ends with exit status 0. LOSAT leaves `g` as well; it removes
+/// the old alias file, the output's own, and writes the line (exception #2199). LOSAT removed the
+/// `.phr`, `.pin` and `.psq` files of `g`.
+#[cfg(target_os = "linux")]
+#[test]
+fn makeprofiledb_leaves_a_volume_in_another_folder_where_its_output_name_has_a_double_quote() {
+    let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let dir = reset_fixture_dir("replaced-split-other");
+    let list = dir.join("l.lst");
+    fs::write(&list, format!("{}\n", dir.join("in/c1.smp").display())).unwrap();
+    let build = |cwd: &Path, out: &str| {
+        command(losat, cwd)
+            .args(["makeprofiledb", "-in", list.to_str().unwrap(), "-out", out])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let extensions = "aux freq loo pdb phr pin pos pot psq ptf pto rps";
+    let [g, w] = ["g", "w"].map(|name| dir.join(name));
+    fs::create_dir(&g).unwrap();
+    fs::create_dir(&w).unwrap();
+    let old = build(&g, "nr");
+    assert_eq!(old.status.code(), Some(0), "{old:?}");
+    let in_g = || {
+        named(&["nr"], extensions)
+            .into_iter()
+            .map(|name| fs::read(g.join(name)).ok())
+    };
+    let before: Vec<_> = in_g().collect();
+    assert!(before.iter().all(Option::is_some));
+    let alias = format!("TITLE old\nDBLIST \"{}\"\n", g.join("nr").display());
+    fs::write(w.join("a\"b.pal"), alias).unwrap();
+
+    let output = build(&w, "a\"b");
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ),
+        (
+            Some(0),
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            String::new(),
+        )
+    );
+    assert!(
+        in_g().collect::<Vec<_>>() == before,
+        "the other folder changed"
+    );
+    assert_eq!(file_names(&w), named(&["a\"b"], extensions));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1359-1360,1865-1876
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593

@@ -1473,8 +1473,8 @@ fn open_new_database(
     // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
     // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
     // working directory is not read, or the database is not there.
-    // The files that the removal of the old database kept are absent, as NCBI's removal leaves
-    // them (`BuildDatabase::kept_files`), also where the path is searched for the name.
+    // The files that the removal of the old database kept are absent, as NCBI's run finds them
+    // (`BuildDatabase::kept_files`), also where the path is searched for the name.
     let search =
         || SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
     let located = match SeqDb::locate_one_name_metadata(

@@ -1662,10 +1662,11 @@ fn makeblastdb_of_a_rooted_name_in_a_long_cwd_takes_the_volumes_there_first() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
-/// makeblastdb of a name with a double quote (`-out a"b`) in a working directory of 4095 bytes
-/// without an old database, `BLASTDB` naming a folder with a database of that name (makeblastdb
-/// 2.17.0, probe of 2026-12-27, line WQA-LOG, case quote-long): NCBI splits the name at the quote
-/// and finds nothing, so it leaves that folder, writes no "Deleted existing" line and ends with
+/// makeblastdb of a name with a double quote (`-out a"b`) in a working directory of 4095 bytes,
+/// `BLASTDB` naming a folder with a database of that name (makeblastdb 2.17.0, probes of
+/// 2026-12-27, line WQA-LOG, cases quote-long, without an old database, and quote-long-old1, with
+/// one of one volume): NCBI splits the name at the quote and finds nothing, so it leaves that
+/// folder, writes the "Deleted existing" line for the old database's LMDB files only, and ends with
 /// exit status 2 ("No alias or index file found for protein database [a] ..."). LOSAT keeps the
 /// folder's database too and ends with that message of the name as it is typed.
 #[test]
@@ -1688,22 +1689,30 @@ fn makeblastdb_in_a_long_cwd_keeps_a_database_of_another_folder_with_a_quote_in_
         let bytes = std::fs::read(other.join(&file)).unwrap();
         (file, bytes)
     });
-    let (status, stdout, stderr, _run) =
-        run_in_long_cwd(&base.0, "makeblastdb", &fasta, &args, Some(&other));
     let message = format!(
         "LOSAT database error: No alias or index file found for protein database [a\"b] in search \
          path [:{}:]. Please verify the spelling of the BLAST database and its molecule type.\n",
         other.display()
     );
-    assert_eq!(
-        (status, stdout, stderr),
-        (
-            Some(2),
-            STDOUT.replace("New DB name:   db\n", "New DB name:   a\"b\n"),
-            message
-        )
-    );
-    assert!(still_there(&other, &files) == files);
+    for (case, old, stdout) in [
+        ("old0", &[][..], STDOUT),
+        ("old1", &files[..], STDOUT_DELETED),
+    ] {
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        let inputs = with_files(&fasta, old);
+        let (status, out, err, _run) =
+            run_in_long_cwd(&dir, "makeblastdb", &inputs, &args, Some(&other));
+        let stdout = stdout
+            .replace("New DB name:   db\n", "New DB name:   a\"b\n")
+            .replace("database named db\n", "database named a\"b\n");
+        assert_eq!(
+            (status, out, err),
+            (Some(2), stdout, message.clone()),
+            "{case}"
+        );
+        assert!(still_there(&other, &files) == files, "{case}");
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-27 09:08 JST 「推奨通り」: Q-DELDB-LONG3B=A)

@@ -606,8 +606,8 @@ pub struct SearchPath {
     /// under it is normalised from there ([`Self::settled_cwd`]).
     cwd_settled: bool,
     /// Files that every look-up along this path takes for absent ([`Self::without_files`]);
-    /// none (an empty list, never allocated) except on the path of makeprofiledb's look-ups
-    /// after its removal of a database that it kept files of.
+    /// none (an empty list, never allocated) except on the paths of the look-ups that
+    /// makeprofiledb and makeblastdb make after the removal of a database that it kept files of.
     absent: AbsentFiles,
 }
 
@@ -674,7 +674,8 @@ impl Kept {
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
 /// The files that the run's look-ups after the removal of a database before a build take for
 /// absent ([`SearchPath::without_files`], [`resolve_one_name_as`]): those that NCBI's removal
-/// takes and LOSAT keeps ([`OutputFolder::removal`]), one entry per volume. A look-up compares
+/// takes and LOSAT keeps ([`OutputFolder::removal`]), and those along the search path of a name
+/// that NCBI's look-up splits and does not find, one entry per volume. A look-up compares
 /// a file's name first and reads its folder only where the name is one of theirs; with none, it
 /// reads nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -763,20 +764,30 @@ impl<'n> OutputFolder<'n> {
     /// look-up of the name found (`found`, [`find_volume_paths`] along this process's search
     /// path), and whether the program's rule `rule` splits that database as one that lies outside
     /// the folder ([`FoundOutside::Split`], [`Self::split`]). Under [`FoundOutside::Removed`]
-    /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name with a
-    /// double quote, which NCBI's look-up splits (`SeqDB_SplitQuoted`) and so does not find, and
-    /// under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
+    /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name that NCBI's
+    /// look-up splits and so does not find ([`Self::is_split`]), and under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
     /// as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one found along the
     /// working directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no
     /// folder is read. Else the folders' identities tell (a directory of `BLASTDB` or of the
     /// registry's entry may also be the output's folder).
     pub(crate) fn removing(name: &'n [u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
-        let splits = rule == FoundOutside::Split || name.contains(&b'"');
+        let splits = rule == FoundOutside::Split || output.is_split();
         let outside = splits
             && !found.by_spelling
             && !output.compare(folder_of(&path_of_bytes(&found.path))).0;
         (output, outside)
+    }
+
+    /// Whether NCBI's look-up splits the database name (`SeqDB_SplitQuoted`: at a space, and at a
+    /// double quote), so that it does not find the database.
+    fn is_split(&self) -> bool {
+        self.name.iter().any(|byte| matches!(byte, b' ' | b'"'))
+    }
+
+    /// Whether the file `path` lies in this folder ([`Self::compare`]).
+    fn holds(&mut self, path: &[u8]) -> bool {
+        self.compare(folder_of(&path_of_bytes(path))).0
     }
 
     /// Whether the folder `folder` is this one, by its spelling or its identity (`false` where
@@ -801,7 +812,7 @@ impl<'n> OutputFolder<'n> {
     /// for all of them. None of the files kept is a file the run writes: those are in this folder
     /// or, for a name with a `\` on Unix, hold the `\` in their own names, which no file of a
     /// database found does (its names are spelled with the delimiters fixed). A volume or alias
-    /// file whose folder cannot be read is neither.
+    /// file whose folder cannot be read is neither, unless it is spelled as this one.
     fn split(&mut self, files: DbFiles, seqtype: SeqType) -> (DbFiles, AbsentFiles) {
         let letter = seqtype.letter().as_bytes();
         let mut kept = Vec::new();
@@ -845,7 +856,8 @@ impl<'n> OutputFolder<'n> {
     // beside the alias file and keeps the working directory's (#2199-2); NCBI's run then finds
     // those gone, so the run's later look-ups take them for absent. In the output's folder (the
     // working directory is the output's folder) the run writes its own volumes, which those
-    // look-ups must find: a volume there is neither removed nor taken for absent, as on dev.
+    // look-ups must find: a volume there is not taken for absent, and only the output's own is
+    // removed (`is_volume_of`).
     // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
     // A name that an alias file names and that is neither in the working directory nor beside
@@ -872,6 +884,11 @@ impl<'n> OutputFolder<'n> {
     /// are the output's own (`db`, `db.00` in this folder), as NCBI removes them; not where
     /// `GetCwd` does not read the working directory (NCBI looks for them in the root folder,
     /// `/db.pin`). With no volume passed over and no local copy no folder is compared.
+    ///
+    /// Of a database at the output's own path whose name NCBI's look-up splits
+    /// ([`Self::is_split`]), which NCBI's removal does not find, the volumes and alias files in
+    /// this folder are removed (exception #2199); those that its alias file names in another folder
+    /// are neither removed nor taken for absent: NCBI leaves them.
     pub(crate) fn removal(
         &mut self,
         listed: OldDbFiles,
@@ -882,15 +899,25 @@ impl<'n> OutputFolder<'n> {
             mut files,
             local_copies,
             passed_over,
-            restarted,
+            mut restarted,
         } = listed;
-        files.0.retain(|volume| {
-            !passed_over.contains(volume) || self.compare(folder_of(&path_of_bytes(volume))).0
-        });
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+        let split_name = self.is_split();
+        for (volumes, alias_files) in [&mut files, &mut restarted] {
+            volumes.retain(|volume| {
+                let taken = if split_name {
+                    outside
+                } else {
+                    !passed_over.contains(volume)
+                };
+                taken || self.holds(volume)
+            });
+            alias_files.retain(|file| !split_name || outside || self.holds(file));
+        }
         for local in &local_copies {
             if !dir_name(local).is_empty()
                 && is_volume_of(base_name(local), base_name(&fix_delimiters(self.name)))
-                && self.compare(folder_of(&path_of_bytes(local))).0
+                && self.holds(local)
             {
                 push_unique(&mut files.0, local.clone());
             }
@@ -1054,7 +1081,7 @@ impl SearchPath {
     /// copy): the files that NCBI's removal before a build takes and LOSAT keeps
     /// ([`OutputFolder::removal`]), for the run's later look-ups along the search path:
     /// makeprofiledb's of its output name (`create_alias_file`) and makeblastdb's of its input
-    /// databases (`copy_input_databases`).
+    /// databases (`copy_input_databases`) and of the new database (`open_new_database`).
     pub(crate) fn without_files(mut self, absent: AbsentFiles) -> Self {
         self.absent = absent;
         self

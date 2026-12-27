@@ -1416,6 +1416,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             PAIRWISE_FORMATS,
             TitlesRead::Shown {
                 shown: &[titled],
+                reads_lines: true,
                 lines: &|_| lines,
                 ids: ShownIds {
                     links: None,
@@ -2504,6 +2505,43 @@ fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged
         rows(unsorted, (PairwiseView::Pairwise, true)),
         [heading, heading, not]
     );
+}
+
+/// `reads_lines` is true for each report of which `shown_lines` gives a read of some source, and
+/// false for the merged view without `-html` whose description table does not run, with a sort and
+/// without one.
+#[test]
+fn a_report_reads_lines_where_a_part_of_it_reads_a_subject_s() {
+    let merged = ReportFormat::from_number(3)
+        .and_then(PairwiseView::of)
+        .expect("outfmt 3's view");
+    let hits = [
+        vec![align_of(("local str \"s\"", 10), "", "")],
+        vec![align_of(("local str \"t\"", 90), "", "")],
+    ];
+    for sort in [ReportSort::default(), BY_TOTAL_SCORE] {
+        for (descriptions, view, html, expected) in [
+            (0, PairwiseView::Pairwise, false, true),
+            (0, merged, true, true),
+            (1, merged, false, true),
+            (0, merged, false, false),
+        ] {
+            // Only the second query has a table, where `descriptions` is not 0.
+            let planned = [
+                plan_of_hits(&hits, sort, 0),
+                plan_of_hits(&hits, sort, descriptions),
+            ];
+            let display = (2, view, html);
+            let row = format!("{descriptions} {html} {}", sort.sorts());
+            assert_eq!(reads_lines(&planned, display), expected, "{row}");
+            for every_hit in [false, true] {
+                let table = (sort, false, descriptions);
+                let (lines, _) = shown_lines(&planned, hits.len(), (table, display), every_hit);
+                let read = lines.iter().any(|read| *read != LinesRead::default());
+                assert_eq!(read, expected, "{row} {every_hit}");
+            }
+        }
+    }
 }
 
 /// The models that `shown_lines` gives with the lines, which `note_shown_subjects_read` takes by

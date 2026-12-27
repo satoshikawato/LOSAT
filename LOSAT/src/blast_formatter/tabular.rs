@@ -4103,11 +4103,14 @@ pub(super) enum TitlesRead<'a> {
     /// Every Bioseq's (the organism report's).
     Every,
     /// Those of the subjects that the report shows, by subject index (`shown`: the pairwise
-    /// formats', `pairwise::shown_subjects`), what the report reads of each one's definition
-    /// lines (`lines`, by subject index: `pairwise::shown_lines`, asked only of a Bioseq with
-    /// lines of its own) and how it shows an id (`ids`).
+    /// formats', `pairwise::shown_subjects`), whether any part of the report reads definition
+    /// lines (`reads_lines`: `pairwise::reads_lines`; where none does, no Bioseq is looked at for
+    /// lines), what the report reads of each one's (`lines`, by subject index:
+    /// `pairwise::shown_lines`, asked only of a Bioseq with lines of its own) and how it shows an
+    /// id (`ids`).
     Shown {
         shown: &'a [bool],
+        reads_lines: bool,
         lines: &'a dyn Fn(usize) -> LinesRead,
         ids: ShownIds<'a>,
     },
@@ -4311,7 +4314,9 @@ impl BioseqRecords {
             let index = records.titles.len();
             let (made, row, subject_ids, reads_deflines) = match read {
                 TitlesRead::Every => (true, false, false, true),
-                TitlesRead::Shown { shown, .. } => (shown[index], false, false, true),
+                TitlesRead::Shown {
+                    shown, reads_lines, ..
+                } => (shown[index], false, false, reads_lines),
                 TitlesRead::SubjectIds {
                     printed,
                     subject_ids,
@@ -4325,10 +4330,10 @@ impl BioseqRecords {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject: the
-            // tabular rows only where they print a field that reads them (`reads_deflines`), and
-            // take them (`sall` ids, titles, taxid), as the XML and JSON do
-            // (`structured::bioseq_subject_names`), and the organism report lists them (below,
-            // `TitlesRead::Every`). Here lines that NCBI's reader cannot read are refused where a
+            // tabular rows and outfmt 0 to 4 only where a field or a part that they print reads
+            // them (`reads_deflines`). The rows take them (`sall` ids, titles, taxid), as the XML
+            // and JSON do (`structured::bioseq_subject_names`), and the organism report lists them
+            // (below, `TitlesRead::Every`). Here lines that NCBI's reader cannot read are refused where a
             // report reads them (no report made here but the merged view of outfmt 1 to 4 under
             // `-html` writes NCBI's `catch` of them: `RequestDeflinesError::refusal`; outfmt 0
             // to 4 below), and readable lines in outfmt 0 to 4 where a part of the report writes

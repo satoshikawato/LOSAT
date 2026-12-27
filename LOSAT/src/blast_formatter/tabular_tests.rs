@@ -1940,6 +1940,7 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
     };
     let some = records_of(TitlesRead::Shown {
         shown: &[true, false, true, false],
+        reads_lines: true,
         lines: &|_| lines,
         ids: ShownIds {
             links: None,
@@ -1954,6 +1955,14 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
     assert!(some.titles[3].is_none());
 }
 
+/// A Bioseq with one definition line of its own (`NM_000101`), whose title LOSAT does not make.
+const OWN_LINES: &str = "Bioseq ::= { id { local str \"s1\" }, descr { source { org { taxname \
+     \"Homo sapiens\" } }, user { type str \"ASN1_BlastDefLine\", data { { label str \
+     \"ASN1_BlastDefLine\", num 1, data oss { \
+     '30803080A1803080A9803080A1801A094E4D5F3030303130310000A380\
+     02010100000000000000000000A280020100000000000000'H } } } } }, \
+     inst { repr raw, mol aa, length 0 } }";
+
 /// A Bioseq with definition lines of its own whose title LOSAT does not make is refused for the
 /// title where a part of an outfmt 0 to 4 report writes of the lines, and for nothing where only
 /// the merged view reads them.
@@ -1961,13 +1970,7 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
 fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
-    let text = "Bioseq ::= { id { local str \"s1\" }, descr { source { org { taxname \
-                \"Homo sapiens\" } }, user { type str \"ASN1_BlastDefLine\", data { { label str \
-                \"ASN1_BlastDefLine\", num 1, data oss { \
-                '30803080A1803080A9803080A1801A094E4D5F3030303130310000A380\
-                02010100000000000000000000A280020100000000000000'H } } } } }, \
-                inst { repr raw, mol aa, length 0 } }";
-    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    let (value, posts) = read_document(OWN_LINES.as_bytes(), named::BIOSEQ, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
@@ -1975,6 +1978,7 @@ fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
     let why = |lines: LinesRead| {
         let shown = TitlesRead::Shown {
             shown: &[true],
+            reads_lines: true,
             lines: &|_| lines,
             ids: ShownIds {
                 links: None,
@@ -2005,6 +2009,58 @@ fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
     ] {
         let text = why(read).expect_err("a title that LOSAT does not make");
         assert!(text.contains(&format!("a subject Bioseq {what}")), "{text}");
+    }
+}
+
+/// Where a part of an outfmt 0 to 4 report reads definition lines (`TitlesRead::Shown`'s
+/// `reads_lines`), each shown Bioseq is walked for lines of its own, and what the report reads of
+/// them is asked of one that has them; where none does, no Bioseq is walked and nothing is asked.
+#[test]
+fn a_report_that_reads_no_lines_walks_no_bioseq_for_them() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let plain = "Bioseq ::= { id { local str \"s2\" }, inst { repr raw, mol aa, length 0 } }";
+    let values = [OWN_LINES, plain, plain].map(|text| {
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    });
+    let subjects = values
+        .each_ref()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)));
+    let sources = [0, 1, 2].map(SubjectSource::Bioseq);
+    for reads_lines in [true, false] {
+        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let asked = RefCell::new(Vec::new());
+        let lines = |at: usize| {
+            asked.borrow_mut().push(at);
+            LinesRead::default()
+        };
+        let shown = TitlesRead::Shown {
+            shown: &[true, true, false],
+            reads_lines,
+            lines: &lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        };
+        let formats = super::super::refusals::PAIRWISE_FORMATS;
+        let records = BioseqRecords::of(&sources, &scope, false, false, false, formats, shown)
+            .expect("records");
+        assert!(records.own_lines.is_empty());
+        let held = scope.deflines_held.borrow();
+        let walked: Vec<bool> = held
+            .asked
+            .iter()
+            .map(|&asked| asked != DeflinesHeld::NOT_ASKED)
+            .collect();
+        let expected = if reads_lines {
+            (vec![true, true, false], vec![0])
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        assert_eq!((walked, asked.into_inner()), expected);
     }
 }
 

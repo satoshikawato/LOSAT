@@ -417,6 +417,11 @@ struct PlannedQuery<'a> {
 }
 
 impl PlannedQuery<'_> {
+    /// Whether the description table runs (`table_rows` without a sort, `sorted_table` under one).
+    fn shows_table(&self) -> bool {
+        self.table_rows > 0 || self.sorted_table
+    }
+
     /// The subject of the Seq-align `i` (the row whose letters and Seq-id its HSP shows): its
     /// run's, or the `-subject` Bioseq shown in that run's hit whose Seq-align it is
     /// (`joined_aligns`).
@@ -730,6 +735,7 @@ fn shown_sources<'a>(
         inputs.formats(),
         TitlesRead::Shown {
             shown: &shown_subjects(planned, count, psi_task),
+            reads_lines: reads_lines(planned, display),
             lines: &lines_read,
             ids: ShownIds { links, show_gis },
         },
@@ -855,7 +861,7 @@ fn plan_hit_lists(
         if pq.hits == 0 || !(has_own || may_list) {
             continue;
         }
-        let shows_table = pq.table_rows > 0 || pq.sorted_table;
+        let shows_table = pq.shows_table();
         let shows_heading = view == PairwiseView::Pairwise && num_alignments > 0;
         let ends = of_query(unread, q);
         let mut lists: Vec<HitLists> = Vec::new();
@@ -2502,7 +2508,7 @@ impl<'a> HitReads<'a> {
             Vec::new()
         };
         HitReads {
-            described: if pq.table_rows > 0 || pq.sorted_table {
+            described: if pq.shows_table() {
                 described_runs(pq, table)
             } else {
                 Vec::new()
@@ -2556,11 +2562,19 @@ fn shown_lines<'a>(
         for &at in &pq.runs[counted..] {
             let read = &mut lines[at as usize];
             read.heading |= reads.pairwise && display.0 > 0;
-            read.described |= pq.table_rows > 0 || pq.sorted_table;
+            read.described |= pq.shows_table();
         }
         hit_reads.push(Some(reads));
     }
     (lines, hit_reads)
+}
+
+/// Whether an outfmt 0 to 4 report of the queries `planned` has a part that may read a subject's
+/// definition lines (`display` as for `shown_lines`): the pairwise view's headings, the merged
+/// view's row ids under `-html`, or a description table. Where it has none, `shown_lines` gives
+/// no read of any source, and no Bioseq is looked at for lines of its own.
+fn reads_lines(planned: &[PlannedQuery<'_>], (_, view, html): (usize, PairwiseView, bool)) -> bool {
+    view == PairwiseView::Pairwise || html || planned.iter().any(PlannedQuery::shows_table)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

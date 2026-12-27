@@ -21,6 +21,7 @@ pub(crate) mod scan;
 pub(crate) mod traceback;
 pub(crate) mod volumes;
 pub(crate) mod wordfinder;
+pub(crate) mod x_pair;
 
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::core::blast_util::BLASTAA_SIZE;
@@ -78,8 +79,9 @@ impl<'a> RpsRows<'a> {
 /// of a search without `Lc`: no code of the step, and one value fewer to keep in the loops.
 /// `wordfinder::word_finder` scans with it in every search whose `Lc` is the rows' count (every
 /// database but one whose alias file's `LENGTH` and `NSEQ` give another `Lc`), and with `RpsRows`
-/// (the bound and the step) out of line otherwise (`wordfinder::word_finder_other_length`): one
-/// generic scan, the same function wherever both are valid.
+/// (the bound and the step) out of line otherwise (`wordfinder::word_finder_sliding_other`): one
+/// generic scan, the same function wherever both are valid. The full-table finder and the
+/// multi-pass fallback (a scan of more than `MAX_SCAN_HITS` hits) read `RpsRows` in every search.
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRowsWhole<'a> {
     rows: &'a [[i32; BLASTAA_SIZE]],

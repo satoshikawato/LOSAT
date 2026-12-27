@@ -12,7 +12,8 @@ use pyo3::types::{PyFloat, PyString, PyType};
 /// them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E Value and
 /// Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value` and
 /// `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the rounded
-/// value is above 100).
+/// value is above 100; `None` for a query of length 0, whose hits `psiblast`'s PHI-BLAST round can
+/// name).
 #[pyclass(frozen, eq, get_all, module = "pylosat._pylosat")]
 #[derive(Clone, Copy, PartialEq)]
 pub struct TableRow {
@@ -22,8 +23,8 @@ pub struct TableRow {
     total_score: f64,
     /// The part of the query that the subject's HSPs cover together, in percent of the query
     /// record's length (not of a `query_loc` range), rounded to a whole number; 99 where that is
-    /// above 100, as NCBI's table writes it.
-    query_cover: i64,
+    /// above 100, as NCBI's table writes it. `None` for a query of length 0.
+    query_cover: Option<i64>,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     e_value: f64,
     /// The identity of that HSP in percent, not rounded.
@@ -31,7 +32,7 @@ pub struct TableRow {
 }
 
 /// The fields of a `TableRow`, in their order.
-type TableRowValues = (f64, f64, i64, f64, f64);
+type TableRowValues = (f64, f64, Option<i64>, f64, f64);
 
 impl TableRow {
     /// The engine's row, its values as they are.
@@ -63,7 +64,7 @@ impl TableRow {
     pub fn new(
         max_score: f64,
         total_score: f64,
-        query_cover: i64,
+        query_cover: Option<i64>,
         e_value: f64,
         percent_identity: f64,
     ) -> Self {
@@ -77,7 +78,8 @@ impl TableRow {
     }
 
     /// The values as the engine writes them: the scores and the E-value as the table does, the
-    /// cover as `N%`, and the identity as NCBI's Web table does (two decimals and `%`).
+    /// cover as `N%` (`N/A` where it is `None`), and the identity as NCBI's Web table does (two
+    /// decimals and `%`).
     fn text(&self) -> TableRowText {
         let text = api::TableRow::from_parts(
             self.max_score,
@@ -103,12 +105,13 @@ impl TableRow {
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         let float = |value: f64| PyFloat::new(py, value).repr();
+        let cover = self.query_cover.into_pyobject(py)?.repr()?;
         Ok(format!(
             "TableRow(max_score={}, total_score={}, query_cover={}, e_value={}, \
              percent_identity={})",
             float(self.max_score)?,
             float(self.total_score)?,
-            self.query_cover,
+            cover,
             float(self.e_value)?,
             float(self.percent_identity)?,
         ))
@@ -127,7 +130,7 @@ pub struct TableRowText {
     max_score: String,
     /// Total Score, as the table writes a total bit score.
     total_score: String,
-    /// Query Cover: the whole number and `%`.
+    /// Query Cover: the whole number and `%`; `N/A` for a query of length 0.
     query_cover: String,
     /// E value, as the table writes an E-value.
     e_value: String,

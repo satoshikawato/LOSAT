@@ -176,7 +176,7 @@ impl Outcome {
     /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max Ident"
     /// (the identity as a whole number). `max_score`, `total_score`, `e_value` and
     /// `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the rounded
-    /// value is above 100). They are those of the table that `-outfmt 0 -sorthits` of the search
+    /// value is above 100; `None` for a query of length 0, below). They are those of the table that `-outfmt 0 -sorthits` of the search
     /// writes, made by the search from the hit list of the subject's HSPs, whatever the formats and
     /// `-num_descriptions` are. Of two HSPs of one bit score, the row shows the one that
     /// `-sorthits` and `-sorthsps` of the argv put first in blastn, blastp, blastx, tblastn and
@@ -205,6 +205,9 @@ impl Outcome {
     /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter
     /// record covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs`
     /// adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there.
+    /// A query record without letters has no cover to divide: its `query_cover` is `None` and the
+    /// text `N/A`. Only the PHI-BLAST round has hits under such a record, where it comes before
+    /// the query searched (`HspRecord::q_idx`).
     /// Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA
     /// id (`-subject` records under `-parse_deflines`, such as `emb||X` and `gb||X`), each of them
     /// has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the

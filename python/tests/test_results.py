@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import multiprocessing
 import operator
 import pickle
@@ -376,6 +377,13 @@ def test_a_table_row_is_a_value():
     assert pickle.loads(pickle.dumps(row)) == row
     with pytest.raises(AttributeError):
         row.query_cover = 90
+    # The row under a query without letters has no cover.
+    bare = TableRow(52.4, 100.8, None, 3e-20, 0.0)
+    assert bare.query_cover is None and bare.text().query_cover == "N/A"
+    assert bare == TableRow(52.4, 100.8, None, 3e-20, 0.0) and bare != row
+    assert hash(bare) == hash(TableRow(52.4, 100.8, None, 3e-20, 0.0))
+    assert "query_cover=None, " in repr(bare)
+    assert pickle.loads(pickle.dumps(bare)) == bare
     text = row.text()
     assert (text.query_cover, text.percent_identity) == ("87%", "91.25%")
     same = pylosat.TableRowText(
@@ -526,6 +534,23 @@ def test_the_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence():
         assert (hits.row.percent_identity == 0.0) == (occurrence is not None)
     assert {occurrence for _, occurrence, _ in found} == {1, 2, None}
     assert len(set(found)) == len(found)
+
+
+def test_the_phi_blast_subjects_under_a_query_without_letters_have_rows_without_a_cover():
+    # NCBI's reports name the hits of the second query by the record without letters before it
+    # (`Query= e1 empty`), whose length 0 divides no Query Cover; the queries after have one.
+    outcome = Search("psiblast").run(
+        Sequences.from_fasta(engine_file("fasta/psiblast/ps8_e1_q3.faa")),
+        Database(engine_file("db_search/paja")),
+        phi_pattern=engine_file("fixtures/phi/c2c.pat"),
+        subject_rows=True,
+    )
+    first, second, *others = [query.subjects() for query in outcome.queries()]
+    assert first and not second and any(others)
+    assert all(hits.row.query_cover is None for hits in first)
+    assert {hits.row.text().query_cover for hits in first} == {"N/A"}
+    assert all(hits.row.query_cover is not None for hits in itertools.chain(*others))
+    assert pickle.loads(pickle.dumps(outcome)) == outcome
 
 
 def test_a_subject_of_two_pattern_occurrences_in_a_row_is_two_entries():

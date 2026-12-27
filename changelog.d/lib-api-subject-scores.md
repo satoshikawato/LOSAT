@@ -6,7 +6,9 @@
   `Outcome::subject_row(&subject)` and `Batch::subject_row(&subject)` (Rust, a reference into the
   result, for a subject of its `QueryHits::subjects()`) and `SubjectHits.row` (Python) then give a
   `TableRow`: `max_score`, `total_score`, `e_value` and `percent_identity`
-  unrounded, `query_cover` a whole percent (99 where the rounded value is above 100), and
+  unrounded, `query_cover` a whole percent (99 where the rounded value is above 100; `None`, with
+  the text `N/A`, for a query record without letters, which the PHI-BLAST round of `psiblast` names
+  where such a record comes before the query it searched), and
   `TableRow::text()` / `TableRow.text()` gives them as the engine writes them. Query Cover divides
   by the query record's length, not by a `-query_loc` range as `qcovs` does; where the table shows
   in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject` records under

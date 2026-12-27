@@ -303,12 +303,13 @@ class SubjectHits:
     Query Cover is the table's: in percent of the query record's length (the report's `Length=`
     line; for a query id repeated under `parse_deflines`, its first record's), not of the
     `query_loc` range that `qcovs` and `Hsp.query_length` take; rounded to a whole percent, 99
-    where that is above 100. The `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to
-    below 100 % is 100 here and 99 there. Where the table shows in one row subjects whose Seq-ids
-    match but which are not one FASTA id (subject records read with `parse_deflines`, such as
-    `emb||X` and `gb||X`), each of them has that row's values, with the cover of the HSPs of all of
-    them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later
-    ones.
+    where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
+    which the PHI-BLAST round names where such records come before the query it searched. The
+    `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
+    there. Where the table shows in one row subjects whose Seq-ids match but which are not one
+    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of
+    them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
+    cover on the rows of the first and `N/A` on those of the later ones.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is

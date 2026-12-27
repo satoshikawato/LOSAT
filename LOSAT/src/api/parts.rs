@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::input::Inputs;
-use super::local_blast::{FoundSubject, ReportedSubject};
+use super::local_blast::{FoundSubject, PhiOccurrence, ReportedSubject};
 use super::program::Program;
 use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
 use super::view::SubjectRow;
@@ -35,9 +35,9 @@ struct Part {
     /// The subjects of the call's hit list that the scope finds as queries
     /// (`FormatObserver::found_subjects`); `None` for a call without them.
     found_subjects: Option<Vec<FoundSubject>>,
-    /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
+    /// PHI-BLAST's result of each HSP of the call's hit list, its query and pattern occurrence
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
-    occurrences: Option<Vec<u32>>,
+    occurrences: Option<Vec<PhiOccurrence>>,
 }
 
 impl Part {
@@ -53,6 +53,16 @@ impl Part {
     }
 }
 
+/// The values of the description table that one search call handed over.
+struct PartScores {
+    /// The part of the call.
+    part: usize,
+    /// The part's searched query (`Part::query`), which the values number 0.
+    query: usize,
+    /// `FormatObserver::subject_scores`.
+    values: Vec<SubjectScores>,
+}
+
 /// The parts of one search, from the observer's events (`FormatObserver`), and the queries whose
 /// rounds converged.
 pub(super) struct Parts {
@@ -63,11 +73,10 @@ pub(super) struct Parts {
     /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
     rows: bool,
     /// The values of the description table of each subject of a call's hit list
-    /// (`FormatObserver::subject_scores`), with the part of the call, in the order of the parts;
-    /// empty where the search does not hand them over. They are kept apart from the parts, so
-    /// that a search without them holds and finishes its parts as one that cannot hand them
-    /// over (`finish`, `rows`).
-    scores: Vec<(usize, Vec<SubjectScores>)>,
+    /// (`FormatObserver::subject_scores`), in the order of the parts; empty where the search does
+    /// not hand them over. They are kept apart from the parts, so that a search without them
+    /// holds and finishes its parts as one that cannot hand them over (`finish`, `rows`).
+    scores: Vec<PartScores>,
     /// The searched queries whose rounds converged.
     converged: Vec<usize>,
     /// The query of a PSSM search (`FormatObserver::pssm_query`), which the inputs do not hold.
@@ -153,7 +162,7 @@ impl Parts {
     }
 
     /// `FormatObserver::phi_occurrences`.
-    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts
             .last_mut()
             .expect("a search has a part")
@@ -167,11 +176,16 @@ impl Parts {
 
     /// `FormatObserver::subject_scores`: the values of the hit list of the part that the call now
     /// running fills.
-    pub(super) fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+    pub(super) fn subject_scores(&mut self, values: Vec<SubjectScores>) {
         let part = self.current();
+        let query = self.parts[part].query;
         match self.scores.last_mut() {
-            Some(last) if last.0 == part => last.1 = scores,
-            _ => self.scores.push((part, scores)),
+            Some(last) if last.part == part => last.values = values,
+            _ => self.scores.push(PartScores {
+                part,
+                query,
+                values,
+            }),
         }
     }
 
@@ -190,7 +204,7 @@ impl Parts {
     ) -> Result<(Finished, Vec<SubjectRow>), String> {
         let scores = std::mem::take(&mut self.scores);
         let finished = self.finish(program, inputs, hits, query_range, ordinals, first_index)?;
-        let rows = rows(&scores, hits, &finished);
+        let rows = rows(&scores, hits, ordinals, &finished);
         Ok((finished, rows))
     }
 
@@ -241,15 +255,11 @@ impl Parts {
                     part.database_subjects.as_deref(),
                     part.found_subjects.as_deref(),
                 ),
-                part.query,
+                (part.query, part.occurrences.as_deref()),
             );
-            for (at, record) in records.iter_mut().enumerate() {
+            for record in records.iter_mut() {
                 record.index += first_index + hsps.len();
                 record.round = part.round;
-                record.occurrence = part
-                    .occurrences
-                    .as_ref()
-                    .and_then(|occurrences| occurrences.get(at).copied());
             }
             lengths.push(records.len());
             hsps.append(&mut records);
@@ -296,14 +306,17 @@ impl Parts {
 }
 
 /// The rows of the subjects of `finished`'s records in the description table, from the values that
-/// the calls handed over, `scores` (with the part of each call, in the order of the parts), and
-/// the calls' hit lists `hits` (one record per HSP, in their order): one for each run of HSPs of
-/// one query and subject (`QueryHits::subjects`; in psiblast's PHI-BLAST round, of one pattern
-/// occurrence too, whose table has a row of its own for the subject) that has a row, at its first
-/// record, in the order of the records.
+/// the calls handed over, `scores` (in the order of the parts), and the calls' hit lists `hits`
+/// (one record per HSP, in their order): one for each run of HSPs of one query and subject
+/// (`QueryHits::subjects`; in psiblast's PHI-BLAST round, of one pattern occurrence too, whose
+/// table has a row of its own for the subject) that has a row, at its first record, in the order
+/// of the records. The query is the record's (`HspRecord::q_idx`, `records`; `ordinals` as
+/// there): in the PHI-BLAST round the one whose result holds the table, which is not the hit
+/// list's where a record without letters heads the batch (`SubjectScores::q_idx`).
 fn rows(
-    scores: &[(usize, Vec<SubjectScores>)],
+    scores: &[PartScores],
     hits: &[Arc<Vec<PairwiseHit>>],
+    ordinals: Option<&[usize]>,
     finished: &Finished,
 ) -> Vec<SubjectRow> {
     let mut rows = Vec::new();
@@ -315,21 +328,21 @@ fn rows(
     for (part, (list, &length)) in hits.iter().zip(&finished.lengths).enumerate() {
         let records = &finished.hsps[first..first + length];
         first += length;
-        let Some((_, values)) = scores.next_if(|(of, _)| *of == part) else {
+        let Some(PartScores { query, values, .. }) = scores.next_if(|of| of.part == part) else {
             continue;
         };
         // Each subject by query, subject and pattern occurrence (`HspRecord::occurrence`).
-        let by_subject: std::collections::HashMap<(u32, u32, Option<u32>), TableRow> = values
+        let by_subject: std::collections::HashMap<(usize, u32, Option<u32>), TableRow> = values
             .iter()
             .filter_map(|values| {
-                let subject = (values.q_idx, values.s_idx, values.occurrence);
-                Some((subject, values.row?))
+                let q_idx = query_ordinal(ordinals, query + values.q_idx as usize);
+                Some(((q_idx, values.s_idx, values.occurrence), values.row?))
             })
             .collect();
         let subjects: Vec<_> = list
             .iter()
             .zip(records)
-            .map(|(hit, record)| (hit.hit.q_idx, hit.hit.s_idx, record.occurrence))
+            .map(|(hit, record)| (record.q_idx, hit.hit.s_idx, record.occurrence))
             .collect();
         let mut at = 0;
         for subject in subjects.chunk_by(|left, right| left == right) {

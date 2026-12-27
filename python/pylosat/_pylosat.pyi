@@ -210,13 +210,14 @@ class TableRow:
     names them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E
     Value and Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value`
     and `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the
-    rounded value is above 100)."""
+    rounded value is above 100; `None` for a query of length 0, whose hits `psiblast`'s PHI-BLAST
+    round can name)."""
 
     def __new__(
         cls,
         max_score: float,
         total_score: float,
-        query_cover: int,
+        query_cover: int | None,
         e_value: float,
         percent_identity: float,
     ) -> TableRow: ...
@@ -227,10 +228,10 @@ class TableRow:
     def total_score(self) -> float:
         """The sum of the bit scores of the subject's HSPs."""
     @property
-    def query_cover(self) -> int:
+    def query_cover(self) -> int | None:
         """The part of the query that the subject's HSPs cover together, in percent of the query
         record's length (not of a `query_loc` range), rounded to a whole number; 99 where that
-        is above 100, as NCBI's table writes it."""
+        is above 100, as NCBI's table writes it. `None` for a query of length 0."""
     @property
     def e_value(self) -> float:
         """The E-value of the HSP of the highest bit score, the first of equals."""
@@ -239,7 +240,8 @@ class TableRow:
         """The identity of that HSP in percent, not rounded."""
     def text(self) -> TableRowText:
         """The values as the engine writes them: the scores and the E-value as the table does,
-        the cover as `N%`, and the identity as NCBI's Web table does (two decimals and `%`)."""
+        the cover as `N%` (`N/A` where it is `None`), and the identity as NCBI's Web table does
+        (two decimals and `%`)."""
 
 class TableRowText:
     """The values of a `TableRow` as the engine writes them (`TableRow.text`)."""
@@ -260,7 +262,7 @@ class TableRowText:
         """Total Score, as the table writes a total bit score."""
     @property
     def query_cover(self) -> str:
-        """Query Cover: the whole number and `%`."""
+        """Query Cover: the whole number and `%`; `N/A` for a query of length 0."""
     @property
     def e_value(self) -> str:
         """E value, as the table writes an E-value."""

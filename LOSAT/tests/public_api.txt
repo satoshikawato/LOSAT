@@ -613,7 +613,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::SubjectHits<'a>
 pub losat::api::TableRow::e_value: f64
 pub losat::api::TableRow::max_score: f64
 pub losat::api::TableRow::percent_identity: f64
-pub losat::api::TableRow::query_cover: i64
+pub losat::api::TableRow::query_cover: core::option::Option<i64>
 pub losat::api::TableRow::total_score: f64
 impl losat::api::TableRow
 pub fn losat::api::TableRow::text(&self) -> losat::api::TableRowText

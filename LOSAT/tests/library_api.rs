@@ -6481,7 +6481,11 @@ fn each_round_of_psiblast_has_the_values_of_its_hit_list() {
             let length = subject.hsps[0].query_length;
             let percent = (0.5 + (100 * covered) as f64 / length as f64) as i64;
             let cover = if percent > 100 { 99 } else { percent };
-            assert_eq!(row.query_cover, cover, "{context}: {covered} of {length}");
+            assert_eq!(
+                row.query_cover,
+                Some(cover),
+                "{context}: {covered} of {length}"
+            );
             if subject.round > 1 {
                 later += 1;
             }
@@ -6659,6 +6663,34 @@ fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
     }
 }
 
+/// The subjects of a query after a record that `-query_loc` skips have their rows, those of the
+/// search of that query alone, in every round: the engine numbers the searched queries, the
+/// records those of the inputs (`HspRecord::q_idx`).
+#[test]
+fn the_rows_after_a_skipped_query_are_those_of_the_searched_one() {
+    let options = ["-num_iterations", "2", "-query_loc", "20-300"];
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let bytes = std::fs::read(engine_tests("fasta/psiblast/q4a_skip.faa")).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let db = engine_tests("db_search/paja");
+    let rows_of = |queries: &[FastaRecord], q_idx: usize| {
+        let inputs = Inputs::database(queries, &db).subject_rows(true);
+        let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+        assert!(outcome.hsps.iter().all(|hsp| hsp.q_idx == q_idx));
+        let query = outcome.query(q_idx).unwrap();
+        query
+            .subjects()
+            .map(|subject| {
+                let row = *outcome.subject_row(&subject).expect("the subject's row");
+                (subject.s_idx, subject.round, row)
+            })
+            .collect::<Vec<_>>()
+    };
+    let rows = rows_of(&queries, 1);
+    assert!(rows.iter().any(|(_, round, _)| *round == 2), "{rows:?}");
+    assert_eq!(rows, rows_of(&queries[1..2], 0));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
 /// psiblast's PHI-BLAST round (`Inputs::phi_pattern`) has a description table per pattern
 /// occurrence: a subject comes once for each occurrence that found it (`QueryHits::subjects`), with
@@ -6666,7 +6698,10 @@ fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
 /// same search writes, in its order. The first query has two occurrences whose lists differ (the
 /// case of the rows `db.phi.*`); in the second case (`db.ak.ps.phi.ds55.long.mts1.0`, whose
 /// report is NCBI's) each of the 35 occurrences of a query finds one subject, the same one, so that
-/// nothing but the occurrence parts their HSPs. The batches have the same rows.
+/// nothing but the occurrence parts their HSPs. In the third case (`db.phi.e1.10f`) a record
+/// without letters heads the batch of the next query, whose hits the reports name by that record:
+/// each of its subjects has its row there, without a Query Cover, and the subjects of the queries
+/// after it have theirs with one. The batches have the same rows.
 #[test]
 fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
     let cases = [
@@ -6681,6 +6716,12 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
             "db_search/taxfilter/tfp",
             "gkvg.pat",
             &["-max_target_seqs", "1"][..],
+        ),
+        (
+            "fasta/psiblast/ps8_e1_q3.faa",
+            "db_search/paja",
+            "c2c.pat",
+            &[][..],
         ),
     ];
     for (at, (query, db, pattern, options)) in cases.into_iter().enumerate() {
@@ -6713,6 +6754,10 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
             assert_eq!(row.total_score, bits().sum::<f64>(), "{context}");
             // The round's search counts no identities.
             assert_eq!(row.percent_identity, 0.0, "{context}");
+            // A query without letters has no cover.
+            let empty = queries[subject.q_idx].seq().is_empty();
+            assert_eq!(row.query_cover.is_none(), empty, "{context}");
+            assert_eq!(row.text().query_cover == "N/A", empty, "{context}");
             rows.push((subject.q_idx, subject.s_idx, occurrence, row));
         }
         // The tables of the report, one after the other.
@@ -6749,11 +6794,18 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
                 })
             })
         };
-        if at == 0 {
-            assert!(twice(true), "{query}: {rows:?}");
-        } else {
-            assert!(twice(false), "{query}");
-            assert_eq!(rows.len(), 1 + 35, "{query}");
+        match at {
+            0 => assert!(twice(true), "{query}: {rows:?}"),
+            1 => {
+                assert!(twice(false), "{query}");
+                assert_eq!(rows.len(), 1 + 35, "{query}");
+            }
+            _ => {
+                let named: std::collections::BTreeSet<usize> =
+                    rows.iter().map(|(q_idx, ..)| *q_idx).collect();
+                assert!(named.contains(&0) && !named.contains(&1), "{named:?}");
+                assert!(named.len() > 1, "{named:?}");
+            }
         }
         let mut batched = Vec::new();
         for batch in run_batches(&search, inputs).unwrap() {
@@ -6790,7 +6842,7 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
     // The search of the query's first `letters` as the subject, with `options` after
     // `-sorthits 0`: the row's cover, the table's cell, the `qcovs` report and the HSP record's
     // `query_length`.
-    let cover_of = |letters: usize, options: &[&str]| -> (i64, String, String, usize) {
+    let cover_of = |letters: usize, options: &[&str]| -> (Option<i64>, String, String, usize) {
         let subjects = [FastaRecord::new("Subject_1", b"s", &query[..letters])];
         let options: Vec<&str> = ["-sorthits", "0"]
             .into_iter()
@@ -6825,13 +6877,13 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
     // 199 of 200 letters (99.5 %): 100 in the table, 99 in `qcovs`.
     assert_eq!(
         cover_of(199, &[]),
-        (100, "100%".to_string(), "99\n".to_string(), 200)
+        (Some(100), "100%".to_string(), "99\n".to_string(), 200)
     );
     // The 100 letters of the range 1-100 of the record of 200: 50 % of the record in the table,
     // 100 % of the range in `qcovs`.
     assert_eq!(
         cover_of(100, &["-query_loc", "1-100"]),
-        (50, "50%".to_string(), "100\n".to_string(), 100)
+        (Some(50), "50%".to_string(), "100\n".to_string(), 100)
     );
 }
 
@@ -6878,7 +6930,7 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
         .map(|subject| *outcome.subject_row(subject).expect("the subject's row"))
         .collect();
     assert_eq!(rows[1], rows[0]);
-    assert_eq!(rows[0].query_cover, 100);
+    assert_eq!(rows[0].query_cover, Some(100));
     let tables = table_rows(std::str::from_utf8(&outcome.reports[1].bytes).unwrap());
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].len(), 1, "one row of both subjects");

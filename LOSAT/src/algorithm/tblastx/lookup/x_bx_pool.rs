@@ -13,29 +13,33 @@
 //! zero-filled to the sizes of the new table as calloc gives them. The values written are those of
 //! `x_build_direct`; in diagnostics mode the reference builder runs, without the pool.
 //!
-//! What the pool keeps is worth its memory only while another unit is alive. A unit is counted
-//! from before its build until its table is dropped (`XBxUnit`, also when a panic unwinds), and one
-//! rule holds at every thread count: the kept sets of table vectors, and those of build temporaries,
-//! are at most the *other* units alive, and the sets over that are freed. A search on one thread has
-//! one unit alive at a time, so it frees each build's temporaries with the build and each table with
-//! its unit, as NCBI does; units side by side hand their sets on, and the last ones free theirs.
-//! A freed set must leave the process, not stay in the arena of the thread that allocated it: the
-//! vectors of 128 KiB or more and the exact backbone's cells and chains are mapped on 64-bit glibc
-//! whatever the search freed before (`x_pool_room`, `LookupBackboneChains::x_new_unthresholded`),
-//! and their free leaves glibc's mmap threshold as it is (`x_free_pooled`).
-//! With `LOSAT_X_BXPOOLN1=0` the pool keeps every set until the process ends: a table and its build's
+//! A unit is counted from before its build until its table is dropped (`XBxUnit`, also when a panic
+//! unwinds), and one rule holds at every thread count: the kept sets of table vectors, and those of
+//! build temporaries, are at most *the most units ever alive side by side, less one*, and the sets
+//! over that are freed. Units that run side by side hand their sets on: the pool keeps, for the
+//! units after them, every set but the last one given back when none is alive, and the kept pages
+//! stay resident. Where one unit is alive at a time (a search on one thread) nothing is kept: each
+//! build's temporaries are freed with the build and each table with its unit, as NCBI does, into
+//! the heap of the one thread, whose next build, composition-based statistics and traceback use the
+//! memory again. A new set is calloc'd and a set over the rule is freed as any other vector is.
+//!
+//! The count is the process's, not a search's, and it only grows: after a search whose units ran
+//! side by side the pool keeps its sets until the process ends, as it did before the rule. A host
+//! that runs k one-thread searches at the same time has k units alive and keeps up to k - 1 sets.
+//! With `LOSAT_X_BXPOOLN1=0` the pool keeps every set: at one thread a table and its build's
 //! temporaries then stay through the end of each query batch (the composition-based statistics and
 //! the traceback), which takes its memory on top (AP027131 against the 543 proteins of AP027133 at
-//! one thread: a peak `RssAnon` of 26.0 MiB, 22.6 without).
+//! one thread: a peak `RssAnon` of 14.8-15.3 MB, 13.5 without).
 
 use super::*;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 // No NCBI counterpart (buffer reuse only).
-/// The units alive and the sets kept for the units after them, under one lock: the count and what
-/// it allows to keep are read and written together.
+/// The units alive, the most ever alive side by side and the sets kept for the units after them,
+/// under one lock: the counts and what they allow to keep are read and written together.
 struct XBxSets {
     units: usize,
+    side: usize,
     temps: Vec<XBuildTemps>,
     tables: Vec<XAaVectors>,
     counts: XBxCounts,
@@ -43,7 +47,7 @@ struct XBxSets {
 
 /// No NCBI counterpart: the `[X_STATS] BXPOOL` line's numbers (`x_bx_pool_print_summary`), one
 /// addition for a build or a dropped table: the units, the sets taken by a build, the sets freed
-/// because no other unit could take them, and the most sets of one kind kept at a time.
+/// because the pool keeps no more, and the most sets of one kind kept at a time.
 #[derive(Clone, Copy, Default)]
 struct XBxCounts {
     units: u64,
@@ -70,6 +74,7 @@ impl XBxPool {
         Self {
             sets: std::sync::Mutex::new(XBxSets {
                 units: 0,
+                side: 0,
                 temps: Vec::new(),
                 tables: Vec::new(),
                 counts: XBxCounts {
@@ -87,24 +92,27 @@ impl XBxPool {
     pub(super) fn x_unit(&'static self) -> XBxUnit {
         let mut sets = x_pool_lock(&self.sets);
         sets.units += 1;
+        sets.side = sets.side.max(sets.units);
         sets.counts.units += 1;
         XBxUnit { pool: self }
     }
 
-    // `change` made to the sets under the lock; it returns the other units alive. The sets that no
-    // other unit can take are freed after the lock (their free may unmap them).
-    fn x_settle(&self, change: impl FnOnce(&mut XBxSets) -> usize) {
+    // `change` made to the sets under the lock, then the rule: the sets over the most units ever
+    // alive side by side, less one, are freed after the lock (their free may unmap them). A set
+    // given back before a second unit was ever alive is freed; the unit that then runs beside the
+    // first makes its own.
+    fn x_settle(&self, change: impl FnOnce(&mut XBxSets)) {
         let mut sets = x_pool_lock(&self.sets);
-        let others = change(&mut sets);
+        change(&mut sets);
         let keep = if (self.keeps_all)() {
             usize::MAX
         } else {
-            others
+            sets.side.saturating_sub(1)
         };
         // The sets given back first go first: a build takes the last ones.
         let temps = sets.temps.len().saturating_sub(keep);
         let tables = sets.tables.len().saturating_sub(keep);
-        let (over_temps, over_tables) = (
+        let over = (
             sets.temps.drain(..temps).collect::<Vec<_>>(),
             sets.tables.drain(..tables).collect::<Vec<_>>(),
         );
@@ -115,8 +123,7 @@ impl XBxPool {
             .max(sets.temps.len())
             .max(sets.tables.len());
         drop(sets);
-        over_temps.into_iter().for_each(XBuildTemps::x_free);
-        over_tables.into_iter().for_each(XAaVectors::x_free);
+        drop(over);
     }
 }
 
@@ -136,10 +143,7 @@ pub(crate) fn x_bx_unit() -> Option<XBxUnit> {
 
 impl Drop for XBxUnit {
     fn drop(&mut self) {
-        self.pool.x_settle(|sets| {
-            sets.units -= 1;
-            sets.units
-        });
+        self.pool.x_settle(|sets| sets.units -= 1);
     }
 }
 
@@ -152,12 +156,9 @@ impl XBxUnit {
         taken.unwrap_or_default()
     }
 
-    /// Keeps `temps` for the build of another unit, or frees them where no other unit is alive.
+    /// Keeps `temps` for the build of a unit after this one, or frees them (`XBxPool::x_settle`).
     pub(super) fn x_give_temps(&self, temps: XBuildTemps) {
-        self.pool.x_settle(|sets| {
-            sets.temps.push(temps);
-            sets.units - 1
-        });
+        self.pool.x_settle(|sets| sets.temps.push(temps));
     }
 
     // A set holds the vectors of one width (`x_give_back_pooled`, `x_give_back_pooled16`), and the
@@ -177,7 +178,7 @@ impl XBxUnit {
         x_fitting_overflow::<C>(&mut x_pool_lock(&self.pool.sets).tables, own, n);
     }
 
-    // The unit's drop frees the sets over the other units alive, this one's among them.
+    // The unit's drop frees the sets the pool does not keep, this one's among them.
     fn x_end(self, vectors: XAaVectors) {
         if !vectors.is_empty() {
             x_pool_lock(&self.pool.sets).tables.push(vectors);
@@ -194,7 +195,7 @@ impl XBxUnit {
 
 // No NCBI counterpart: buffer reuse (the pooled build); NCBI frees the vectors.
 /// Ends `unit`, whose `table` is dropped: its backbone, overflow and pv vectors are kept for the
-/// build of another unit alive, or freed (the table is left empty).
+/// build of a unit after it, or freed (the table is left empty).
 pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable, unit: XBxUnit) {
     unit.x_end(XAaVectors {
         backbone: std::mem::take(&mut table.backbone).into_vec(),
@@ -215,15 +216,16 @@ pub(crate) fn x_give_back_pooled16(table: &mut BlastAaLookupTable<BackboneCell16
     });
 }
 
-/// The `[X_STATS] BXPOOL units= taken= freed= most= left=` line (printed by `main` at exit) with
-/// `LOSAT_X_STATS`, when a pooled table was built: `XBxCounts`, and the sets the pool still keeps.
+/// The `[X_STATS] BXPOOL units= side= taken= freed= most= left=` line (printed by `main` at exit) with
+/// `LOSAT_X_STATS`, when a pooled table was built: `XBxCounts`, the most units
+/// ever alive side by side, and the sets the pool still keeps.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_bx_pool_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
         return;
     }
     let sets = x_pool_lock(&X_BX_POOL.sets);
-    let (counts, left) = (sets.counts, sets.temps.len() + sets.tables.len());
+    let (counts, side, left) = (sets.counts, sets.side, sets.temps.len() + sets.tables.len());
     drop(sets);
     let XBxCounts {
         units,
@@ -233,7 +235,7 @@ pub(crate) fn x_bx_pool_print_summary() {
     } = counts;
     if units > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] BXPOOL units={units} taken={taken} freed={freed} most={most} left={left}"
+            "[X_STATS] BXPOOL units={units} side={side} taken={taken} freed={freed} most={most} left={left}"
         );
     }
 }

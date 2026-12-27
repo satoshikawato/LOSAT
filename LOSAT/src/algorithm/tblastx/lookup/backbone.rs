@@ -797,6 +797,8 @@ struct XChainArena {
     remaining: usize,
     /// Blocks chains have left, by size class (`1 << class` ints).
     free: Vec<Vec<std::ptr::NonNull<i32>>>,
+    /// Slabs of `SLAB_INTS` kept by `x_reset` for the next build (the pooled build).
+    spare: Vec<Box<[i32]>>,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP): when set, every allocation is made by
     /// `x_allocate_unthresholded`, carved from these regions.
     x_unthresholded: Option<std::sync::Arc<XRegions>>,
@@ -815,15 +817,20 @@ impl XChainArena {
             cursor: std::ptr::null_mut(),
             remaining: 0,
             free: Vec::new(),
+            spare: Vec::new(),
             x_unthresholded: None,
             x_unthresholded_blocks: Vec::new(),
         }
     }
 
-    // No NCBI counterpart (buffer reuse, the pooled build): every block given up at once, and
-    // their memory freed.
+    // No NCBI counterpart (buffer reuse, the pooled build): every block given up at once, the
+    // slabs kept.
     fn x_reset(&mut self) {
-        self.slabs.clear();
+        for slab in self.slabs.drain(..) {
+            if slab.len() == Self::SLAB_INTS {
+                self.spare.push(slab);
+            }
+        }
         if self.x_unthresholded.is_some() {
             // The regions go back with their blocks; the next build carves from new ones.
             self.x_unthresholded_blocks.clear();
@@ -837,6 +844,13 @@ impl XChainArena {
     }
 
     fn allocate(&mut self, ints: usize) -> *mut i32 {
+        if ints == Self::SLAB_INTS {
+            if let Some(mut slab) = self.spare.pop() {
+                let start = slab.as_mut_ptr();
+                self.slabs.push(slab);
+                return start;
+            }
+        }
         if let Some(regions) = &self.x_unthresholded {
             return Self::x_allocate_unthresholded(regions, &mut self.x_unthresholded_blocks, ints);
         }
@@ -1006,18 +1020,12 @@ impl LookupBackboneChains {
         Self { cells, arena }
     }
 
-    // No NCBI counterpart (buffer reuse, the pooled build): this backbone without a cell or a
-    // chain, the chains' memory freed (blast_aalookup.c:356-360 frees each chain), for `x_refill`.
-    fn x_emptied(mut self) -> Self {
+    // No NCBI counterpart (buffer reuse, the pooled build): as `new(backbone_size)`, on this
+    // backbone's vectors and slabs.
+    fn x_reset(&mut self, backbone_size: usize) {
         self.cells.clear();
-        self.arena.x_reset();
-        self
-    }
-
-    // No NCBI counterpart (buffer reuse, the pooled build): as `new(backbone_size)`, on the
-    // vector of cells of an `x_emptied` backbone.
-    fn x_refill(&mut self, backbone_size: usize) {
         self.cells.resize_with(backbone_size, || None);
+        self.arena.x_reset();
     }
 }
 

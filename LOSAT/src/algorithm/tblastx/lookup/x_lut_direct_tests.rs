@@ -363,8 +363,7 @@ fn pooled_tables_equal_the_reference_on_kept_vectors() {
     let (mut second, second_unit) = pooled(&small, 12, ScoringMatrix::Blosum62);
     x_give_back_pooled(&mut first, first_unit);
     x_give_back_pooled(&mut second, second_unit);
-    // Both tables were alive at once, so two sets of vectors are kept; the builds ran one after
-    // the other, so one set of temporaries served them all.
+    // The builds ran one after the other, so one set of temporaries served them all.
     assert_eq!(XBxUnit::x_state(pool), (2, 1, 2));
     for (queries, threshold, matrix) in [
         (&small, 12, ScoringMatrix::Blosum45),
@@ -396,15 +395,6 @@ fn pooled_vectors_fit_the_table_they_are_taken_for() {
     let vector = x_zeroed(Vec::<u32>::new(), 10, false);
     assert_eq!(vector.len(), 10);
     assert!((10..1_000).contains(&vector.capacity()));
-
-    // A vector of `X_POOL_MAPPED_FROM` bytes or more has the same room, whatever it was mapped with.
-    let vector = x_zeroed(Vec::<u32>::new(), 50_000, false);
-    assert!(vector.len() == 50_000 && vector.iter().all(|&count| count == 0));
-    assert!((50_000..60_000).contains(&vector.capacity()));
-    let vector = x_zeroed(vector, 90_000, true);
-    assert!(vector.len() == 90_000 && vector.iter().all(|&count| count == 0));
-    assert!((90_000..=112_500).contains(&vector.capacity()));
-    x_free_pooled(vector);
 
     let with_room = |room: usize| Vec::<i32>::with_capacity(room);
     let mut kept: Vec<XAaVectors> = [100, 300, 200]
@@ -1511,9 +1501,9 @@ fn hundredths(table: &BlastAaLookupTable) -> u64 {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:283-358 (cited at
 // `x_build_direct`)
 // BLASTX's table with 16-bit hits: the serial build (alone, as in a search on one thread, and with
-// another unit alive, whose pool keeps sets) and the partitioned build (2-8 parts, and more parts than cells) give, cell by cell, the table of the reference
-// builder (count, hit list in order, pv, `longest_chain`, the zero padding after the cells and
-// the overflow), for tables with cells in the overflow array (its cursor over two entries) and
+// another unit alive, whose pool keeps sets) and the partitioned build (2-8 parts, and more parts
+// than cells) give, cell by cell, the table of the reference builder (count, hit list in order,
+// pv, `longest_chain`, the zero padding after the cells and the overflow), for tables with cells in the overflow array (its cursor over two entries) and
 // several thresholds; the width is chosen from the table's hits per used cell, on both sides of
 // the cutoff (`Choose` of `cutoff`, at the table's own ratio and one hundredth above it), and from
 // the lookup query's length, at 65,535 letters (16 bits) and 65,536 (32 bits).
@@ -1687,11 +1677,11 @@ fn pools_serve_the_builds_of_both_widths() {
 }
 
 // No NCBI counterpart (buffer reuse only): LOSAT_X_BXPOOLN1's one rule: the pool keeps at most as
-// many sets of table vectors, and of build temporaries, as other units are alive, for tables of
-// both widths; it keeps nothing after the last unit, also when units ended out of order, or
-// without giving their vectors back, and `=0` keeps every set.
+// many sets of table vectors, and of build temporaries, as units were ever alive side by side,
+// less one, for tables of both widths: none for units one after the other, `k - 1` for `k` side by
+// side, also after they ended, in any order; and `=0` keeps every set.
 #[test]
-fn the_pool_keeps_no_more_sets_than_other_units_alive() {
+fn the_pool_keeps_fewer_sets_than_units_were_side_by_side() {
     let mut seed = 29u64;
     let queries = vec![vec![frame(residues(&mut seed, 400), vec![], 1)]];
     let matrix = ScoringMatrix::Blosum62;
@@ -1724,29 +1714,36 @@ fn the_pool_keeps_no_more_sets_than_other_units_alive() {
                 let kept = usize::from(others > 0);
                 assert_eq!(XBxUnit::x_state(pool), (others, kept, kept));
             }
-            // The others end: the sets go as their number falls.
+            // The others end: their sets are kept for the units after them, but one.
             while !alive.is_empty() {
                 let (mut table, unit) = alive.remove(alive.len() / 2);
                 give_back(&mut table, unit);
                 let (units, temps, tables) = XBxUnit::x_state(pool);
                 assert_eq!(units, alive.len());
-                assert!(temps <= units && tables <= units, "{temps} {tables}");
+                assert!(temps <= others && tables <= others, "{temps} {tables}");
             }
-            assert_eq!(XBxUnit::x_state(pool), (0, 0, 0));
+            // The builds ran one after the other, so they shared one set of temporaries.
+            let kept = usize::from(others > 0);
+            assert_eq!(XBxUnit::x_state(pool), (0, kept, others));
+            // A unit alone after them takes a kept set and gives it back.
+            let unit = pool.x_unit();
+            let mut table = build(&unit, cutoff);
+            assert_eq!(XBxUnit::x_state(pool), (1, kept, others.saturating_sub(1)));
+            give_back(&mut table, unit);
+            assert_eq!(XBxUnit::x_state(pool), (0, kept, others));
             let all = own_pool(|| true);
             let units: Vec<XBxUnit> = (0..=others).map(|_| all.x_unit()).collect();
             let tables: Vec<XBxTable> = units.iter().map(|unit| build(unit, cutoff)).collect();
             for (mut table, unit) in tables.into_iter().zip(units) {
                 give_back(&mut table, unit);
             }
-            // The builds ran one after the other, so they shared one set of temporaries.
             assert_eq!(XBxUnit::x_state(all), (0, 1, others + 1));
         }
     }
 }
 
 // No NCBI counterpart (buffer reuse only): a unit whose build or search panics ends with the
-// unwinding: the units alive are counted right after it, and nothing stays kept for it.
+// unwinding: the units alive are counted right after it, and its vectors are freed.
 #[test]
 fn a_panic_ends_its_unit() {
     let mut seed = 37u64;
@@ -1765,7 +1762,17 @@ fn a_panic_ends_its_unit() {
     assert!(ended.is_err());
     assert_eq!(XBxUnit::x_state(pool), (1, 1, 0));
     drop(other);
-    assert_eq!(XBxUnit::x_state(pool), (0, 0, 0));
+    // Two units were side by side, so the temporaries stay for the units after them.
+    assert_eq!(XBxUnit::x_state(pool), (0, 1, 0));
+    let alone = own_pool(|| false);
+    let ended = std::panic::catch_unwind(|| {
+        let unit = alone.x_unit();
+        let query = prepared(&queries, matrix);
+        assert!(x_build_direct_pooled(query, 11, matrix, 3, 1, None, &unit).is_ok());
+        panic!("a search that panics");
+    });
+    assert!(ended.is_err());
+    assert_eq!(XBxUnit::x_state(alone), (0, 0, 0));
 }
 
 // No NCBI counterpart (memoised neighbour lists): the shared lists give back what was made, an

@@ -180,27 +180,11 @@ struct XBuildTemps {
     offsets: Vec<i32>,
 }
 
-// SAFETY: a kept exact backbone has no cell, block or region (`LookupBackboneChains::x_emptied`),
-// so no pointer outlives its build. The kept temporaries are moved between threads under the pool's
-// lock, never shared.
+// SAFETY: the exact backbone's block pointers point into slabs it owns (boxes, which do not move
+// when the backbone moves) and are only read through it; a kept backbone is reset (every cell
+// empty, every slab spare) before the next build, so no pointer outlives its build. The kept
+// temporaries are moved between threads under the pool's lock, never shared.
 unsafe impl Send for XBuildTemps {}
-
-impl XBuildTemps {
-    // No NCBI counterpart: `x_free_pooled` for the vectors `x_fit` gives their room; `cells` and
-    // `starts` (at most an entry a backbone cell) and the exact backbone's own are plain frees.
-    fn x_free(self) {
-        x_free_pooled(self.counts);
-        x_free_pooled(self.fill);
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        {
-            x_free_pooled(self.ranges);
-            x_free_pooled(self.offsets);
-        }
-    }
-}
 
 // No NCBI counterpart: a lock held only around a move (a poisoned lock's value is still valid).
 fn x_pool_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -213,19 +197,19 @@ fn x_pool_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // the room of `x_fit`: one short of room grows to `n` entries, or with `slack` (the overflow, whose
 // length changes from table to table) `n + n / 4`, not the doubling of `resize`, and one with more
 // room than that is shrunk to it. It grows by a reallocation of its own
-// allocation (`reserve_exact`), never a new allocation and a free of the old one: glibc resizes a
-// mapped allocation with `mremap`. A free of a mapped vector raises glibc's dynamic mmap threshold
-// to its size and the trim threshold of every arena to twice that. From then on the blocks below
-// that size land in the arenas of the threads that allocate them, and an arena keeps up to that
-// much of free memory at its top: at 64 threads, 800 cDNAs x 2 yeast proteins `-subject` freed
-// 1.9-3.0 MiB overflow vectors, and the threads' arenas held 47 MiB at the peak, 23 MiB of it
-// free. So the pool frees a vector with a capacity above glibc's ceiling (`x_free_pooled`).
+// allocation (`reserve_exact`), never a new allocation and a free of the old one: glibc moves a
+// mapped allocation with `mremap`. A free of a mapped one raises glibc's dynamic mmap threshold to
+// its size and the trim threshold of every arena to twice that. From then on the blocks below that size land in the arenas of the threads that
+// allocate them, and an arena keeps up to that much of free memory at its top: at 64 threads,
+// 800 cDNAs x 2 yeast proteins `-subject` freed 1.9-3.0 MiB overflow vectors, and the threads'
+// arenas held 47 MiB at the peak, 23 MiB of it free.
 //
-// A new vector (nothing kept) is calloc'd at `n` entries: glibc gives a mapped one as zero pages,
-// touched only where the build writes them.
+// A new vector (nothing kept) is calloc'd at `n` entries, as NCBI's: the memory of a freed table is
+// used again where the heap has it, and a fresh one's zero pages are touched only where the build
+// writes them.
 fn x_zeroed<T: XZeroed + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
     if vector.capacity() == 0 {
-        return x_new_zeroed(n, slack);
+        return x_new_zeroed(n);
     }
     vector.clear();
     x_fit(&mut vector, n, slack);
@@ -235,73 +219,35 @@ fn x_zeroed<T: XZeroed + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> 
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:321-336 (the callocs of a
 // table's backbone and overflow)
-// No NCBI counterpart for the room (`x_fit`).
 /// A new vector of `n` zero entries, calloc'd.
-fn x_new_zeroed<T: XZeroed>(n: usize, slack: bool) -> Vec<T> {
-    let room = x_pool_room(n, std::mem::size_of::<T>());
-    let mut vector = x_try_zeroed(room).unwrap_or_else(|_| {
+fn x_new_zeroed<T: XZeroed>(n: usize) -> Vec<T> {
+    x_try_zeroed(n).unwrap_or_else(|_| {
         std::alloc::handle_alloc_error(
-            std::alloc::Layout::array::<T>(room).expect("a table's vector fits the address space"),
+            std::alloc::Layout::array::<T>(n).expect("a table's vector fits the address space"),
         )
-    });
-    vector.truncate(n);
-    x_fit(&mut vector, n, slack);
-    vector
-}
-
-/// No NCBI counterpart: the bytes from which a pooled vector is mapped on 64-bit glibc: the size
-/// from which glibc maps a block before any mapped block was freed (DEFAULT_MMAP_THRESHOLD_MIN).
-/// The frees of a search raise that size (its query's letters and SEG's records: to 1.7 MiB for a
-/// query of 660 kb), and a set the pool frees would then stay in the arena of the thread that
-/// allocated it, where the next build's thread does not find it.
-const X_POOL_MAPPED_FROM: usize = 128 << 10;
-
-/// No NCBI counterpart: whether a pooled vector of `bytes` is mapped ([`x_pool_room`]).
-fn x_pool_mapped(bytes: usize) -> bool {
-    crate::utils::x_mapped::X_MAPPED_ALLOCATOR && bytes >= X_POOL_MAPPED_FROM
-}
-
-/// No NCBI counterpart: the capacity, in elements of `size` bytes, that a pooled vector of `n` is
-/// allocated with: above glibc's ceiling from [`X_POOL_MAPPED_FROM`] bytes, so that it is mapped.
-fn x_pool_room(n: usize, size: usize) -> usize {
-    if x_pool_mapped(n.saturating_mul(size)) {
-        crate::utils::x_mapped::x_unthresholded_capacity(n, size)
-    } else {
-        n
-    }
-}
-
-// No NCBI counterpart (NCBI's `sfree` of the table's vectors, blast_aalookup.c
-// BlastAaLookupTableDestruct).
-/// Frees a pooled vector. A mapped one is first given a capacity above glibc's ceiling again
-/// (`mremap`: no entry is copied and no page touched), so that its free does not raise the mmap
-/// threshold (`x_zeroed`); where the system refuses that, it is freed as it is.
-fn x_free_pooled<T>(mut vector: Vec<T>) {
-    let size = std::mem::size_of::<T>();
-    if x_pool_mapped(vector.capacity() * size) {
-        vector.clear();
-        let _ = vector.try_reserve_exact(x_pool_room(vector.capacity(), size));
-    }
+    })
 }
 
 // No NCBI counterpart: the capacity of a pooled vector taken for `n` entries (`slack`: `n + n / 4`,
 // see `x_zeroed`): grown when short of `n`, and given back down to that when above it, so that a
 // kept vector holds the pages of the table it is taken for, not those of the largest table it
 // held (NCBI callocs each table and frees it with its search). A vector that grows to
-// `X_POOL_MAPPED_FROM` bytes is mapped (`x_pool_room`, then given its room), and glibc resizes a
+// `X_MAPPED_FROM` bytes is mapped (`x_mapped_capacity`, then given its room), and glibc resizes a
 // mapped allocation with `mremap`, both ways: the pages past a shrunk vector go back to the system;
-// other allocators resize it with `realloc`. A smaller vector (the 112 KiB vectors of a build on
-// one thread) stays where the allocator puts it. At 64 threads, 800 cDNAs x 50 yeast proteins
-// `-subject` kept eight tables' overflow vectors of 2.1-4.2 MiB of pages (22.8 MiB) for tables of
-// 1.82 MiB on average (the run's 184 tables, median 1.74 MiB).
+// other allocators resize it with `realloc`. A smaller vector stays where the allocator puts it, as
+// before: mapping every vector from its first allocation gave the 112 KiB vectors of a build on
+// one thread pages of their own (the default path at 8 threads read +0.2-0.4 MiB against dev in 10
+// runs). At 64 threads, 800 cDNAs x 50 yeast proteins `-subject` kept eight tables' overflow
+// vectors of 2.1-4.2 MiB of pages (22.8 MiB) for tables of 1.82 MiB on average (the run's 184
+// tables, median 1.74 MiB).
 fn x_fit<T>(vector: &mut Vec<T>, n: usize, slack: bool) {
     let want = if slack { n + n / 4 } else { n };
     if vector.capacity() < n {
         let size = std::mem::size_of::<T>();
-        let room = if x_pool_mapped(vector.capacity() * size) {
+        let room = if crate::utils::x_mapped::x_is_mapped(vector.capacity() * size) {
             want
         } else {
-            x_pool_room(want, size)
+            crate::utils::x_mapped::x_mapped_capacity(want, size)
         };
         vector.clear();
         vector.reserve_exact(room);
@@ -407,17 +353,6 @@ pub(crate) struct XAaVectors {
     /// EXPERIMENT (LOSAT_X_BPLKREUSE): a vector short of the table's size grows in place
     /// (`x_take_zeroed`) instead of refusing the build.
     grow: bool,
-}
-
-impl XAaVectors {
-    // No NCBI counterpart: `x_free_pooled` for the vectors of a set the BLASTX pool frees.
-    fn x_free(self) {
-        x_free_pooled(self.backbone);
-        x_free_pooled(self.overflow);
-        x_free_pooled(self.pv);
-        x_free_pooled(self.backbone16);
-        x_free_pooled(self.overflow16);
-    }
 }
 
 // No NCBI counterpart: buffer reuse and the width of the table's hits (LOSAT_X_BPLK16); it
@@ -1550,14 +1485,12 @@ fn x_build_direct_sel(
     // The reference exact backbone (blast_aalookup.c:448-456).
     let mut exact_backbone = match temps.chains.take() {
         Some(mut chains) => {
-            chains.x_refill(backbone_size);
+            chains.x_reset(backbone_size);
             chains
         }
-        // The pooled build, and EXPERIMENT (LOSAT_X_BPDBKEEP): the chains' memory is mapped, and
-        // freed without raising glibc's mmap threshold.
-        None if x_unthresholded || unit.is_some() => {
-            LookupBackboneChains::x_new_unthresholded(backbone_size)
-        }
+        // EXPERIMENT (LOSAT_X_BPDBKEEP): the chains' memory freed without raising glibc's mmap
+        // threshold.
+        None if x_unthresholded => LookupBackboneChains::x_new_unthresholded(backbone_size),
         None => LookupBackboneChains::new(backbone_size),
     };
     let mut skipped_invalid_residue = 0usize;
@@ -1690,7 +1623,7 @@ fn x_laid_out<C: XVec>(
     if let Some(unit) = unit {
         temps.counts = counts;
         temps.fill = fill;
-        temps.chains = Some(exact_backbone.x_emptied());
+        temps.chains = Some(exact_backbone);
         unit.x_give_temps(temps);
     }
     Some(XVectors {
@@ -2149,10 +2082,10 @@ fn x_claimed<T: Send, R: Send>(parts: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Ve
 ))]
 fn x_sized<T: XZeroed + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
     if vector.capacity() == 0 {
-        return x_new_zeroed(n, slack);
+        return x_new_zeroed(n);
     }
     vector.truncate(n);
-    // Grown or shrunk in its own allocation, as `x_zeroed` (no vector of the pool is freed).
+    // Grown or shrunk in its own allocation, as `x_zeroed`.
     x_fit(&mut vector, n, slack);
     vector.resize(n, T::default());
     vector
@@ -2351,10 +2284,6 @@ fn x_counted_sources(
     let (cells, starts, offsets) = (&mut temps.cells, &mut temps.starts, &mut temps.offsets);
     cells.clear();
     starts.clear();
-    // At most an entry a word and a cell, without the doubling of `push`.
-    let most = words.min(backbone_size);
-    cells.reserve_exact(most);
-    starts.reserve_exact(most + 1);
     let mut running = 0u32;
     for (idx, slot) in at.iter_mut().enumerate() {
         if *slot != 0 {
@@ -2364,7 +2293,8 @@ fn x_counted_sources(
         }
     }
     starts.push(running);
-    *offsets = x_sized(std::mem::take(offsets), words, true);
+    offsets.clear();
+    offsets.resize(words, 0);
     x_for_each_exact_word(query, locations, word_length, charsize, |idx, offset| {
         offsets[at[idx] as usize] =
             i32::try_from(offset).expect("NCBI BLAST query offset must fit Int4");

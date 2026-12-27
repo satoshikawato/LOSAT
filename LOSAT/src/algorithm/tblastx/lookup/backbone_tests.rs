@@ -94,26 +94,6 @@ fn unthresholded_slabs_are_cut_from_one_region() {
     assert!(fresh.x_region_bytes().is_empty());
 }
 
-// No NCBI counterpart (buffer reuse, the pooled build): an emptied backbone keeps the vector of its
-// cells and no chain's memory, and a refilled one has every cell empty, as a new one.
-#[test]
-fn an_emptied_backbone_frees_its_chains_and_is_refilled() {
-    let mut chains = LookupBackboneChains::x_new_unthresholded(1_000);
-    let chain = LookupChain::x_zeroed8(&mut chains.arena);
-    chains.cells[7] = Some(chain);
-    let regions = chains.arena.x_unthresholded.as_ref().expect("regions");
-    let freed = std::sync::Arc::downgrade(regions);
-    let (cells, room) = (chains.cells.as_ptr(), chains.cells.capacity());
-    let mut chains = chains.x_emptied();
-    assert!(freed.upgrade().is_none() && chains.is_empty());
-    chains.x_refill(900);
-    assert_eq!(
-        (chains.cells.as_ptr(), chains.cells.capacity()),
-        (cells, room)
-    );
-    assert!(chains.len() == 900 && chains.iter().all(Option::is_none));
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129
 fn make_poly_a_query_frame() -> QueryFrame {
     QueryFrame {

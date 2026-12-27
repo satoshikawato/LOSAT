@@ -1,6 +1,6 @@
 //! BLASTX's memory at many threads on whole searches: the workers' diagonal tables kept one per
 //! thread (`LOSAT_X_BXDIAGKEEP`), the lookup tables' neighbour lists shared and their vectors kept
-//! for the builds of the other units alive (the pooled build, `LOSAT_X_BXPOOLN1`,
+//! for the builds of the units after them (the pooled build, `LOSAT_X_BXPOOLN1`,
 //! `src/algorithm/tblastx/lookup/x_bx_pool.rs`), at most K query batches or chunks searched at a time
 //! (`LOSAT_X_BXUNITCAP[=K]`), and the capped units'
 //! threads filled with few subjects too (tasks of fewer subjects, each query batch prepared outside
@@ -604,17 +604,16 @@ fn several_queries_give_the_report_without_ka_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `LOSAT_X_BXPOOLN1` (the lookup tables' pool keeps a set of vectors only while another query batch
-/// or chunk alive can take it, `tblastx/lookup/x_bx_pool.rs`): at every thread count the report
+/// `LOSAT_X_BXPOOLN1` (the lookup tables' pool keeps fewer sets of vectors than query batches or
+/// chunks were ever alive side by side, `tblastx/lookup/x_bx_pool.rs`): at every thread count the report
 /// equals that with the pool keeping every set (`=0`), for several query batches (one table each)
-/// and for a split query (a table per chunk). The `[X_STATS] BXPOOL` line shows the rule: nothing is
-/// left at the end, and at one thread (one table alive at a time) nothing is ever kept or taken;
-/// with `=0` nothing is freed and the sets are left.
+/// and for a split query (a table per chunk). The `[X_STATS] BXPOOL` line shows the rule;
+/// at one thread (one table alive at a time) nothing is ever kept, taken or left; with `=0` nothing is freed and the sets are left.
 #[test]
 fn queries_give_the_report_without_pool_n1() {
     let dir = temp_dir("pool-n1");
     let off = [("LOSAT_X_BXPOOLN1", "0")];
-    let fields = ["units", "taken", "freed", "most", "left"];
+    let fields = ["units", "side", "taken", "freed", "most", "left"];
     for (pieces, length) in [(4, 4_000), (1, 45_000)] {
         let (query, set) = inputs(&dir, pieces, length, 595);
         let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
@@ -625,16 +624,19 @@ fn queries_give_the_report_without_pool_n1() {
         );
         for threads in [1, 4, 8, 16] {
             let case = format!("{pieces} x {length} letters, {threads} threads");
-            let (report, [units, taken, freed, most, left]) =
+            let (report, [units, side, taken, freed, most, left]) =
                 blastx_stats(&query, &args, threads, &[], "BXPOOL", fields);
             assert!(report == reference, "{case}: report differs");
             assert!(units > 1, "{case}: one table only");
-            assert!(freed > 0, "{case}: no set freed");
-            assert_eq!(left, 0, "{case}: sets left");
+            // Sets of tables and of build temporaries, each kind at most the units side by side less 1.
+            assert!((1..=units).contains(&side), "{case}: {side} side by side");
+            assert!(most < side && left <= 2 * most, "{case}: {most}, {left}");
             if threads == 1 {
-                assert_eq!((taken, most), (0, 0), "{case}: sets taken, kept");
+                assert_eq!(side, 1, "{case}: units side by side");
+                assert_eq!((taken, most, left), (0, 0, 0), "{case}: sets kept");
+                assert!(freed > 0, "{case}: no set freed");
             }
-            let (report, [_, _, freed, most, left]) =
+            let (report, [_, _, _, freed, most, left]) =
                 blastx_stats(&query, &args, threads, &off, "BXPOOL", fields);
             assert!(report == reference, "{case}, =0: report differs");
             assert_eq!(freed, 0, "{case}, =0: sets freed");

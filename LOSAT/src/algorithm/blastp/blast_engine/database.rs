@@ -117,6 +117,7 @@ pub(crate) struct BlastpDatabase {
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
 }
+
 impl SearchDatabase for BlastpDatabase {
     const SEQTYPE: SeqType = SeqType::Protein;
 

@@ -7873,15 +7873,21 @@ pub(crate) fn repeat_search_hits(
     // where it was opened (the counts are the alias files', the same at each opening); else the
     // search takes the opening that passed (`HeldBlastn::hand_opening`).
     if !held.holds_database() {
+        let database_name = crate::utils::os_bytes::os_str_bytes(filter.database());
         let opened = crate::algorithm::common::database::open_search_database(
-            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            &database_name,
             crate::seqdb::SeqType::Nucleotide,
             filter.settings(),
         );
         let failed = match opened {
             Ok(database) => match database.check_alias_values() {
                 Ok(()) => {
-                    held.hand_opening(Ok(database));
+                    // The search asks for the name as its `-db` value is read
+                    // (`BlastnArgs::database_name`).
+                    held.hand_opening(
+                        crate::seqdb::db_argument_name_bytes(&database_name),
+                        Ok(database),
+                    );
                     None
                 }
                 Err(error) => Some(error),

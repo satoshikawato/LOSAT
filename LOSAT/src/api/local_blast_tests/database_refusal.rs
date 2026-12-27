@@ -743,8 +743,8 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // Line RG-XT item x72h-earlier-batch-own-record (NCBI BLAST+ 2.17.0, probes KBE1 to KBE3,
 // 2026-12-24): the database sequence `gb|AAQ00009|` and, in two query batches, its own record (the
 // same id, title and letters) and a query `gb|AAQ00009.1|` that the id matches weakly, in BLASTP
-// and TBLASTX (BLASTN's reader refuses the two ids in one scope of the run; BLASTX and TBLASTN
-// refuse a find in any batch):
+// and TBLASTX (BLASTN's reader refuses the two ids in one scope of the run), and in outfmt 0 of
+// BLASTX and TBLASTN, whose other formats refuse a find in any batch:
 // - the own record first (class A1): outfmt 5 alone shows the own record, the sequence's own bytes,
 //   and outfmt 6 and 0 alone the weak query of the reporting batch; a call of both writes each
 //   format as its run alone (it wrote the sequence itself in both), as the call keeps the finds of
@@ -755,18 +755,18 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_batch() {
     const OWN: &str = "gb|AAQ00009| database sequence";
     for search in &DISPLAY_ID_SEARCHES {
-        if !matches!(search.program, "blastp" | "tblastx") {
+        if search.program == "blastn" {
             continue;
         }
         eprintln!("{}", search.program);
-        let pairwise = search.program == "tblastx";
+        let other_molecule = matches!(search.program, "blastx" | "tblastn");
         let judged = |queries: &[(&str, bool, bool)], xml: bool| {
             search.judged_with("gb|AAQ00009|", queries, &["-parse_deflines"], |argv| {
-                let (alone, sinks, _) = search_refusing(argv, &[("6", false)]);
-                assert_eq!(alone, Ok(()), "outfmt 6 alone");
-                let table = String::from_utf8_lossy(&sinks[0]).into_owned();
-                assert!(table.contains("AAQ00009.1"), "{table}");
-                for other in [("6", false), ("0", pairwise)] {
+                let (alone, sinks, _) = search_refusing(argv, &[("0", false)]);
+                assert_eq!(alone, Ok(()), "outfmt 0 alone");
+                let report = String::from_utf8_lossy(&sinks[0]).into_owned();
+                assert!(report.contains(">gb|AAQ00009.1| weak"), "{report}");
+                for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
                         assert_formats_as_alone(argv, &formats);
                     }
@@ -778,7 +778,7 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
             ("lcl|kfill", false, true),
             ("gb|AAQ00009.1| weak", true, false),
         ];
-        judged(&own_first, false);
+        judged(&own_first, other_molecule);
         judged(
             &[("gb|AAQ00009.1| weak", true, true), (OWN, true, false)],
             true,
@@ -1861,10 +1861,15 @@ fn an_earlier_batchs_own_record_under_query_loc_in_outfmt_5() {
 // so is BLASTN's outfmt 17 with SR of a query of the sequence's letters (review RV_R3FG G3: NCBI
 // writes `@SQ SN:AB12 LN:300` twice, one line for each Seq-id; LOSAT wrote one, exit status 0).
 // Where an id of the batch surely blocks NCBI's rule (`pir|AB34|NAMEX`, review RV_R3FG G1), the
-// sequence itself is written in the formats that show the two apart too.
+// sequence itself is written in the formats that show the two apart too, in TBLASTX as well, whose
+// outfmt 0 writes a found query since #2070: the description line's lookup by the display id, which
+// is the same id, is not refused there.
 #[test]
 fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5() {
-    for search in &DISPLAY_ID_SEARCHES[..2] {
+    for search in DISPLAY_ID_SEARCHES[..2]
+        .iter()
+        .chain(&DISPLAY_ID_SEARCHES[4..])
+    {
         eprintln!("{}", search.program);
         let whole = drawn(search.nucleotide.0, 11);
         let (letter, pad) = search.pad;
@@ -1876,35 +1881,39 @@ fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5
             ),
             ("pir||AB12 weak", whole[..whole.len() * 5 / 6].to_vec()),
         ];
-        search.judged_of_records("pir|AB12|", &queries, &["-parse_deflines"], |argv| {
-            for formats in [[("11", false), ("5", false)], [("5", false), ("11", false)]] {
-                assert_formats_as_alone(argv, &formats);
-            }
-            let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
-            for (at, other, start) in [
-                (0, "6", "AB12\tAB12\t100.000\t"),
-                (1, "6", "AB12\tAB12\t100.000\t"),
-                (1, "6 qaccver sallacc", "AB12\tAB12"),
-            ] {
-                let mut formats = [("5", false); 2];
-                formats[at] = (other, false);
-                let (call, sinks, _) = search_refusing(argv, &formats);
-                assert_eq!(call, Ok(()), "{formats:?}");
-                assert!(sinks[1 - at] == xml, "outfmt 5 as alone");
-                let table = String::from_utf8_lossy(&sinks[at]);
-                let rows: Vec<&str> = table.lines().collect();
-                let same = |row: &&str| row.starts_with(start);
-                assert!(rows.len() == 2 && rows.iter().all(same), "{table}");
-            }
-            for other in ["0", "6 qseqid sseqid"] {
-                for formats in [[(other, true), ("5", false)], [("5", false), (other, true)]] {
+        // TBLASTX reports an HSP a frame, so that its table has several rows a query.
+        let one_row = search.program != "tblastx";
+        if one_row {
+            search.judged_of_records("pir|AB12|", &queries, &["-parse_deflines"], |argv| {
+                for formats in [[("11", false), ("5", false)], [("5", false), ("11", false)]] {
                     assert_formats_as_alone(argv, &formats);
                 }
-            }
-        });
+                let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
+                for (at, other, start) in [
+                    (0, "6", "AB12\tAB12\t100.000\t"),
+                    (1, "6", "AB12\tAB12\t100.000\t"),
+                    (1, "6 qaccver sallacc", "AB12\tAB12"),
+                ] {
+                    let mut formats = [("5", false); 2];
+                    formats[at] = (other, false);
+                    let (call, sinks, _) = search_refusing(argv, &formats);
+                    assert_eq!(call, Ok(()), "{formats:?}");
+                    assert!(sinks[1 - at] == xml, "outfmt 5 as alone");
+                    let table = String::from_utf8_lossy(&sinks[at]);
+                    let rows: Vec<&str> = table.lines().collect();
+                    let same = |row: &&str| row.starts_with(start);
+                    assert!(rows.len() == 2 && rows.iter().all(same), "{table}");
+                }
+                for other in ["0", "6 qseqid sseqid"] {
+                    for formats in [[(other, true), ("5", false)], [("5", false), (other, true)]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            });
+        }
         let mut queries = queries;
         queries[2].1 = whole.clone();
-        if search.nucleotide.0 {
+        if search.program == "blastn" {
             search.judged_of_records("pir|AB12|", &queries, &["-parse_deflines"], |argv| {
                 assert_formats_as_alone(argv, &[("5", false), ("17 SR", true)]);
             });
@@ -1930,7 +1939,9 @@ fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5
                 assert_eq!(call, Ok(()), "{other}");
                 assert!(sinks[0] == xml, "outfmt 5 as alone");
                 let report = String::from_utf8_lossy(&sinks[1]);
-                assert_eq!(report.matches(shown).count(), times, "{other}: {report}");
+                let count = report.matches(shown).count();
+                let rows = other != "0" && !one_row;
+                assert!(count == times || rows && count > times, "{other}: {report}");
             }
         });
     }

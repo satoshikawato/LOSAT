@@ -124,11 +124,11 @@
 //! 40 bytes, 8 bytes for each of its chunks (a hard range is one) and 4 for each bucket that a
 //! chunk's hits touched (at most 512; 12 for a bucket with thousands of cells or a scan that
 //! stepped back, `BucketWords`: 2 KiB per chunk, 6 KiB when every bucket is such a one); nothing
-//! per hit. A chunk without a hit passes with any length and only moves the offset, so of the
-//! sequences without a hit only the chunks' lengths are kept, 4 bytes each, with the next record of
-//! the same worker's block or, after the last one, with the block (`Searched::before`,
-//! `end_of_block`). The blocks of a database count all of it within their bound
-//! (`x_waiting_bytes`).
+//! per hit. Its entry in the block's list of results is 56 bytes (32 without the hand-over). A
+//! chunk without a hit passes with any length and only moves the offset, so of the sequences
+//! without a hit only the chunks' lengths are kept, 4 bytes each, with the next record of the same
+//! worker's block or, after the last one, with the block (`Searched::before`, `end_of_block`). The
+//! blocks of a database count all of it within their bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -906,6 +906,7 @@ impl OrdinalCheck {
             }
             self.lengths.end_chunk(chunk.len as usize);
         }
+        found.clear();
         self.found = found;
         Ok(())
     }

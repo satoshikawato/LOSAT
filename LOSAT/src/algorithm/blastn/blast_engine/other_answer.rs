@@ -19,21 +19,12 @@ use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
 
 /// The throw answer (by the format's index in the call) of each of the call's formats that
-/// prefetches by the other answer than the first (`shared::FormatBatches::formats_by_other`), whose
+/// prefetches by the other answer than the first (`shared::FormatBatches::answers_by_other`), whose
 /// own reads' texts its lines write (`Posts::other_answer`); `None` for the others.
 pub(super) fn by_other(output_formats: &[BlastnOutputFormat]) -> Vec<Option<usize>> {
-    // A call of one format asks no environment.
-    if output_formats.len() < 2 {
-        return vec![None; output_formats.len()];
-    }
-    let formats: Vec<_> = (output_formats.iter())
-        .map(|format| format.prefetch_format())
-        .collect();
-    shared::FormatBatches::formats_by_other(&formats, shared::prefetch_seqs_limit())
-        .into_iter()
-        .enumerate()
-        .map(|(index, other)| other.then_some(index))
-        .collect()
+    shared::FormatBatches::answers_by_other(
+        output_formats.iter().map(|format| format.prefetch_format()),
+    )
 }
 
 /// The runs alone of the call's formats of the other answer, by the format's index, each with its

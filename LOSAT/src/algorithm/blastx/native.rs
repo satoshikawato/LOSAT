@@ -1898,7 +1898,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     (queries, queries_before, run_queries): (&[FastaRecord], usize, Option<usize>),
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
-    diagnostics: &mut dyn Write,
+    prefetch_posts: &mut dyn Write,
 ) -> Result<ReportedSubjects> {
     use super::x_timing::Run as XRun;
     let Some(titles) = titles else {
@@ -2058,7 +2058,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let prefetch_format = options.prefetch_format();
     let mut reported = reported;
     if prefetch.fails {
-        diagnostics.write_all(&database.prefetch_warning(options.app_name()))?;
+        prefetch_posts.write_all(&database.prefetch_warning(options.app_name()))?;
     }
     // Where the prefetch fails at a subject with parsed Seq-ids, NCBI writes its warning after
     // the taxonomy texts (`ReportedSubjects::batch_prefetch`), with or without `taxdb.bti`.
@@ -2077,7 +2077,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
             )
             .map_err(reported_error)?;
-        messages.write(diagnostics, None)?;
+        messages.write(prefetch_posts, None)?;
     }
     // The held refusal of a sequence found by a generated id (above), after the prefetch's error
     // or refusal and its posts, before the batch's reports and their reads.
@@ -2135,7 +2135,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 ),
             )?;
             if options.outfmt == 5 {
-                diagnostics.write_all(&reported.take_query_fetches())?;
+                prefetch_posts.write_all(&reported.take_query_fetches())?;
             }
         }
     }

@@ -1043,20 +1043,13 @@ fn write_run(
         // or an error that returns before it, unmutes it and drops the posts held for the archive
         // that it did not reach (`SearchFormats`).
         let search_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
-        // The batch's prefetch reads for the formats: its posts are the first format's own, which
-        // a run of the archive alone does not make (`diag_log::Posts::first_format`), saved only
-        // where the archive is the first format, as in the other programs.
-        if let Some(handle) = archive {
-            let first = crate::api::local_blast::FormatRefusal::first_live(
-                refusals.iter().map(|refusal| &**refusal),
-            )
-            .and_then(|at| resolved.get(at));
-            handle.set_muted(first.is_some_and(|options| options.outfmt != 11));
-        }
-        // A database: the batch's reported sequences, and its hit lists named by their ranks.
+        // A database: the batch's reported sequences, and its hit lists named by their ranks. The
+        // posts of the batch's prefetch are written after it, whether it stops or not: which
+        // formats write them is known once the batch's checks have refused theirs.
         let scope = || batch_scopes.of_batch(queries);
-        let mut reported = match database {
-            Some(run) => Some(reported_batch(
+        let mut prefetch_posts = Vec::new();
+        let batch = match database {
+            Some(run) => reported_batch(
                 run.database,
                 search_subjects,
                 titles,
@@ -1069,13 +1062,28 @@ fn write_run(
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
                 &scope,
-                &mut *diagnostics,
-            )?),
-            None => None,
+                &mut prefetch_posts,
+            )
+            .map(Some),
+            None => Ok(None),
         };
-        if let Some(handle) = archive {
-            handle.set_muted(false);
+        if !prefetch_posts.is_empty() {
+            // The archive saves none of them: a run of it alone does not prefetch.
+            if let Some(handle) = archive {
+                handle.set_muted(true);
+            }
+            write_prefetch_posts(
+                &prefetch_posts,
+                resolved,
+                refusals.iter().map(|refusal| refusal.refused()),
+                (&mut *later, later_search),
+                &mut *diagnostics,
+            )?;
+            if let Some(handle) = archive {
+                handle.set_muted(false);
+            }
         }
+        let mut reported = batch?;
         batch_scopes.reported(queries);
         // `-subject`: the reported pairs whose record the scope finds as a query, which the
         // reports of every format of the call write, else LOSAT's refusal, each format as alone
@@ -1490,6 +1498,37 @@ fn write_run(
         found: run_found,
         scores: run_scores,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// Writes `posts`, the texts of a batch's prefetch (`native::reported_batch`, which prefetches for
+/// the call's first format), to the standard error of each format whose run alone makes that
+/// prefetch (`run_part_stderr`): not a format refused before (`refused`, by format), nor one whose
+/// batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
+/// (`FormatBatches::answers_by_other`: the BLAST archive after outfmt 6), also where that is the
+/// first written one. The rule of the other programs' posts (`diag_log::Posts::write_own`,
+/// `led_by`), whose reports write them; BLASTX's prefetch comes before its batch's reports.
+fn write_prefetch_posts(
+    posts: &[u8],
+    resolved: &[super::args::ResolvedOptions],
+    refused: impl Iterator<Item = bool>,
+    (later, later_search): (
+        &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
+        bool,
+    ),
+    diagnostics: &mut dyn Write,
+) -> io::Result<()> {
+    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
+        resolved.iter().map(|options| options.prefetch_format()),
+    );
+    let written = (refused.zip(by_other).enumerate()).filter(|(_, (refused, _))| !refused);
+    for (place, (index, (_, by_other))) in written.enumerate() {
+        if by_other.is_none() {
+            let of = (&mut *later, index, later_search);
+            run_part_stderr(of, place == 0, &mut *diagnostics, &mut io::sink()).write_all(posts)?;
+        }
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135

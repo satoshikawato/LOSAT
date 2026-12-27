@@ -970,7 +970,13 @@ pub(super) fn render(
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // format's standard error (the diagnostics, or a later format's receiver where the caller
     // gives one) at every format.
-    let lead_posts = outputs.lead_posts(query_posts, |_| None);
+    // A format whose batches prefetch by the other answer than the call's first format's (the
+    // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts, also
+    // as the first written format, where those before it failed alone.
+    let by_other = crate::algorithm::common::database::FormatBatches::answers_by_other(
+        (outputs.formats.iter()).map(super::database::format_prefetch),
+    );
+    let lead_posts = outputs.lead_posts(query_posts, |format| by_other[format]);
     let mut warning_lines = Some(&*lead_posts);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -1051,7 +1057,10 @@ pub(super) fn render(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            (format_number(format.outfmt) == ARCHIVE_FORMAT, None),
+            (
+                format_number(format.outfmt) == ARCHIVE_FORMAT,
+                by_other[format_index],
+            ),
             &shared_posts,
             archive.map(|render| render.handle),
         );

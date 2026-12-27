@@ -4157,6 +4157,26 @@ impl FormatBatches {
             .collect()
     }
 
+    /// The throw answer (`report::db_subject::FormatAnswers`, by the format's index in the call) of
+    /// each of the call's formats `formats` that reads by the other answer than the first
+    /// ([`FormatBatches::formats_by_other`] at the run's limit), `None` for the others: a format
+    /// that is given one makes none of the first format's prefetch reads, so it writes none of
+    /// their texts (`report::diag_log::Posts::write_own`, `led_by`). The one owner of that for the
+    /// programs whose formats each are a throw answer of their own (BLASTN, BLASTX, TBLASTN and
+    /// TBLASTX). A call of one format asks no environment.
+    pub(crate) fn answers_by_other(
+        formats: impl ExactSizeIterator<Item = PrefetchFormat>,
+    ) -> Vec<Option<usize>> {
+        if formats.len() < 2 {
+            return vec![None; formats.len()];
+        }
+        Self::formats_by_other(&formats.collect::<Vec<_>>(), prefetch_seqs_limit())
+            .into_iter()
+            .enumerate()
+            .map(|(index, other)| other.then_some(index))
+            .collect()
+    }
+
     /// The batches of the other answer, `None` where every format reads as the first.
     pub(crate) fn other(&self) -> Option<&BatchPrefetch> {
         self.other.as_ref()

@@ -261,6 +261,8 @@ export interface WorkerError {
 }
 
 export type EngineEvent =
+  /** The worker could not read a command (its `messageerror`), whichever it was: also `init`, so it names no generation. */
+  | { readonly type: 'unread' }
   /**
    * The worker started: its script loaded and took `init`. An error before this is a worker that could not start (line
    * WQA's sweep, D1); an error after it, a worker that stopped.

@@ -579,6 +579,15 @@ export class DataService implements DataGateway {
     if (run?.state === 'staged') run.receiver.postMessage(message);
   }
 
+  /**
+   * A message to the Data worker could not be read, and the browser does not say which: it may have been a part of the
+   * output of a staged run, which then fails when it is committed. The totals of the output's `end` show a chunk that is
+   * missing, but not a `discard`, and a missing `end` would be waited for.
+   */
+  messageUnread(): void {
+    for (const run of this.runs.values()) if (run.state === 'staged') run.receiver.lose();
+  }
+
   commitRun(runId: string): Promise<ResultSetRef> {
     const run = this.runs.get(runId);
     if (run?.state !== 'staged') return Promise.reject(new Error(`run ${runId} is not staged`));

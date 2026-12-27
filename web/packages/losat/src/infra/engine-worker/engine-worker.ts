@@ -29,6 +29,7 @@ import { toolPosts } from './tool-posts.js';
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent<EngineCommand>) => void) | null;
+  onmessageerror: (() => void) | null;
   postMessage(message: EngineEvent, transfer?: Transferable[]): void;
 };
 
@@ -251,6 +252,9 @@ function test(command: WorkerTestCommand): void {
     scope.postMessage({ type: 'test-reply', id: command.id, ok: false, error: toWorkerError(error) });
   }
 }
+
+// A command that this worker cannot read (no memory for its copy, for one) is never answered: the Gateway ends the generation.
+scope.onmessageerror = () => scope.postMessage({ type: 'unread' });
 
 scope.onmessage = (event) => {
   const command = event.data;

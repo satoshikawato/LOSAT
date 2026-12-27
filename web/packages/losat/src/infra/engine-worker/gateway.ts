@@ -609,6 +609,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private receive(generation: Generation, event: EngineEvent): void {
+    if (event.type === 'unread') {
+      this.fail(generation, new Error('The engine worker could not read a message of the page, which can happen when memory runs out'));
+      return;
+    }
     if (!('generation' in event) || event.generation !== generation.id) return;
     if (event.type === 'life') {
       // The worker holds its lock now, and no preparation or search of it has started: the page may wait for the lock,

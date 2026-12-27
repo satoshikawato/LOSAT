@@ -385,6 +385,18 @@ describe('WasmEngine', () => {
     keeper.close();
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the worker never answers a command that it could not read, and the search waited for good.
+  it('fails a search whose command the worker could not read, and starts another worker for the next', async () => {
+    const { engine, workers } = setup();
+    const run = engine.run(request('r1'), output(), () => undefined);
+    const worker = await posted(() => workers[0], 1);
+    // It names no generation: `init` may be what the worker could not read.
+    worker.send({ type: 'unread' });
+    await expect(run).rejects.toThrow('The engine worker could not read a message of the page, which can happen when memory runs out');
+    void engine.run(request('r2'), output(), () => undefined).catch(() => undefined);
+    await posted(() => workers[1], 1);
+  });
+
   it('a thread fault during a threaded search ends the worker once the keeper grew the memory', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);

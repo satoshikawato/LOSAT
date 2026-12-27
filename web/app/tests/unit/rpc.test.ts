@@ -73,9 +73,10 @@ const TOO_BIG = 'too big to send';
 
 /**
  * Two in-memory endpoints wired asynchronously with structuredClone and transfer. A message that holds TOO_BIG, as its
- * result or an update, is not sent: its postMessage throws `refuse()` (Chromium's error by default).
+ * result or an update, is not sent: its postMessage throws `refuse()` (Chromium's error by default). A message that
+ * `unreadable` picks arrives in its turn as a `messageerror` event, which does not say what it was.
  */
-function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY): [RpcEndpoint, RpcEndpoint] {
+function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY, unreadable: (message: unknown) => boolean = () => false): [RpcEndpoint, RpcEndpoint] {
   const left = new EventTarget();
   const right = new EventTarget();
   const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
@@ -83,7 +84,8 @@ function pair(refuse: () => unknown = CHROMIUM_CLONE_MEMORY): [RpcEndpoint, RpcE
       const answer = message as { value?: unknown; update?: readonly unknown[] };
       if (answer.value === TOO_BIG || answer.update?.includes(TOO_BIG) === true) throw refuse();
       const cloned = structuredClone(message, { transfer });
-      queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
+      const type = unreadable(message) ? 'messageerror' : 'message';
+      queueMicrotask(() => peer.dispatchEvent(new MessageEvent(type, { data: type === 'message' ? cloned : null })));
     },
     addEventListener: (type, listener) => self.addEventListener(type, listener),
   });
@@ -99,8 +101,13 @@ const rejection = (call: Promise<unknown>): Promise<Error> =>
     (e: unknown) => e as Error,
   );
 
-function connect(service: Service | Promise<Service> = new Impl(), serving?: RpcServing, refuse?: () => unknown) {
-  const [clientEnd, serverEnd] = pair(refuse);
+function connect(
+  service: Service | Promise<Service> = new Impl(),
+  serving?: RpcServing,
+  refuse?: () => unknown,
+  unreadable?: (message: unknown) => boolean,
+) {
+  const [clientEnd, serverEnd] = pair(refuse, unreadable);
   serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take', 'wait', 'answer', 'step'], serving);
   return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take', 'wait', 'answer', 'step']);
 }
@@ -291,6 +298,93 @@ describe('rpc', () => {
     expect([ids.byteLength, lengths.byteLength]).toEqual([0, 0]);
     // Copied: the served side keeps them.
     expect([listed.byteLength, part.byteLength]).toEqual([1, 1]);
+  });
+
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): a message that arrives but cannot be read gives a `messageerror` event without
+  // the number of its call, which then waited for good.
+  describe('when a message arrives that cannot be read', () => {
+    const LOST = {
+      name: 'MessageLostError',
+      message: 'The browser could not pass this request or its answer, which can happen when memory runs out.',
+    };
+    /** Picks the messages that hold `mark` as their result, as an argument of the call or of the update. */
+    const holding = (mark: unknown) => (message: unknown) => {
+      const { value, args, update } = message as { value?: unknown; args?: readonly unknown[]; update?: readonly unknown[] };
+      return value === mark || args?.includes(mark) === true || update?.includes(mark) === true;
+    };
+    /** Lets every message that is due arrive. */
+    const turns = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('fails the call whose answer it was, and neither a call that runs nor one answered beside it', async () => {
+      const impl = new Impl();
+      const client = connect(impl, undefined, undefined, holding(5));
+      const stop = new AbortController();
+      let ended = false;
+      const running = client.wait(stop.signal).finally(() => (ended = true));
+      // Their answers leave together: the page asks about all three calls when the first arrives, and has the others by the reply.
+      const calls = [client.add(2, 3), client.add(1, 1), client.answer('kept')];
+      expect(await Promise.allSettled(calls)).toMatchObject([
+        { status: 'rejected', reason: LOST },
+        { status: 'fulfilled', value: 2 },
+        { status: 'fulfilled', value: 'kept' },
+      ]);
+      await turns();
+      expect(ended).toBe(false);
+      stop.abort();
+      await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+      expect(await client.add(2, 2)).toBe(4);
+    });
+
+    it('fails the call whose request it was, which is not run, and tells the served side', async () => {
+      const impl = new Impl();
+      const asked: unknown[] = [];
+      impl.answer = async (value) => {
+        asked.push(value);
+        return 'done';
+      };
+      let unread = 0;
+      const client = connect(impl, { unread: () => unread++ }, undefined, holding('a large input'));
+      const calls = [client.answer('before'), client.answer('a large input'), client.answer('after')];
+      expect(await Promise.allSettled(calls)).toMatchObject([
+        { status: 'fulfilled', value: 'done' },
+        { status: 'rejected', reason: LOST },
+        { status: 'fulfilled', value: 'done' },
+      ]);
+      expect(asked).toEqual(['before', 'after']);
+      expect(unread).toBe(1);
+    });
+
+    it('fails no call when it was an update', async () => {
+      const steps: number[] = [];
+      const client = connect(undefined, undefined, undefined, holding(2));
+      expect(await client.count(new Uint8Array([1, 2, 4]).subarray(0), (step) => steps.push(step))).toBe('counted 3');
+      expect(steps).toEqual([1, 3]);
+    });
+
+    it('asks again when the reply about the lost calls cannot be read either', async () => {
+      let replies = 0;
+      const client = connect(undefined, undefined, undefined, (message) => holding(5)(message) || ('lost' in (message as object) && ++replies === 1));
+      await expect(client.add(2, 3)).rejects.toMatchObject(LOST);
+      expect(replies).toBe(2);
+    });
+
+    it('is an answer of a worker that started: a later error event does not end the client', async () => {
+      const target = new EventTarget();
+      const posted: unknown[] = [];
+      const ends: Error[] = [];
+      const client = rpcClient<Service>(
+        { postMessage: (message) => posted.push(message), addEventListener: (type, listener) => target.addEventListener(type, listener) },
+        ['add'],
+        { onEnd: (error) => ends.push(error) },
+      );
+      const call = client.add(1, 2);
+      target.dispatchEvent(new MessageEvent('messageerror'));
+      target.dispatchEvent(new Event('error'));
+      expect(ends).toEqual([]);
+      expect(posted[1]).toEqual({ check: [1] });
+      target.dispatchEvent(new MessageEvent('message', { data: { id: 1, ok: true, value: 3 } }));
+      expect(await call).toBe(3);
+    });
   });
 
   it('serves only the listed methods', async () => {

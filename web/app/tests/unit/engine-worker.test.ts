@@ -62,11 +62,12 @@ function run(runId: string): WorkerRun {
 /** Starts the worker's module with `locks` as its Web Locks; returns how to post a command to it. */
 async function startWorker(
   locks: LifeLocks | undefined,
-): Promise<{ post: (command: EngineCommand) => void; events: EngineEvent[]; transfers: Array<Transferable[] | undefined> }> {
+): Promise<{ post: (command: EngineCommand) => void; unreadable: () => void; events: EngineEvent[]; transfers: Array<Transferable[] | undefined> }> {
   const events: EngineEvent[] = [];
   const transfers: Array<Transferable[] | undefined> = [];
   const scope = {
     onmessage: null as ((event: MessageEvent<EngineCommand>) => void) | null,
+    onmessageerror: null as (() => void) | null,
     postMessage(event: EngineEvent, transfer?: Transferable[]) {
       events.push(event);
       transfers.push(transfer);
@@ -77,7 +78,12 @@ async function startWorker(
   vi.stubGlobal('navigator', { locks });
   vi.resetModules();
   await import('../../../packages/losat/src/infra/engine-worker/engine-worker');
-  return { post: (command) => scope.onmessage?.({ data: command } as MessageEvent<EngineCommand>), events, transfers };
+  return {
+    post: (command) => scope.onmessage?.({ data: command } as MessageEvent<EngineCommand>),
+    unreadable: () => scope.onmessageerror?.(),
+    events,
+    transfers,
+  };
 }
 
 /** Lets every promise and timer that is due settle. */
@@ -132,6 +138,13 @@ describe('Engine worker', () => {
     await settle();
     expect(done).toEqual(['started', 'life', 'search r1', 'output', 'done']);
     expect(events.find((event) => event.type === 'life')).toEqual({ type: 'life', generation: 1, held: false });
+  });
+
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): a search whose command the worker could not read waited for good.
+  it('tells the page of a command that it cannot read, also of its first', async () => {
+    const { unreadable, events } = await startWorker(undefined);
+    unreadable();
+    expect(events).toEqual([{ type: 'unread' }]);
   });
 
   it('posts run output messages with generation and runId and transfers chunk buffers', async () => {

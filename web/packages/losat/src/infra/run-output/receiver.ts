@@ -8,13 +8,13 @@ export type RunOutputResult =
   | { readonly state: 'ended' }
   /** `fail` arrived and its totals agree with what arrived: the engine failed the run. */
   | { readonly state: 'failed' }
-  /** `end` or `fail` arrived but the totals disagree, or a message was not part of the protocol. */
+  /** `end` or `fail` arrived but the totals disagree, a message was not part of the protocol, or one was lost (`lose`). */
   | { readonly state: 'broken'; readonly detail: string }
   /** The receiver was closed before `end`. */
   | { readonly state: 'closed' };
 
 export class RunOutputReceiver implements RunOutputSink {
-  /** Settles once: on `end`, on `fail`, on a broken message, or on `close`. */
+  /** Settles once: on `end`, on `fail`, on a broken or lost message, or on `close`. */
   readonly finished: Promise<RunOutputResult>;
   private settle!: (result: RunOutputResult) => void;
   private done = false;
@@ -38,6 +38,11 @@ export class RunOutputReceiver implements RunOutputSink {
   /** Takes the next message of the run (what the engine's RunOutputWriter sent), as it arrived. */
   postMessage(message: unknown): void {
     this.receive(message, this.onChunk, this.onDiscard);
+  }
+
+  /** A message that may have been one of this run could not be read: the output is broken, unless it had finished. */
+  lose(): void {
+    this.finish({ state: 'broken', detail: 'the browser could not pass one of its messages, which can happen when memory runs out' });
   }
 
   /** Stops receiving; later messages are dropped. */

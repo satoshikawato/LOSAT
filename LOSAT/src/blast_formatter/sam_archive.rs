@@ -181,6 +181,7 @@ pub(super) fn print_object(
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetch = read
+        .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();

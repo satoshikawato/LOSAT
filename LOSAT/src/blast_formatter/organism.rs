@@ -232,6 +232,7 @@ pub(super) fn print_object(
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
     scope.replay_subjects(&aligns, ORGANISM_FORMAT)?;
     let prefetch = read
+        .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();

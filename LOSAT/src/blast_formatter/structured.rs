@@ -1457,6 +1457,7 @@ impl Document {
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
         let prefetch = read
+            .as_ref()
             .map(|read| {
                 prefetch_object(
                     read,
@@ -4946,13 +4947,13 @@ impl<'i> ObjectLookups<'i> {
 /// of a search object (`Document::object`) and of an Error object (`made_at_error`): line RG-F3
 /// item WKF-L3, review 8 M-2, cell `H8e_15p0` (NCBI BLAST+ 2.17.0 rc 0, twice: object 4's held
 /// report flushed at the Error object writes the `catch`'s `Hit`, `lcl|Query_3`).
-fn bind_and_replay<'i>(
-    scope: &mut ScopeBioseqs<'_, '_>,
+fn bind_and_replay<'i, 'b, 'r>(
+    scope: &mut ScopeBioseqs<'b, 'r>,
     query_scope: &QueryScope<'_, '_>,
     (queries, asked): (&[QueryEntry<'_>], &[QueryIds<'_>]),
     (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
     ids: impl IntoIterator<Item = Asked<'i>>,
-    aligns: &PrefetchAligns<'_, '_>,
+    aligns: &PrefetchAligns<'b, 'r>,
 ) -> Result<()> {
     if query_scope.sources.is_some() {
         let positions: Vec<Option<usize>> = (queries.iter())

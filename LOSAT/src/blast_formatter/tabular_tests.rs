@@ -1513,13 +1513,13 @@ fn the_held_ids_are_those_of_the_two_passes() {
             .collect();
         let two = outcome(two, two_ids);
         // One pass.
-        let mut ids = all.clone();
+        let mut ids = std::borrow::Cow::Borrowed(all.as_slice());
         let mut asked_one = Vec::new();
         let one = keep_held(&mut ids, 0..4usize, unheld, |&at| {
             asked_one.push(at);
             flipped_of(kinds[at])
         });
-        let one = outcome(one, ids);
+        let one = outcome(one, ids.into_owned());
         assert_eq!(one, two, "form {kinds:?}");
         assert_eq!(asked_one, asked_two, "form {kinds:?}");
     }
@@ -3985,4 +3985,156 @@ fn keys_of_one_hash_keep_their_numbers() {
         assert_eq!(arena.key(number as u32), key);
     }
     assert!(arena.find(8, |held| held == b"one").is_err());
+}
+
+/// The lookups after the prefetch's are made at the first question that they can decide
+/// (`ScopeBioseqs::subject_scope`): in every order of asking, each Seq-id gets the answer that it
+/// has where they are made at once. Over the Seq-aligns of three rows of S0 {`gb|AB000001.1|`} and
+/// S1 {`gb|AB000004.1|`, `gb|AB000001.1|NAMEX`}, one of which may not read (its Seq-align has one
+/// Seq-id: the lookups end there), with the prefetch and without, cut to one subject or not.
+#[test]
+fn late_rows_lookups_answer_as_at_once() {
+    fn value(text: &str, name: &'static str, kind: usize) -> Value {
+        let names = if kind == 0 {
+            Names::STRATEGY
+        } else {
+            Names::TEST
+        };
+        let ty = if kind == 0 {
+            named::BIOSEQ_SET
+        } else {
+            named::SEQ_ALIGN
+        };
+        let (value, posts) = read_document(format!("{name} ::= {text}").as_bytes(), ty, names);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    }
+    let (q1, gb1, gb1_named, gb4) = (
+        "local str \"Query_1\"",
+        "genbank { accession \"AB000001\", version 1 }",
+        "genbank { name \"NAMEX\", accession \"AB000001\", version 1 }",
+        "genbank { accession \"AB000004\", version 1 }",
+    );
+    let seq = |ids: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, descr {{ title \"t\" }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        )
+    };
+    let set = value(
+        &format!(
+            "{{ seq-set {{ {}, {}, {} }} }}",
+            seq(q1),
+            seq(gb1),
+            seq(&format!("{gb4}, {gb1_named}"))
+        ),
+        "Bioseq-set",
+        0,
+    );
+    let set = V::new(named::BIOSEQ_SET, &set);
+    let bioseqs: Vec<Bioseq<'_>> = (0..3)
+        .map(|n| {
+            Bioseq::of(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .item(n)
+                    .unwrap()
+                    .choice()
+                    .1,
+            )
+        })
+        .collect();
+    let (queries, subjects) = ([QueryEntry::new(bioseqs[0], false)], &bioseqs[1..]);
+    let align = |ids: &str| {
+        let text = format!(
+            "{{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {ids} }}, \
+             starts {{ 0, 0 }}, lens {{ 4 }} }} }}"
+        );
+        value(&text, "Seq-align", 1)
+    };
+    let rows = [gb1, gb1_named, gb4].map(|subject| align(&format!("{q1}, {subject}")));
+    let subject_query = align(&format!("{gb1_named}, {gb4}"));
+    let unread = align(q1);
+    let kinds = [&rows[0], &rows[1], &rows[2], &subject_query, &unread];
+    let whole = kinds.map(|value| V::new(named::SEQ_ALIGN, value));
+    let asked = [whole[0].clone(), whole[1].clone(), whole[2].clone()];
+    let mut ids: Vec<&ParsedSeqId> = (iter_set(&asked, false))
+        .map(|align| align.seq_id(1).unwrap())
+        .collect();
+    ids.push(iter_set(&asked, false).next().unwrap().seq_id(0).unwrap());
+    let loaders = LoaderRun::default();
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let (mut late, mut cases) = (0, 0);
+    for form in 0..kinds.len().pow(3) {
+        let at = [form % 5, form / 5 % 5, form / 25];
+        let alignments = at.map(|at| whole[at].clone());
+        // Two result sets, so that a lookup of the second comes after the first's.
+        let sets = [0..2, 2..3];
+        let read = PrefetchRead::of(None, &sets, &alignments, None, format);
+        for (prefetch, cut, rows) in [
+            (true, u32::MAX, RowIds::QuerySubject),
+            (true, 1, RowIds::QuerySubject),
+            (false, u32::MAX, RowIds::QuerySubject),
+            (false, 1, RowIds::QuerySubject),
+            (
+                true,
+                u32::MAX,
+                RowIds::RefTarget {
+                    subject_reference: false,
+                },
+            ),
+            (
+                false,
+                u32::MAX,
+                RowIds::RefTarget {
+                    subject_reference: true,
+                },
+            ),
+            (true, u32::MAX, RowIds::TaxSubjects { taken: true }),
+        ] {
+            let plan = PrefetchAligns {
+                sets: &sets,
+                alignments: &alignments,
+                held: &[],
+                prefetch: read.as_ref().filter(|_| prefetch),
+                locations: true,
+                rows,
+                cut,
+                headers: None,
+                kept: None,
+                query_bioseqs: None,
+                table: None,
+                numbered: None,
+            };
+            let begun = || {
+                let mut scope = ScopeBioseqs::new(&queries, subjects, &loaders, false);
+                scope.replay_subjects(&plan, format).unwrap();
+                scope
+            };
+            let answer = |scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId| {
+                let entry = scope.id_entry(id);
+                let queries = scope.queries_holding_own(&entry, id);
+                (queries, scope.subjects_holding(&entry, id))
+            };
+            let at_once = begun();
+            assert!(at_once.subject_scope().is_some());
+            let expected: Vec<_> = ids.iter().map(|id| answer(&at_once, id)).collect();
+            for order in 0..ids.len().pow(2) {
+                let scope = begun();
+                let (first, second) = (order % ids.len(), order / ids.len());
+                for which in [first, second].into_iter().chain(0..ids.len()) {
+                    let found = answer(&scope, ids[which]);
+                    late += usize::from(scope.subject_scope.get().is_none());
+                    cases += 1;
+                    assert_eq!(
+                        found, expected[which],
+                        "form {at:?}, cut {cut}, order {order}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        late > 0 && late < cases,
+        "{late} of {cases} asked no lookup after the prefetch's"
+    );
 }

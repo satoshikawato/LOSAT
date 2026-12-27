@@ -758,7 +758,7 @@ fn lines_of_others<'r>(
         matches!(source, SubjectSource::Bioseq(_) | SubjectSource::Query(_))
     };
     let mut others = Vec::new();
-    if !scope.lines_show_others() || !sources.iter().any(of_request) {
+    if !sources.iter().any(of_request) {
         return Ok(others);
     }
     let mut asked = vec![false; sources.len()];
@@ -767,6 +767,13 @@ fn lines_of_others<'r>(
             let at = pq.runs[run] as usize;
             if std::mem::replace(&mut asked[at], true) {
                 continue;
+            }
+            // The replay's lookups are asked only for a line that looks up another Seq-id.
+            if (scope.line_looks_again(&sources[at], pq.run_ids[run])).is_none() {
+                continue;
+            }
+            if !scope.lines_show_others() {
+                return Ok(others);
             }
             let line = scope.line_shows(&sources[at], pq.run_ids[run]);
             if let Some(line) = line.map_err(|what| refused(&what))? {
@@ -1122,6 +1129,7 @@ pub(super) fn print_object(
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
     // `bioseq_reads_whole`.)
     let prefetch = read
+        .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();

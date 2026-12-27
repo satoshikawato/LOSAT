@@ -102,7 +102,7 @@ pub struct PairwiseConfig {
     /// translated query row has a strand other than plus and minus in its archive's Seq-align
     /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
     /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
-    /// the query-anchored formats group them under the minus frame of its high end
+    /// the query-anchored formats group them under the minus frame of its first segment's stop
     /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
     pub(crate) strandless_query_rows: Vec<u32>,
     /// The segments without letters in either row of the query's HSPs that have columns, each
@@ -669,6 +669,33 @@ impl PairwiseEdge {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-441
+/// The frame that the reports show of a translated row of `row` in the frame `frame` with the
+/// record positions `ends` (start and end, 1-based) in its Bioseq of `length` nucleotides
+/// (`None`: not known): `s_GetFrame` of its start, its high end on the minus strand, which is the
+/// row's frame where the row lies inside the Bioseq. A minus-strand row that runs past the
+/// Bioseq's end (blast_formatter's: a protein Bioseq that NCBI's scope finds for a nucleotide
+/// row, a database record now shorter than the one searched) shows the minus frame of its high
+/// end in the Bioseq (`seqalign::minus_frame_of_high_end`), the frame of the `int` remainder of
+/// a negative distance: -1, 0 or +1 (the row keeps the frame of its strand in a record that ends
+/// with it, `blast_formatter::pairwise::hsp_core`).
+pub(crate) fn shown_frame(
+    frame: i8,
+    ends: (usize, usize),
+    length: Option<usize>,
+    row: AlignRow,
+) -> i8 {
+    // A plus-strand frame does not depend on the length (the row's start alone).
+    let Some(length) = length.filter(|_| frame < 0) else {
+        return frame;
+    };
+    let high = ends.0.max(ends.1);
+    if high <= length {
+        return frame;
+    }
+    crate::report::serial::seqalign::minus_frame_of_high_end(high, length, row)
+}
+
 impl PairwiseHit {
     /// Whether this is a BLASTN `-db` class N HSP (`PairwiseEdge::QueryLeftOfRecord`).
     #[inline]
@@ -679,27 +706,29 @@ impl PairwiseHit {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
     /// The frame that outfmt 0 shows of the subject row of frame `subject_frame` (`None` without
-    /// one): `s_GetFrame` of its start, its high end on the minus strand, in the subject's Bioseq
-    /// of `subject_length` letters, which is the row's frame where the row lies inside it. A
-    /// minus-strand row that runs past the Bioseq's end (`blast_formatter`'s protein Bioseq that
-    /// NCBI's scope finds for a nucleotide row) shows the frame of the `int` remainder of a
-    /// negative distance: -1, 0 or +1.
+    /// one) in the subject's Bioseq of `subject_length` letters (`shown_frame`).
     pub(crate) fn shown_subject_frame(&self) -> Option<i8> {
         let frame = self.subject_frame?;
-        // A plus-strand frame does not depend on the length (the row's start alone).
-        let Some(length) = self.subject_length.filter(|_| frame < 0) else {
-            return Some(frame);
-        };
-        let high = self.hit.s_start.max(self.hit.s_end);
-        if high <= length {
-            return Some(frame);
-        }
-        Some(crate::report::tabular_seqalign::frame(
-            high as i64 - 1,
-            crate::report::serial::seqalign::Strand::Minus,
-            length as i64,
+        Some(shown_frame(
+            frame,
+            (self.hit.s_start, self.hit.s_end),
+            self.subject_length,
             AlignRow::Subject,
-        ) as i8)
+        ))
+    }
+
+    /// The frame that the reports show of the translated query row (`None` without one), as
+    /// `shown_subject_frame` does of the subject row, in the query's record of `query_length`
+    /// nucleotides: blast_formatter's query read now from a database whose record is shorter
+    /// than the one searched has a minus-strand row past its end (line RG-F3 item 6i).
+    pub(crate) fn shown_query_frame(&self, query_length: usize) -> Option<i8> {
+        let frame = self.query_frame?;
+        Some(shown_frame(
+            frame,
+            (self.hit.q_start, self.hit.q_end),
+            Some(query_length),
+            AlignRow::Query,
+        ))
     }
 
     /// Whether outfmt 0 skips this HSP inside NCBI's per-HSP `try` block before `x_PrintDefLine`
@@ -4734,7 +4763,9 @@ pub(crate) fn blastx_section_hsps(
 /// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
 /// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
 /// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
-/// in the query's record of `query_length` nucleotides.
+/// in the query's record of `query_length` nucleotides, of the stop of the query row's first
+/// segment (`seqalign::first_segment_stop` of its start and its residues in the hit's edit
+/// script, the same nucleotide as the high end of a row that runs from it, `high_end_row`).
 fn query_row_strands(
     strandless: &[u32],
     hsp: HspIndex,
@@ -4747,7 +4778,15 @@ fn query_row_strands(
         return strands;
     }
     if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
-        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+        let ops = hit.hit.gap_info.as_deref().unwrap_or(&[]);
+        // A hit without an edit script (none of `strandless`, whose HSPs come with their
+        // Dense-seg's) is one segment, which stops at its high end.
+        let stop = super::serial::seqalign::first_segment_stop(
+            hit.hit.q_start,
+            super::serial::seqalign::row_residues(ops, AlignRow::Query),
+        )
+        .unwrap_or(hit.hit.q_start.max(hit.hit.q_end));
+        strands.strandless_query(stop, query_length)
     } else {
         strands
     }
@@ -5266,8 +5305,7 @@ pub(crate) fn section_merge_stop(
 /// The translated program whose section HSPs `anchored_section_stop` makes (`section_hsps` of
 /// each, `translated_section_hsps`): TBLASTX's of the query of `query_length` letters, BLASTX's
 /// and TBLASTN's. The untranslated sections of blast_formatter's archive take
-/// `archive_section_hsps`, whose query rows of the other molecule (`Hsps::set_other_query_rows`)
-/// tell their found query Bioseqs.
+/// `archive_section_hsps`. `Hsps::set_found` marks the query rows of the other molecule of both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SectionRows {
     Blastx,
@@ -5388,33 +5426,23 @@ pub(crate) fn translated_section_hsps(
 }
 
 /// The refusal of the query-anchored section (`view`) of query `q_idx` of a blast_formatter
-/// archive whose query rows `other_rows` (each with whether its Bioseq is a protein) are of the
-/// other molecule than the subjects' or the section's rows', where NCBI's merge of the section
-/// fails without a checkable result (`query_anchored::refuse_other_row_merge`). The section is
-/// the report's, as for `section_aborts`: `rows` the rows of its hits in the final order, sorted
-/// by `sort`, the first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those
-/// of the writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
-/// with `rows_nucleotide`), the subjects that are the query's own record `is_query` and each
-/// HSP's query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope
-/// finds for each (`found`, `Hsps::set_subject_proteins`). `unreadable`: the program that the
-/// refusal names where a query row is of the molecule `other` (`archive_section_hsps`). Asked
-/// before the object's first byte.
-#[allow(clippy::too_many_arguments)]
+/// archive that has a query row of the other molecule than the subjects' or the section's rows'
+/// (psiblast's PSSM query of the molecule `other` among them), where NCBI's merge of the section
+/// fails without a checkable result (`query_anchored::refuse_other_row_merge`). The
+/// section is the report's, as for `section_aborts`: `rows` the rows of its hits in the final
+/// order, sorted by `sort`, joined by `parsed`; its HSPs are those of the writer's section with its
+/// rows' molecules marked (`hsps_of`: blast_formatter's `archive_hsps`). Asked before the object's
+/// first byte, of such a section only.
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
-    num_alignments: usize,
     q_idx: usize,
     rows: (&[PairwiseHit], super::hit_sort::GivenScores<'_>),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
-    is_query: impl Fn(u32) -> bool,
-    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
-    (other_rows, unreadable): (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
-    found: &[bool],
+    hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<()> {
-    if view == PairwiseView::Pairwise || other_rows.is_empty() {
+    if view == PairwiseView::Pairwise {
         return Ok(());
     }
     let Some(group) = blastp_report_group(
@@ -5426,25 +5454,14 @@ pub(crate) fn refuse_other_row_section(
     ) else {
         return Ok(());
     };
-    super::query_anchored::refuse_other_row_merge(&archive_section_hsps(
-        num_alignments,
-        &group,
-        parsed,
-        (nucleotide, rows_nucleotide),
-        (is_query, query_of),
-        ((other_rows, unreadable), found),
-    ))
+    super::query_anchored::refuse_other_row_merge(&hsps_of(&group))
 }
 
-/// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
-/// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), with the subjects' rows of their found molecules `found`
-/// (`Hsps::set_subject_proteins`) and the query rows `other_rows` of the other molecule than the
-/// subjects' or the section's rows' marked (`Hsps::set_other_query_rows`), as
-/// `write_anchored_section` marks them, and the program `unreadable` that the refusal of a failed
-/// merge names where such a row is of the molecule `other` (`Hsps::set_unreadable_program`): one
-/// producer for the checks before the object's first byte (blast_formatter's `archive_hsps`,
-/// `refuse_other_row_section`).
+/// The HSPs of the query-anchored section `group` of an untranslated blast_formatter archive as
+/// its writer makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
+/// with `rows_nucleotide`), with the subjects that are the query's own record `is_query`, each
+/// HSP's query row `query_of` and the molecules `found` of the rows' Bioseqs (`Hsps::set_found`):
+/// the sections of blast_formatter's `archive_hsps` that `translated_section_hsps` does not make.
 pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -5454,10 +5471,7 @@ pub(crate) fn archive_section_hsps(
         impl Fn(u32) -> bool,
         impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     ),
-    ((other_rows, unreadable), found): (
-        (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
-        &[bool],
-    ),
+    found: super::query_anchored::FoundMolecules<'_>,
 ) -> super::query_anchored::Hsps {
     let mut hsps = if nucleotide {
         blastn_section_hsps(
@@ -5477,16 +5491,7 @@ pub(crate) fn archive_section_hsps(
             rows_nucleotide,
         )
     };
-    hsps.set_subject_proteins(found);
-    hsps.set_other_query_rows(|query| {
-        other_rows
-            .iter()
-            .find(|&&(key, _)| key == query)
-            .map(|&(_, protein)| protein)
-    });
-    if let Some(program) = unreadable {
-        hsps.set_unreadable_program(program);
-    }
+    hsps.set_found(found);
     hsps
 }
 
@@ -7034,8 +7039,8 @@ impl<'a> AnchoredFinds<'a> {
                 (parsed, self.found),
                 |s_idx| self.is_query(q_idx, s_idx),
                 super::query_anchored::FoundMolecules {
-                    query: None,
                     subjects: self.proteins(q_idx),
+                    ..Default::default()
                 },
             )?;
             if stop == Some(super::query_anchored::MergeStop::Aborts) {
@@ -8079,8 +8084,10 @@ fn write_anchored_section<W: Write>(
     };
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     // The query's and each subject's rows take the molecule of the Bioseq that NCBI's scope finds
-    // for its Seq-id (`ReportSequences::query_protein`, `subject_proteins`, `CAlnMixSeq::m_IsAA`),
-    // read once for the section; the searches' query keeps the program's.
+    // for its Seq-id (`ReportSequences::other_query_rows`, `subject_proteins`,
+    // `CAlnMixSeq::m_IsAA`), read once for the section; the searches' query keeps the program's.
+    // The merge of a section with a row of the other molecule mixes both kinds
+    // (`query_anchored::aln_mix::merge`).
     let mut of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
     let mut hsps = hsps_of(sequences);
     of_query.set_query_bioseq(&hsps);
@@ -8094,9 +8101,6 @@ fn write_anchored_section<W: Write>(
         hsps.set_query_unreadable(&unreadable.program);
         return super::query_anchored::write_unreadable_section(writer, &hsps);
     }
-    // A query row whose Bioseq is of the other molecule (`ReportSequences::other_query_row`):
-    // the merge mixes both kinds (`query_anchored::aln_mix::merge`).
-    hsps.set_other_query_rows(|query| sequences.other_query_row(q_idx, query));
     super::query_anchored::write_section(
         writer,
         super::query_anchored::View {
@@ -8178,8 +8182,11 @@ pub struct TblastxPairwiseReport {
     pub subject_sources: Vec<super::defline::SourceTaxname>,
     /// The OIDs of a database's subjects by subject index, as BLASTN's
     /// (`BlastnPairwiseReport::subject_oids`; `TblastxSections::subject` and
-    /// `alignment_id_texts`): blast_formatter's (its runs' OIDs, `run_values`); `None` for a
-    /// search, whose HSPs skip none and convert.
+    /// `alignment_id_texts`): blast_formatter's (its runs' OIDs, `run_values`), whose rows can
+    /// skip an HSP (`PairwiseEdge::NullbSkipTranslate`, a row past the end of a record now
+    /// shorter than the one searched) on a line that names the subject's `BL_ORD_ID:<oid>`;
+    /// `None` for a search: the line of an HSP that a found query's rows skip names the Seq-align
+    /// id (`subject_skipped_id`).
     pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).
@@ -8218,11 +8225,13 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // The score line is `write_score_line`'s (`Expect` with a Seq-align's "sum_n" score n above 0
 // in parentheses). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
 // in the record; a TBLASTX search's HSP has no gaps.
-/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
+/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`); the query's
+/// record has `query_length` nucleotides.
 fn write_tblastx_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     global: bool,
+    query_length: usize,
 ) -> io::Result<()> {
     let h = &hit.hit;
     write_score_line(writer, hit, (global, false))?;
@@ -8245,9 +8254,10 @@ fn write_tblastx_hsp_info<W: Write>(
         }
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
-    // A shown frame of 0 (`PairwiseHit::shown_subject_frame`) leaves its row's frame out.
+    // A shown frame of 0 (`PairwiseHit::shown_query_frame`, `shown_subject_frame`) leaves its
+    // row's frame out.
     match (
-        hit.query_frame.unwrap_or(1),
+        hit.shown_query_frame(query_length).unwrap_or(1),
         hit.shown_subject_frame().unwrap_or(1),
     ) {
         (0, 0) => {}
@@ -8763,7 +8773,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // group are its hits (`x_pairwise_par::write` groups them by `Hit::q_idx`).
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             let query_length = self.queries[hit.hit.q_idx as usize].query_length;
-            write_tblastx_hsp_info(writer, hit, config.global)?;
+            write_tblastx_hsp_info(writer, hit, config.global, query_length)?;
             let masks = self.row_masks.of(hsp_index);
             write_tblastx_alignment(writer, hit, masks, query_length, config)?;
             writeln!(writer)
@@ -9425,9 +9435,10 @@ fn write_tblastn_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
     // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line; nor has
-    // a shown frame of 0 (`PairwiseHit::shown_subject_frame`).
+    // a shown frame of 0 (`PairwiseHit::shown_query_frame` in the query's record of
+    // `query_length` nucleotides, `shown_subject_frame`).
     if let Some(frame) = hit
-        .query_frame
+        .shown_query_frame(h.query_length)
         .or_else(|| hit.shown_subject_frame())
         .filter(|&frame| frame != 0 && !hit.rows_empty())
     {

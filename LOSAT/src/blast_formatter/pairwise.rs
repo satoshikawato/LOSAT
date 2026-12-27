@@ -900,9 +900,9 @@ fn plan_hit_lists(
                     if pq.never_converted(i).is_some() {
                         break;
                     }
-                    if !ends.is_some_and(|ends| ends.skips(i))
-                        && !(may_list && matches!(align.scores(), Err(ReadStop::Stop(_))))
-                    {
+                    let skipped = ends.is_some_and(|ends| ends.skips(i))
+                        || (may_list && matches!(align.scores(), Err(ReadStop::Stop(_))));
+                    if !skipped {
                         heads += 1;
                         let listed = may_list.then_some(index);
                         let own = own_of(run);

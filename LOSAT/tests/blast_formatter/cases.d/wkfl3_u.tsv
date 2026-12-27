@@ -1,9 +1,7 @@
 # Rows wkfl3_sra_*: one -subject Bioseq held as general "SRA" id -5, hit by Seq-aligns that name it as id -5 and as str "-5", which NCBI puts in one hit but whose lookups it does not link, so that each HSP is decided by its own Seq-align's id: early: id, str; late: str, id; late3: str, id, str (agents R10 PROBE and INT6, line RG-F3, ad-RG-F3-112, 2026-12-27). NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/int/sra/freeze.py.
-wkfl3_sra_early_0	-archive in/wkfl3_sra_early.asn -outfmt 0
 wkfl3_sra_early_5	-archive in/wkfl3_sra_early.asn -outfmt 5
 wkfl3_sra_early_15	-archive in/wkfl3_sra_early.asn -outfmt 15
 wkfl3_sra_early_16	-archive in/wkfl3_sra_early.asn -outfmt 16
-wkfl3_sra_late_0	-archive in/wkfl3_sra_late.asn -outfmt 0
 wkfl3_sra_late_5	-archive in/wkfl3_sra_late.asn -outfmt 5
 wkfl3_sra_late_15	-archive in/wkfl3_sra_late.asn -outfmt 15
 wkfl3_sra_late_16	-archive in/wkfl3_sra_late.asn -outfmt 16

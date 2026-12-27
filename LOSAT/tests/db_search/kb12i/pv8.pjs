@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pv8",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv8",
+  "number-of-letters": 745,
+  "number-of-sequences": 5,
+  "last-updated": "2026-12-27T04:34:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50806,
+  "bytes-to-cache": 871,
+  "files": [
+    "pv8.pdb",
+    "pv8.phr",
+    "pv8.pin",
+    "pv8.pog",
+    "pv8.pos",
+    "pv8.pot",
+    "pv8.psq",
+    "pv8.ptf",
+    "pv8.pto"
+  ]
+}

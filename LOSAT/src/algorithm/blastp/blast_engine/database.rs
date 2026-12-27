@@ -550,6 +550,7 @@ impl BlastpDatabase {
             program,
             None,
             None,
+            crate::seqdb::SearchProfiles::None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
         )?;
         database.open_at_formatter(None, program, None, None, &mut std::io::sink())?;
@@ -562,16 +563,28 @@ impl BlastpDatabase {
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`). No name is opened again (`open_at_formatter`) and no header is read: the
     /// search reads the first headers where NCBI makes its formatter (`read_at_formatter`).
+    /// `profiles` says what else the search opens (rpsblast's RPS volumes, deltablast's domain
+    /// database), for the room made for its files (`SeqDb::on_demand_files`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
         program: &'static str,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, program, program)?;
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            profiles,
+            diagnostics,
+            program,
+            program,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -682,13 +695,13 @@ impl BlastpDatabase {
         self.db.share_utf8_post_of(&main.db);
     }
 
-    /// Takes `main`'s taxonomy database handle for this database's lookups
-    /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
-    /// NCBI's process has one.
+    /// Takes `main`'s taxonomy database for this database's lookups and other reads of it:
+    /// deltablast's domain database shares `-db`'s, as NCBI's process has one: its readers read
+    /// the files of `-db` (`SeqDb::share_taxdb_of`), and its run's lookups go through the handle
+    /// of `-db`'s run, so the texts of opening come once (`shared::TaxdbRun::share_taxdb_of`).
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
-        if let Some(search_path) = main.db.search_path() {
-            self.taxdb.share_taxdb_of(&main.taxdb, search_path);
-        }
+        self.db.share_taxdb_of(&main.db);
+        self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
     }
 
     /// Whether a fetch of the run may be refused for NCBI's taxonomy cache
@@ -4957,10 +4970,12 @@ impl ListedTitles<'_> {
     /// ([`ListedTitles::prefetch_failure`]): of the reported ranks of `lists`, or psiblast's of
     /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts),
     /// all of which the prefetch reads, after LOSAT's refusals of them by `walk`
-    /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found). The one form of the call's prefetch
-    /// (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of another
-    /// answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2,
-    /// piece (d)).
+    /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found).
+    /// `walk` is the walk of the run whose prefetch this is, which also says where a load gives a
+    /// subject its own record (`shared::PrefetchSubject::given`). The one form of the call's
+    /// prefetch (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of
+    /// another answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's
+    /// walk F2, piece (d)).
     pub(super) fn batch_prefetch_posts(
         &self,
         database: &BlastpDatabase,
@@ -4972,11 +4987,16 @@ impl ListedTitles<'_> {
         match traceback {
             Some(traceback) => {
                 self.check_prefetched_traceback(database, traceback, (taxids, walk), queries)?;
-                self.batch_prefetch(database, before, traceback.iter().copied(), queries)
+                self.batch_prefetch((database, walk), before, traceback.iter().copied(), queries)
                     .map_err(|error| self.prefetch_failure(database, error, lists, Some(traceback)))
             }
             None => self
-                .batch_prefetch(database, before, Self::reported_ranks(lists), queries)
+                .batch_prefetch(
+                    (database, walk),
+                    before,
+                    Self::reported_ranks(lists),
+                    queries,
+                )
                 .map_err(|error| self.prefetch_failure(database, error, lists, None)),
         }
     }
@@ -4991,10 +5011,11 @@ impl ListedTitles<'_> {
     /// `shared::PrefetchQueries::after_xml_reports`). `ranks`: the reported subjects of a BLASTP
     /// batch; psiblast's whole traceback hit lists (`check_prefetched_traceback`), which NCBI's
     /// prefetch reads as BLASTP's reads its batch's subjects: every one that no query of the
-    /// batch's scope takes the place of.
+    /// batch's scope takes the place of. `loads`: what the batch's prefetch gives for them in the
+    /// run's one walk (`shared::PrefetchSubject::given`).
     pub(super) fn batch_prefetch(
         &self,
-        database: &BlastpDatabase,
+        (database, loads): (&BlastpDatabase, &HitLoads),
         before: impl IntoIterator<Item = (usize, usize)>,
         ranks: impl IntoIterator<Item = usize>,
         queries: &shared::PrefetchQueries<'_>,
@@ -5005,7 +5026,10 @@ impl ListedTitles<'_> {
             before
                 .into_iter()
                 .map(|(batch, rank)| (batch, self.prefetch_subject(rank))),
-            ranks.into_iter().map(|rank| self.prefetch_subject(rank)),
+            ranks.into_iter().map(|rank| {
+                self.prefetch_subject(rank)
+                    .given(loads, (queries.batch, rank))
+            }),
             self.program,
             &queries.with_warning(self.prefetch_warning),
         )
@@ -6117,11 +6141,14 @@ impl ListedTitles<'_> {
     /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
+    /// `shared::refuse_joined_hits`; where a pairwise report, outfmt 0 to 4, sorts the hits with
+    /// `-sorthits` 1 to 4, `sorted` gives a query's hits in that order, by rank, asked only for a
+    /// hit list that holds an empty handle, and an empty handle that the sort puts next to a hit
+    /// whose Seq-align id matches is refused too), and a
+    /// word of a title made from the taxids that a table
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
-    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
-    /// handle is empty, every one but the organism report).
+    /// their names, 13 to 16, a table of taxonomy fields and the organism report).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
@@ -6140,6 +6167,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
+        sorted: &dyn Fn(usize) -> Option<crate::report::db_subject::PairwiseReads>,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6262,11 +6290,14 @@ impl ListedTitles<'_> {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 shared::refuse_joined_hits(
                     query,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .map(|hsp_list| hsp_list.oid as usize),
+                    |rank| {
                         self.parsed_subject(rank)
                             .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
+                    },
+                    || Ok(sorted(query)),
                     self.oids,
                     self.program,
                 )?;

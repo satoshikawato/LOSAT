@@ -173,8 +173,8 @@ impl PssmVersions {
 /// Which queries a call's check of its PSSM files before its search covers
 /// (`blastp::blast_engine::check_psiblast_pssm_files`: the names, `check_pssm_files`; a query title
 /// with a byte that NCBI's stream replaces is written as NCBI writes it, `file_posts`). The command
-/// line reads all its queries after its prologs and checks them once, before its first query
-/// batch's request and reports; the library's
+/// line reads all its queries after its prologs and checks them once, after the refusal of the
+/// strategy file at its first query batch's request, before that batch's search; the library's
 /// `run_batches`, whose batches are calls of their own, has its first batch make the run's check,
 /// where the command line makes it, and the later batches none (`api::batches`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -1,8 +1,9 @@
-//! Four parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
+//! Five parts of a BLASTX run (`native::run_inner`), each called once at its place: the set-up of
 //! the run's options, with the search strategy file and the requests of the BLAST archive and of
 //! the search strategy (`RunSetup::open`), the read of the `-subject` file (`read_subjects`), the
-//! handlers of the query and formatting options (`OptionHandlers::run`), and the BLAST archive of
-//! one query batch (`ArchiveBatch::write`, outfmt 11).
+//! handlers of the query and formatting options (`OptionHandlers::run`), the open of the database
+//! of `-db` (`open_database`), and the BLAST archive of one query batch (`ArchiveBatch::write`,
+//! outfmt 11).
 //!
 //! The NCBI reference for the set-up of the options (`CBlastAppArgs::SetOptions`, whose argument
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
@@ -284,6 +285,35 @@ impl OptionHandlers {
             html,
         })
     }
+}
+
+/// The database of `-db` (`None` without one), opened once the options are processed as the library
+/// opens it (`local::open_search_database`), here in a slot of the run's own: the run is one search.
+pub(super) fn open_database(
+    args: &BlastxArgs,
+    settings: &ApplicationSettings,
+    list: Option<&crate::seqdb::DbList>,
+    requests: (
+        &mut dyn Write,
+        Option<&ArchiveHandle>,
+        Option<&StrategyExport>,
+    ),
+    num_threads: i32,
+    outfmt_bytes: &[u8],
+) -> Result<Option<BlastxDatabase>> {
+    let Some(name) = args.database_name() else {
+        return Ok(None);
+    };
+    crate::algorithm::blastx::local::open_search_database(
+        &mut crate::algorithm::blastx::database::HeldBlastx::default(),
+        (args, &name),
+        settings,
+        list,
+        requests,
+        num_threads,
+        std::iter::once(outfmt_bytes),
+    )
+    .map(Some)
 }
 
 /// What the BLAST archive of a query batch (outfmt 11) reads of the run: the archive's handle and

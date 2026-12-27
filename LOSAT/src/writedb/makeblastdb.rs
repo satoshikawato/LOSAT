@@ -623,6 +623,8 @@ struct CompressedInput<'a> {
 struct FileReads {
     /// A read of the file itself failed.
     failed: std::cell::Cell<bool>,
+    /// A read of the file found its end.
+    ended: std::cell::Cell<bool>,
     /// The most bytes of a read of the file: makeblastdb's 16 KiB during `appears_fasta`.
     piece: std::cell::Cell<usize>,
 }
@@ -637,10 +639,12 @@ impl<R: Read> Read for ReadWatch<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let len = buf.len().min(self.file.piece.get());
         let result = self.inner.read(&mut buf[..len]);
-        if let Err(error) = &result {
-            if error.kind() != std::io::ErrorKind::Interrupted {
+        match &result {
+            Ok(0) if len > 0 => self.file.ended.set(true),
+            Err(error) if error.kind() != std::io::ErrorKind::Interrupted => {
                 self.file.failed.set(true);
             }
+            _ => {}
         }
         result
     }
@@ -650,6 +654,7 @@ impl<'a> CompressedInput<'a> {
     fn new(input: impl Read + 'a, compression: Compression) -> Self {
         let file = std::rc::Rc::new(FileReads {
             failed: std::cell::Cell::new(false),
+            ended: std::cell::Cell::new(false),
             piece: std::cell::Cell::new(usize::MAX),
         });
         let watch = ReadWatch {
@@ -703,6 +708,17 @@ impl<'a> CompressedInput<'a> {
         }
         self.fault.as_deref()
     }
+
+    /// A read of `inflater`, whose first fault is kept.
+    fn inflate(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.inflater.read(buf);
+        if let Err(error) = &result {
+            if error.kind() != std::io::ErrorKind::Interrupted && self.fault.is_none() {
+                self.fault = Some(error.to_string());
+            }
+        }
+        result
+    }
 }
 
 impl Read for CompressedInput<'_> {
@@ -712,17 +728,21 @@ impl Read for CompressedInput<'_> {
             return Ok(ahead);
         }
         let room = buf.len().min(self.room);
-        let result = self.inflater.read(&mut buf[..room]);
-        match &result {
-            Ok(given) if *given > 0 && self.room == NCBI_CHUNK as usize => self.room -= 1,
-            Err(error)
-                if error.kind() != std::io::ErrorKind::Interrupted && self.fault.is_none() =>
-            {
-                self.fault = Some(error.to_string());
+        let mut given = self.inflate(&mut buf[..room])?;
+        if self.room <= NCBI_CHUNK as usize && given > 0 {
+            // At the end of the file one read of makeblastdb's stream goes on while bytes come and
+            // its buffer has room: a fault after them (a `.gz` file cut short whose last member is
+            // under 4 KiB) is met by the same read.
+            // NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:265-309
+            while given < room && self.file.ended.get() {
+                match self.inflate(&mut buf[given..room]) {
+                    Ok(more) if more > 0 => given += more,
+                    _ => break,
+                }
             }
-            _ => {}
+            self.room = NCBI_CHUNK as usize - 1;
         }
-        result
+        Ok(given)
     }
 }
 
@@ -745,8 +765,8 @@ fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) ->
 // (`CDirEntry::Reset`, `PathRules::reset`), so `Exists` and `GetLength` look at
 // `in.fa` for `in.fa/`, while the test of the format opens the name as written:
 // a name that does not open is "NOT FASTA", and the build adds nothing from it
-// (makeblastdb 2.17.0, probe of 2026-11-28, line NP WW4f). The test of the format
-// opens the file again, so the build reads it from its start. `ERR_POST` ends the
+// (makeblastdb 2.17.0, probe of 2026-11-28, line NP WW4f). makeblastdb's test opens
+// the file for itself, so its build reads it from its start. `ERR_POST` ends the
 // message with a line feed.
 /// `x_VerifyInputFilesType` for FASTA and ASN.1 inputs (`check_fasta` is true only for FASTA).
 /// Returns the first file where it is compressed and was looked at: the build reads it next, on

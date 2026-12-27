@@ -9,5 +9,5 @@
 - `makeblastdb -in` on a damaged `.gz` or `.bz2` file now also prints NCBI BLAST+'s warning
   `Input file x.gz does NOT appear to be FASTA (processing anyway)` in the cases where NCBI's
   `makeblastdb` prints it: where the damage is met while the format of the file is tested. LOSAT
-  printed only its error. The build stops as before, and the first compressed file of `-in` is no
-  longer decompressed twice at its start.
+  printed only its error. The build stops as before, and the first file of `-in`, where it is
+  compressed, is no longer decompressed twice at its start.

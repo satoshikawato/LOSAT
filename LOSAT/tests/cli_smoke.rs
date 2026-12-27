@@ -1168,6 +1168,13 @@ fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_d
     encoder.finish().unwrap();
     assert!(second_read.len() > 40_000, "{}", second_read.len());
     second_read[20_000..20_040].fill(0);
+    // A gzip member of 16,000 bytes in fewer than 4 KiB, which makeblastdb inflates at the end of
+    // the file, going on in the same read after the bytes that it gives: cut short in its last 2
+    // bytes of data, and whole before a block of the invalid type 3.
+    let small = gzip_members(&[&fasta(4_000).repeat(4)]);
+    assert!(small.len() < 4_000, "{}", small.len());
+    let small_cut = small[..small.len() - 10].to_vec();
+    let small_tail = [&small[..], &[0x07], &[0xff; 40]].concat();
     // A gzip member of one stored block, then a block of the invalid type 3.
     let mut stored = |len: u16| {
         let mut bytes = b"\x1f\x8b\x08\0\0\0\0\0\0\x03\0".to_vec();
@@ -1188,6 +1195,8 @@ fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_d
         ("second.fa.bz2", second_read, true),
         ("stored12000.fa.gz", stored(12_000), true),
         ("stored20000.fa.gz", stored(20_000), false),
+        ("small_cut.fa.gz", small_cut, true),
+        ("small_tail.fa.gz", small_tail, true),
     ] {
         fs::write(dir.join(name), bytes).unwrap();
         let run = clean_losat_command()

@@ -3931,7 +3931,8 @@ impl BatchPrefetch {
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of TBLASTN,
+    /// [`BatchPrefetch::may_warn_among`] and of deltablast's `psi_round::may_fail_prefetch`, and the
+    /// `fails` of [`BatchPrefetch::of`] of TBLASTN,
     /// which passes no finds (`PrefetchQueries::found`): a found subject whose lookup throws is
     /// refused before a report that would read its load (`FoundWriters::reads_found_loads`, X7-3
     /// PR-D).

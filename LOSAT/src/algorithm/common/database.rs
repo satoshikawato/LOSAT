@@ -3942,7 +3942,7 @@ impl BatchPrefetch {
     /// NCBI's scope finds the query, so its prefetch
     /// neither throws nor warns, where these programs write `Error pre-fetching sequence data`;
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
+    /// `stops_report`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every TBLASTN report
     /// that would read a found subject's throw is refused (its call spans the query batches):
     /// `TblastnDatabase::open_for_rows` and `subject_read_texts`, `tblastn::stage_e_report`'s

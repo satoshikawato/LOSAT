@@ -9711,7 +9711,8 @@ impl BlastxSections<'_> {
     /// NCBI's scope finds is the nucleotide query, whose molecule the record carries,
     /// `ParsedSubject::bioseq_protein` and `description_protein`, so the `false` given here is
     /// never read for it). The line
-    /// of NCBI's `catch` (`HitLoads::describes_thrown`) is that of a subject whose own Bioseq the
+    /// of NCBI's `catch` (`HitLoads::describes_thrown`: the call's record, each report's answer in
+    /// BLASTX's call of one query batch) is that of a subject whose own Bioseq the
     /// line reads (described by a query's title, `ParsedSubject::described_by_other`) only: NCBI
     /// loads nothing of a sequence its scope finds as a query, which BLASTX's walk loads.
     fn labels_of(

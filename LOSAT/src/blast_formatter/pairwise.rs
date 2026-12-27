@@ -1322,7 +1322,6 @@ pub(super) fn print_object(
             (ungapped && !set.is_empty(), formatting.html),
             (sort, prefetched),
             tblastx,
-            (shown_hits, unread_from),
             (table_hits, formatting.counts.num_alignments),
         );
         if let Err(error) = read_hits.load_in_order(&mut subjects, (inputs, &scope)) {
@@ -1402,16 +1401,17 @@ pub(super) fn print_object(
                 unconverted = None;
                 range_failed = false;
             }
-            // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
-            let hit = runs.len() - usize::from(same_hit);
-            let source =
-                match read_hits.index((hit, aligns.len()), &mut subjects, (inputs, &scope), id) {
-                    Ok(source) => source,
-                    Err(error) => {
-                        catch_up_tables!(runs.len().saturating_sub(1));
-                        return Err(error);
-                    }
-                };
+            // NCBI's report looks up only the Seq-aligns that it reads (`ReadHits::index`).
+            let place = (runs.len() - usize::from(same_hit), aligns.len());
+            let in_hit = previous.filter(|_| same_hit).map(|(_, source)| source);
+            let at = (place, in_hit);
+            let source = match read_hits.index(at, &mut subjects, (inputs, &scope), id) {
+                Ok(source) => source,
+                Err(error) => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
+                    return Err(error);
+                }
+            };
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             // An id that does not match the one before opens a hit (`PlannedQuery::hits_by_runs`).
@@ -3668,8 +3668,9 @@ fn displayed_hits(
 
 /// The refusals of a query's hits by the loads of their subjects: an id whose lookup throws and a
 /// load that registers it (`Subjects::refuse_registered_later`), where the plan looked the hits up
-/// in another order than NCBI's report may (`ReadHits::in_order`: else each read gave what NCBI's
-/// finds, `ReadHits::thrown`). `runs` and `joined`: the sources of each hit; `read_hits`: the hits
+/// in the order of the Seq-aligns, which may be another than that of NCBI's report. None where it
+/// looked them up in NCBI's (`ReadHits::in_order`): each read then gave what NCBI's finds
+/// (`ReadHits::thrown`). `runs` and `joined`: the sources of each hit; `read_hits`: the hits
 /// that the report reads.
 fn refuse_registered_hits(
     subjects: &Subjects<'_>,
@@ -3690,7 +3691,7 @@ fn refuse_registered_hits(
         (false, false) => 0,
     };
     let hits = runs.iter().copied().enumerate().chain(joined.hit_sources());
-    let read = hits.filter(|&(hit, _)| hit < read && read_hits.reads(hit));
+    let read = hits.filter(|&(hit, _)| hit < read && hit < read_hits.unread_from);
     subjects.refuse_registered_later(read.map(|(_, at)| at as usize), sorted, inputs.formats())
 }
 
@@ -7969,20 +7970,23 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
     read.is_none().then_some(groups)
 }
 
-/// The hits of one query that NCBI's pairwise report reads (its description table, then its
-/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
-/// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
+/// The Seq-aligns of one query that NCBI's pairwise report reads (its description table the first
+/// of each of its hits, then its alignments every one of theirs) and so looks up
+/// (`Subjects::index_of`); the others' subjects come without the handles of a lookup and without
+/// a load (`Subjects::index_unread`), which a later id would find (line RG-F3 item WKF).
 struct ReadHits<'a> {
-    /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
-    /// it is read). After the prefetch every hit is loaded.
-    sorted: Option<Vec<bool>>,
-    /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
+    /// The first hit past those read, where the order of the lookups is the Seq-aligns' (`order`):
+    /// the ids of a hit are then equal, so a read of each loads what the first one's loads, or the
+    /// prefetch loaded every hit. Under a sort `usize::MAX` (every hit is read where `order` does
+    /// not tell).
     unread_from: usize,
     /// Without the prefetch, NCBI's order of the lookups (`LookupOrder`) where it can be another
     /// than that of the Seq-aligns.
     order: Option<LookupOrder<'a>>,
     /// Whether `load_in_order` looked the ids up in that order: before the plan's reads.
     in_order: bool,
+    /// The Seq-aligns that `load_in_order` looked up (`LookupOrder::reads`).
+    read: Vec<bool>,
     /// Whether the report is `-html`'s, which ends at a throw in the description table.
     html: bool,
     /// The second lookups of the description lines that `load_in_order` made, by the Seq-align
@@ -8035,6 +8039,20 @@ impl<'a> LookupOrder<'a> {
         }
     }
 
+    /// Whether the report reads each Seq-align (by index in the query's), up to the last read: of a
+    /// hit that only the table shows its first alone, and of a run that a sort parts, or of which
+    /// it puts a part past the hits shown, the Seq-aligns of the hits shown.
+    fn reads(&self) -> Vec<bool> {
+        let mut read = Vec::new();
+        for &(at, _) in self.table.iter().chain(&self.display) {
+            if at >= read.len() {
+                read.resize(at + 1, false);
+            }
+            read[at] = true;
+        }
+        read
+    }
+
     /// The order without a sort: the hits are the runs of the Seq-aligns `set`, of which only
     /// those that the report shows are read. `None` where no two ids of them `Match` and differ
     /// (`IdMatches::regroup`): the report's order is then that of the Seq-aligns, in which the plan
@@ -8072,32 +8090,41 @@ impl<'a> LookupOrder<'a> {
 }
 
 impl<'a> ReadHits<'a> {
-    /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
-    /// `set`, `ungapped`; `html`: of a report under `-html`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
-    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
-    /// order, or without a sort those before `unread_from`; `counts`: the hits of the
-    /// description table (0 where none runs) and of the alignments, for the order of the lookups.
+    /// The Seq-aligns that the report reads of `set`, those of one query (`iter_set` of `set`,
+    /// `ungapped`; `html`: of a report under `-html`), under the sort `sort` (`prefetched`: after
+    /// the prefetch) and TBLASTX (`tblastx`); `counts`: the hits of the description table (0 where
+    /// none runs; none runs either where the first Seq-align is `type global`) and of the
+    /// alignments.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'a>],
         (ungapped, html): (bool, bool),
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
-        (shown, unread_from): (usize, usize),
-        counts: (usize, usize),
+        (table, shown): (usize, usize),
     ) -> Self {
-        let (sorted, order) = if prefetched {
-            (None, None)
+        let order = if prefetched {
+            None
         } else if sort.sorts() {
-            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown, counts)
-                .map_or((None, None), |(read, order)| (Some(read), Some(order)))
+            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, (table, shown))
         } else {
-            (None, LookupOrder::unsorted(iter_set(set, ungapped), counts))
+            LookupOrder::unsorted(iter_set(set, ungapped), (table, shown))
+        };
+        let first_global = || {
+            let first = iter_set(set, ungapped).next();
+            first.is_some_and(|align| align.is_global())
+        };
+        let unread_from = if sort.sorts() {
+            usize::MAX
+        } else if table > shown && !first_global() {
+            table
+        } else {
+            shown
         };
         ReadHits {
-            sorted,
             unread_from,
             order,
             in_order: false,
+            read: Vec::new(),
             html,
             titles: Vec::new(),
             thrown: FxHashMap::default(),
@@ -8118,6 +8145,7 @@ impl<'a> ReadHits<'a> {
             return Ok(());
         };
         self.in_order = true;
+        self.read = order.reads();
         for (at, id) in order.table {
             let index = subjects.index_of(inputs, scope, id)?;
             let title = subjects.hit_title(inputs, scope, index, id)?;
@@ -8162,55 +8190,56 @@ impl<'a> ReadHits<'a> {
         Some(reads.get(next.saturating_sub(1))?.1)
     }
 
-    /// Whether the report reads the hit `hit` (by index in the query's runs).
-    fn reads(&self, hit: usize) -> bool {
-        match &self.sorted {
-            Some(read) => read.get(hit).copied().unwrap_or(true),
-            None => hit < self.unread_from,
+    /// Whether the report reads the Seq-align `at` of the hit `hit` (by index in the query's runs).
+    fn reads(&self, (hit, at): (usize, usize)) -> bool {
+        if self.in_order {
+            self.read.get(at).copied().unwrap_or(false)
+        } else {
+            hit < self.unread_from
         }
     }
 
-    /// The subject index of the subject id `id` of the Seq-align `at` of the hit `hit`: looked up
-    /// where the report reads the hit (`Subjects::index_of`; `thrown_read`), else found without the
-    /// handles of a lookup (`Subjects::index_unread`).
+    /// The subject index of the subject id `id` of the Seq-align `place` (its hit and its index):
+    /// looked up where the report reads it (`Subjects::index_of`; `thrown_read`), else found
+    /// without the handles of a lookup (`Subjects::index_unread`). NCBI asks nothing for an id
+    /// that it does not read: where the database does not have it, the subject of the Seq-align
+    /// before it in its hit (`in_hit`) stands for it, whose id it `Match`es.
     fn index<'db>(
         &self,
-        (hit, at): (usize, usize),
+        (place, in_hit): ((usize, usize), Option<usize>),
         subjects: &mut Subjects<'db>,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if !self.reads(hit) {
-            return subjects.index_unread(inputs, scope, id);
+        if let Some(index) = self.thrown_read(place.1, id) {
+            return Ok(index);
         }
-        match self.thrown_read(at, id) {
-            Some(index) => Ok(index),
-            None => subjects.index_of(inputs, scope, id),
+        if self.reads(place) {
+            return subjects.index_of(inputs, scope, id);
         }
+        let unread = subjects.index_unread(inputs, scope, id);
+        in_hit.map_or(unread, |index| unread.or(Ok(index)))
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
-/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
-/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
-/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
-/// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
-/// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
-/// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
-/// review r9m H1 and H2). `None` (every hit read) where the report ends in the query, whose
-/// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
+/// Under `-sorthits` or `-sorthsps`, the Seq-aligns of one query's `set` that NCBI's report looks
+/// up, in its order (`LookupOrder`): of the first hits (`counts`: of the description table, then
+/// of the alignments of the sorted set) in the order of the report's sort (`sorted_order`, of the
+/// reads that fail as the plan notes them, `sorted_std_reads`). A Seq-align that the report never
+/// reads is not looked up, whatever it holds (scores or a conversion that do not read: line WQA
+/// item D63, review r9m H1 and H2). `None` (every hit read) where the report ends in the query,
+/// whose stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
 /// review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not reach its end.
-/// With them, the order of the lookups of the hits (`LookupOrder`, for `counts`), also of a query
-/// whose every hit is read and whose ids do not `Match`: an id can find the sequence that another
-/// id of its line loaded.
+/// The order is given also for a query whose every hit is read and whose ids do not `Match`: an id
+/// can find the sequence that another id of its line loaded.
 fn sorted_read_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
-    shown: usize,
     counts: (usize, usize),
-) -> Option<(Vec<bool>, LookupOrder<'a>)> {
+) -> Option<LookupOrder<'a>> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
@@ -8244,16 +8273,7 @@ fn sorted_read_hits<'a>(
         sort,
         tblastx,
     })?;
-    // Each run of a shown hit is read: a hit read again after the sort can hold two runs
-    // (`hit_continues`), whose Seq-aligns NCBI's display reads each.
-    let mut read = vec![false; hits as usize];
-    for group in groups.iter().take(shown) {
-        for &hsp in group {
-            read[s_idxs[hsp] as usize] = true;
-        }
-    }
-    let order = LookupOrder::of(&aligns, &groups, counts);
-    Some((read, order))
+    Some(LookupOrder::of(&aligns, &groups, counts))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118

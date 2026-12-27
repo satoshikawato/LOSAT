@@ -3696,7 +3696,10 @@ Rebuilding less:
   own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
   `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
   JSON between them still runs; `api::alone::archive_end_group`); the archive's run alone after a boundary goes there
-  too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
+  too. An error of the shared search ends the call before the archive's run alone, as it ends the call before the
+  archive's own search with `=0`: a stopped archive then keeps the first bytes of its own run (`api::run::Failed`), also
+  where the error comes after the other reports (a PSSM file that cannot be written; LOSAT Web's run fails whole).
+  Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
   archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). One round of a FASTA
   query that saves its PSSM, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as
   before (after outfmt 18, its run alone after the report's search: at rounds, and since #2437 at one round that saves

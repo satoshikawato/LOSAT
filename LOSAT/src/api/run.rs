@@ -1454,7 +1454,8 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. What was written before an error stays in the writers;
+/// never ends the process. An error ends the call: a search that would come after it does not run
+/// (`Failed::reports`). What was written before an error stays in the writers;
 /// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
 pub fn run(
     search: &Search,
@@ -2021,7 +2022,11 @@ pub struct Failed {
     pub error: Error,
     /// One per requested format, in the requested order: the `-outfmt` value and the bytes that
     /// the call wrote to its report before the error, without spans and headings (no HSP record
-    /// comes with a failure). A format whose search did not start has no bytes.
+    /// comes with a failure). A format whose search did not start has no bytes, and psiblast's
+    /// archive (outfmt 11) that shared another format's search and left it between rounds to end in
+    /// a search of its own has the first bytes of its report where the error came before that
+    /// search, also an error that comes after the other reports (a PSSM file that cannot be
+    /// written).
     /// [`run_batches_written`](super::run_batches_written) gives no report: the batches write
     /// none.
     pub reports: Vec<Report>,

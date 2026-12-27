@@ -26,7 +26,8 @@ use std::path::Path;
 use std::process::Command;
 
 use losat::api::{
-    read_fasta, read_inputs, run, run_collect, validate, Inputs, Outcome, Program, Role, Search,
+    read_fasta, read_inputs, run, run_collect, run_collect_written, validate, Inputs, Outcome,
+    Program, Role, Search,
 };
 use losat::web_adapter::{search_groups, try_parse_cli, Commands};
 
@@ -1824,4 +1825,38 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
             "[6, {first}, {second}]: the first's writer fails: {error}"
         );
     }
+}
+
+// A call whose shared search fails runs no later search (`Failed::reports`): the archive that left
+// it at a round's boundary keeps the first bytes of its own run, also where the error comes after
+// the other reports, which are whole (an ASCII PSSM file that cannot be written). The same call
+// with a file that can be written has the whole archive (`files_apart_6_11`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_file_that_cannot_be_written_ends_the_call_before_the_archives_run_alone() {
+    let mut options = APART.options.to_vec();
+    options.extend(["-out_ascii_pssm", "/dev/full"]);
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let query = std::fs::read(APART.query[0]).unwrap();
+    let (records, _) = read_inputs(&search, &query, b"").unwrap();
+    let inputs = Inputs::database(&records, APART.database.unwrap());
+    let call = |formats: &[&str]| {
+        let (reports, _, result) = reports_of(&search, inputs, formats);
+        let error = result.expect_err("the file cannot be written").to_string();
+        assert!(
+            error.contains("BLAST failed to write output"),
+            "{formats:?}: {error}"
+        );
+        let collected = run_collect_written(&search, inputs, formats).expect_err("as `run`");
+        assert_eq!(collected.error.to_string(), error);
+        let written: Vec<Vec<u8>> = collected.reports.into_iter().map(|r| r.bytes).collect();
+        assert!(written == reports, "{formats:?}: `run_collect_written`");
+        reports
+    };
+    let (table, archive) = (call(&["6"]).remove(0), call(&["11"]).remove(0));
+    let joined = call(&["6", "11"]);
+    assert!(!table.is_empty() && joined[0] == table, "the table");
+    let cut = &joined[1];
+    assert!(!cut.is_empty() && cut.len() < archive.len(), "stopped");
+    assert!(archive.starts_with(cut), "the archive's first bytes");
 }

@@ -9,6 +9,7 @@ algorithm	common	code
 algorithm	config	code
 algorithm	core	code
 algorithm	dbindex	code
+algorithm	lib_child_support	test
 algorithm	ncbi_app	code
 algorithm	ncbi_exception	code
 algorithm	ncbi_str	code
@@ -30,6 +31,7 @@ api	blastinput	code
 api	cli	code
 api	convert2blastmask	code
 api	dustmasker	code
+api	lib_child_support	test
 api	makembindex	code
 api	ncbi_app	code
 api	ncbi_exception	code
@@ -276,6 +278,7 @@ report	config	code
 report	core	code
 report	dbindex	test
 report	dustmasker	test
+report	makeprofiledb	code
 report	ncbi_app	code
 report	ncbi_exception	code
 report	ncbi_str	code
@@ -319,6 +322,7 @@ seqdb	blastinput	code
 seqdb	cli	code
 seqdb	config	test
 seqdb	core	test
+seqdb	lib_child_support	test
 seqdb	ncbi_app	code
 seqdb	ncbi_exception	code
 seqdb	ncbi_str	code
@@ -358,6 +362,7 @@ stats	utils	code
 utils	algorithm	code
 utils	config	code
 utils	core	code
+utils	lib_child_support	test
 utils	ncbi_exception	code
 utils	ncbi_str	code
 utils	report	code

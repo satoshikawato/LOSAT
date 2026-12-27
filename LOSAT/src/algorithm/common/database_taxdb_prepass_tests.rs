@@ -2487,7 +2487,7 @@ fn a_missing_or_damaged_taxdb_that_ncbi_survives_does_not_hold() {
 
 #[test]
 fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
-    use crate::seqdb::taxdb::LazyTaxDb;
+    use crate::seqdb::taxdb::TaxDbFiles;
     for (taxonomy, expected) in [
         ("good", Some(false)),
         ("high_bytes_latin1", Some(false)),
@@ -2505,7 +2505,7 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
     ] {
         for name in ["sprot", "sprot_tax", "sprot_mixtax"] {
             let db = database(name, Some(&variant(taxonomy)));
-            let taxdb = LazyTaxDb::new(db.search_path().unwrap().clone());
+            let taxdb = TaxDbFiles::new(db.search_path().unwrap().clone());
             let side = taxdb_side(&taxdb);
             if let Some(side) = side {
                 // The taxonomy side is a superset of the database side.
@@ -2519,7 +2519,7 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
                 assert_eq!(side, expected, "{taxonomy}");
             }
             // The database side alone and the dispatch give one answer.
-            let alone = LazyTaxDb::new(db.search_path().unwrap().clone());
+            let alone = TaxDbFiles::new(db.search_path().unwrap().clone());
             assert_eq!(
                 taxdb_may_refuse(&db),
                 database_side(&db, &alone),
@@ -2535,13 +2535,13 @@ fn the_two_sides_agree_and_the_taxonomy_side_alone_clears_a_good_taxdb() {
 #[test]
 #[ignore]
 fn real_ncbi_taxdb_walk() {
-    use crate::seqdb::taxdb::LazyTaxDb;
+    use crate::seqdb::taxdb::TaxDbFiles;
     let Some(dir) = std::env::var_os("LOSAT_TEST_NCBI_TAXDB") else {
         return;
     };
     let cwd = crate::utils::test_dir::temp_dir();
     let search = SearchPath::new(&cwd, Some(&dir), None);
-    let taxdb = LazyTaxDb::new(search);
+    let taxdb = TaxDbFiles::new(search);
     let entries = taxdb.entry_count().unwrap();
     for _ in 0..3 {
         let start = std::time::Instant::now();

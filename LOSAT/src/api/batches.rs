@@ -16,7 +16,7 @@ use std::sync::Arc;
 use super::error::Error;
 use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, PhiOccurrence, ReportOutputs,
     ReportedSubject,
 };
 use super::parts::Parts;
@@ -184,7 +184,7 @@ impl FormatObserver for BatchObserver {
         self.parts.pssm_query(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts.phi_occurrences(occurrences);
     }
 }
@@ -677,9 +677,9 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
-                // The command line checks the PSSM files of all its queries once, after its
-                // prologs and before its first query batch's request and reports: the first batch
-                // checks the run's, where the command line does.
+                // The command line checks the PSSM files of all its queries once, before its first
+                // query batch is searched (`check_psiblast_pssm_files`): the first batch checks the
+                // run's, where the command line does.
                 args.pssm_check = if self.searched_one {
                     PssmCheckScope::Checked
                 } else {

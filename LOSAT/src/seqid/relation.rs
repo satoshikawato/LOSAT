@@ -439,8 +439,7 @@ pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
 
 /// Calls `emit` with each key that [`ScopeIndex::add`] notes for `id`: its own keys
 /// ([`OwnKeys`]), then the keys that `weak_keys` gives for the ids that find it
-/// (`for_each_kind_key`), for a store that lists every Bioseq of a key beside its index
-/// (`blast_formatter`'s `EarlierStore`).
+/// (`for_each_kind_key`).
 pub(crate) fn index_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     OwnKeys::of(id).keys().iter().for_each(|&key| emit(key));
     for_each_kind_key(id, emit);
@@ -826,7 +825,8 @@ impl ScopeIndex {
 
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
-    fn insert(&mut self, key: u64, held: Held) {
+    /// What the key held before.
+    fn insert(&mut self, key: u64, held: Held) -> Option<Held> {
         let joined = |before: Held| {
             if before >> 1 != held >> 1 || held & 1 == 1 {
                 before | 1
@@ -837,14 +837,27 @@ impl ScopeIndex {
         if let Ok(at) = self.sorted.binary_search(&key) {
             // The low bit of a held number that fits the width fits it too.
             let width = usize::from(self.width);
-            let joined = joined(self.held_at(at)).to_le_bytes();
+            let before = self.held_at(at);
+            let joined = joined(before).to_le_bytes();
             self.held[at * width..][..width].copy_from_slice(&joined[..width]);
-            return;
+            return Some(before);
         }
+        let mut before = None;
         self.open
             .entry(key)
-            .and_modify(|before| *before = joined(*before))
+            .and_modify(|each| {
+                before = Some(*each);
+                *each = joined(*each);
+            })
             .or_insert(held);
+        before
+    }
+
+    /// `insert`, and `note` with the key where another first Bioseq had it.
+    fn insert_noting(&mut self, key: u64, held: Held, note: &mut impl FnMut(u64)) {
+        if (self.insert(key, held)).is_some_and(|before| before >> 1 != held >> 1) {
+            note(key);
+        }
     }
 
     /// Every key with what it holds.
@@ -946,9 +959,22 @@ impl ScopeIndex {
 
     /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`.
     pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
+        self.add_noting(item, own, id, |_| {});
+    }
+
+    /// `add_keys` that calls `note` with each key ([`index_keys`]) whose first Bioseq is another
+    /// than `item`, for a store that lists every Bioseq of a key beside its index
+    /// (`blast_formatter`'s `EarlierStore`).
+    pub(crate) fn add_noting(
+        &mut self,
+        item: usize,
+        own: &[u64],
+        id: &ParsedSeqId,
+        mut note: impl FnMut(u64),
+    ) {
         let held = held_by(item);
         for &key in own {
-            self.insert(key, held);
+            self.insert_noting(key, held, &mut note);
         }
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
@@ -957,7 +983,7 @@ impl ScopeIndex {
                 self.only_name_trees |= 1 << tree;
             }
         }
-        for_each_kind_key(id, |key| self.insert(key, held));
+        for_each_kind_key(id, |key| self.insert_noting(key, held, &mut note));
     }
 
     /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,

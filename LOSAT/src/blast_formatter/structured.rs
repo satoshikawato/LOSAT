@@ -3798,16 +3798,13 @@ impl EarlierStore {
     fn index_bioseqs(&mut self, bioseqs: &[Bioseq<'_>]) {
         for (at, bioseq) in (self.len()..).zip(bioseqs) {
             for id in bioseq.ids() {
-                let (index, more) = (&self.index, &mut self.more);
-                index_keys(id, |key| {
-                    if index.first_holder(key).is_some_and(|first| first != at) {
-                        let held = more.entry(key).or_default();
-                        if held.last() != Some(&at) {
-                            held.push(at);
-                        }
+                let more = &mut self.more;
+                (self.index).add_noting(at, OwnKeys::of(id).keys(), id, |key| {
+                    let held = more.entry(key).or_default();
+                    if held.last() != Some(&at) {
+                        held.push(at);
                     }
                 });
-                self.index.add(at, id);
             }
         }
         self.index.settle();

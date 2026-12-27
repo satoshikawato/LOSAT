@@ -7130,6 +7130,13 @@ fn the_rows_of_an_empty_handle_that_the_sort_joins_are_refused_as_outfmt_0() {
             String::from_utf8_lossy(error.message()).contains("the -sorthits order of NCBI BLAST+"),
             "{context}: {error}"
         );
+        // Outfmt 0 is refused in any place among the formats, also where the call does not ask.
+        let second = call(&[table, "0"], false).expect_err(&context);
+        assert_eq!(
+            String::from_utf8_lossy(second.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}"
+        );
         let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
         assert!(
             outcome.queries().any(|query| query.subjects().count() == 3),

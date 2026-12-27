@@ -183,23 +183,24 @@ impl Outcome {
     /// blastn, blastp, blastx, tblastn and tblastx; psiblast applies neither (NCBI's psiblast sets
     /// no sort of its reports), and its row shows the first of the two in the order of the hit
     /// list. Copies of one record that the table shows in one row each have that row's values.
-    /// With `-sorthits` 1 to 4, database sequences whose Seq-align ids match (copies of one record,
-    /// as of `-db` with a record in two databases, or two that NCBI takes for one sequence) and
-    /// that only the sort brings next to each other keep a row each in LOSAT, where NCBI joins them
-    /// into one row, so their Total Score and Query Cover are not NCBI's (the default order and
-    /// `-sorthits 0` are equal). Where two database sequences that follow each other in a query's
-    /// hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one
-    /// record (the table shows them in one row), or the sort of `-sorthits` 1 to 4 puts two such
-    /// next to each other of which NCBI finds no sequence for one, the call is refused as outfmt 0
-    /// is (`Inputs::subject_rows`). psiblast's table has no such columns: its values are those that
-    /// `blast_formatter -outfmt 0 -sorthits 0` writes for each round, and a subject of each round
-    /// has that round's. The PHI-BLAST round of psiblast's search of a pattern
-    /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
-    /// values of its occurrence's table (`HspRecord::occurrence`), made as that of a round
-    /// (`blast_formatter` reads no archive of such a search), also where outfmt 0 writes `No hits
-    /// found` and no table because the query's first occurrence has no hits. In that round
-    /// `percent_identity` is 0: NCBI's PHI-BLAST search counts no identities for the table to read
-    /// (the HSP records count those of the alignment).
+    /// With `-sorthits` 1 to 4, subjects whose Seq-align ids match (copies of one record, as of
+    /// `-db` with a record in two databases, or two that NCBI takes for one sequence, such as
+    /// `-subject` records `emb||X` and `gb||X` under `-parse_deflines`) and that only the sort
+    /// brings next to each other keep a row each in LOSAT (but for the refusal below), where NCBI
+    /// joins them into one row, so their Total Score and Query Cover are not NCBI's (the default
+    /// order and `-sorthits 0` are equal). Where two database sequences that follow each other in a
+    /// query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies
+    /// of one record (the table shows them in one row), or where `-sorthits` 1 to 4 puts a sequence
+    /// that NCBI's reports show as `Unknown` (its lookup of the id finds another sequence) next to
+    /// one whose id matches it, the call is refused as outfmt 0 is (`Inputs::subject_rows`).
+    /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
+    /// -sorthits 0` writes for each round, and a subject of each round has that round's. The
+    /// PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a
+    /// table per pattern occurrence, and a subject the values of its occurrence's table
+    /// (`HspRecord::occurrence`), made as that of a round (`blast_formatter` reads no archive of
+    /// such a search), also where outfmt 0 writes `No hits found` and no table because the query's
+    /// first occurrence has no hits. In that round `percent_identity` is 0: NCBI's PHI-BLAST search
+    /// counts no identities for the table to read (the HSP records count those of the alignment).
     ///
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
     /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record

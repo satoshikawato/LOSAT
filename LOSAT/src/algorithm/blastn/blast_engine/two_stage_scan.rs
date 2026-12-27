@@ -876,7 +876,10 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         }
         // (the range's end is the same for all of its words)
         let s_range = last as usize + lut_word_length;
-        debug_assert!(s_range <= s_len);
+        // (a stored mask's range may end past the sequence, inside its last packed byte)
+        debug_assert!(
+            s_range <= s_len || subject_masked && s_range <= packed.len() * COMPRESSION_RATIO
+        );
         let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
         *total += words;
         let mut pos = first as usize;

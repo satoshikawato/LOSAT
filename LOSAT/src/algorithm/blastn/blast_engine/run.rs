@@ -3199,6 +3199,7 @@ fn x_bn_mapped() -> bool {
 /// only (`database::x_read_block`), and each loop over its chunks, a pool job's or the sequence's
 /// own, reads one job's bytes at a time (1,250,001) into one buffer (`database::StageWindow`). So a
 /// thread that searches such a sequence holds one job's bytes of it, instead of the whole sequence.
+/// (Of a sequence whose stored bytes alone fit one job's, the block leaves out the ambiguity data.)
 /// The traceback decodes a long sequence from the file in pieces (`database::x_read_listed`).
 /// At `0` every block and sequence is read whole, as before, and no chunk reads.
 fn x_bn_read() -> bool {

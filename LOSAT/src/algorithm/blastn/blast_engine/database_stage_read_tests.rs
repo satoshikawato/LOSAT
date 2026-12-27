@@ -694,7 +694,9 @@ fn a_block_keeps_the_error_of_its_lowest_failed_read() {
 /// A search with `-db_hard_mask` through the kernel's own chunk loop (`collect_subject_prelim`):
 /// a failing page in a masked gap, which the read of one job's bytes for the chunk before it
 /// meets, fails nothing (that chunk's own bytes are read alone), and one in a chunk's letters is
-/// the search's error, at one thread and on the pool; without the mask the gap's is too.
+/// the search's error, at one thread and on the pool; without the mask the gap's is too. With a hit
+/// that ends at the gap, a failing page in the gap's first bases, which only the traceback decodes
+/// (each HSP's range reaches 1,024 bases past it), is the search's error (`x_blastna_from_file`).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
@@ -716,18 +718,17 @@ fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
     .unwrap();
     let args = ["-in", input.to_str().unwrap(), "-dbtype", "nucl"];
     let mask_args = ["-mask_data", masks.to_str().unwrap()];
-    // A query with no hit: the traceback, which reads a hit's letters, does not run.
-    let query = [
-        b">q no hit\n".as_slice(),
-        letters(78, 1_000).as_slice(),
-        b"\n".as_slice(),
-    ]
-    .concat();
-    let (gap, letter) = (1_700_000, 1_800_000);
-    for (base, at, masked, fails) in [
-        ("gap", gap, true, false),
-        ("letters", letter, true, true),
-        ("unmasked", gap, false, true),
+    // With no hit the traceback, which reads a hit's letters, does not run.
+    let query_of = |letters: &[u8]| [b">q\n".as_slice(), letters, b"\n".as_slice()].concat();
+    let no_hit = query_of(&letters(78, 1_000));
+    let hit = query_of(&letters(77, 8_000_000)[6_499_000..6_500_000]);
+    let (gap, letter, past_hit) = (1_700_000, 1_800_000, 1_625_100);
+    for (base, at, masked, query, fails) in [
+        ("gap", gap, true, &no_hit, false),
+        ("letters", letter, true, &no_hit, true),
+        ("unmasked", gap, false, &no_hit, true),
+        ("past", past_hit, true, &no_hit, false),
+        ("traced", past_hit, true, &hit, true),
     ] {
         let name = name_in(&dir, base);
         makeblastdb(&[&args[..], &mask_args[..], &["-out", name.as_str()][..]].concat());
@@ -739,7 +740,7 @@ fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
                 options.extend(["-db_hard_mask", "11"]);
             }
             let search = crate::api::validate(crate::api::Program::Blastn, &options).unwrap();
-            let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+            let (records, _) = crate::api::read_inputs(&search, query, b"").unwrap();
             let inputs = crate::api::Inputs::database(&records, &name);
             let result = crate::api::run_collect(&search, inputs, &["6"]);
             match result {

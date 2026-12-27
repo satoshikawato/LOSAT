@@ -18,6 +18,10 @@
 //! 1,000 letters, most with masks (`write_volume_inputs`), at 1, 4 and 8 threads: the preliminary
 //! stage reads it in many blocks, split across the workers, and reads each block's masks once
 //! (`SeqDb::read_mask_block`); the rows are NCBI's (`dbmask_vols.<task>.6.out`).
+//!
+//! The third test searches the long sequence with masks whose first range ends past its chunk
+//! (`REACHING_MASKS`), with each chunk's bytes read on their own and with the sequence read whole
+//! (`LOSAT_X_BNREAD=0`): the rows are the same.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -54,13 +58,21 @@ impl Prng {
 /// The length of the long sequence: two chunks of NCBI's preliminary stage.
 const LONG: usize = 5_600_000;
 
+/// The stored masks of sequences: the local id and the ranges.
+type Masks = &'static [(u32, &'static [(usize, usize)])];
+
+/// Two masks of `long1` stored in descending order: the range before the first one, 0-5,199,999, is
+/// not the first chunk's last and so not clipped to it (blast_engine.c:279-307): the scan of that
+/// chunk, letters 0-4,999,999, goes on to its end.
+const REACHING_MASKS: Masks = &[(1, &[(5_200_000, 5_200_099), (4_900_000, 4_900_099)])];
+
 /// The stored masks of each sequence (local ids 1 and 2), `[from, to]` inclusive, in the order
 /// makeblastdb stores them. NCBI scans the complement in that order (blast_util.c:197-218), so in
 /// `long1` the sorted ones mask their letters, the overlapping pair masks their union, the nested
 /// mask gives back the end of the mask around it (from 5,000,080), and the unsorted last mask
 /// gives back the two before it (an inverted range, then one to the end); the mask across
 /// 4,999,900-5,000,000 lies in both chunks.
-const MASKS: [(u32, &[(usize, usize)]); 2] = [
+const MASKS: Masks = &[
     (
         1,
         &[
@@ -93,9 +105,9 @@ const QUERIES: [(usize, usize, usize); 10] = [
     (1, 1_520, 1_600),
 ];
 
-/// Writes `long.fna` (the two sequences), `long_masks.asnt` (their masks) and `lq.fna` (the
+/// Writes `long.fna` (the two sequences), `long_masks.asnt` (their masks `masked`) and `lq.fna` (the
 /// queries: copies of the regions with one letter in 40 changed) into `dir`.
-fn write_inputs(dir: &Path) {
+fn write_inputs(dir: &Path, masked: Masks) {
     let mut prng = Prng(20_261_114);
     let sequences: Vec<Vec<u8>> = [LONG, 2_000]
         .iter()
@@ -114,7 +126,7 @@ fn write_inputs(dir: &Path) {
         "Blast-db-mask-info ::= {\n  algo-id 2,\n  algo-program dust,\n  algo-options \"long \
          chunks\",\n  masks {\n    masks {\n",
     );
-    let locations: Vec<String> = MASKS
+    let locations: Vec<String> = masked
         .iter()
         .map(|(id, ranges)| {
             let items: Vec<String> = ranges
@@ -154,16 +166,8 @@ fn expected(task: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-#[test]
-fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
-    let dir = match std::env::var_os("DBMASK_LONG_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            std::env::temp_dir().join(format!("losat-blastn-db-soft-long-{}", std::process::id()))
-        }
-    };
-    std::fs::create_dir_all(&dir).unwrap();
-    write_inputs(&dir);
+/// The database of `write_inputs`'s files in `dir`; its name.
+fn make_long(dir: &Path) -> String {
     let db = dir.join("long").to_str().unwrap().to_string();
     let output = losat()
         .arg("makeblastdb")
@@ -178,6 +182,62 @@ fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
         "makeblastdb: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    db
+}
+
+#[test]
+fn a_soft_range_past_its_chunk_reads_as_the_whole_sequence() {
+    let dir =
+        std::env::temp_dir().join(format!("losat-blastn-db-soft-past-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_inputs(&dir, REACHING_MASKS);
+    let db = make_long(&dir);
+    let mut failed = Vec::new();
+    for task in ["megablast", "dc-megablast", "blastn"] {
+        for threads in ["1", "4"] {
+            let rows = |whole: bool| {
+                let mut search = losat();
+                search
+                    .arg("blastn")
+                    .arg("-query")
+                    .arg(dir.join("lq.fna"))
+                    .args(["-db", &db, "-db_soft_mask", "11", "-task", task])
+                    .args(["-outfmt", "6", "-num_threads", threads]);
+                if whole {
+                    search.env("LOSAT_X_BNREAD", "0");
+                }
+                let output = search.output().expect("run losat blastn");
+                assert!(
+                    output.status.success() && output.stderr.is_empty(),
+                    "{task} at {threads} threads: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                output.stdout
+            };
+            let chunks = rows(false);
+            if chunks.is_empty() || chunks != rows(true) {
+                failed.push(format!("{task} at {threads} threads"));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        failed.is_empty(),
+        "rows differ from the whole read's: {failed:?}"
+    );
+}
+
+#[test]
+fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
+    let dir = match std::env::var_os("DBMASK_LONG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            std::env::temp_dir().join(format!("losat-blastn-db-soft-long-{}", std::process::id()))
+        }
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    write_inputs(&dir, MASKS);
+    let db = make_long(&dir);
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
         let expected = expected(task);

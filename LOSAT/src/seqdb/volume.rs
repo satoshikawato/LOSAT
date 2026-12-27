@@ -4025,11 +4025,6 @@ impl SequenceBlock {
         Ok(())
     }
 
-    /// The offset in the file past the block's bytes.
-    fn data_end(&self) -> u64 {
-        self.data_start + self.data.len() as u64
-    }
-
     fn slice(&self, start: u64, end: u64) -> &[u8] {
         let lo = (start - self.data_start) as usize;
         let hi = (end - self.data_start) as usize;

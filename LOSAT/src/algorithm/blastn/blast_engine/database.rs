@@ -222,7 +222,15 @@ impl StageBlock<'_> {
         self.read.deferred().expect("a deferred sequence")
     }
 
-    /// Whether a read of the deferred sequence's bytes failed (`record`).
+    /// Whether a read of the deferred sequence's bytes failed (`record`): asked after a batch of
+    /// chunks on the pool.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
     pub(super) fn x_failed(&self) -> bool {
         self.error
             .lock()

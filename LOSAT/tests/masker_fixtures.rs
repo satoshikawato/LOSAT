@@ -3327,6 +3327,26 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a query location whose id names several -subject Bioseqs",
     },
+    // Unequal `-subject` Bioseqs of one Seq-id where the order of the report's reads, which LOSAT
+    // does not model, decides which of them NCBI's scope finds: without the prefetch, an id that
+    // matches a Bioseq loaded before; in the default run, an id next to one that NCBI asks its
+    // servers for, which ends the prefetch.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_bn041_7_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_bza_5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a subject id that finds several -subject Bioseqs, next to one that names none",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.

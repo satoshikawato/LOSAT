@@ -216,3 +216,12 @@ d75_ql_c_17_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ql_c.asn -outfmt 17
 d75_nq3_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nq3.asn -outfmt 0
 d75_s082_17	-archive in/d75_s082.asn -outfmt 17
 d75_ql_d_18	-archive in/d75_ql_d.asn -outfmt 18
+# Rows d75_dupq_6 to d75_dup2_5 (line WQA-AR item D75, PR #2182), frozen by I-D75Z8C of ad-WQA-AR-67, 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, every run under unshare -cn, each run three times with identical bytes. Archives of which one Bioseq holds one Seq-id twice, made from in/bn.asn with further ids: NCBI ends the run as it adds that Bioseq to its scope (rc 255, "duplicate Bioseq id"). in/d75_dupq.asn: the query has `lcl|Query_1` and `lcl|query_1` (the subject too, but the query comes first). in/d75_dups.asn: the subject has `gb|AB000013.2|` and `emb|AB000013.2|`; the message writes `emb`, the form that the query's own `emb|AB000013.2|` made first. in/d75_dup2.asn: two archives in one file, of which the second one's subject has the two ids: `-outfmt 0` writes the first one's report before the message, and `-outfmt 5` writes both reports, rc 0.
+d75_dupq_6	-archive in/d75_dupq.asn -outfmt 6
+d75_dups_0	-archive in/d75_dups.asn -outfmt 0
+d75_dups_11	-archive in/d75_dups.asn -outfmt 11
+d75_dup2_0	-archive in/d75_dup2.asn -outfmt 0
+d75_dup2_5	-archive in/d75_dup2.asn -outfmt 5
+# Rows d75_bn041_7_np and d75_bza_5 (line WQA-AR item D75, PR #2182), frozen by I-D75Z8C of ad-WQA-AR-67, 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, each run three times with identical standard output, rc 0; d75_bn041_7_np under unshare -cn, stderr empty; d75_bza_5 under unshare -rnu, host name localhost, stderr its servers' failure. Generated archives whose -subject Bioseqs share Seq-ids and differ, refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs), as the order of the report's reads decides which Bioseq an id finds. in/d75_bn041.asn: `gb|AB000013.2|LOCN` after `gb||LOCN`, which loaded another Bioseq that the id matches. in/d75_bza.asn: `gb|AB000013.2|`, held by two Bioseqs of which the hit `lcl|s1` loads the second, next to `gb|AB000077.1|`, which no Bioseq holds and NCBI asks its servers for.
+d75_bn041_7_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_bn041.asn -outfmt '7 std stitle qseq sseq'
+d75_bza_5	-archive in/d75_bza.asn -outfmt 5

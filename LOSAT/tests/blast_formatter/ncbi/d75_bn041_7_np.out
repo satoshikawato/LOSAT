@@ -1,0 +1,25 @@
+# BLASTN 2.17.0+
+# Query: Q0
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score, subject title, query seq, subject seq
+# 3 hits found
+Q0	LOCN	0.833	120	119	0	101	220	161	280	1.00e-60	217	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC
+Q0	AB000014.1	0.000	120	120	0	161	280	101	220	1.00e-57	208	N/A	------------------------------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+Q0	AB000014.1	1.667	120	118	0	101	220	161	280	1.00e-54	199	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC
+# BLASTN 2.17.0+
+# Query: Q1
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score, subject title, query seq, subject seq
+# 2 hits found
+Q1	AB000014.1	5.000	120	114	0	101	220	101	220	1.00e-60	217	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+Q1	AB000014.1	5.000	120	114	0	101	220	101	220	1.00e-57	208	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+# BLASTN 2.17.0+
+# Query: Q2
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score, subject title, query seq, subject seq
+# 4 hits found
+Q2	LOCN	0.000	120	120	0	161	280	101	220	1.00e-60	217	N/A	------------------------------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCACCATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+Q2	LOCN	5.000	120	114	0	101	220	101	220	1.00e-51	190	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCACCATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+Q2	LOCN	0.000	120	120	0	161	280	101	220	1.00e-57	208	N/A	------------------------------------------------------------------------------------------------------------------------	CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCACCATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA
+Q2	AB000014.1	1.667	120	118	0	101	220	161	280	1.00e-54	199	N/A	AGCGCCGCCATTTCTAGAGA----------------------------------------------------------------------------------------------------	CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC
+# BLAST processed 3 queries

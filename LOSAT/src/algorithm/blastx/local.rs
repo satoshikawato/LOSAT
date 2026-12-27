@@ -1653,7 +1653,8 @@ pub(super) fn open_search_database<'o>(
 
 /// `run_local_database` from the taxid or seqid list on, reading the database of the call `held`
 /// (`open_search_database`), to which it gives the database back after the search, after an error
-/// too: what the search changed in it is given back before the next (`BlastxDatabase::open_held`).
+/// too: what the search changed in it is given back before the next, but for a later query batch
+/// (`HeldDatabase::open`).
 fn search_database(
     args: &BlastxArgs,
     queries: (&[fasta_reader::FastaRecord], &QueryEnd),

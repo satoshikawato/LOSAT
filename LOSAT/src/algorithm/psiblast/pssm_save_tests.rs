@@ -208,6 +208,19 @@ fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
 }
 
 #[test]
+fn a_forked_copy_of_an_ascii_file_writes_nothing() {
+    let dir = scratch("fork");
+    let path = dir.join("p.txt");
+    let mut copy = linux_file(&path);
+    copy.insert(&InsertedText::whole(vec![b'a'; 100]));
+    assert_eq!((len(&path), copy.held.len()), (0, 100));
+    // As in a process forked from the one that opened the file.
+    copy.process = copy.process.wrapping_add(1);
+    drop(copy);
+    assert_eq!(len(&path), 0);
+}
+
+#[test]
 fn ascii_file_that_did_not_open_takes_nothing() {
     let mut file = AsciiFile::new(None);
     file.insert(&InsertedText::whole(vec![b'a'; 9000]));

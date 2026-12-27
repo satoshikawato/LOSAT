@@ -7971,7 +7971,8 @@ pub(crate) fn repeat_search_hits(
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
 /// (`repeat_search_hits`), reading the database of the run `held` (`open_search_database`), to
 /// which it gives the database back after the search, after an error too: what the search
-/// changed in it is given back before the next (`BlastnDatabase::open_held`).
+/// changed in it is given back before the next, but for a later query batch
+/// (`HeldDatabase::open`).
 #[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,

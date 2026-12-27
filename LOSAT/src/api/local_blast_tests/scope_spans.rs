@@ -1361,6 +1361,12 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
     };
     let strict: &[&str] = &["-evalue", "1e-10"];
     let none: &[&str] = &[];
+    // The letters of OID 258 of `tc_big_p`, whose title posts nothing, then those of OIDs 2 (whose
+    // title posts, and whose header record takes the same slot of the volume's cache) and 258,
+    // then OID 2's: the second batch does not load OID 258 again, so the third finds OID 2's.
+    let cee = queries_of("tests/db_search/tchar/tc_qkeep.faa", 1).swap_remove(0);
+    let cee_dee = queries_of("tests/db_search/tchar/tc_qslotu.faa", 1).swap_remove(1);
+    let dee = crate::api::FastaRecord::new("dee", b"dee", &cee_dee.seq()[cee.seq().len()..]);
     // (the queries, the database, the options, the text, how often the call writes it, how often
     // its queries alone write it together)
     let cases = [
@@ -1395,6 +1401,14 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
             "(803.7)",
             3,
             4,
+        ),
+        (
+            vec![dee, cee_dee, cee],
+            "tests/db_search/tchar/tc_big_p",
+            strict,
+            "(803.7)",
+            3,
+            5,
         ),
     ];
     for (queries, db, options, text, written, alone) in cases {

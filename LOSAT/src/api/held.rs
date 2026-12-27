@@ -16,7 +16,9 @@
 //! program's own opening of its database, the one function that opens it for the command line too
 //! (`blastp`'s `open_search_database`). What a search changes in a held database is given back
 //! its opening's values before the next search (`seqdb::held`, `held_database`'s reuse proof), so
-//! each search reads it as a fresh opening.
+//! each search reads it as a fresh opening, except a later query batch of `api::run_batches`,
+//! which keeps what the batches before it posted and read, as NCBI's one `CSeqDB` does
+//! (`SeqDb::begin_search`).
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170

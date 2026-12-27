@@ -1913,6 +1913,9 @@ struct BlobCache {
     /// The subjects that a batch's prefetch loaded in a run whose formatter keeps its scope
     /// (`batch_kept`).
     kept: std::collections::HashSet<u32>,
+    /// Those of the batches that no one asked about since (`note_kept`), repeats included, which
+    /// the next batch asked about adds to `kept`.
+    noted: Vec<u32>,
 }
 
 /// The subjects of one batch's release that NCBI's cache of released blobs may still hold
@@ -1925,14 +1928,55 @@ struct Release {
     /// Whether it holds `subjects` all: no release after it pushed out some, which ones LOSAT
     /// does not know, and none of them was asked again while some may be out.
     whole: bool,
+    /// Whether `subjects` may repeat a subject ([`BlobCache::note`]).
+    repeats: bool,
 }
 
 impl BlobCache {
+    /// [`BlobCache::batch`] of the subjects `reads` (repeats allowed), none of whose titles posts,
+    /// for a batch whose answers no one asks: the same releases after it. A release of more
+    /// subjects than the cache keeps pushes out every older one, whichever of its subjects the
+    /// cache held, so such a batch takes no lookup.
+    fn note(&mut self, reads: Vec<u32>) {
+        let mut distinct = Vec::with_capacity(RELEASED_BLOBS + 1);
+        for &ordinal in &reads {
+            if !distinct.contains(&ordinal) {
+                distinct.push(ordinal);
+                if distinct.len() > RELEASED_BLOBS {
+                    self.started = true;
+                    self.unmodelled = 0;
+                    self.releases.clear();
+                    self.releases.push_back(Release {
+                        subjects: reads,
+                        kept: RELEASED_BLOBS,
+                        whole: false,
+                        repeats: true,
+                    });
+                    return;
+                }
+            }
+        }
+        let subjects: Vec<_> = distinct.iter().map(|&ordinal| (ordinal, false)).collect();
+        self.batch(&subjects, false);
+    }
+
+    /// [`BlobCache::batch_kept`] of the subjects `reads` (repeats allowed), none of whose titles
+    /// posts, for a batch whose answers no one asks.
+    fn note_kept(&mut self, reads: Vec<u32>) {
+        self.started = true;
+        self.noted.extend(reads);
+    }
+
     /// [`SeqDb::batch_blobs`]; `unmodelled`: `SeqDb::note_unmodelled_prefetch`.
     fn batch(&mut self, subjects: &[(u32, bool)], unmodelled: bool) -> Vec<BlobHeld> {
         if !self.started {
             self.started = true;
             self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
+        }
+        for release in self.releases.iter_mut().filter(|release| release.repeats) {
+            release.subjects.sort_unstable();
+            release.subjects.dedup();
+            release.repeats = false;
         }
         let states = subjects
             .iter()
@@ -1946,6 +1990,7 @@ impl BlobCache {
             subjects: subjects.iter().map(|&(ordinal, _)| ordinal).collect(),
             kept: subjects.len(),
             whole: true,
+            repeats: false,
         });
         let mut excess = (self.unmodelled + self.releases.iter().map(|r| r.kept).sum::<usize>())
             .saturating_sub(RELEASED_BLOBS);
@@ -1976,6 +2021,7 @@ impl BlobCache {
             self.started = true;
             self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
         }
+        self.kept.extend(self.noted.drain(..));
         subjects
             .iter()
             .map(|&(ordinal, posts)| {
@@ -5393,9 +5439,9 @@ impl SeqDb {
     /// them all at once into the data source's cache of [`RELEASED_BLOBS`], in an order that comes
     /// from the addresses of NCBI's objects (`ResetDS`), and the cache drops its oldest while it
     /// holds more. A subject that the cache held leaves it (`x_SetLock`). The model starts at the
-    /// first batch whose title posts were asked (`replaced_titles`): a subject whose title posts
-    /// was never loaded before it, any other may be held where a batch before prefetched
-    /// (`note_unmodelled_prefetch`). In a run whose formatter keeps its scope
+    /// first batch whose title posts were asked (`replaced_titles`), or at the first batch noted
+    /// (`note_prefetch`): a subject whose title posts was never loaded before the first asked, any
+    /// other may be held where a batch before prefetched (`note_unmodelled_prefetch`). In a run whose formatter keeps its scope
     /// (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what it loads to that scope,
     /// which no batch resets: a subject loaded once is held to the run's end.
     pub fn batch_blobs(&self, subjects: &[(u32, bool)]) -> Vec<BlobHeld> {
@@ -5408,6 +5454,25 @@ impl SeqDb {
                 caches.blobs.batch_kept(subjects, unmodelled)
             } else {
                 caches.blobs.batch(subjects, unmodelled)
+            }
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:622-648
+    /// [`SeqDb::batch_blobs`] of a batch before the first title that posts (`replaced_titles`),
+    /// which asks for no answer: the subjects of its Seq-aligns `reads` (repeats allowed), which
+    /// its prefetch loads. A later batch whose title posts then finds them as NCBI's caches hold
+    /// them. BLASTP's and psiblast's batches come here; the batches of a run that read their
+    /// titles in one call find `replaced_titles` before the first.
+    pub fn note_prefetch(&self, reads: impl Iterator<Item = u32>) {
+        let reads: Vec<u32> = reads.collect();
+        let keeps_scope = self.formatter_keeps_scope;
+        self.with_title_caches(|caches| {
+            if keeps_scope {
+                caches.blobs.note_kept(reads)
+            } else {
+                caches.blobs.note(reads)
             }
         })
     }

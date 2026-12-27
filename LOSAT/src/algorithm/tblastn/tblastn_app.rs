@@ -1495,7 +1495,8 @@ fn search_database(
         outputs,
     );
     // The call's later searches read the database (`api::held`), after an error too: what the
-    // search changed in it is given back before the next (`TblastnDatabase::open_held`).
+    // search changed in it is given back before the next, but for a later query batch
+    // (`HeldDatabase::open`).
     held.give_back(database);
     searched
 }

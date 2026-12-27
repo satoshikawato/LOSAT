@@ -2772,7 +2772,7 @@ enum UnloadedHit {
     Section,
     /// A `-db` subject's whose load throws.
     MainThrown,
-    /// A `-db` subject's that neither loader serves (`ParsedSubject::scope_finds_none`).
+    /// A `-db` subject's that neither loader serves (`ParsedSubject::empty_handle`).
     MainMissing,
 }
 
@@ -2790,7 +2790,10 @@ enum CaughtLoad {
     /// A sequence of the domain database alone: the domain loader's build of a domain section's
     /// subject throws, so that the scope does not ask `-db`'s loader, or the lookup of a `-db`
     /// subject's id in `-db` throws (`FoundInstead::Failed`, `FoundInstead::ThrowsOnId`), which
-    /// would answer this check for `-db`'s other sequences too.
+    /// would answer this check for `-db`'s other sequences too; or that lookup gives another
+    /// sequence first, which the scope does not get (`ParsedSubject::scope_finds_none_of_other`):
+    /// the walk of `-db`'s loads (`report::db_subject::ScopeWalk`) shows a `-db` sequence that an
+    /// earlier load of `-db`'s registers for the id, the subject's own too.
     DomainAlone,
 }
 
@@ -3158,7 +3161,10 @@ impl LoaderAnswers {
     /// 220 with the prefetch of one round). A `-db` subject that neither database gives: `-db
     /// pdbonly -rpsdb pdbdualdomh`, one round, `-outfmt "6 qseqid evalue"` writes the same rows
     /// whatever the run has loaded, and `"6 qseqid sseqid slen"` with the prefetch off the row
-    /// `qh pdb|1AB1|A 220` once it has loaded the other holder.
+    /// `qh pdb|1AB1|A 220` once it has loaded the other holder; so does `-db kb12i/pv4`, whose
+    /// lookup of the `Hit`'s `pdb|1ABC|` gives `pdb|1ABC|A`, with a domain database of the
+    /// sequences `pdb|1ABC|A` and `gb|AB600001.1| ^A pdb|1ABC|`: the row `psq1 pdb|1ABC| 211`, the
+    /// second one's length, and `psq1 Unknown 0` without its second line.
     fn holder_reads(&self, hit: UnloadedHit, batch_load: bool) -> Option<LoaderLoads> {
         let prefetch_shows = self.formats_read || hit == UnloadedHit::MainThrown;
         let pssm_shows = self.pssm_reads && hit != UnloadedHit::Section;
@@ -3870,6 +3876,8 @@ impl ListedTitles<'_> {
                                 Some((UnloadedHit::MainThrown, CaughtLoad::DomainAlone))
                             } else if subject.scope_finds_none() {
                                 Some((UnloadedHit::MainMissing, CaughtLoad::Reported))
+                            } else if subject.empty_handle() {
+                                Some((UnloadedHit::MainMissing, CaughtLoad::DomainAlone))
                             } else {
                                 None
                             }

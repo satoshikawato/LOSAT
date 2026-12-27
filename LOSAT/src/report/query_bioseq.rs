@@ -5739,6 +5739,8 @@ pub(crate) enum LoaderLoads {
     /// (`Unsure::OtherBatch`), but the sequence that the lookup gives first for the id is no other
     /// holder where all its ids have the id's handle: only the id's own ask looks it up, whose
     /// load the loader does not keep or which throws. By another of its ids the run can load it.
+    /// Nor is a later sequence of the lookup each of whose ids the loader looks up as the id
+    /// (`db_subject::loader_seq_id`): that ask gives the first one, so that no run loads it.
     AnyOfRun,
     /// As `AnyOfRun`, of the sequences whose load by the id throws alone (no definition line holds
     /// the id or its local form): a run whose prefetch asks for the id and whose formats read
@@ -6024,9 +6026,10 @@ impl ScopeDatabase<'_, '_> {
     /// database's loads in a run of one batch are checked at its end,
     /// `DroppedQueries::refuse_batch_loads`). A Seq-id that no pure key names (a `giim` id)
     /// counts every sequence the lookups give.
-    /// With `loads` `AnyOfRun` the sequence left out is not `served` but the first that the lookup
-    /// gives for `id`, and only where each of its ids has that handle; `ThrownOfRun` counts, of
-    /// those that `AnyOfRun` does, the sequences whose load by `id` throws.
+    /// With `loads` `AnyOfRun` the sequences left out are not `served` but the first that the
+    /// lookup gives for `id`, where each of its ids has that handle, and each other one whose
+    /// every id the loader looks up as `id`; `ThrownOfRun` counts, of those that `AnyOfRun` does,
+    /// the sequences whose load by `id` throws.
     /// `Unsure::OtherBatch` (`loads` `OtherBatches`, `AnyOfRun`, `ThrownOfRun`) or `Unsure::DomainReports`
     /// (`DomainReports`) of that sequence, `Unsure::LookupFails` where those lookups fail; `Err`:
     /// the read of a header fails.
@@ -6048,33 +6051,37 @@ impl ScopeDatabase<'_, '_> {
         }) else {
             return Ok(Some(Unsure::LookupFails));
         };
-        let left_out = match (loads, first, &key) {
-            (LoaderLoads::AnyOfRun | LoaderLoads::ThrownOfRun, Some(first), Ok(Some(key))) => {
-                match self.seqdb.read_header(self.seqdb.ordinal_of(first))? {
-                    crate::seqdb::SequenceHeader::Parsed(set) => set
-                        .ids()
-                        .all(|id| crate::seqid::relation::has_handle(id, key))
-                        .then_some(first),
-                    crate::seqdb::SequenceHeader::Ordinal(_) => None,
-                }
-            }
-            (LoaderLoads::AnyOfRun | LoaderLoads::ThrownOfRun, ..) => None,
-            _ => served,
-        };
-        if loads == LoaderLoads::ThrownOfRun {
+        let of_run = matches!(loads, LoaderLoads::AnyOfRun | LoaderLoads::ThrownOfRun);
+        if of_run {
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1354
             let loader_id = crate::report::db_subject::loader_seq_id(id);
-            let mut throwing = Vec::new();
+            let mut loadable = Vec::new();
             for oid in oids {
                 let header = self.seqdb.read_header(self.seqdb.ordinal_of(oid))?;
-                if matches!(header, crate::seqdb::SequenceHeader::Parsed(set)
-                    if set.bioseq_defline(&loader_id).is_none())
-                {
-                    throwing.push(oid);
+                let set = match &header {
+                    crate::seqdb::SequenceHeader::Parsed(set) => Some(set),
+                    crate::seqdb::SequenceHeader::Ordinal(_) => None,
+                };
+                // Only the ask of `id` looks the sequence up, which gives `first`, not kept or
+                // whose load throws.
+                let never_loaded = set
+                    .zip(key.as_ref().ok().and_then(Option::as_ref))
+                    .is_some_and(|(set, key)| {
+                        set.ids().all(|own| {
+                            crate::report::db_subject::loader_seq_id(own) == loader_id
+                                || (Some(oid) == first
+                                    && crate::seqid::relation::has_handle(own, key))
+                        })
+                    });
+                let counts = loads == LoaderLoads::AnyOfRun
+                    || set.is_some_and(|set| set.bioseq_defline(&loader_id).is_none());
+                if counts && !never_loaded {
+                    loadable.push(oid);
                 }
             }
-            oids = throwing;
+            oids = loadable;
         }
+        let left_out = served.filter(|_| !of_run);
         // `-db`'s loads of the domain reports: every other holder, as LOSAT records none of them;
         // follow-up: exact answer from the run-wide m_Ids record on Scope::loads(), item dlzmid,
         // line DBID. The loads of a run of one batch (`AfterSearch`, `Domain`) are checked at its

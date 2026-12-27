@@ -11,7 +11,7 @@ use anyhow::Result;
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in,
-    scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink,
+    scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryEntry, QueryLookups, ReportSink,
     ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
@@ -142,7 +142,7 @@ pub(super) fn print_object(
     let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
     let db = inputs.database.map(|(_, db)| db);
     let mut slots = Slots {
-        located: scope.is_located(),
+        located: scope.located,
         ..Slots::default()
     };
     let mut store = LetterStore::default();
@@ -175,9 +175,7 @@ pub(super) fn print_object(
             None
         } else {
             let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
-            if !lookups.entry(&queries, block).found() {
-                return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
-            }
+            check_held(lookups.entry(&queries, block))?;
             Some(block)
         };
         records.clear();
@@ -210,31 +208,26 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
             let mut subject_index = None;
-            let subject_id = if slots.located {
-                subjects.located_name(&scope, subject_id, SAM_FORMAT)?
-            } else {
-                subject_id
-            };
+            let subject_id = subjects.located_name(&scope, subject_id, SAM_FORMAT)?;
             // A record's reference is read before its other sequence.
             if slots.located && spec.subject_as_reference {
                 subject_index = Some(subjects.index_of(inputs, &scope, subject_id)?);
             }
             match query_id {
-                None if slots.located => {
-                    let name = subjects.located_name(&scope, id, SAM_FORMAT)?;
-                    let row = scope.row_query(name, &mut lookups, &scope_inputs, &mut subjects)?;
-                    if !lookups.entry(&queries, row).found() {
-                        return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
-                    }
-                    query_id = Some((name, row));
-                }
                 None => {
                     // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
                     // location's block's (the split of the results); for a query Bioseq's result
                     // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
                     // RG-F3 item L2Q: `@SQ` and the records are that one's).
-                    let row = scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
-                    let block = block.expect("the block of a request that is not located");
+                    let name = subjects.located_name(&scope, id, SAM_FORMAT)?;
+                    let row = scope.row_query(name, &mut lookups, &scope_inputs, &mut subjects)?;
+                    let block = match block {
+                        Some(block) => block,
+                        None => {
+                            check_held(lookups.entry(&queries, row))?;
+                            row
+                        }
+                    };
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));
@@ -244,7 +237,7 @@ pub(super) fn print_object(
                              none, or several",
                         ));
                     }
-                    query_id = Some((id, if block_sequence { block } else { row }));
+                    query_id = Some((name, if block_sequence { block } else { row }));
                 }
                 Some(_) if aligned_id != Some(id) => {
                     return Err(refused(
@@ -428,6 +421,14 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
         return Err(refused(DECLARES_INVALID));
     }
     Ok(length)
+}
+
+/// Refuses a query `query` that no place holds (`tabular::LOCAL_ELSEWHERE`).
+fn check_held(query: &QueryEntry<'_>) -> Result<()> {
+    if !query.found() {
+        return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
+    }
+    Ok(())
 }
 
 /// Whether the Seq-ids `a` and `b` are one `CSeq_id_Handle` (`mask_handle_key`).

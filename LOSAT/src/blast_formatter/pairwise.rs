@@ -202,6 +202,24 @@ fn unresolved_message(query: &QueryEntry<'_>) -> Vec<u8> {
     message
 }
 
+/// The query of a Seq-align whose query id is `id` (`ScopeBioseqs::row_query`), of the queries
+/// `queries`.
+fn align_query<'db, 'r>(
+    (scope, queries, inputs): (&ScopeBioseqs<'_, 'r>, &[QueryEntry<'r>], &ScopeInputs<'db>),
+    id: &ParsedSeqId,
+    lookups: &mut QueryLookups<'r>,
+    subjects: &mut Subjects<'db>,
+) -> Result<usize> {
+    let row = scope.row_query(id, lookups, inputs, subjects)?;
+    if !lookups.entry(queries, row).found() {
+        return Err(anyhow::anyhow!(
+            "LOSAT internal error in blast_formatter: a Seq-align's query id names a location \
+             that no place holds, another than its block's"
+        ));
+    }
+    Ok(row)
+}
+
 /// The exception of `PrintOneResultSet` for the block's query `query` that NCBI's scope does not
 /// resolve (`unresolved_message`), which ends the report before the block's first byte.
 fn unresolved_block(query: &QueryEntry<'_>) -> anyhow::Error {
@@ -1131,7 +1149,7 @@ pub(super) fn print_object(
         .unwrap_or_default();
     let sort = view.report_sort(formatting.formatting.report_sort());
     if sort.sorts() {
-        scope.reads_unordered();
+        scope.own_finds.set_unordered();
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
@@ -1317,12 +1335,13 @@ pub(super) fn print_object(
             // loads can change what it finds among `-subject` Bioseqs (archive `nq3`).
             let after_table = queries[q].location().is_some_and(|id| id != query_id);
             if after_table {
-                scope.reads_unordered();
+                scope.own_finds.set_unordered();
             }
-            let row = if after_table && scope.is_located() {
+            let row = if after_table && scope.located {
                 None
             } else {
-                match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
+                let scope = (&scope, &queries[..], &scope_inputs);
+                match align_query(scope, query_id, &mut lookups, &mut subjects) {
                     Ok(row) => Some(row),
                     Err(error) => {
                         catch_up_tables!(runs.len().saturating_sub(1));
@@ -1361,7 +1380,7 @@ pub(super) fn print_object(
             let hit = runs.len() - usize::from(same_hit);
             // The display reads the further ids of a hit after the table.
             if same_hit && previous.is_some_and(|(last, _)| last != id) {
-                scope.reads_unordered();
+                scope.own_finds.set_unordered();
             }
             let source = match read_hits.index(hit, &mut subjects, (inputs, &scope), id) {
                 Ok(source) => source,
@@ -1441,14 +1460,11 @@ pub(super) fn print_object(
         for (query_id, row) in row_queries {
             let row = match row {
                 Some(row) => row,
-                None => scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?,
+                None => {
+                    let scope = (&scope, &queries[..], &scope_inputs);
+                    align_query(scope, query_id, &mut lookups, &mut subjects)?
+                }
             };
-            if !lookups.entry(&queries, row).found() {
-                return Err(anyhow::anyhow!(
-                    "LOSAT internal error in blast_formatter: a Seq-align's query id names a \
-                     location that no place holds, another than its block's"
-                ));
-            }
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }

@@ -274,6 +274,65 @@ fn masked_reference<M: TbxScore>(
     (per_frame, outcomes, aliased)
 }
 
+// No NCBI counterpart: a worker's scratch between units, for the tests of the unit loops (also in
+// the x_tbx_*_tests.rs files): the proof at `XScratch::table`, taken at its bounds.
+impl XScratch {
+    /// A scratch as units before leave it, for units of `groups` on chunks of up to `longest`
+    /// letters: a table wide enough for each, whose cells hold any value that `table` allows them
+    /// (many the highest one, the next `diag_offset` minus the window). With `near_limit` one to
+    /// eight of the longest chunks fit before `table` clears the cells.
+    pub(super) fn x_used(
+        groups: &[XGroup],
+        longest: usize,
+        window: i32,
+        near_limit: bool,
+        mut random: impl FnMut() -> u64,
+    ) -> Self {
+        let cells = groups.iter().map(x_unit_span).max().unwrap_or(0) + longest;
+        let unit = longest as i32 + window;
+        let offset = if near_limit {
+            i32::MAX / 4 - unit - (random() % (7 * unit as u64)) as i32
+        } else {
+            window + (random() % 100_000) as i32
+        };
+        let most = (offset - window) as u32;
+        let mut scratch = Self::new(false);
+        scratch.next_offset = offset;
+        scratch.diag = vec![DiagStruct::default(); cells];
+        for cell in &mut scratch.diag {
+            let last_hit = match random() % 3 {
+                0 => most,
+                1 => most.saturating_sub((random() % 64) as u32),
+                _ => (random() % (u64::from(most) + 1)) as u32,
+            };
+            // A flag comes with a right extension's end, above the pending marks of
+            // x_tbx_extbatch.rs (its module doc).
+            let flagged = last_hit >= window as u32 && random() % 2 == 0;
+            cell.set_raw_bits(last_hit | if flagged { 1 << 31 } else { 0 });
+        }
+        scratch
+    }
+
+    /// What the last unit, on a chunk of `chunk_len` letters, left in the cells: the flag and
+    /// `last_hit` less the unit's `diag_offset`, None where a cell only holds what the units
+    /// before it left, up to the last cell the unit wrote. Equal for a fresh and a used table.
+    pub(super) fn x_left(&self, chunk_len: usize, window: i32) -> Vec<Option<(bool, i32)>> {
+        let offset = self.next_offset - chunk_len as i32 - window;
+        let mut left: Vec<Option<(bool, i32)>> = self
+            .diag
+            .iter()
+            .map(|cell| {
+                let last_hit = cell.last_hit() - offset;
+                (last_hit > -window).then_some((cell.flag() != 0, last_hit))
+            })
+            .collect();
+        while left.last() == Some(&None) {
+            left.pop();
+        }
+        left
+    }
+}
+
 /// The unit path's sorted init-HSP list of every frame (one chunk per frame here).
 fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<InitHSP>> {
     let mut out = Vec::new();
@@ -1021,7 +1080,9 @@ fn masked_unit_tables_give_the_unmasked_units() {
             ncbi_length: s_len as i32,
             overlap_past_list: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other case near the limit of its offset.
+        let near_limit = case_no % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, s_len, window, near_limit, || rng.next());
         let mut aliased = false;
         for g in 0..pp.groups.len() {
             if pp.groups[g].lookup.longest_chain <= 0 {
@@ -1040,7 +1101,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             plain.scan_unit_hits::<_, XNoProbe, false, false, false, 0>(
                 &unit,
                 &inp,
-                &mut scratch,
+                &mut XScratch::new(false),
                 &mut want,
                 &mut XNoProbe,
             );
@@ -1126,7 +1187,10 @@ fn masked_unit_tables_give_the_unmasked_units() {
                         &mut XNoProbe,
                     ),
                 }
-                assert_eq!(scratch.diag.len(), mask as usize + 1);
+                if name == "bf" {
+                    // The unit wrote no cell past its masked table.
+                    assert!(scratch.x_left(s_len, window).len() <= mask as usize + 1);
+                }
                 lists.push((name, got));
             }
             for (name, len) in [("batched", x_tbx_extbatch::BATCH), ("batched 1", 1)] {

@@ -4973,25 +4973,10 @@ impl ListedTitles<'_> {
         let mut posts = Vec::new();
         let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
         let parsed = |ordinal: u32| self.parsed.get(rank(ordinal)?)?.as_deref();
-        if !replaced {
-            // No load posts, but the batches' prefetches meet NCBI's cache of released blobs, as
-            // `shared::batch_title_posts` models it where no title was met: a later call's batches
-            // (the block search's) may meet a title that posts and find what it holds. A run that
-            // ends in this call has no later one (and a held refusal may have ended the walk of
-            // its unreached batches, `ParsedSubjects::hold`).
-            if title_reads == shared::TitleReads::Prefetched && !run_ends {
-                #[cfg(debug_assertions)]
-                self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
-                for subjects in &self.seq_aligns.subjects {
-                    db.prefetch_blobs(shared::LoadedRecords::of(db, subjects, &parsed).kept());
-                }
-            }
-            return Ok(posts);
-        }
         let seen = self.seen();
-        for (batch, number) in batches {
-            // The subjects whose loads may read another sequence: not of a batch that loads none,
-            // nor one that the batch's scope finds as a query.
+        // The subjects whose loads may read another sequence: not of a batch that loads none, nor
+        // one that the batch's scope finds as a query.
+        let loaded_in = |batch: &std::ops::Range<usize>, ordinal: u32| {
             let listing = |rank: usize| {
                 let lists = hit_lists.get(batch.clone()).unwrap_or_default();
                 report_pairs(lists)
@@ -5004,27 +4989,57 @@ impl ListedTitles<'_> {
                         listing(rank).next().is_some() && seen.hides_ordinal(listing(rank), ordinal)
                     })
             };
-            let loaded = |ordinal: u32| {
-                parsed(ordinal).filter(|_| loads_subjects(batch.start) && !finds(ordinal))
-            };
-            let (reads, subjects) = if traceback.is_empty() {
+            parsed(ordinal).filter(|_| loads_subjects(batch.start) && !finds(ordinal))
+        };
+        // The title reads of a batch's Seq-aligns and its distinct subjects.
+        let aligned_in = |batch: &std::ops::Range<usize>| -> (Vec<u32>, shared::BatchSubjects) {
+            if traceback.is_empty() {
                 let aligned = hit_lists.get(batch.clone()).unwrap_or_default();
-                (
+                return (
                     self.seq_align_reads(hit_lists, batch.clone()),
                     shared::BatchSubjects::of(self.listed.header_reads(aligned)),
-                )
+                );
+            }
+            let queries = traceback.get(batch.clone()).unwrap_or_default().iter();
+            let aligned = queries
+                .clone()
+                .flat_map(|query| query.aligned.iter().copied());
+            (
+                queries
+                    .flat_map(|query| query.reads.iter().copied())
+                    .collect(),
+                shared::BatchSubjects::of(aligned),
+            )
+        };
+        if !replaced {
+            // No load posts, but the batches' prefetches meet NCBI's cache of released blobs, as
+            // `shared::batch_title_posts` models it where no title was met: a later call's batches
+            // (the block search's) may meet a title that posts and find what it holds. A run that
+            // ends in this call has no later one (and a held refusal may have ended the walk of
+            // its unreached batches, `ParsedSubjects::hold`).
+            if title_reads != shared::TitleReads::Prefetched || run_ends {
+                return Ok(posts);
+            }
+            if db.other_given() {
+                // As below: the loads of the batch hold what their lookups give.
+                for (batch, _) in batches {
+                    let (_, subjects) = aligned_in(batch);
+                    let loaded = |ordinal: u32| loaded_in(batch, ordinal);
+                    let loads = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
+                    db.prefetch_blobs(loads.kept());
+                }
             } else {
-                let queries = traceback.get(batch.clone()).unwrap_or_default().iter();
-                let aligned = queries
-                    .clone()
-                    .flat_map(|query| query.aligned.iter().copied());
-                (
-                    queries
-                        .flat_map(|query| query.reads.iter().copied())
-                        .collect(),
-                    shared::BatchSubjects::of(aligned),
-                )
-            };
+                #[cfg(debug_assertions)]
+                self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
+                for subjects in &self.seq_aligns.subjects {
+                    db.prefetch_blobs(subjects);
+                }
+            }
+            return Ok(posts);
+        }
+        for (batch, number) in batches {
+            let loaded = |ordinal: u32| loaded_in(batch, ordinal);
+            let (reads, subjects) = aligned_in(batch);
             let title_reads = match delta_loads {
                 Some(loads) => {
                     let read = shared::LoadedRecords::of(db, subjects.listed(), &loaded);

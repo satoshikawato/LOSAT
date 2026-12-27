@@ -7160,9 +7160,12 @@ impl<'d> ShownHolders<'d> {
         let Some(holders) = headers.id_holders(subject) else {
             return Ok(false);
         };
-        let holders: Vec<u32> = (holders.into_iter())
+        // Each once: a sequence that the lookup gives may match the id weakly too.
+        let mut holders: Vec<u32> = (holders.into_iter())
             .map(|oid| self.db.ordinal_of(oid))
             .collect();
+        holders.sort_unstable();
+        holders.dedup();
         if !holders.contains(&ordinal) {
             return Ok(false);
         }

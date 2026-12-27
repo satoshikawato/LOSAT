@@ -12005,7 +12005,13 @@ impl HitLoads {
                     } else {
                         reserve_keys(&mut counted, keys.len_hint());
                     }
+                    let mut before = None;
                     for key in keys.keys() {
+                        // A table's rows name their subject each, one after the other: the batch
+                        // has one answer for it.
+                        if before.replace(key) == Some(key) {
+                            continue;
+                        }
                         if call.found(report, key) {
                             found_keys.insert(key);
                             loads.note_kept_instead(walk, key, parsed(key));
@@ -14574,7 +14580,11 @@ fn batch_prefetch_set(
     let mut found = rustc_hash::FxHashSet::default();
     for report in batch {
         reserve_keys(&mut shown, reports[report].1.len_hint());
+        let mut before = None;
         for key in reports[report].1.keys() {
+            if before.replace(key) == Some(key) {
+                continue;
+            }
             if any_found && call.found(report, key) {
                 found.insert(key);
             } else {

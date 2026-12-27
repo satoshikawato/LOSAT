@@ -7141,7 +7141,10 @@ impl AnchoredReport<'_> {
             .map_err(|error| error.to_string())
         };
         if refusals.next().is_some() || text(true) != text(false) {
-            anyhow::bail!("{refusal}");
+            // LOSAT's own refusal to BLASTX too, whose reports may raise NCBI's errors.
+            return Err(crate::algorithm::common::database::parsed_records_refusal(
+                refusal.to_owned(),
+            ));
         }
         Ok(())
     }

@@ -213,3 +213,9 @@ d75_nq5_5	-archive in/d75_nq5.asn -outfmt 5
 d75_tte_0d1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_tte.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
 d75_app1_0d1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_app1.asn -outfmt 0 -num_descriptions 1 -num_alignments 1
 d75_uqn_6	-archive in/d75_uqn.asn -outfmt '6 qseqid sseqid stitle sallseqid sallacc slen sseq'
+# Rows d75_h082_17sr to d75_ql_d_18 (line WQA-AR item D75, PR #2182), frozen by S-D75rows2 of ad-WQA-AR-65, 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine under unshare -cn, each run twice with identical bytes, rc 0 in every row, stderr empty. The five archives are generated (their values need not agree with the letters); their queries are locations on -subject Bioseqs, which the archive carries. d75_h082_17sr (`17 SR`) and d75_ql_c_17_np (no prefetch): SAM writes a Seq-align id as the first accession with a version of the Bioseq that holds it. d75_nq3_0_np: two query locations, `AB000013.1` and the unversioned `AB000013`, and a Seq-align whose query id is not the location's own. d75_s082_17: two Seq-aligns of one subject whose query starts differ from the archive's order; SAM sorts them by query start. d75_ql_d_18: the organism report of a query location whose second hit id is unversioned, written without hit lines.
+d75_h082_17sr	-archive in/d75_h082.asn -outfmt "17 SR"
+d75_ql_c_17_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_ql_c.asn -outfmt 17
+d75_nq3_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nq3.asn -outfmt 0
+d75_s082_17	-archive in/d75_s082.asn -outfmt 17
+d75_ql_d_18	-archive in/d75_ql_d.asn -outfmt 18

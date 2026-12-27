@@ -526,7 +526,10 @@ impl QueryScopes {
                         continue;
                     }
                     if let Some(nameless) = held_form.nameless() {
-                        if seen.insert(nameless.clone()) {
+                        // Not where a report resolved it before DUST asked (`kept`, below).
+                        if !self.adding.kept.contains_key(&nameless)
+                            && seen.insert(nameless.clone())
+                        {
                             found.push((record, nameless, true));
                         }
                     }

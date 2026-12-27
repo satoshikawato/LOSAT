@@ -4930,11 +4930,7 @@ impl QueryScopes {
                 .flatten()
         };
         let align = subject.alignment_id();
-        // Not beside ids that BLASTN's DUST may have bound to another query of their accession.
-        let kept = (self.record_kept(align))
-            .or_else(|| of_own_handle(align))
-            .filter(|_| self.adding.masked_named.is_empty());
-        if let Some(kept) = kept {
+        if let Some(kept) = (self.record_kept(align)).or_else(|| of_own_handle(align)) {
             // The scope keeps another query for an id of the query `item`.
             let hidden = |item: usize| {
                 ids(item).is_some_and(|query| {

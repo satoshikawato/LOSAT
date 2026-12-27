@@ -121,7 +121,9 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
 - 2026-12-28, fact check RVPPNDOC and the fuzz: `subsam` (`qn_subsam.fna`) `dbnameoff` with `gi|5|` before the
   second Seq-id; `subsamgi` (`qn_subsamgi.fna`) `gi|5|gb|KCW91010.1|KCNA` and `gi|5|gb|KCW91010.1|`, the letters of
   `dbnameoff`'s record 2 and the first 400 of its record 1; `subtpg` (`qn_subtpg.fna`) `dbnameoff` as
-  `tpg|KCW91010.1|` and `emb|KCW91010.1|`; `subsame` (`qp_subsame.faa`) `typesub` as `emb|KCW91010.1|` and
+  `tpg|KCW91010.1|` and `emb|KCW91010.1|`; `subdustkept` (`qn_subdustkept.fna`) `gb|KCW91010.1|KCNA` of `dbnameoff`'s
+  record 2, `gb|KCW91010.1|KCNB` of the first 300 letters of its record 1 and thirty `AT`, `gb|KCW91010.1|` of the first
+  400; `subsame` (`qp_subsame.faa`) `typesub` as `emb|KCW91010.1|` and
   `dbj|KCW91010.1|`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 

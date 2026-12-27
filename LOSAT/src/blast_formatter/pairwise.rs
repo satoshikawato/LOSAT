@@ -1393,7 +1393,7 @@ pub(super) fn print_object(
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
             let table = !same_hit && table_runs && hit < num_descriptions;
-            let letters = same_hit && view == PairwiseView::Pairwise && !formatting.html;
+            let letters = same_hit && view == PairwiseView::Pairwise;
             let aligned = hit < formatting.counts.num_alignments;
             let when = read_when(sort.sorts(), table, aligned, letters);
             let (hit, places) = ((hit, when), (inputs, &scope));
@@ -7644,7 +7644,7 @@ fn joined_line_differs(
 /// When the pairwise report reads the subject id of a Seq-align: in an order that LOSAT does not
 /// model (`sorts`), in the description table (`table`: the first id of one of its hits), or in the
 /// alignments (`aligned`: the id of a hit that they show), where they may show only `letters` of it
-/// (a further id of the hit at `-outfmt 0`).
+/// (a further id of the hit at `-outfmt 0`, with `-html` too).
 fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
     match (sorts, table, aligned) {
         (true, ..) => When::Unordered,

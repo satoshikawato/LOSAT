@@ -4059,7 +4059,7 @@ fn late_rows_lookups_answer_as_at_once() {
     let unread = align(q1);
     let kinds = [&rows[0], &rows[1], &rows[2], &subject_query, &unread];
     let whole = kinds.map(|value| V::new(named::SEQ_ALIGN, value));
-    let asked = [whole[0].clone(), whole[1].clone(), whole[2].clone()];
+    let asked = [whole[0], whole[1], whole[2]];
     let mut ids: Vec<&ParsedSeqId> = (iter_set(&asked, false))
         .map(|align| align.seq_id(1).unwrap())
         .collect();
@@ -4069,7 +4069,7 @@ fn late_rows_lookups_answer_as_at_once() {
     let (mut late, mut cases) = (0, 0);
     for form in 0..kinds.len().pow(3) {
         let at = [form % 5, form / 5 % 5, form / 25];
-        let alignments = at.map(|at| whole[at].clone());
+        let alignments = at.map(|at| whole[at]);
         // Two result sets, so that a lookup of the second comes after the first's.
         let sets = [0..2, 2..3];
         let read = PrefetchRead::of(None, &sets, &alignments, None, format);

@@ -14,7 +14,28 @@ v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds 
 | `--db-gencode 11` | `-db_gencode 11` |
 | `--outfmt 6` | `-outfmt 6` |
 
+- **Source copies older than v0.1.0:** Copies of LOSAT's source from before 11 September 2026 (older than the release v0.1.0) had other option spellings that v0.1.0 and later refuse with an error (NCBI BLAST+ has no such options):
+
+| Old | Write |
+|:---|:---|
+| `-q`, `--query` | `-query` |
+| `-s`, `--subject` | `-subject` |
+| `-o`, `--out` | `-out` |
+| `-n`, `--num-threads` | `-num_threads` |
+| `-w`, `--word-size` | `-word_size` |
+| `-e` (`blastp`, `tblastx`), `--evalue` | `-evalue` |
+| `--gap-open`, `--gap-extend` | `-gapopen`, `-gapextend` |
+| `--percent-identity` | `-perc_identity` |
+| `--max-target-seqs` | `-max_target_seqs` |
+| `--max-hsps-per-subject` | `-max_hsps` |
+
+Two defaults of those copies differ from today's, which are NCBI's: without `--outfmt`, `blastn` and `tblastx` wrote tabular rows (`6`); today every search writes the pairwise report (`0`), so write `-outfmt 6`. Without `-n`, `blastn` and `tblastx` used every core; today `-num_threads` is `1`.
+
 - **v0.1.0 commands still work:** Supported v0.1.0 searches produce NCBI BLAST+ 2.17.0 output, keeping `tblastx -subject` translation via `-db_gencode` (NCBI uses code 1; [Differences](differences.md)).
+
+## Results to run again
+
+v0.1.0's `blastn` (every `-task` it has) misses hits on the minus strand where the query is written in lower-case letters, and gives no message: an all-lower-case query lost every minus-strand hit and a query half in lower case lost some, whereas upper-case queries and plus-strand hits are not affected. This is fixed in v0.2.0, whose output on these queries matches NCBI BLAST+ 2.17.0's (in a test of 720 queries with `-task megablast`: 301 of 604 rows for the lower-case copy with v0.1.0, all 604 with v0.2.0 and BLAST+). Run such searches again with v0.2.0 or later.
 
 ## What is new
 

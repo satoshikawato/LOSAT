@@ -111,10 +111,11 @@ pub const GENERAL_NUC: u32 = acc(SEQID_GENERAL, OTHER, NUC);
 /// `eAcc_gi`.
 pub const GI: u32 = acc(SEQID_GI, OTHER, SEQ);
 
-/// `sc_AccInfoArray`: the names of the values, in its order (case-insensitive, for a
-/// binary search).
+/// `sc_AccInfoArray`: the names of the values, in its order. `make_accguide.py` reads the values of
+/// the guide's type names here; at run time no name is looked up.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:645-651,856-864
+#[cfg(test)]
 pub(super) const ACC_INFO_NAMES: [(&str, u32); 213] = [
     ("ambiguous_nuc", acc(SEQID_NOT_SET, AMBIG, NUC)),
     ("ddbj_con", acc(SEQID_DDBJ, CON, NUC)),
@@ -369,15 +370,6 @@ pub(super) const ACC_INFO_NAMES: [(&str, u32); 213] = [
     ("unreserved_nuc", acc(SEQID_NOT_SET, UNRESERVED, NUC)),
     ("unreserved_prot", acc(SEQID_NOT_SET, UNRESERVED, PROT)),
 ];
-
-/// `sc_AccInfoMap`'s `find` of `name`: the value of a type name, compared without case.
-pub(super) fn find_acc_info(name: &[u8]) -> Option<u32> {
-    let lower = name.to_ascii_lowercase();
-    ACC_INFO_NAMES
-        .binary_search_by(|(known, _)| known.as_bytes().cmp(lower.as_slice()))
-        .ok()
-        .map(|index| ACC_INFO_NAMES[index].1)
-}
 
 #[cfg(test)]
 #[path = "acc_info_tests.rs"]

@@ -4,3 +4,6 @@ wkfl3_dbqloc_15	-archive in/wkfl3_dbqloc.asn -outfmt 15
 wkfl3_dbback_0	-archive in/wkfl3_dbback.asn -outfmt 0
 wkfl3_dbback_1	-archive in/wkfl3_dbback.asn -outfmt 1
 wkfl3_dbback_4	-archive in/wkfl3_dbback.asn -outfmt 4
+# Rows of review 11 M-1 (line RG-F3, ad-RG-F3-116, item R11b, 2026-12-27): one hit whose Seq-aligns name a sequence, then twice the query's own Bioseq (pir|NX123|) off the query's diagonal: that Bioseq has one sequence with the query's, whose rows the merge splits; dbself: with -db, subself: with -subject sequences. NCBI BLAST+ 2.17.0 as for the rows above, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/r10/r11b/freeze.py.
+wkfl3_dbself_1	-archive in/wkfl3_dbself.asn -outfmt 1
+wkfl3_subself_1	-archive in/wkfl3_subself.asn -outfmt 1

@@ -470,10 +470,10 @@ impl PssmSeqAligns {
 
     /// The subject of each Seq-align whose letters the PSSM cannot read by `subject`, in their
     /// order: `query_pssm`'s `unread`, without the PSSM.
-    pub(crate) fn unread(
+    pub(crate) fn unread<'s>(
         &self,
         inclusion_ethresh: f64,
-        subject: &dyn Fn(u32) -> Result<Option<Cow<'_, [u8]>>>,
+        subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
     ) -> Result<Vec<u32>> {
         let mut unread = Vec::new();
         for alignment in self.alignments() {

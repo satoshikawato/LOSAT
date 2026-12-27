@@ -78,7 +78,7 @@ use crate::seqid::mask_handle::{
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_name_alone, has_handle, loaded_find, own_key_joins_unlinked,
-    AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    weak_match_ends, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -3181,6 +3181,15 @@ fn found_bioseq(
     loaded: &FxHashSet<ScopeSequence>,
     id: &ParsedSeqId,
 ) -> std::result::Result<Option<usize>, Cow<'static, str>> {
+    one_end(&found_bioseqs(scope, loaded, id)?)
+}
+
+/// `found_bioseq`, with every Bioseq that NCBI's scope may find where memory addresses decide.
+fn found_bioseqs(
+    scope: &ScopeBioseqs<'_, '_>,
+    loaded: &FxHashSet<ScopeSequence>,
+    id: &ParsedSeqId,
+) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
     let subjects = scope.subjects;
     let found: Vec<usize> = (0..subjects.len())
         .filter(|&at| loaded.contains(&ScopeSequence::Bioseq(subjects[at].place())))
@@ -3190,10 +3199,10 @@ fn found_bioseq(
         found.flat_map(move |&at| subjects[at].ids().map(move |id| (at, id)))
     };
     if let Some((at, _)) = ids().find(|(_, held)| one_handle(held, id)) {
-        return Ok(Some(at));
+        return Ok(vec![at]);
     }
     let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
-    loaded_choice(ids(), |held| {
+    loaded_ends(ids(), |held| {
         let held = std::slice::from_ref(held);
         loaded_match(scope, held, registered, id, subject_unsure)
     })
@@ -3252,6 +3261,8 @@ pub(super) enum Described {
 pub(super) struct DisplayFinds {
     loaded: FxHashSet<ScopeSequence>,
     found: FxHashMap<FoundKey, BioseqKey>,
+    /// The ids for which the scope keeps one of several Bioseqs, LOSAT does not know which.
+    ties: FxHashMap<FoundKey, Vec<BioseqKey>>,
     /// Where the order of the reads is not modelled: the sequences loaded before the first of
     /// them, and all that the object can load.
     unordered: Option<[FxHashSet<ScopeSequence>; 2]>,
@@ -3344,9 +3355,13 @@ impl DisplayFinds {
         subjects: &Subjects<'_>,
         index: usize,
     ) {
-        match subjects.kept_other(id) {
-            Some(other) => self.read(scope, id, &SubjectSource::Bioseq(other)),
-            None => self.read(scope, id, &subjects.sources[index]),
+        match (subjects.kept_other(id), FoundKey::of(id)) {
+            (Some(&[other]), _) => self.read(scope, id, &SubjectSource::Bioseq(other)),
+            (Some(others), Some(key)) => {
+                let others = others.iter().map(|&other| BioseqKey::Subject(other));
+                self.ties.entry(key).or_insert_with(|| others.collect());
+            }
+            _ => self.read(scope, id, &subjects.sources[index]),
         }
     }
 
@@ -3371,6 +3386,10 @@ impl DisplayFinds {
         };
         let key = FoundKey::of(display);
         let kept = key.as_ref().and_then(|key| self.found.get(key)).copied();
+        let tie = key.as_ref().and_then(|key| self.ties.get(key));
+        if let Some(holders) = tie.filter(|_| kept.is_none()) {
+            return Ok(Described::Unsure(holders.clone()));
+        }
         let loaded = |sequence: &ScopeSequence| self.loaded.contains(sequence);
         let found = match kept {
             Some(found) => found,
@@ -3434,19 +3453,33 @@ fn loaded_choice<'a, T: Copy + PartialEq>(
     loaded: impl Iterator<Item = (T, &'a ParsedSeqId)>,
     finds: impl Fn(&ParsedSeqId) -> std::result::Result<bool, Cow<'static, str>>,
 ) -> std::result::Result<Option<T>, Cow<'static, str>> {
+    one_end(&loaded_ends(loaded, finds)?)
+}
+
+/// Every holder that `loaded_choice` may take: several where the memory addresses decide.
+fn loaded_ends<'a, T: Copy + PartialEq>(
+    loaded: impl Iterator<Item = (T, &'a ParsedSeqId)>,
+    finds: impl Fn(&ParsedSeqId) -> std::result::Result<bool, Cow<'static, str>>,
+) -> std::result::Result<Vec<T>, Cow<'static, str>> {
     let mut held: Vec<(&ParsedSeqId, T)> = Vec::new();
     for (at, id_held) in loaded {
         if finds(id_held)? && !held.iter().any(|&(other, _)| one_handle(other, id_held)) {
             held.push((id_held, at));
         }
     }
-    if held.is_empty() {
-        return Ok(None);
+    Ok(weak_match_ends(&held).into_iter().flatten().collect())
+}
+
+/// The one holder of `ends` (`loaded_ends`), refused where there are several.
+fn one_end<T: Copy>(ends: &[T]) -> std::result::Result<Option<T>, Cow<'static, str>> {
+    match ends {
+        [] => Ok(None),
+        &[holder] => Ok(Some(holder)),
+        _ => Err(Cow::Borrowed(
+            "a query id that two loaded database sequences match, by an accession without a \
+             version, where NCBI BLAST+'s choice between them depends on memory addresses",
+        )),
     }
-    weak_match_choice(&held).map(Some).ok_or(Cow::Borrowed(
-        "a query id that two loaded database sequences match, by an accession without a \
-         version, where NCBI BLAST+'s choice between them depends on memory addresses",
-    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:258
@@ -3813,8 +3846,9 @@ pub(super) struct Subjects<'db> {
     /// them.
     further: Vec<(usize, When)>,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
-    /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request.
-    shown_by: FxHashMap<FoundKey, usize>,
+    /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request, or of each
+    /// that it may be.
+    shown_by: FxHashMap<FoundKey, Vec<usize>>,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -3925,8 +3959,8 @@ impl<'db> Subjects<'db> {
     /// then, also of the hits after (`further`). Each loads its Bioseq, but where a loaded one
     /// matches the id: refused (`refuse_loaded_match`), unless the report shows only letters of it
     /// (`When::Letters`) and the two have one `Seq-inst`. NCBI's scope then keeps the loaded one as
-    /// the id's answer, and a read of the id that shows more is refused (rows `d75_cj_0_np`,
-    /// `d75_oa_0_np`).
+    /// the id's answer, and a read of the id that shows more is refused (row `d75_oa_0_np`; row
+    /// `d75_cj_0_np`: one of two, as memory addresses decide, with the letters of both).
     pub(super) fn end_query(
         &mut self,
         formats: FormatsName,
@@ -3947,17 +3981,20 @@ impl<'db> Subjects<'db> {
             let SubjectSource::Bioseq(at) = self.sources[*index] else {
                 continue;
             };
-            let other = self
-                .loaded_other(scope, id, at)
+            let others = self
+                .loaded_others(scope, id, at)
                 .map_err(|_| loaded_match_refusal(formats))?;
-            let Some(other) = other else {
+            if others.is_empty() {
                 self.late.remove(index);
                 continue;
-            };
+            }
             let inst = |at: usize| scope.subjects[at].value().field(member::bioseq::INST).value;
             match key {
-                Some(key) if when == When::Letters && inst(other) == inst(at) => {
-                    self.shown_by.insert(key, other);
+                Some(key)
+                    if when == When::Letters
+                        && others.iter().all(|&other| inst(other) == inst(at)) =>
+                {
+                    self.shown_by.insert(key, others);
                 }
                 _ => return Err(loaded_match_refusal(formats)),
             }
@@ -3976,12 +4013,13 @@ impl<'db> Subjects<'db> {
         !self.unnoted.contains(&index) && !self.late.contains(&index)
     }
 
-    /// The other `-subject` Bioseq that NCBI's scope keeps for the id `id` (`shown_by`).
-    fn kept_other(&self, id: &ParsedSeqId) -> Option<usize> {
+    /// The other `-subject` Bioseq that NCBI's scope keeps for the id `id`, or each that it may be
+    /// (`shown_by`).
+    fn kept_other(&self, id: &ParsedSeqId) -> Option<&[usize]> {
         if self.shown_by.is_empty() {
             return None;
         }
-        self.shown_by.get(&FoundKey::of(id)?).copied()
+        self.shown_by.get(&FoundKey::of(id)?).map(Vec::as_slice)
     }
 
     /// `index_of`, `index_in_hit` and `index_unshown`, as `asked` says.
@@ -4627,31 +4665,32 @@ impl<'db> Subjects<'db> {
         if self.when != When::InTurn || !Self::reads_load(scope) {
             return Ok(());
         }
-        match self.loaded_other(scope, id, at) {
-            Ok(None) => Ok(()),
-            Ok(Some(_)) | Err(_) => Err(loaded_match_refusal(formats)),
+        match self.loaded_others(scope, id, at) {
+            Ok(others) if others.is_empty() => Ok(()),
+            Ok(_) | Err(_) => Err(loaded_match_refusal(formats)),
         }
     }
 
     /// The loaded `-subject` Bioseq that NCBI's scope finds for `id` in the place of the Bioseq
-    /// `at`, where that one is not loaded and the two are not equal (an error: LOSAT does not know
-    /// which). The loaded Bioseqs are walked only where the ids of the `-subject` Bioseqs hold a
-    /// weak match of `id` that can be loaded.
-    fn loaded_other(
+    /// `at`, where that one is not loaded and the two are not equal: each that it may be where the
+    /// memory addresses decide (an error: LOSAT does not know whether one matches). The loaded
+    /// Bioseqs are walked only where the ids of the `-subject` Bioseqs hold a weak match of `id`
+    /// that can be loaded.
+    fn loaded_others(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
         at: usize,
-    ) -> std::result::Result<Option<usize>, Cow<'static, str>> {
+    ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
         let sequence = |at: usize| ScopeSequence::Bioseq(scope.subjects[at].place());
         let loaded = |at: usize| {
             let index = self.by_sequence.get(&sequence(at));
             index.is_some_and(|&index| self.is_loaded(index))
         };
         let before: FxHashSet<ScopeSequence> = match scope.subjects_matched_weakly(id) {
-            None => return Ok(None),
-            Some(_) if loaded(at) => return Ok(None),
-            Some(Finds::One(other)) if !loaded(other) => return Ok(None),
+            None => return Ok(Vec::new()),
+            Some(_) if loaded(at) => return Ok(Vec::new()),
+            Some(Finds::One(other)) if !loaded(other) => return Ok(Vec::new()),
             Some(Finds::One(other)) => std::iter::once(sequence(other)).collect(),
             Some(Finds::Several) => {
                 let subjects = self.by_sequence.iter();
@@ -4660,8 +4699,11 @@ impl<'db> Subjects<'db> {
             }
         };
         let value = |at: usize| scope.subjects[at].value().value;
-        let other = found_bioseq(scope, &before, id)?;
-        Ok(other.filter(|&other| value(other) != value(at)))
+        let mut others = found_bioseqs(scope, &before, id)?;
+        if others.iter().all(|&other| value(other) == value(at)) {
+            others.clear();
+        }
+        Ok(others)
     }
 
     /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a

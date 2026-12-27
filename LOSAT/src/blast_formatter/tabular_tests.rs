@@ -3425,6 +3425,19 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             "MKVC",
         ),
         seq_text("genbank { name \"LOCO\" }", "MKVC"),
+        seq_text("genbank { name \"LOCP\" }", "MKVD"),
+        seq_text(
+            "genbank { name \"LOCP\", accession \"AB000015\", version 1 }",
+            "MKVD",
+        ),
+        seq_text(
+            "genbank { name \"LOCP\", accession \"AB000016\", version 1 }",
+            "MKVD",
+        ),
+        seq_text(
+            "genbank { name \"LOCP\", accession \"AB000017\", version 1 }",
+            "MKVE",
+        ),
     ];
     let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
     let (twin, twin_named) = ("gb|AB000014.2|LOCO", "gb||LOCO");
@@ -3480,6 +3493,38 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&shown, &[(twin, alignments)]]));
             assert!(!last(&[&shown, &[(twin, table)]]));
             assert!(!last(&[&shown, &[("lcl|b", table), (twin, table)]]));
+
+            // One of two loaded Bioseqs, as memory addresses decide: both have the letters.
+            let bare = "gb||LOCP";
+            let two = ["gb|AB000015.1|LOCP", "gb|AB000016.1|LOCP"].map(|id| (id, table));
+            assert!(last(&[&[two[0], two[1], (bare, letters)]]));
+            assert!(!last(&[&[two[0], two[1], (bare, alignments)]]));
+            assert!(!last(&[
+                &[two[0], two[1], (bare, letters)],
+                &[(bare, table)]
+            ]));
+            assert!(!last(&[&[
+                two[0],
+                ("gb|AB000017.1|LOCP", table),
+                (bare, letters)
+            ]]));
+
+            let mut subjects = Subjects::default();
+            for (text, when) in [two[0], two[1], (bare, letters)] {
+                let id = seq_id(text);
+                subjects.index_when(inputs, scope, &id, when).unwrap();
+            }
+            subjects.end_query(inputs.formats(), scope).unwrap();
+            let mut finds = DisplayFinds::of(scope, &subjects, Answers::NoneKept).unwrap();
+            finds.read_further(scope, &seq_id(bare), &subjects, 2);
+            let described = finds.described(scope, &subjects.sources[2]).unwrap();
+            let Described::Unsure(holders) = described else {
+                panic!("one Bioseq");
+            };
+            assert_eq!(holders.len(), 2);
+            for holder in [BioseqKey::Subject(5), BioseqKey::Subject(6)] {
+                assert!(holders.contains(&holder));
+            }
 
             // The scope's answer for the printed id of the Bioseq `b` is the loaded one.
             let mut subjects = Subjects::default();

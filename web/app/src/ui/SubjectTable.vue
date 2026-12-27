@@ -3,7 +3,9 @@
 // 一覧"), in the columns of NCBI's "Sequences producing significant alignments"
 // (docs/web/ncbi_ui_mapping.md "Descriptions"): the title of the subject's outfmt 0 heading, the
 // values that NCBI's table gives it, as the engine wrote them (a subject without a row in NCBI's
-// table has cells empty to the eye, which say why in their title and to screen readers), its
+// table has cells empty to the eye, which say why in their title and to screen readers; a query
+// without letters has Query Cover N/A, as NCBI's tabular qcovs without -query_loc, and no number
+// to sort by), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
 // which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of

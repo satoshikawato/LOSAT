@@ -1559,11 +1559,13 @@ struct RecordedPart {
     /// The values of NCBI's description table of the hit list's subjects
     /// (`FormatObserver::subject_scores`).
     subject_scores: Vec<losat::web_adapter::SubjectScores>,
-    /// psiblast's PHI-BLAST call (`-phi_pattern`): the pattern occurrence (1-based) of each HSP of
-    /// the hit list, by its index there (`FormatObserver::phi_occurrences`); `None` otherwise.
-    occurrences: Option<Vec<u32>>,
+    /// psiblast's PHI-BLAST call (`-phi_pattern`): the result that reports each HSP of the hit
+    /// list, its query and pattern occurrence (1-based), by its index there
+    /// (`FormatObserver::phi_occurrences`); `None` otherwise.
+    occurrences: Option<Vec<losat::web_adapter::PhiOccurrence>>,
     /// psiblast's PHI-BLAST call: the 1-based positions of every occurrence of the pattern in
-    /// each searched query, by the engine's query index (`FormatObserver::phi_pattern_positions`).
+    /// each searched query batch, by the engine's index of the query that heads the batch's
+    /// report (`FormatObserver::phi_pattern_positions`).
     pattern_positions: Vec<(usize, Vec<u64>)>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
@@ -1590,7 +1592,7 @@ impl RecordedPart {
     /// The pattern occurrence (1-based) of the HSP `index` of the hit list; `None` outside a
     /// PHI-BLAST round.
     fn occurrence(&self, index: HspIndex) -> Option<u32> {
-        self.occurrences.as_ref()?.get(index).copied()
+        Some(self.occurrences.as_ref()?.get(index)?.number)
     }
 
     fn subject_index(&self, hit_s_idx: u32) -> u32 {
@@ -1739,7 +1741,7 @@ impl FormatObserver for RangeRecorder {
 
     // The records name each PHI-BLAST HSP's occurrence (`emit_hit_records`), as the library's
     // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<losat::web_adapter::PhiOccurrence>) {
         self.current_mut().occurrences = Some(occurrences);
     }
 
@@ -3388,7 +3390,18 @@ fn emit_hit_records(
     for (part, hits) in recorder.parts.iter().zip(parts_hits) {
         for (local_index, record) in hits.iter().enumerate() {
             let hit = &record.hit;
-            let q_idx = part.registered_query(hit.q_idx, ordinals);
+            // A PHI-BLAST HSP is the record of the query whose result reports it, with that
+            // query's length (`PhiOccurrence`: with `-query_loc` the interval's as given, which
+            // `hit.query_length` is in the other searches), as the library's `HspRecord`
+            // (decision D-78-Q1). Null: a query without letters, searched without `-query_loc`.
+            let phi = part
+                .occurrences
+                .as_ref()
+                .and_then(|occurrences| occurrences.get(local_index));
+            let (reported, query_length) = phi.map_or((hit.q_idx, hit.query_length), |phi| {
+                (phi.query, phi.query_length)
+            });
+            let q_idx = part.registered_query(reported, ordinals);
             let rank = ranks.entry((q_idx, part.round)).or_default();
             let s_idx = part.subject_index(hit.s_idx);
             let _ = write!(
@@ -3410,10 +3423,7 @@ fn emit_hit_records(
             lines.push_str(",\"subject_frame\":");
             json::optional(&mut lines, record.subject_frame);
             lines.push_str(",\"query_length\":");
-            json::optional(
-                &mut lines,
-                (hit.query_length > 0).then_some(hit.query_length),
-            );
+            json::optional(&mut lines, (query_length > 0).then_some(query_length));
             lines.push_str(",\"subject_length\":");
             json::optional(&mut lines, record.subject_length);
             lines.push_str(",\"query_aligned\":");
@@ -3432,12 +3442,12 @@ fn emit_hit_records(
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
             }
-            if let Some(occurrence) = part.occurrence(local_index) {
-                let _ = write!(lines, ",\"occurrence\":{occurrence}");
+            if let Some(phi) = phi {
+                let _ = write!(lines, ",\"occurrence\":{}", phi.number);
                 if let Some((_, positions)) = part
                     .pattern_positions
                     .iter()
-                    .find(|(query, _)| *query == hit.q_idx as usize)
+                    .find(|(query, _)| *query == phi.query as usize)
                 {
                     lines.push_str(",\"occurrences\":[");
                     for (at, position) in positions.iter().enumerate() {
@@ -3498,8 +3508,10 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
                     None => lines.push_str("null"),
                 }
             }
+            // Null also for a query without letters (`TableRow::query_cover`), whose text is
+            // `N/A`.
             lines.push_str(",\"query_cover\":");
-            json::optional(&mut lines, row.map(|row| row.query_cover));
+            json::optional(&mut lines, row.and_then(|row| row.query_cover));
             lines.push_str(",\"text\":");
             match row.map(|row| row.text()) {
                 Some(text) => {

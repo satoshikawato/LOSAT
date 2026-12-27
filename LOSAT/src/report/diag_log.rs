@@ -80,8 +80,12 @@ enum Post {
     Save(SaveMark),
     /// Lines that a run of the BLAST archive alone posts here and the call's first format does
     /// not (`Posts::archive_alone`): the archive's handle saves them, and they show nothing on
-    /// the diagnostics.
-    ArchiveAlone(Vec<u8>),
+    /// the diagnostics. A line that NCBI posts once per process, as `Once`'s: `posted_by` has the
+    /// throw answers whose run alone posted it at a load before.
+    ArchiveAlone {
+        lines: Vec<u8>,
+        posted_by: Vec<usize>,
+    },
 }
 
 /// A save of a file that NCBI makes at one place among its posts (`Posts::save`): made once, by
@@ -238,13 +242,24 @@ impl Posts {
     /// `common::database::CallUtf8::post`). The archive's handle saves them where the
     /// diagnostics stream would save them now (`ArchiveHandle::feed`: held for an archive written
     /// after the first format, `ArchiveHandle::at_query`); nothing of them shows on the
-    /// diagnostics (`write`, `text`, `has_text`).
-    pub fn archive_alone(lines: Vec<u8>) -> Self {
+    /// diagnostics (`write`, `text`, `has_text`). A later format whose run makes that read and not
+    /// that load writes them too (`write_own`), but for those of the throw answers `posted_by`,
+    /// whose run alone posted the warning at a load of its own before (as `once`'s).
+    pub fn archive_alone(lines: Vec<u8>, posted_by: Vec<usize>) -> Self {
         if lines.is_empty() {
             Self::new()
         } else {
-            Self(vec![Post::ArchiveAlone(lines)])
+            Self(vec![Post::ArchiveAlone { lines, posted_by }])
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+    /// Whether the run alone of a format posts a warning that NCBI posts once per process at the
+    /// search's read (`once`, `archive_alone`): not where the format's batches prefetch by the
+    /// other answer (`by_other`: its throw answer) and that answer is one of `posted_by`, whose
+    /// run posted it at a load before.
+    fn posts_at_read(posted_by: &[usize], by_other: Option<usize>) -> bool {
+        by_other.is_none_or(|answer| !posted_by.contains(&answer))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
@@ -364,7 +379,7 @@ impl Posts {
                 | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_)
-                | Post::ArchiveAlone(_) => self.0.push(post.clone()),
+                | Post::ArchiveAlone { .. } => self.0.push(post.clone()),
             }
         }
     }
@@ -404,7 +419,7 @@ impl Posts {
                 | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_)
-                | Post::ArchiveAlone(_) => posts.0.push(post.clone()),
+                | Post::ArchiveAlone { .. } => posts.0.push(post.clone()),
             }
         }
         posts
@@ -430,8 +445,9 @@ impl Posts {
     /// search's read of it, which a load of the first format's posted before): a format whose
     /// batches do not prefetch where the first format's do is a Seq-align format, whose run reads
     /// no subject, as the archive's (`common::database::PrefetchFormat::reads_at`). The warning of
-    /// the search's read that NCBI posts once per process (`Post::Once`) is a line of every format
-    /// but those of an answer whose run posted it at a load before.
+    /// the search's read that NCBI posts once per process (`Post::Once`, `Post::ArchiveAlone`) is
+    /// no line of the formats of an answer whose run posted it at a load before
+    /// (`posts_at_read`).
     pub(crate) fn write_own(
         &self,
         reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
@@ -457,12 +473,13 @@ impl Posts {
                 Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
                     posts.write_reads(reads, &mut own)?
                 }
-                Post::ArchiveAlone(lines) if reads.is_none() || by_other.is_some() => {
+                Post::ArchiveAlone { lines, posted_by }
+                    if (reads.is_none() || by_other.is_some())
+                        && Self::posts_at_read(posted_by, by_other) =>
+                {
                     own.sink.write_all(lines)?
                 }
-                Post::Once { lines, posted_by }
-                    if by_other.is_none_or(|answer| !posted_by.contains(&answer)) =>
-                {
+                Post::Once { lines, posted_by } if Self::posts_at_read(posted_by, by_other) => {
                     own.sink.write_all(lines)?
                 }
                 _ => {}
@@ -494,15 +511,15 @@ impl Posts {
                 Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
                     led.first_format(posts);
                 }
-                Post::ArchiveAlone(lines) if by_other.is_some() => {
+                Post::ArchiveAlone { lines, posted_by }
+                    if by_other.is_some() && Self::posts_at_read(posted_by, by_other) =>
+                {
                     // A line of this run alone, which the archive's handle holds as any line.
-                    let (lines, posted_by) = (lines.clone(), Vec::new());
+                    let (lines, posted_by) = (lines.clone(), posted_by.clone());
                     led.0.push(Post::Once { lines, posted_by });
                 }
-                Post::Once { lines, posted_by }
-                    if by_other.is_some_and(|answer| posted_by.contains(&answer)) =>
-                {
-                    led.append(&Self::archive_alone(lines.clone()));
+                Post::Once { lines, posted_by } if !Self::posts_at_read(posted_by, by_other) => {
+                    led.append(&Self::archive_alone(lines.clone(), posted_by.clone()));
                 }
                 Post::Later(_) if !later.is_empty() => {
                     led.query_result_lines(&std::mem::take(&mut later), true, false);
@@ -595,7 +612,7 @@ impl Posts {
                     | Post::Save(_)
                     | Post::Later(_)
                     | Post::OtherAnswer(..)
-                    | Post::ArchiveAlone(_)
+                    | Post::ArchiveAlone { .. }
                     | Post::Lines(_)
                     | Post::Once { .. }
                     | Post::Whole { .. }
@@ -635,7 +652,7 @@ impl Posts {
             | Post::Later(_)
             | Post::OtherAnswer(..)
             | Post::Save(_)
-            | Post::ArchiveAlone(_) => false,
+            | Post::ArchiveAlone { .. } => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
@@ -666,7 +683,7 @@ impl Posts {
                 | Post::Later(_)
                 | Post::OtherAnswer(..)
                 | Post::Save(_)
-                | Post::ArchiveAlone(_) => {}
+                | Post::ArchiveAlone { .. } => {}
             }
         }
         text
@@ -726,8 +743,9 @@ impl Posts {
                         .release_through(mark.first, diagnostics, archive)?
                 }
                 // None is the diagnostics' (`later`, `other_answer`, `archive_alone`).
-                (Post::Later(_) | Post::OtherAnswer(..), _) | (Post::ArchiveAlone(_), None) => {}
-                (Post::ArchiveAlone(lines), Some(handle)) => handle.feed(lines),
+                (Post::Later(_) | Post::OtherAnswer(..), _) | (Post::ArchiveAlone { .. }, None) => {
+                }
+                (Post::ArchiveAlone { lines, .. }, Some(handle)) => handle.feed(lines),
                 (Post::Save(SaveMark(save)), _) => {
                     let save = save
                         .lock()

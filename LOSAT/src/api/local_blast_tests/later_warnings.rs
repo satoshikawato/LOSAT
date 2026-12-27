@@ -16,6 +16,10 @@ use crate::cli::{try_parse_from, Cli, Commands};
 
 const PROGRAMS: [&str; 5] = ["blastn", "blastp", "blastx", "tblastn", "tblastx"];
 
+/// A subject id that outfmt 0 is refused for: longer than the 65 bytes of a description
+/// (`common::database::refuse_described_records`).
+const LONG_ID: &str = "gnl|jjjjjjjjjjjjjjjjjjjj|zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+
 /// One search of a program: its inputs and its options.
 struct Search {
     program: &'static str,
@@ -308,6 +312,55 @@ fn the_first_written_format_writes_the_query_warnings_after_a_refused_one() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// The same where the first format fails alone after the queries' warnings were made for it: outfmt
+// 0 (`LONG_ID`), which writes them, before outfmt 8, which does not, and the BLAST archive, which
+// does not, before outfmt 0, on subject records that NCBI's scope takes for one where it looks
+// them up one by one (`db_subject::refuse_weak_batches`). The first written format's own run
+// decides (`ReportOutputs::lead_posts`; line WQA's walk F2, review R-2426b, L1, 2026-12-27).
+#[test]
+fn the_first_written_format_writes_its_query_warnings_after_a_late_refusal() {
+    let assert_as_without = |search: &Search, formats: &[&str]| {
+        let program = search.program;
+        let given = search.run_as(formats, true, FormatRefusal::FailsAlone);
+        let mut refused = vec![false; formats.len()];
+        refused[0] = true;
+        assert_eq!(given.refused, refused, "{program} {formats:?}");
+        let without = search.run(&formats[1..], true);
+        assert_eq!(
+            given.diagnostics, without.diagnostics,
+            "{program} {formats:?}"
+        );
+        assert_eq!(given.later[1..], without.later, "{program} {formats:?}");
+        assert!(
+            without.later.iter().any(|text| text.contains("qempty")),
+            "{program} {formats:?}"
+        );
+    };
+    for program in PROGRAMS {
+        let described = search(program, LONG_ID, &["-parse_deflines"]);
+        assert_as_without(&described, &["0", "8", "6"]);
+        assert_as_without(&described, &["0", "6", "8"]);
+    }
+    for program in ["tblastn", "tblastx"] {
+        let mut listed = search(program, "gb|CCC00020|", &["-parse_deflines"]);
+        let subject = std::fs::read(&listed.subject.0).expect("the subject");
+        let letters = &subject[subject
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .expect("a title")..];
+        let letters: Vec<u8> = (letters.iter().copied())
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect();
+        listed.subject = TempFasta::new(
+            &format!("later_{program}_weak.fa"),
+            &[("gb|CCC00020|", &letters), ("gb|CCC00020.1|", &letters)],
+        );
+        assert_as_without(&listed, &["11", "0"]);
+        assert_as_without(&listed, &["11", "0", "8", "6"]);
+    }
+}
+
 // A receiver holds its format's warnings in the queries' order, each once: those of the first and
 // of the last query, which have no residues, around the report of the second (review r2 of this
 // change, L3, 2026-11-20).
@@ -334,8 +387,6 @@ fn a_receiver_holds_the_warnings_of_several_queries_in_their_order() {
 // (review r1 of this change, M1, 2026-11-20).
 #[test]
 fn a_later_format_refused_before_its_reports_gives_no_query_warnings() {
-    const LONG_ID: &str =
-        "gnl|jjjjjjjjjjjjjjjjjjjj|zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
     for program in PROGRAMS {
         let search = search(program, LONG_ID, &["-parse_deflines"]);
         let given = search.run(&["5", "0"], true);

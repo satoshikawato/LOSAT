@@ -3463,8 +3463,7 @@ fn write_pssm_messages(
     if outputs.formats.is_empty() && first_line {
         return outputs.diagnostics.write_all(&messages[0]);
     }
-    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
-    let lead_apart = lead.is_some_and(|lead| masked.contains(&lead));
+    let lead_apart = (outputs.lead()).is_some_and(|lead| masked.contains(&lead));
     let mut writes = first_line && !(lead_apart && outputs.later_warnings.is_some());
     for (index, format) in outputs.formats.iter().enumerate() {
         if masked.contains(&index) || format.refusal.refused() {
@@ -3473,8 +3472,9 @@ fn write_pssm_messages(
         if std::mem::take(&mut writes) {
             outputs.diagnostics.write_all(&messages[index])?;
         }
-        if let Some(receivers) = outputs.later_warnings.as_deref_mut() {
-            receivers[index].extend_from_slice(&messages[index]);
+        let receivers = outputs.later_warnings.as_deref_mut();
+        if let Some(receiver) = receivers.and_then(|receivers| receivers.get_mut(index)) {
+            receiver.extend_from_slice(&messages[index]);
         }
     }
     Ok(())

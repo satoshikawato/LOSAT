@@ -670,8 +670,8 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
 
 /// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
 /// record's (`query_warnings::messages_of`): each replaces the one made with the query's own
-/// messages. Every query has one line of `later_lines` where they are kept. rpsblast over several volumes writes none
-/// of its messages.
+/// messages. Every query has one line of `later_lines` where they are kept. rpsblast over several
+/// volumes writes none of its messages.
 #[cold]
 #[inline(never)]
 fn fix_repeat_warnings(
@@ -981,7 +981,7 @@ pub(super) struct ReportedPrefetch {
     /// The posts of each batch's prefetch of the other answer of NCBI's `s_PreFetchSeqs`, by the
     /// batch's first query (`other_answer_prefetch_posts`), of each throw answer whose formats
     /// prefetch by it (by the answer's index, each its own run alone), which only a later format
-    /// of that answer writes (`query_warnings::with_other_answer`).
+    /// of that answer writes (`Posts::other_answer`).
     pub(super) other_posts: Vec<(usize, Vec<(usize, crate::report::diag_log::Posts)>)>,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
     /// What NCBI writes while it makes the PSSMs of `-out_pssm`, by throw answer (its index) and
@@ -3008,7 +3008,9 @@ type BatchPosts = Vec<(usize, crate::report::diag_log::Posts)>;
 /// of each throw answer of them makes them, up to its batch whose prefetch stops
 /// (`other_call_reads`): each in that run's own state of the lookups and posts
 /// (`TaxdbRun::as_answer_run`; line WQA's walk F2, piece (d), open points 2 and 3), by answer
-/// (`ReportedPrefetch::other_posts`); and the texts of the PSSMs' loads by throw answer, for the
+/// (`ReportedPrefetch::other_posts`; none of an answer none of whose formats still stays, as the
+/// formats that a line apart of a psiblast query's rounds writes, whose own rounds make these loads
+/// in that state); and the texts of the PSSMs' loads by throw answer, for the
 /// round's next PSSM (`give_round_texts`) and `-out_pssm`'s (`file_read_messages`), `first_texts`
 /// those of the call's own reads.
 /// `reads_as`: how the report of a format reads the subjects one by one; `None` where the call's
@@ -3048,6 +3050,9 @@ fn other_answers_texts(
     };
     let formats_of = |answer| answer_formats(answers, prep.format_plans.len(), answer);
     for (answer, of) in (answers.answers().iter().enumerate()).filter(|(_, of)| of.by_other) {
+        if none_stays(refusals, formats_of(answer)) {
+            continue;
+        }
         // The answer's reports read the subjects one by one as its first format does, whose walk
         // is the answer's (`call_hit_loads`).
         let one_by_one = formats_of(answer)
@@ -3116,14 +3121,13 @@ fn file_read_messages(
     pssm_texts: &[(usize, PssmLoadTexts)],
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
 ) -> Result<Vec<(usize, FileReadMessages)>> {
-    use crate::report::query_bioseq::FormatRefusals as _;
     let mut by_answer = Vec::new();
     if prep.outputs.later_warnings.is_none() || prep.pssm_making.files.is_none() {
         return Ok(by_answer);
     }
     let formats_of = |answer| answer_formats(answers, prep.format_plans.len(), answer);
     for (answer, walk) in walks.iter().enumerate() {
-        if formats_of(answer).all(|format| refusals.refused(format)) {
+        if none_stays(refusals, formats_of(answer)) {
             continue;
         }
         let texts = (pssm_texts.iter()).find(|(of, _)| *of == answer);
@@ -3235,6 +3239,16 @@ pub(super) fn answer_formats(
     answer: usize,
 ) -> impl Iterator<Item = usize> + '_ {
     (0..formats).filter(move |&format| answers.answer_of(format) == answer)
+}
+
+/// Whether none of the formats `formats` of a throw answer still stays: each has failed alone, or
+/// is one of a line apart of a psiblast query's rounds (`FormatRefusal::other_line`).
+fn none_stays(
+    refusals: &crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    mut formats: impl Iterator<Item = usize>,
+) -> bool {
+    use crate::report::query_bioseq::FormatRefusals as _;
+    formats.all(|format| refusals.refused(format))
 }
 
 /// The posts `posts` of the run alone of the formats `formats` (`other_answer_prefetch_posts`), or,

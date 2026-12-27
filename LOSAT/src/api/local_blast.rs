@@ -1585,10 +1585,33 @@ impl<'a> ReportOutputs<'a> {
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
         !self.later_search()
             && self
-                .formats
-                .iter()
-                .find(|format| !format.refusal.refused())
-                .is_none_or(FormatOutput::writes_query_warnings)
+                .lead()
+                .is_none_or(|lead| self.formats[lead].writes_query_warnings())
+    }
+
+    /// The first written format: the first that has not failed alone (`FormatRefusal::refused`).
+    pub(crate) fn lead(&self) -> Option<usize> {
+        self.formats
+            .iter()
+            .position(|format| !format.refusal.refused())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+    /// The posts of each query (`posts`, made for the call's first format) as the first written
+    /// format (`lead`) writes them to the diagnostics (`query_warnings::lead_posts`), at the
+    /// place where a program starts to write its formats, after its last refusal before them.
+    /// `by_other`: the throw answer of a format whose batches prefetch by the other answer of
+    /// NCBI's `s_PreFetchSeqs`.
+    pub(crate) fn lead_posts<'p>(
+        &self,
+        posts: &'p [crate::report::diag_log::Posts],
+        by_other: impl Fn(usize) -> Option<usize>,
+    ) -> std::borrow::Cow<'p, [crate::report::diag_log::Posts]> {
+        let lead = self.lead().filter(|&lead| lead > 0);
+        crate::report::query_warnings::lead_posts(
+            posts,
+            lead.map(|lead| (by_other(lead), self.first_writes_query_warnings())),
+        )
     }
 
     /// Whether these outputs are a later search of their call (`html_posts` is given: `api::run`'s

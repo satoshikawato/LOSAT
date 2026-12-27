@@ -6060,8 +6060,8 @@ fn post_process_hits_and_write(
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
-    let lead_writes_query_warnings = outputs.first_writes_query_warnings();
     let by_other = other_answer::by_other(output_formats);
+    let lead_posts = outputs.lead_posts(query_warnings, |format| by_other[format]);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports: `q_idx` is
@@ -6074,11 +6074,6 @@ fn post_process_hits_and_write(
         }
     }
     // The warnings are written once, with the first format (`QueryWarnings`).
-    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
-    let lead_posts = crate::report::query_warnings::lead_posts(
-        query_warnings,
-        (lead.filter(|&lead| lead > 0)).map(|lead| (by_other[lead], lead_writes_query_warnings)),
-    );
     let mut warning_lines = Some(&*lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastn_xml`).

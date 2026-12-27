@@ -1740,7 +1740,8 @@ impl Utf8Read {
     /// `archive_prefetches`: a run of the archive alone prefetches too,
     /// `PrefetchFormat::reads_at`), the warning of this read for that archive alone
     /// (`Posts::archive_alone`, which shows nothing on the diagnostics: `Posts::has_text` tells
-    /// the post of `post`), once. The one producer of both.
+    /// the post of `post`), once; with the later formats' answers that posted it at a load of
+    /// their own, as `post`'s. The one producer of both.
     pub(crate) fn run_post(
         &self,
         db: &SeqDb,
@@ -1751,6 +1752,7 @@ impl Utf8Read {
             db.take_archive_utf8_post(archive_prefetches).then(|| {
                 crate::report::diag_log::Posts::archive_alone(
                     crate::seqid::ber::utf8_string_warning(program, &self.path),
+                    db.utf8_answers(),
                 )
             })
         })

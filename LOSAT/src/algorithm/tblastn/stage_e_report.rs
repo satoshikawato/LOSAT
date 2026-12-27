@@ -967,7 +967,8 @@ pub(super) fn render(
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // format's standard error (the diagnostics, or a later format's receiver where the caller
     // gives one) at every format.
-    let mut warning_lines = Some(query_posts);
+    let lead_posts = outputs.lead_posts(query_posts, |_| None);
+    let mut warning_lines = Some(&*lead_posts);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();

@@ -100,7 +100,7 @@ fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads
     let line = b"Warning: [blastp] (803.10) read\n";
     let mut prefetched = Posts::new();
     prefetched.first_format_lines(line);
-    let posts = vec![prefetched, Posts::archive_alone(line.to_vec())];
+    let posts = vec![prefetched, Posts::archive_alone(line.to_vec(), vec![2])];
     let own = |reads: bool, by_other: Option<usize>| -> Vec<u8> {
         let (mut report, mut receiver) = (Vec::new(), Vec::new());
         let mut warnings = QueryWarnings::of_posts(&[], None, &mut receiver).with_later_lines(
@@ -121,9 +121,17 @@ fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads
     assert_eq!(own(false, None), line);
     assert_eq!(own(false, Some(1)), line);
     assert_eq!(own(true, Some(1)), line);
+    // Outfmt 8 of the answer 2, whose run alone posted the line at a load of its own (psiblast's
+    // PSSM) before the read: no second one, also where it is the first written format.
+    assert_eq!(own(true, Some(2)), b"");
+    let led = |answer| crate::report::query_warnings::lead_posts(&posts, Some((answer, true)));
+    assert_eq!(led(Some(2))[1].text(), b"");
+    assert_eq!(led(Some(1))[1].text(), line);
     // A format that reads as the first: the text of the prefetch, once.
     assert_eq!(own(true, None), line);
-    assert!(Posts::archive_alone(line.to_vec()).text().is_empty());
+    assert!(Posts::archive_alone(line.to_vec(), Vec::new())
+        .text()
+        .is_empty());
 }
 
 // The posts that the first written format writes where the call's first one, which they were made
@@ -141,7 +149,7 @@ fn the_first_written_format_writes_its_own_run_s_posts() {
     posts.other_answer(1, &Posts::of_lines(line("other 1")));
     posts.other_answer(2, &Posts::of_lines(line("other 2")));
     posts.append(&Posts::once(line("once"), vec![1]));
-    posts.append(&Posts::archive_alone(line("archive")));
+    posts.append(&Posts::archive_alone(line("archive"), Vec::new()));
     let led = |lead| {
         let posts = [posts.clone()];
         let led = crate::report::query_warnings::lead_posts(&posts, lead);
@@ -167,6 +175,34 @@ fn the_first_written_format_writes_its_own_run_s_posts() {
     let kept = [kept];
     let led = crate::report::query_warnings::lead_posts(&kept, Some((None, true)));
     assert_eq!(led[0].text(), [line("reader"), line("result")].concat());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// The prefetch of the other answer (`Posts::other_answer`) comes where its own run makes it: after
+// the reader's messages of the batch and its titles' posts, before the query's result warnings
+// (`query_warnings::query_posts`; review R-2426b, L4, 2026-12-27).
+#[test]
+fn another_answers_prefetch_comes_after_the_readers_messages() {
+    let line = |text: &str| format!("Warning: [blastp] {text}\n").into_bytes();
+    let (reader, result) = (line("reader"), line("result"));
+    let mut other = Posts::new();
+    other.other_answer(1, &Posts::of_lines(line("other")));
+    let posts = crate::report::query_warnings::query_posts(
+        vec![reader.clone()],
+        Vec::new(),
+        vec![(0, Posts::of_lines(line("title"))), (0, other)],
+        Vec::new(),
+        false,
+        |_| reader.len(),
+        |_| 0,
+        std::slice::from_ref(&result),
+        None,
+        None,
+    );
+    let led = crate::report::query_warnings::lead_posts(&posts, Some((Some(1), true)));
+    let expected = [&reader[..], &line("title"), &line("other"), &result].concat();
+    assert_eq!(led[0].text(), expected);
 }
 
 // NCBI's warning that comes once per process, at the search's read, where the run alone of the

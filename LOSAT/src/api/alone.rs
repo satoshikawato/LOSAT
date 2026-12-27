@@ -503,8 +503,8 @@ impl ReportOutputs<'_> {
     /// call's first format has the call's diagnostics; the other is a later search of the call
     /// (`later_search`: its `-html` posts kept apart, `html_posts`, and its formats' queries'
     /// warnings going to their receivers, `later_warnings`, or nowhere), whose diagnostics repeat
-    /// the first's but for the posts that only its formats make (a later format's writer's own
-    /// lines, the archive's posts where it has no receiver): those follow the first search's in
+    /// the first's but for the posts that only its formats make (where the caller has no receivers,
+    /// a later format's writer's own lines and the archive's posts): those follow the first search's in
     /// the call's diagnostics, each post of the first search's matching one repeat (`new_posts`),
     /// then its `-html` posts. The hit list and the observer's events, each query's statistics
     /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one

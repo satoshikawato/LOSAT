@@ -2122,6 +2122,37 @@ fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// psiblast's outfmt 8 after a table, two rounds a query: its run alone does not prefetch and posts
+// the warning at the load of q0's PSSM, so not again at the search's read of q1's hit, which the
+// archive's run posts it at (`Posts::archive_alone`'s `posted_by`; NCBI BLAST+ 2.17.0, two runs:
+// one (803.10) with outfmt 6, 6 of these fields, 8 and 11; review R-2426b, L2, 2026-12-27). A
+// caller's receivers may be fewer than its formats (L6).
+#[test]
+fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
+    let test = "a_later_format_holds_the_utf8_warning_of_its_pssms_load_once";
+    if !in_taxdb_child(test, "good") {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let query = "tests/db_search/t5/hd_q.faa";
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-db", &database];
+    argv.extend(["-evalue", "1e-5", "-num_iterations", "2"]);
+    let formats = ["6 qseqid evalue bitscore", "8"];
+    let (refused, later) = assert_receivers_as_alone(&argv, &formats);
+    assert_eq!(refused, [None, None]);
+    for own in &later {
+        let own = String::from_utf8_lossy(own);
+        assert_eq!(own.matches("(803.10)").count(), 1, "{own:?}");
+    }
+    let mut first = vec![Vec::new()];
+    let marked = [(formats[0], false), (formats[1], true)];
+    let called = search_called(&argv, &marked, false, Some(&mut first), None);
+    assert_eq!(called.result, Ok(()));
+    assert_eq!(first[0], later[0], "the one receiver given");
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // The same where the search's own read of a later batch posts the warning too: NCBI posts it once
 // per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
 // prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`
@@ -2527,9 +2558,11 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let queries = TempFasta(temp_path("stays_q.faa"));
-    let mut records = std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa");
-    records.extend(std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa"));
-    std::fs::write(&queries.0, records).expect("the queries");
+    let refused_query = std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa");
+    let hitting = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
+    let second = (1..hitting.len())
+        .find(|&at| hitting[at] == b'>')
+        .expect("a second query");
     let query = queries.0.display().to_string();
     let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
     let file = TempFasta(temp_path("stays.pssm"));
@@ -2556,19 +2589,27 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
             .count()
     };
     let formats = [("2", true), ("8", false)];
-    let (refused, later) = assert_marked_receivers_as_alone(&argv, &formats);
-    assert!(
-        refused[0].is_some() && refused[1].is_none(),
-        "{refused:?}: outfmt 2 alone fails"
-    );
-    assert_eq!(count(&later[1]), 1, "outfmt 8's receiver");
-    let mut receivers = vec![Vec::new(); formats.len()];
-    let posts = search_called(&argv, &formats, false, Some(&mut receivers), None).posts;
-    assert_eq!(
-        count(&posts),
-        count(&receivers[0]) + count(&receivers[1]),
-        "the diagnostics hold what the receivers copy"
-    );
+    // The query whose PSSM posts the text is an earlier one, then the last: its text and the save
+    // of its file come where outfmt 8 ends, which writes no epilog (review R-2426b, L5).
+    for hitting in [&hitting[..], &hitting[..second]] {
+        std::fs::write(&queries.0, [&refused_query, hitting].concat()).expect("the queries");
+        let (refused, later) = assert_marked_receivers_as_alone(&argv, &formats);
+        assert!(
+            refused[0].is_some() && refused[1].is_none(),
+            "{refused:?}: outfmt 2 alone fails"
+        );
+        assert_eq!(count(&later[1]), 1, "outfmt 8's receiver");
+        let _ = std::fs::remove_file(&file.0);
+        let mut receivers = vec![Vec::new(); formats.len()];
+        let posts = search_called(&argv, &formats, false, Some(&mut receivers), None).posts;
+        assert_eq!(
+            count(&posts),
+            count(&receivers[0]) + count(&receivers[1]),
+            "the diagnostics hold what the receivers copy"
+        );
+        let saved = std::fs::read(&file.0).expect("the last query's PSSM file");
+        assert!(!saved.is_empty(), "the last query's PSSM");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288

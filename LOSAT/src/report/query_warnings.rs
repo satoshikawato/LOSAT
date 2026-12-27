@@ -1956,7 +1956,10 @@ fn before_report(
 /// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
-/// `TitleReads::Prefetched`, are of a call of one format only.)
+/// `TitleReads::Prefetched`, are of a call of one format only.) The posts of the prefetches of the
+/// other answer of `s_PreFetchSeqs`, which only a later format whose batches prefetch by it writes
+/// (`Posts::other_answer`), come after those of `titles` in that list: the place of its own run's
+/// prefetch, in whose batch the first format does not prefetch.
 /// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
 /// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
 /// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
@@ -2033,39 +2036,8 @@ pub fn query_posts(
     posts
 }
 
-/// Adds to the posts of each query (`query_posts`) the posts of the batch prefetches of the other
-/// answer of NCBI's `s_PreFetchSeqs` (`other`, by the batch's first query: the prefetch of the
-/// batches of a later format that prefetches where the call's first format does not,
-/// `common::database::FormatBatches::by_other`), each at the front of its query's posts, before
-/// the query's result warnings, where that format's own run makes them (`Posts::other_answer`,
-/// which only such a format's own lines write, `Posts::write_own`), of the throw answer `answer`
-/// whose formats' run alone makes them. A prefetch whose batch starts after the last query's
-/// posts goes with that query (line WQA's walk F2, open point (ii), piece (d), 2026-12-24).
-pub fn with_other_answer(posts: &mut Vec<Posts>, answer: usize, mut other: Vec<(usize, Posts)>) {
-    other.retain(|(_, prefetch)| !prefetch.is_empty());
-    if other.is_empty() {
-        return;
-    }
-    other.sort_by_key(|&(first, _)| first);
-    let last = posts.len().saturating_sub(1);
-    let mut fronts: Vec<Posts> = vec![Posts::new(); posts.len().max(1)];
-    for (first, prefetch) in other {
-        fronts[first.min(last)].other_answer(answer, &prefetch);
-    }
-    if posts.is_empty() {
-        posts.push(Posts::new());
-    }
-    for (query, front) in posts.iter_mut().zip(fronts) {
-        if !front.is_empty() {
-            let mut placed = front;
-            placed.append(query);
-            *query = placed;
-        }
-    }
-}
-
 /// The posts of each query (`posts`, made for the call's first format) as the first written
-/// format writes them to the diagnostics (`Posts::led_by`): `lead` gives, where that is a later
+/// format writes them to the diagnostics (`Posts::led_by`; `ReportOutputs::lead_posts`): `lead` gives, where that is a later
 /// format, the ones before it having failed alone, its throw answer where its batches prefetch by
 /// the other answer of NCBI's `s_PreFetchSeqs`, and whether it writes the queries' result
 /// warnings. The posts themselves, not copied, where the call's first format is written.

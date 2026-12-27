@@ -15439,7 +15439,6 @@ fn report_call(
     reports: &BlastpReports<'_>,
 ) -> Result<()> {
     let later_search = outputs.later_search();
-    let lead_writes_query_warnings = outputs.first_writes_query_warnings();
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
     let SearchedCall {
@@ -15637,23 +15636,21 @@ fn report_call(
     // (`psiblast_pssms`): the warnings of its reads and the posts of the file's write
     // (`PssmFiles::take_read_warnings`) come before the next query's warnings, and the last
     // query's after its report, before the epilog (psiblast_app.cpp:304-308, 319-321 and 562,
-    // `PrintEpilog`; review 2 of line DBID pssmread, H4), where the first format's writer puts them
+    // `PrintEpilog`; review 2 of line DBID pssmread, H4), where the first written format's writer puts them
     // (`QueryWarnings::after_last_query`, `BlastpReport::writes_after_last_query`; the others have
     // no epilog, or psiblast refuses them: after the reports).
     let mut pssm_posts_after = crate::report::diag_log::Posts::new();
     // Those posts at the start of each query's posts, before the reader's messages of its batch
     // (`query_posts` below).
     let mut pssm_posts_before: Vec<crate::report::diag_log::Posts> = Vec::new();
+    let lead_plan = outputs.lead().and_then(|lead| format_plans.get(lead));
     if let Some(files) = psiblast_pssms.as_mut() {
         prefetched.lead_pssm_messages(outputs, files);
         let queries = query_warning_lines.len();
         for (query, posts) in files.take_read_warnings() {
             let before = if query + 1 < queries {
                 query + 1
-            } else if format_plans
-                .first()
-                .is_some_and(|outfmt| outfmt.writes_after_last_query())
-            {
+            } else if lead_plan.is_some_and(|outfmt| outfmt.writes_after_last_query()) {
                 query_warning_lines.resize(queries + 1, Vec::new());
                 queries
             } else {
@@ -15764,6 +15761,17 @@ fn report_call(
     // (after psiblast's warnings of the PSSM reads of the query before), in its first query
     // (`query_warnings::query_posts`). Those of the batch whose search throws follow its reader
     // messages after the formats' prologs (below).
+    // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
+    // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`), after the
+    // title posts.
+    let mut title_posts = std::mem::take(&mut prefetched.title_posts);
+    for (answer, batches) in std::mem::take(&mut prefetched.other_posts) {
+        title_posts.extend(batches.iter().map(|(first, own)| {
+            let mut posts = crate::report::diag_log::Posts::new();
+            posts.other_answer(answer, own);
+            (*first, posts)
+        }));
+    }
     let mut query_posts = crate::report::query_warnings::query_posts(
         query_warning_lines,
         reports
@@ -15774,7 +15782,7 @@ fn report_call(
             .chain(std::mem::take(&mut prefetched.search_posts))
             .collect(),
         // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
-        std::mem::take(&mut prefetched.title_posts),
+        title_posts,
         std::mem::take(&mut prefetched.posts),
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
@@ -15809,21 +15817,12 @@ fn report_call(
             *after = posts;
         }
     }
-    // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
-    // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`).
-    for (answer, posts) in std::mem::take(&mut prefetched.other_posts) {
-        crate::report::query_warnings::with_other_answer(&mut query_posts, answer, posts);
-    }
     // The throw answer of a format whose batches prefetch by the other answer.
     let by_other_of = |format: usize| {
         let answer = prefetched.answers.answer_of(format);
         (prefetched.answers.answers()[answer].by_other).then_some(answer)
     };
-    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
-    let lead_posts = crate::report::query_warnings::lead_posts(
-        &query_posts,
-        (lead.filter(|&lead| lead > 0)).map(|lead| (by_other_of(lead), lead_writes_query_warnings)),
-    );
+    let lead_posts = outputs.lead_posts(&query_posts, by_other_of);
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).

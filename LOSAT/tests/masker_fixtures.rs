@@ -1798,7 +1798,138 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
     },
-    // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
+    // A Seq-align subject whose lookup in the database throws on the id itself (gnl|PIG|abc, a
+    // general id of a string tag), at -outfmt 6 (line DBID pig-bf-throws): NCBI's prefetch warns,
+    // its scope gets no Bioseq, and it stops with the same null-pointer exception at the first
+    // row's subject accession, after the row's first field.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pig_rps_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // The same with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): no warning before it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "piglim_rps_0_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // Such a subject at -outfmt 0 with -show_gis: its description line prints a GI that NCBI never
+    // sets, as that of a subject that nothing holds (`r_bn_subjlcl_gis0`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigo_aaa_qm_0_gis",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "of a subject Seq-id whose lookup in the database throws on the id itself",
+    },
+    // An object after one with such a subject, where the database sequences that NCBI's prefetch
+    // loaded before the throw decide what it does (review 2 S1): NCBI posts the bad bytes of a
+    // definition line in the wrong place only where such a sequence was read.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_dl_6e",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Bad char [0xC3] in string",
+        losat_err: "the database sequences that NCBI BLAST+'s prefetch loads before the throw",
+    },
+    // The same where the object's subject has a second id of such a sequence: NCBI's data loader
+    // gives the sequence for it only if it was loaded (here it was not: a second warning).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_ids_6e",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
+        losat_err: "data loader gives that sequence for the id only if it was loaded",
+    },
+    // The second id in a report where NCBI's order of loads decides, which LOSAT does not follow:
+    // only the row's own query id loads its sequence (`pigl_rowac_*`); the description table reads
+    // the id before a later hit's load gives it to the alignments, or a sort puts that hit first
+    // (`pigl_late_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`),
+    // `-sorthits`' (`pigl_unr_*`, `pigl_axs_*`); and with more descriptions than alignments
+    // (`pigl_axl_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_ac_0_17",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid choice selection",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_late_0_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_unr_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axs_0_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axl_0_d3a2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).
     RefusedRow {
@@ -3564,6 +3695,290 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
+    },
+    // A subject Bioseq whose own definition lines (an `ASN1_BlastDefLine` user object) NCBI's
+    // reader posts a message about (at each read for a title byte outside ' ' to '~', once per
+    // process for a UTF8String title), and a subject that two Seq-aligns find by different ids
+    // whose Hits NCBI names by each Hit's own id (unreadable lines; in XML2 and JSON also a taxid
+    // that the taxonomy database lacks or a line without a Seq-id): NCBI's bytes, LOSAT's refusal.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f6t",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_utf_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "UTF8String data for VisibleString member Blast-def-line-set.E.title",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_utf_f6t",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "UTF8String data for VisibleString member Blast-def-line-set.E.title",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_hit2_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_hit2_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_h2ux_tax_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_h2lx_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    // A subject Bioseq's own one-line set whose outfmt 0 alignment heading NCBI writes from the
+    // lines otherwise than from the Bioseq (a local id Subject_N; an ordinal id gnl|BL_ORD_ID|N
+    // without -html; a versioned accession without a GI under -html), and a set NCBI's reader
+    // throws on where outfmt 0 writes NCBI's catch: NCBI's bytes, LOSAT's refusal.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0h_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0_blo_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0h_acc_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bl2_0_bad_bdl_def_line",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose definition lines NCBI BLAST+'s reader throws on",
+    },
+    // A use_this_seqid string that is no GI, on the second HSP of a hit (in/d74_lbh.asn): the
+    // description table reads the scores of every HSP, which convert the string, and NCBI's
+    // report ends there.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_lbh_3",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc' to Int8",
+        losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
+    },
+    // The same string where the sort of -sorthits compares two hits (in/d74_lbad.asn): the scores
+    // that it reads convert the string.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_lbad_3ds1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc' to Int8",
+        losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
+    },
+    // A use_this_seqid list, written by hand, on a database sequence without parsed Seq-ids
+    // (in/d74_lord.asn): NCBI drops its heading, whose id gnl|BL_ORD_ID|0 the list does not name.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_lord_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "database sequence without parsed Seq-ids",
+    },
+    // A -subject Bioseq's own definition lines of which a part of the report writes other bytes
+    // than of the Bioseq: outfmt 0's heading several lines (d74_otw, d74_ol2, d74_xe1) or one of
+    // another title (d74_ti); the description line another id (d74_d1; d74_ol2o, by a use_this_seqid list),
+    // whose title NCBI asks its servers for, another GI with -show_gis (d74_ogi), a link with the
+    // line's taxid (d74_olt), or a set with a line without a Seq-id (d74_one).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_otw_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ol2_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_xe1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ti_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    // A line without a Seq-id beside the one that the heading's list keeps, and the description
+    // line of the Seq-align that -sorthsps puts first, whose id has no version (NCBI asks its
+    // servers there).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_n2_0nd",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_cb_0s3na",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_d1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ol2o_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ogi_1g",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_olt_1hu",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_one_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    // Such lines of a Bioseq whose title LOSAT does not make (d74_u1): refused for the title.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_u1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "features of a Seq-table",
+    },
+    // -outfmt 18 titles an untitled line by its Bioseq, whose Seq-table NCBI's generator reads: it
+    // may throw there (in/d74_ot1.asn: the columns stay narrow) or not (in/d74_u1.asn,
+    // in/d74_u5.asn).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_u1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_u5_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ot1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
     },
     // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
     // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):

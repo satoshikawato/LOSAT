@@ -43,6 +43,7 @@ owner	ScopeLoads	HitLoads' answers in the scope of one report (line DBID-HLB hlb
 owner	RunLoads	the walk's loads of one run	-
 owner	CallReads	the prefetched reads of one call	-
 owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
+owner	FindsAtPrefetch	the queries of a scope of -parse_deflines ids at a batch's prefetch, which PrefetchQueries asks (seqid/relation.rs)	feature/dbid-pig-rps-range
 owner	QueryBioseqs	the found and shown queries (XT renames it FoundShown)	-
 owner	FoundShown	XT's name of QueryBioseqs	-
 owner	SeenFrom	the found queries of one report (XT renames it FoundFrom)	-
@@ -69,6 +70,9 @@ not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 40
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
 not-a-site	ScopeIndex::only_name_trees	a getter of the handle trees where the index holds a name alone, whose unpacked accessions a caller keeps for its lookups (`UnpackedAccessions::in_trees`); it asks nothing	#2021
 not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	PrefetchQueries::of_finds	a constructor: it builds an owner of the finds that its caller holds, it asks nothing (BatchPrefetch::prefetch_fails_in asks it)	feature/dbid-pig-rps-range
+not-a-site	PrefetchQueries::shown_by	a builder setting the scope that the run's scopes hold already (QueryScopes::at_prefetch, whose calls count); asks nothing	feature/dbid-pig-rps-range
+not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothing (its one caller is QueryScopes::at_prefetch)	feature/dbid-pig-rps-range
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
@@ -80,6 +84,7 @@ not-a-site	ScopeBioseqs::own_keys	a getter of the own keys of a Seq-id that the 
 not-a-site	ScopeBioseqs::table	a getter of the object's table of Seq-ids and handle numbers (`Handles`), by which `QueryScope::binds` numbers its answers; it asks nothing (the lookups that read the answers count where they are made)	#2021
 not-a-site	ScopeBioseqs::into_table	the same table (`ScopeBioseqs::table`) moved out of a scope that is read no more, for the verdicts of the lookups after it; it asks nothing (those lookups count where they are made)	#2021
 not-a-site	ScopeBioseqs::id_entry	a getter of the own keys and the handle number of a Seq-id that the object's table holds (`Handles::read`), else made now; it asks nothing (the lookups that take the entry count where they are made)	#2021
+not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

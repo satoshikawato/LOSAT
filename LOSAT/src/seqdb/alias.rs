@@ -1124,7 +1124,8 @@ impl SearchPath {
     /// copy): the files that NCBI's removal before a build takes and LOSAT keeps
     /// ([`OutputFolder::removal`]), for the run's later look-ups along the search path:
     /// makeprofiledb's of its output name (`create_alias_file`) and makeblastdb's of its input
-    /// databases (`copy_input_databases`) and of the new database (`open_new_database`).
+    /// databases (`copy_input_databases`; not where NCBI's look-up splits the output's name,
+    /// [`is_split_name`]) and of the new database (`open_new_database`).
     pub(crate) fn without_files(mut self, absent: AbsentFiles) -> Self {
         self.absent = absent;
         self

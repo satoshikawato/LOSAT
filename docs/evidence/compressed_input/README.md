@@ -136,8 +136,8 @@ for most of the `.gz` and `.bz2` files above. Its test now makes the same calls
 `.gz` and `.bz2` files.
 
 A `.bz2` file differs where its first stream gives fewer than 8,096 bytes and what follows it is
-damaged or no bzip2 data (a later stream with a wrong CRC, 40 bytes of text, 512 zero bytes):
-makeblastdb does not read it (exception 7), warns of nothing and builds the first stream's database,
+damaged or no bzip2 data within the calls that the test makes (a short later stream with a wrong
+CRC, 40 bytes of text, 512 zero bytes; not a fault far into a long later stream): makeblastdb does not read it (exception 7), warns of nothing and builds the first stream's database,
 exit status 0; LOSAT reads every stream, refuses the file as before, and now warns before that, since
 its test meets the fault.
 

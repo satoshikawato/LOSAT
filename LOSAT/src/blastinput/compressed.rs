@@ -756,7 +756,7 @@ impl Bzip2Streams {
 
     /// One part of `call`: the decoder's call and its account; the bytes taken and given. Never
     /// inlined: it holds libbz2-rs-sys's loop that writes and checks each output byte, whose
-    /// registers would otherwise hang on the code around it (1.7 to 3.4 instructions more a byte
+    /// registers would otherwise hang on the code around it (1.5 to 3.4 instructions more a byte
     /// as the decoder's call alone and inside `Inflater::step`).
     #[inline(never)]
     fn part(

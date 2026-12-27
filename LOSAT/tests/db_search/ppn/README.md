@@ -73,7 +73,7 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   its own; `subdisplong` (`qp_subdisplong.faa`) the same ids with the letters exchanged, and `subdisp`
   (`qp_subdisp.faa`) with record 2's first 100 letters alone, so that it is the shorter one, against `sgi.faa` (`gi|5|gb|X.1|`,
   `lcl|kcb0`); `giname` (`qp_giname.faa`, `qn_giname.fna`) `gi|77|gb|X.1|NMA`, `gi|77|gb|X.1|`, one title and the same
-  letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`, `emb|X.1|`, `emb|X.1|` (all, letters 1 to 300 and 31 to 240). With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`,
+  letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`, `gb|X.1|`, `gb|X.1|` (all, letters 1 to 300 and 31 to 240). With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`,
   the masked letters of `dustlate`'s record 2, and `gb|X.1|KCNA`, those of its record 1 with thirty `AT` from letter
   121; `dustrange` (`qn_dustrange.fna`) the records of `dustlate`.
 - Added 2026-12-27 (review RVPPOF), each query file with its `-subject` file of random letters: `subafter`
@@ -97,6 +97,15 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gi|7|gb|KCW99999.1|KCNB`, and the letters of its record 4 as `emb|KCW91009.1|`; `typesdust` (`qn_typesdust.fna`)
   `emb|KCW91009.1|KCNA`, letters 1 to 150 of `gb|KCW91010.1|` of `../x76/kcn.fa` and thirty `AT`, and
   `gi|7|gb|KCW91009.1|KCNC` with 80 random letters.
+- Added 2026-12-27 (review RVPPOJ), the letters of `giname`'s records, or of `gb|KCW91010.1|` and `lcl|kcb0` of
+  `../x76/kcp.fa` one after the other (`...two`): `ginamerc` (`qn_ginamerc.fna`) and `ginametwo` (`qp_ginametwo.faa`)
+  with `giname`'s ids; `gipair`, `gipairrc` (`qn_gipair.fna`, `qn_gipairrc.fna`) and `gipairtwo` (`qp_gipairtwo.faa`)
+  `gi|77|gb|X.1|NMA`, `gi|77|gb|X.1|NMB`; the letters of `...rc` are the reverse complement; `gipairthird`
+  (`qn_gipairthird.fna`) `gipair`'s ids with 300 random letters, then `lcl|third` with `gipair`'s. Of random letters
+  and types mixed as above: `typeshole` (`qp_typeshole.faa`) `lcl|o0` of `types`, `gb|KCW99999.1|KCNA`,
+  `gb|KCW99999.1|`, `gi|5|gb|KCW99990.1|K1`, `lcl|f`, `gb|KCW99990.1|`, `gi|5|gb|KCW99990.1|` and the last record of
+  `typescut`; `typesone` (`qp_typesone.faa`, `stypesone.faa`) and `typesby` (`qp_typesby.faa`, `stypesby.faa`), a
+  query file and its `-subject` file each.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

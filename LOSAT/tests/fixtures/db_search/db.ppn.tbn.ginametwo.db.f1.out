@@ -1,0 +1,106 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= KCW91010.1 t
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb0 kc12c own_lcl better                                             419     2e-153
+KCW91010.1 t                                                          259     9e-92 
+
+
+
+KCW91010.1  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
+KCW91010.1  1    ............................................................  60
+
+KCW91010.1  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
+KCW91010.1  61   ............................................................  120
+
+KCW91010.1  121  QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQM  180
+kcb0        1    ............................................................  180
+
+KCW91010.1  181  CQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC  240
+kcb0        181  ............................................................  360
+
+KCW91010.1  241  IPPRGQDNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDI  300
+kcb0        361  ............................................................  540
+
+KCW91010.1  301  WTIDSVTQVVKILLTKQRTE  320
+kcb0        541  ....................  600
+
+
+Lambda      K        H        a         alpha
+   0.321    0.136    0.446    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+Query= KCW91010.1 t
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb0 kc12c own_lcl better                                             419     2e-153
+KCW91010.1 t                                                          259     9e-92 
+
+
+
+KCW91010.1  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
+KCW91010.1  1    ............................................................  60
+
+KCW91010.1  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
+KCW91010.1  61   ............................................................  120
+
+KCW91010.1  121  QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQM  180
+kcb0        1    ............................................................  180
+
+KCW91010.1  181  CQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC  240
+kcb0        181  ............................................................  360
+
+KCW91010.1  241  IPPRGQDNLPPTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDI  300
+kcb0        361  ............................................................  540
+
+KCW91010.1  301  WTIDSVTQVVKILLTKQRTE  320
+kcb0        541  ....................  600
+
+
+Lambda      K        H        a         alpha
+   0.321    0.136    0.446    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

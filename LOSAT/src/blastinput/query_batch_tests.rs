@@ -3397,8 +3397,14 @@ fn a_run_of_one_batch_by_either_count_is_read_as_before_the_handles() {
         let refusal = refusal_of_cut_run("BLASTP", Batch, size, &fasta);
         assert_eq!(refusal.is_some(), refuses, "{size}: {refusal:?}");
     }
-    // A batch of the keys within the count's whose set-up fails: `c` past its earlier record's end
-    // and `d` shorter than a codon, which they count by 30 letters.
+}
+
+// A batch that the own keys end within the count's stops the run by them where its set-up fails:
+// `c` is past its earlier record's end, and `d`, which they count by 30 letters, shorter than a
+// codon.
+#[test]
+fn a_batch_of_the_keys_whose_set_up_fails_within_the_counts_decides() {
+    use super::QueryScopeSpan::Run;
     let codons = "ACG".repeat(10);
     let fasta = format!(
         ">gb|KCW91010.1| a\nACG\n>gb|KCW91012.1| b\n{codons}\n>gb|KCW91010.1|YY c\nACGACG\n\

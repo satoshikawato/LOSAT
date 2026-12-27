@@ -1609,10 +1609,25 @@ impl Document {
                 },
             )?);
         }
+        // The rows of a report held past the object are looked up at its flush alone, in the scope
+        // of then (`HeldSet::Kept`): nothing reads groups of them here.
+        let written_here = if self.writer.holds_back() && !last {
+            let own = queries.iter().take(sets.len()).enumerate();
+            written_results(
+                &self.held_iters,
+                own.map(|(q, query)| own_bioseqs.result_id(q, query)),
+            )
+        } else {
+            sets.len()
+        };
         for (q, set) in sets.iter().enumerate() {
             if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
+            }
+            if q >= written_here {
+                query_groups.push(Vec::new());
+                continue;
             }
             let set = &alignments[set.clone()];
             let place = GroupPlace {
@@ -2429,6 +2444,28 @@ fn ends_held(held: &[HeldReport<'_>], result_id: Option<&ParsedSeqId>) -> bool {
 /// result's query id is `first`: the two match (`CSeq_id::Match`; no id matches none).
 fn joins_held(first: Option<&ParsedSeqId>, result_id: Option<&ParsedSeqId>) -> bool {
     matches!((first, result_id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// How many of an object's first results are in reports that it writes, where its writer holds
+/// reports back and objects follow it: those before the report that stays held at its end, whose
+/// rows NCBI looks up at the flush. `held`: the report held before the object; `result_ids`: the
+/// query ids of the object's results. Line RG-F3 item WKF-L3, cells `i_33`, `k_55` and `i_0`
+/// (NCBI BLAST+ 2.17.0 rc 0, stderr empty, each twice): object 2's held rows name two query
+/// Bioseqs alike, one by memory addresses, but conflict with object 3's at the flush.
+fn written_results<'i>(
+    held: &'i [HeldReport<'_>],
+    result_ids: impl Iterator<Item = Option<&'i ParsedSeqId>>,
+) -> usize {
+    let mut written = 0;
+    let mut first = held.first().map(|report| report.query.result_id());
+    for (at, id) in result_ids.enumerate() {
+        if !first.is_some_and(|first| joins_held(first, id)) {
+            written = at;
+            first = Some(id);
+        }
+    }
+    written
 }
 
 /// The subject that a Seq-align's own lookup finds (`HitGroup::own`): its source, the length that

@@ -70,7 +70,7 @@ pub(super) struct ReportPrep<'a, 'o> {
     /// Whether the scope of some query finds its Bioseq for a reported subject of the call
     /// (`listed_titles`, `ListedTitles::seen`, `FoundFrom::any`; a `-subject` record's,
     /// `subject_seen`), made once for the call: only then do the query-anchored abort checks and
-    /// the readers of the found subjects (`HeldLetters::recounted`) ask which.
+    /// the readers of the found subjects (`HeldLetters::of`) ask which.
     pub(super) finds_queries: bool,
     /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
     /// query and the subject index (`blast_engine::check_subject_finds`, line RG-XT item X7-6);
@@ -4836,7 +4836,7 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 
 /// The query Bioseq that the scope of a call's query finds for a reported subject, whether it is
 /// that query itself, and the subject's Seq-align id text (`database::ListedTitles::found_at`,
-/// `ListedTitles::alignment_id_text`; `HeldLetters::recounted`).
+/// `ListedTitles::alignment_id_text`; `HeldLetters::of`).
 pub(super) type FoundAt<'f> = (&'f crate::report::shown_bioseq::FoundBioseq, bool, Vec<u8>);
 
 /// The reported subjects of a call whose Bioseq NCBI's scope finds as a query, by the call's
@@ -4845,7 +4845,7 @@ pub(super) type FoundAt<'f> = (&'f crate::report::shown_bioseq::FoundBioseq, boo
 /// records' (`query_bioseq::FoundFrom::of_with_own` by subject index, line RG-XT item X7-6, with
 /// the Seq-align id text of the parsed record, `pairwise::subject_skipped_id`). The one producer
 /// of the found pairs that the writer reads (`blast_engine::prefetch_call`,
-/// `HeldLetters::recounted`) and that the models of the query-anchored section asked before it
+/// `HeldLetters::of`) and that the models of the query-anchored section asked before it
 /// read (`refuse_unreportable`, `HeldLetters::found_section_records`), so both build the same
 /// section (review rvM70 M1: two `-subject` records found as one query share its row there).
 #[derive(Clone, Copy)]
@@ -4925,18 +4925,15 @@ impl HeldLetters {
     /// `ListedTitles::alignment_id_text`; `None` where the scope finds no reported subject, so
     /// that other calls pay one test; `described`: the records of the subjects whose
     /// description lines write a found query's title, `database::ListedTitles::described_records`,
-    /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
-    /// (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc`
-    /// intervals) counted again on them (`recount_shown_identities`, with the rows' matrix,
-    /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
-    /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
-    /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`), after the checks of the
-    /// reports and before any of their rows. The holders' records that the reports of some query
-    /// batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with the call's queries
-    /// of a scope, `HitLoads::scope_reports`) join the found queries' by the pair of each query of
-    /// those batches and the subject's rank, with their letters (`batch_pairs`, line DBID hlb).
+    /// which join the found queries' records), up to the ends that the reports read in `hit_lists`
+    /// and in PHI-BLAST's occurrence lists (`phi`: `PhiCall::occurrences_mut`), after the checks of
+    /// the reports and before any of their rows, of the run `args`. The holders' records that the
+    /// reports of some query batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with
+    /// the call's queries of a scope, `HitLoads::scope_reports`) join the found queries' by the pair
+    /// of each query of those batches and the subject's rank, with their letters (`batch_pairs`,
+    /// line DBID hlb).
     #[allow(clippy::type_complexity)]
-    pub(super) fn recounted<'f, F>(
+    pub(super) fn of<'f, F>(
         (shown_records, scoped, found, described): (
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
             (
@@ -4946,19 +4943,16 @@ impl HeldLetters {
             Option<&F>,
             Vec<crate::report::pairwise::FoundRecord>,
         ),
-        query_offsets: &crate::blastinput::seq_range::Placements,
         (database, domain, next): (
             Option<&database::BlastpDatabase>,
             Option<&DomainRecords>,
             Option<&database::BlastpDatabase>,
         ),
-        (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
-        phi: Option<&mut super::phi_hooks::PhiCall>,
-        (query_records, args, subjects): (
-            &[crate::blastinput::fasta_reader::FastaRecord],
-            &ResolvedBlastpArgs,
-            ShownSubjects<'_>,
+        (hit_lists, phi): (
+            &[Option<BlastpHitList>],
+            Option<&mut super::phi_hooks::PhiCall>,
         ),
+        args: &ResolvedBlastpArgs,
     ) -> Result<Self>
     where
         F: Fn(usize, usize) -> Option<FoundAt<'f>>,
@@ -5001,37 +4995,78 @@ impl HeldLetters {
                     .map(|(rank, sequence)| (*rank, sequence.ordinal)),
             )
             .collect();
-        let is_phi = phi.is_some();
-        let (occurrences, phi_shown) = match phi {
-            Some(phi) => phi.occurrences_mut(),
-            None => (&mut [][..], &[][..]),
-        };
-        let lists = std::iter::once(&*hit_lists).chain(occurrences.iter().map(Vec::as_slice));
+        let occurrences = phi.map_or(&[][..], |phi| &*phi.occurrences_mut().0);
+        let lists = std::iter::once(hit_lists).chain(occurrences.iter().map(Vec::as_slice));
         let held = Self::holders(
             database.map(|database| (database, domain, next)),
             &shown,
             lists,
             program,
         )?;
-        let held = Self {
+        Ok(Self {
             held,
             found,
             found_records,
             own,
+        })
+    }
+
+    /// Whether the rows and counts of the reports can differ with these letters from those of the
+    /// subjects' own (`subjects`, in their records by `placements`): a holder's, or a found
+    /// query's or batch holder's that are not the subject's letter by letter. Not where every one
+    /// is, as of the queries that are the sequences' own records (a self-search): the call's lists,
+    /// counts and rows are then those of the reports of these letters too, with no copy and no
+    /// recount (`blast_engine::SetWrites`).
+    pub(super) fn reads_other_letters(
+        &self,
+        subjects: ShownSubjects<'_>,
+        placements: &crate::blastinput::seq_range::Placements,
+    ) -> bool {
+        !self.held.is_empty()
+            || self.found.iter().any(|((_, s_idx), found)| {
+                let s_idx = *s_idx as usize;
+                let same = found.aa_len + 2 == found.aa_seq.len()
+                    && (subjects.letters(s_idx))
+                        .is_some_and(|own| own.same(Self::encoded_letters(found)));
+                !same || placements.get(s_idx).is_some()
+            })
+    }
+
+    /// The HSPs of the subjects that the reports read by these letters, in `hit_lists` (in the
+    /// records' coordinates; `query_offsets`: the starts of the queries' `-query_loc` intervals)
+    /// counted again on them (`recount_shown_identities`, with the rows' matrix,
+    /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
+    /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
+    /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`). Nothing to count where
+    /// the letters are the subjects' own ([`HeldLetters::reads_other_letters`]).
+    pub(super) fn recounted(
+        &self,
+        query_offsets: &crate::blastinput::seq_range::Placements,
+        (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
+        phi: Option<&mut super::phi_hooks::PhiCall>,
+        (query_records, args, subjects): (
+            &[crate::blastinput::fasta_reader::FastaRecord],
+            &ResolvedBlastpArgs,
+            ShownSubjects<'_>,
+        ),
+    ) {
+        let is_phi = phi.is_some();
+        let (occurrences, phi_shown) = match phi {
+            Some(phi) => phi.occurrences_mut(),
+            None => (&mut [][..], &[][..]),
         };
         let letters = (
             ShownQueries::of_shown(query_records, args, phi_shown),
             subjects,
             args.shown_matrix(),
         );
-        let counted = (false, Some((&held, query_offsets)));
+        let counted = (false, Some((self, query_offsets)));
         recount_of_call(is_phi, hit_lists, letters, counted, engine_counts);
         // The occurrence lists are the PHI-BLAST call's, whose engine counts keep nothing
         // (`EngineCounts::of_call`).
         for lists in occurrences {
             recount_of_call(true, lists, letters, counted, engine_counts);
         }
-        Ok(held)
     }
 
     /// The holders' letters of the subjects `shown` (rank, ordinal; read from `database`, or the

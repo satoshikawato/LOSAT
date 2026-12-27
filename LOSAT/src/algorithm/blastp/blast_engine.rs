@@ -3698,6 +3698,17 @@ impl<'a> ShownLetters<'a> {
         }
     }
 
+    /// Whether these letters and `other` are the same, letter by letter, as `get` reads them.
+    fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Stored(own), Self::Stored(other)) => own == other,
+            _ => (0..)
+                .map(|index| (self.get(index), other.get(index)))
+                .take_while(|&letters| letters != (None, None))
+                .all(|(own, other)| own == other),
+        }
+    }
+
     /// The letter at `index` (0-based).
     fn get(self, index: usize) -> Option<u8> {
         match self {
@@ -13081,6 +13092,12 @@ struct SearchedCall<'a> {
     final_traceback_start: Option<Instant>,
 }
 
+/// The hit lists of a call or of a record set of it, and their engine counts.
+type ListsAndCounts<'a> = (
+    &'a [Option<BlastpHitList>],
+    &'a super::seqalign::EngineCounts,
+);
+
 /// What the formats of one record set of a call after its first read where the first set's
 /// formats read the call's own (line RG item X7-2h, lead answer L14, design 2.4;
 /// `report_prep::ReportedPrefetch::record_sets`): the subjects' places with the set's holders'
@@ -13096,8 +13113,11 @@ struct SetWrites {
     /// before any set's holders go in (`ListedTitles::described_records`, which reads no holder's
     /// place of the set), for the recount.
     described: Vec<crate::report::pairwise::FoundRecord>,
-    hit_lists: Vec<Option<BlastpHitList>>,
-    engine_counts: super::seqalign::EngineCounts,
+    /// The set's own hit lists and engine counts, recounted on its letters; `None` while they are
+    /// the call's (`SetWrites::lists`): no set's letters differ from the subjects' own
+    /// (`report_prep::HeldLetters::reads_other_letters`), as in a self-search of several query
+    /// batches, whose found queries are the sequences' own records.
+    lists: Option<(Vec<Option<BlastpHitList>>, super::seqalign::EngineCounts)>,
     /// PHI-BLAST's occurrence lists, which `phi_hooks::PhiCall::push_set` keeps after the recount.
     occurrences: Option<Vec<Vec<Option<BlastpHitList>>>>,
     held: report_prep::HeldLetters,
@@ -13107,13 +13127,13 @@ struct SetWrites {
 }
 
 impl SetWrites {
-    /// A later set's start: the call's places `titles`, lists `hit_lists`, engine counts and
-    /// PHI-BLAST's occurrence lists before the first set's holders' records and recount, and the
-    /// records whose description lines write a found query's title in the set's scope `scope`
+    /// A later set's start: the call's places `titles` and PHI-BLAST's occurrence lists before the
+    /// first set's holders' records and recount, and the records whose description lines (of the
+    /// call's lists `hit_lists`) write a found query's title in the set's scope `scope`
     /// (`report_prep::format_record_sets`), but those of the set's holders `shown`.
     fn before(
         titles: Option<&database::ListedTitles<'_>>,
-        (hit_lists, engine_counts): (&[Option<BlastpHitList>], &super::seqalign::EngineCounts),
+        hit_lists: &[Option<BlastpHitList>],
         phi: Option<&phi_hooks::PhiCall>,
         (shown, scope): (
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
@@ -13125,8 +13145,7 @@ impl SetWrites {
             described: titles.map_or_else(Vec::new, |titles| {
                 titles.described_records(scope, hit_lists, shown)
             }),
-            hit_lists: hit_lists.to_vec(),
-            engine_counts: engine_counts.clone(),
+            lists: None,
             occurrences: phi.map(phi_hooks::PhiCall::occurrences_before),
             held: report_prep::HeldLetters::default(),
             pairwise_hits: None,
@@ -13135,13 +13154,36 @@ impl SetWrites {
         }
     }
 
+    /// The hit lists and engine counts that the set's reports read: its own, else the call's
+    /// (`call`).
+    fn lists<'s>(&'s self, call: ListsAndCounts<'s>) -> ListsAndCounts<'s> {
+        match &self.lists {
+            Some((hit_lists, engine_counts)) => (hit_lists, engine_counts),
+            None => call,
+        }
+    }
+
+    /// The set's own lists and counts: a copy of the call's (`call`, before any recount on a set's
+    /// letters) where it had none.
+    fn own_lists(
+        &mut self,
+        call: ListsAndCounts<'_>,
+    ) -> (
+        &mut [Option<BlastpHitList>],
+        &mut super::seqalign::EngineCounts,
+    ) {
+        let (hit_lists, engine_counts) =
+            (self.lists).get_or_insert_with(|| (call.0.to_vec(), call.1.clone()));
+        (hit_lists, engine_counts)
+    }
+
     /// The tabular subject ids of the later sets `sets` (`ListedTitles::tabular_subject_ids`, read
     /// in each set's places, with the holders' records that the set's reports of some query
     /// batches only write, of the answers `readers` by set: line DBID hlb 2c), where a format of
     /// the set (`in_set(set, format)`, the first later set being set 1) of the call's
-    /// `format_plans` is tabular, as the first set's.
+    /// `format_plans` is tabular, as the first set's; `call`: the call's lists and counts.
     fn tabular_ids(
-        sets: &mut [Self],
+        (sets, call): (&mut [Self], ListsAndCounts<'_>),
         (prefetched, readers): (&report_prep::ReportedPrefetch, &[usize]),
         titles: &mut database::ListedTitles<'_>,
         format_plans: &[BlastpReport],
@@ -13159,7 +13201,7 @@ impl SetWrites {
             let reads = formats.any(|outfmt| outfmt.is_tabular() && outfmt.reads_subjects());
             std::mem::swap(&mut titles.parsed, &mut set.parsed);
             let (_, scoped) = prefetched.records_of(reader);
-            let ids = titles.tabular_subject_ids(&set.hit_lists, reads, scoped);
+            let ids = titles.tabular_subject_ids(set.lists(call).0, reads, scoped);
             std::mem::swap(&mut titles.parsed, &mut set.parsed);
             (set.subject_ids, set.subject_accessions) = ids?;
         }
@@ -13214,8 +13256,9 @@ impl<'a> SetView<'a> {
 /// `scopes`, by set) as `prefetch_call` makes the first set's: the set's holders' records in its
 /// places, its lists and engine counts (and PHI-BLAST's occurrence lists) recounted on their
 /// letters (`report_prep::HeldLetters::recounted`, with the found queries of the set's scope,
-/// `found_in`), and the rows made before the reports (`rows_before`) made again where the set's
-/// holders or found queries show some.
+/// `found_in`), and the rows made before the reports (`rows_before`) made again, where those are
+/// not the subjects' own (`HeldLetters::reads_other_letters`); else the set reads the call's
+/// (`call`).
 #[allow(clippy::type_complexity)]
 fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
@@ -13227,8 +13270,8 @@ fn recount_later_sets<'f, F>(
     ),
     phi_call: &mut Option<phi_hooks::PhiCall>,
     (query_records, args, shown_subjects): (&[FastaRecord], &ResolvedBlastpArgs, ShownSubjects<'_>),
-    (rows_before, ranges, report_contexts, subjects, x_rows_pool): (
-        &Option<Arc<Vec<PairwiseHit>>>,
+    ((rows_before, call), ranges, report_contexts, subjects, x_rows_pool): (
+        (&Option<Arc<Vec<PairwiseHit>>>, ListsAndCounts<'_>),
         &BlastpRanges<'_>,
         &[QueryContext],
         &[EncodedProtein],
@@ -13247,21 +13290,25 @@ where
         if let (Some(phi), Some(lists)) = (phi_call.as_mut(), set.occurrences.as_mut()) {
             phi.swap_occurrences(lists);
         }
-        let held = report_prep::HeldLetters::recounted(
-            (
-                shown,
-                (scoped, &scope_reports),
-                found.as_ref(),
-                std::mem::take(&mut set.described),
-            ),
-            &ranges.query_input.placements,
+        let described = std::mem::take(&mut set.described);
+        let held = report_prep::HeldLetters::of(
+            (shown, (scoped, &scope_reports), found.as_ref(), described),
             (databases.0, prefetched.domain.as_ref(), databases.1),
-            (&mut set.hit_lists, &mut set.engine_counts),
-            phi_call.as_mut(),
-            (query_records, args, shown_subjects),
+            (set.lists(call).0, phi_call.as_mut()),
+            args,
         );
         let rows = held.and_then(|held| {
+            let other_letters = held.reads_other_letters(shown_subjects, ranges.subject_placements);
+            if other_letters {
+                held.recounted(
+                    &ranges.query_input.placements,
+                    set.own_lists(call),
+                    phi_call.as_mut(),
+                    (query_records, args, shown_subjects),
+                );
+            }
             set.held = held;
+            let (hit_lists, engine_counts) = set.lists(call);
             let row_inputs = RowBuildInputs::of(
                 &set.held,
                 (ranges, report_contexts, subjects),
@@ -13270,18 +13317,14 @@ where
                 x_rows_pool,
             );
             Ok(match rows_before {
-                Some(_) if !set.held.is_empty() => Some(Arc::new(match phi_call.as_ref() {
+                Some(_) if other_letters => Some(Arc::new(match phi_call.as_ref() {
                     Some(phi) => {
                         let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
-                            row_inputs.build(lists, first, &set.engine_counts)
+                            row_inputs.build(lists, first, engine_counts)
                         };
                         phi.library_rows(&rows_of_lists, None)?.0
                     }
-                    None => row_inputs.rows(
-                        &set.hit_lists,
-                        0..set.hit_lists.len(),
-                        &set.engine_counts,
-                    )?,
+                    None => row_inputs.rows(hit_lists, 0..hit_lists.len(), engine_counts)?,
                 })),
                 rows => rows.clone(),
             })
@@ -14897,7 +14940,8 @@ fn prefetch_call<'a>(
     }
     // The record sets of the call's formats (`call_record_sets`): the first set's records go in
     // the call's places, lists and counts below; each later set's (`SetWrites`) in its own copy of
-    // them, from their state before the first set's go in. None with one set.
+    // them, from their state before the first set's go in (the lists and counts copied where a
+    // set recounts them, below). None with one set.
     let apart = listed_titles
         .as_ref()
         .is_some_and(database::ListedTitles::keeps_scopes_apart);
@@ -14909,7 +14953,7 @@ fn prefetch_call<'a>(
         .map(|(&reader, &scope)| {
             SetWrites::before(
                 listed_titles.as_ref(),
-                (&hit_lists, &engine_counts),
+                &hit_lists,
                 phi_call.as_ref(),
                 (prefetched.records_of(reader).0, scope),
             )
@@ -14969,26 +15013,33 @@ fn prefetch_call<'a>(
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
-    let held = report_prep::HeldLetters::recounted(
+    let next = reports
+        .domain_results
+        .and_then(|results| results.scope_next);
+    let next_domain = next.map(|(main, _)| main);
+    let held = report_prep::HeldLetters::of(
         (
             &prefetched.shown_records,
             (&prefetched.scoped_records, &scope_reports),
             found,
             described,
         ),
-        &ranges.query_input.placements,
-        (
-            database,
-            prefetched.domain.as_ref(),
-            reports
-                .domain_results
-                .and_then(|results| results.scope_next)
-                .map(|(main, _)| main),
-        ),
-        (&mut hit_lists, &mut engine_counts),
-        phi_call.as_mut(),
-        (query_records, &args, shown_subjects),
+        (database, prefetched.domain.as_ref(), next_domain),
+        (&hit_lists, phi_call.as_mut()),
+        &args,
     )?;
+    let other_letters = held.reads_other_letters(shown_subjects, ranges.subject_placements);
+    if other_letters {
+        for set in &mut set_writes {
+            set.own_lists((&hit_lists, &engine_counts));
+        }
+        held.recounted(
+            &ranges.query_input.placements,
+            (&mut hit_lists, &mut engine_counts),
+            phi_call.as_mut(),
+            (query_records, &args, shown_subjects),
+        );
+    }
     let row_inputs = RowBuildInputs::of(
         &held,
         (ranges, &report_contexts, subjects),
@@ -15001,7 +15052,7 @@ fn prefetch_call<'a>(
         false => pairwise_hits.clone(),
     };
     let pairwise_hits = match pairwise_hits {
-        Some(_) if !held.is_empty() => Some(std::sync::Arc::new(match phi_call.as_ref() {
+        Some(_) if other_letters => Some(std::sync::Arc::new(match phi_call.as_ref() {
             Some(phi) => {
                 let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                     row_inputs.build(lists, first, &engine_counts)
@@ -15017,17 +15068,11 @@ fn prefetch_call<'a>(
             &mut set_writes,
             (&prefetched, &set_readers[1..], &set_scopes[1..]),
             found_in,
-            (
-                database,
-                reports
-                    .domain_results
-                    .and_then(|results| results.scope_next)
-                    .map(|(main, _)| main),
-            ),
+            (database, next_domain),
             &mut phi_call,
             (query_records, &args, shown_subjects),
             (
-                &rows_before,
+                (&rows_before, (&hit_lists, &engine_counts)),
                 ranges,
                 &report_contexts,
                 subjects,
@@ -15287,7 +15332,7 @@ fn prefetch_call<'a>(
         };
     if let Some(titles) = listed_titles.as_mut() {
         SetWrites::tabular_ids(
-            &mut set_writes,
+            (&mut set_writes, (&hit_lists, &engine_counts)),
             (&prefetched, &set_readers[1..]),
             titles,
             format_plans,
@@ -15566,7 +15611,8 @@ fn report_call(
         (phi_messages.as_deref(), phi_result_warnings.as_deref()),
     );
     // The same of each record set after the first (`SetWrites`), with its letters, lists and
-    // counts.
+    // counts (the call's where it has none of its own).
+    let call_lists: ListsAndCounts<'_> = (&hit_lists, &engine_counts);
     let set_row_inputs: Vec<RowBuildInputs<'_>> = set_writes
         .iter()
         .map(|set| {
@@ -15584,7 +15630,7 @@ fn report_call(
         .zip(&set_row_inputs)
         .map(|(set, inputs)| {
             move |lists: &[Option<BlastpHitList>], first: usize| {
-                inputs.build(lists, first, &set.engine_counts)
+                inputs.build(lists, first, set.lists(call_lists).1)
             }
         })
         .collect();
@@ -15593,7 +15639,8 @@ fn report_call(
         .zip(&set_row_inputs)
         .map(|(set, inputs)| {
             move |window: std::ops::Range<usize>| {
-                inputs.rows(&set.hit_lists, window, &set.engine_counts)
+                let (hit_lists, engine_counts) = set.lists(call_lists);
+                inputs.rows(hit_lists, window, engine_counts)
             }
         })
         .collect();
@@ -15885,8 +15932,8 @@ fn report_call(
                     .map_or(records_parsed.as_slice(), |titles| &titles.parsed),
                 subject_ids: &set.subject_ids,
                 subject_accessions: &set.subject_accessions,
-                hit_lists: &set.hit_lists,
-                engine_counts: &set.engine_counts,
+                hit_lists: set.lists(call_lists).0,
+                engine_counts: set.lists(call_lists).1,
                 held: &set.held,
                 pairwise_hits: &set.pairwise_hits,
             }

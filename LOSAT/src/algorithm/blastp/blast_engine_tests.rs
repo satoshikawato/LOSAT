@@ -4234,6 +4234,50 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     assert!(none.batch_holder(1, 2).is_none());
 }
 
+// A record set whose reports read the subjects' own letters (`HeldLetters::reads_other_letters`:
+// queries that are the sequences' own records, line RG-XT item X7-2g-R3) reads the call's lists and
+// counts, with no copy of them; one that reads other letters, another length, letters past the end
+// of the Bioseq, a holder's, or a subject placed in its record (`-subject_loc`) has its own
+// (`SetWrites::lists`, `SetWrites::own_lists`).
+#[test]
+fn a_record_set_of_the_subjects_own_letters_reads_the_calls_lists() {
+    let subjects = [&b"KVLAWOKV"[..], b"MKVL"].map(encode_protein_sequence);
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"one"[..]), Arc::from(&b"two"[..])];
+    let shown = ShownSubjects::Listed {
+        subjects: &subjects,
+        titles: &titles,
+    };
+    let whole = crate::blastinput::seq_range::Placements::default();
+    let reads_other = |found: Vec<((u32, u32), EncodedProtein)>| {
+        report_prep::HeldLetters::of_pairs((found, Vec::new())).reads_other_letters(shown, &whole)
+    };
+    let own = |s_idx: u32| encode_protein_sequence([&b"KVLAWOKV"[..], b"MKVL"][s_idx as usize]);
+    assert!(!reads_other(Vec::new()));
+    assert!(!reads_other(vec![((0, 0), own(0)), ((1, 1), own(1))]));
+    for other in [&b"MKVV"[..], b"MKV", b"MKVLA", b""] {
+        let found = vec![((0, 0), own(0)), ((1, 1), encode_protein_sequence(other))];
+        assert!(reads_other(found), "{other:?}");
+    }
+    let mut padded = encode_protein_sequence(b"MKVL");
+    padded.aa_len = 3;
+    assert!(reads_other(vec![((1, 1), padded)]));
+    assert!(reads_other(vec![((0, 9), own(1))]));
+    let holder = report_prep::HeldLetters::of_holders(vec![(1, own(1))]);
+    assert!(holder.reads_other_letters(shown, &whole));
+
+    let mut hit_lists = two_batch_hit_lists();
+    let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
+    let mut set = SetWrites::before(None, &hit_lists, None, (&[], QueryScopeSpan::Run));
+    let read = set.lists((&hit_lists, &counts));
+    assert!(std::ptr::eq(read.0, &hit_lists[..]) && std::ptr::eq(read.1, &counts));
+    let call = (&hit_lists[..], &counts);
+    set.own_lists(call).0[3] = hit_lists[1].clone();
+    assert!(set.lists(call).0[3].is_some() && hit_lists[3].is_none());
+    // The call's recount after the copy is not the set's.
+    hit_lists[1] = None;
+    assert!(set.lists((&hit_lists, &counts)).0[1].is_some());
+}
+
 // The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
 // call's holders, then the call's with each record of some query batches only in its subject's
 // place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).

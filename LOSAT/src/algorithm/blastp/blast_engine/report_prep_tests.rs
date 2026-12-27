@@ -268,7 +268,7 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
 // Review rvM70 M1 (line RG-KB item X7-3 PR-D, merge of line RG-XT item X7-6): with outfmt 1 to 4
 // of a `-subject` search, the models of the query-anchored section asked before the reports
 // (`refuse_unreportable`: `HeldLetters::found_section_records`) and the section's writer
-// (`HeldLetters::recounted`: `found_pairs`) read the same found records, those of the call's
+// (`HeldLetters::of`: `found_pairs`) read the same found records, those of the call's
 // `CallFinds`: two `-subject` records (`>gi|123 s1`, `>ref|NP_000001.1| s2`) that NCBI's scope
 // finds as the one query `>gi|123|ref|NP_000001.1| q` are that query's record in both places, so
 // both share its row (`pairwise::section_hsps_of` by `record_bioseq_ids`,

@@ -5,11 +5,13 @@
 import type { EngineControl, ToolControl } from 'losat';
 import type { RunOutputSink, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
+import { InputMemoryError } from '../../ports/data';
 import type { ExampleStore } from '../../ports/example';
 import type { DataService } from '../data/data-service';
 import {
   COUNTS_STORE_METHODS,
   DATA_GATEWAY_METHODS,
+  DATASET_STORE_METHODS,
   DATA_WORKER_METHODS,
   DATA_WORKER_NEEDS,
   EXAMPLE_STORE_METHODS,
@@ -82,7 +84,12 @@ export function serveDataWorker(endpoint: RpcEndpoint, parts: DataWorkerParts): 
       ];
     }),
   ) as unknown as DataWorkerApi;
-  serveRpc(endpoint, api, DATA_WORKER_METHODS);
+  // An answer of an input's call that the browser has no memory to send (rpc.ts: in Chromium, the record table of 9 million
+  // reads) is that input's want of memory, which its card shows in LOSAT's words; the others say it in rpc.ts's.
+  const inputs = new Set<string>(DATASET_STORE_METHODS);
+  serveRpc(endpoint, api, DATA_WORKER_METHODS, {
+    memory: (method, cause) => (inputs.has(method) ? new InputMemoryError({ cause }) : undefined),
+  });
   // The messages of runs' outputs, in the order they come: each goes to its run at once. They follow the answer of the
   // run's openRun, which waits for the session's storage; a message of a run that is not staged is dropped.
   endpoint.addEventListener('message', (event) => {

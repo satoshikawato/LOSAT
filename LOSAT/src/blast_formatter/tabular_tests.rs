@@ -2244,13 +2244,134 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         )
         .expect("records")
     };
-    let some = records_of(TitlesRead::Shown(&[true, false, true, false]));
+    let lines = LinesRead {
+        heading: true,
+        ..LinesRead::default()
+    };
+    let some = records_of(TitlesRead::Shown {
+        shown: &[true, false, true, false],
+        reads_lines: true,
+        lines: &|_| lines,
+        ids: ShownIds {
+            links: None,
+            show_gis: false,
+        },
+    });
     let every = records_of(TitlesRead::Every);
     assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
     assert_eq!(some.title_refusal(1), None);
     assert!(every.title_refusal(1).is_some());
     assert!(some.titles[2].is_some() && every.titles[2].is_some() && every.titles[3].is_some());
     assert!(some.titles[3].is_none());
+}
+
+/// A Bioseq with one definition line of its own (`NM_000101`), whose title LOSAT does not make.
+const OWN_LINES: &str = "Bioseq ::= { id { local str \"s1\" }, descr { source { org { taxname \
+     \"Homo sapiens\" } }, user { type str \"ASN1_BlastDefLine\", data { { label str \
+     \"ASN1_BlastDefLine\", num 1, data oss { \
+     '30803080A1803080A9803080A1801A094E4D5F3030303130310000A380\
+     02010100000000000000000000A280020100000000000000'H } } } } }, \
+     inst { repr raw, mol aa, length 0 } }";
+
+/// A Bioseq with definition lines of its own whose title LOSAT does not make is refused for the
+/// title where a part of an outfmt 0 to 4 report writes of the lines, and for nothing where only
+/// the merged view reads them.
+#[test]
+fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let (value, posts) = read_document(OWN_LINES.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let why = |lines: LinesRead| {
+        let shown = TitlesRead::Shown {
+            shown: &[true],
+            reads_lines: true,
+            lines: &|_| lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        };
+        let formats = super::super::refusals::PAIRWISE_FORMATS;
+        let sources = [SubjectSource::Bioseq(0)];
+        BioseqRecords::of(&sources, &scope, false, false, false, formats, shown)
+            .map(|records| records.title_refusal(0).expect("no title"))
+            .map_err(|error| format!("{error:#}"))
+    };
+    let not = LinesRead::default();
+    let what = why(LinesRead {
+        merged: true,
+        ..not
+    })
+    .expect("lines of which nothing is written");
+    for read in [
+        LinesRead {
+            heading: true,
+            ..not
+        },
+        LinesRead {
+            described: true,
+            ..not
+        },
+    ] {
+        let text = why(read).expect_err("a title that LOSAT does not make");
+        assert!(text.contains(&format!("a subject Bioseq {what}")), "{text}");
+    }
+}
+
+/// Where a part of an outfmt 0 to 4 report reads definition lines (`TitlesRead::Shown`'s
+/// `reads_lines`), each shown Bioseq is walked for lines of its own, and what the report reads of
+/// them is asked of one that has them; where none does, no Bioseq is walked and nothing is asked.
+#[test]
+fn a_report_that_reads_no_lines_walks_no_bioseq_for_them() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let plain = "Bioseq ::= { id { local str \"s2\" }, inst { repr raw, mol aa, length 0 } }";
+    let values = [OWN_LINES, plain, plain].map(|text| {
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    });
+    let subjects = values
+        .each_ref()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)));
+    let sources = [0, 1, 2].map(SubjectSource::Bioseq);
+    for reads_lines in [true, false] {
+        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let asked = RefCell::new(Vec::new());
+        let lines = |at: usize| {
+            asked.borrow_mut().push(at);
+            LinesRead::default()
+        };
+        let shown = TitlesRead::Shown {
+            shown: &[true, true, false],
+            reads_lines,
+            lines: &lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        };
+        let formats = super::super::refusals::PAIRWISE_FORMATS;
+        let records = BioseqRecords::of(&sources, &scope, false, false, false, formats, shown)
+            .expect("records");
+        assert!(records.own_lines.is_empty());
+        let held = scope.deflines_held.borrow();
+        let walked: Vec<bool> = held
+            .asked
+            .iter()
+            .map(|&asked| asked != DeflinesHeld::NOT_ASKED)
+            .collect();
+        let expected = if reads_lines {
+            (vec![true, true, false], vec![0])
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        assert_eq!((walked, asked.into_inner()), expected);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,828-840
@@ -2317,6 +2438,7 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         read(TitlesRead::SubjectIds {
             printed,
             subject_ids,
+            deflines: true,
         })
     };
     let none = vec![false; 6];
@@ -2403,6 +2525,7 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
             TitlesRead::SubjectIds {
                 printed: &printed,
                 subject_ids: true,
+                deflines: true,
             },
         )
         .expect("records");
@@ -2475,12 +2598,13 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
 /// (`SubjectSource::builds_deflines`, noted by `LoaderRun::note_subjects_read`) for a database
 /// sequence at any read, and for a query Bioseq or a `-subject` Bioseq only where the read
 /// extracts the binary definition lines that the Bioseq holds (`SubjectRead::Extracts`,
-/// `Bioseq::binary_deflines`: the first user object of type `ASN1_BlastDefLine` whose first field
-/// holds octet strings, as `CSeqDB::ExtractBlastDefline` deserializes them); the loader finds no
-/// OID for an id that no Bioseq holds and builds none for it (NCBI 2.17.0, rows `*_bdl_def_line`
-/// of tests/blast_formatter/cases.tsv); the note lasts until the next object. The scope finds its
-/// Bioseqs that hold them once, at the first read that extracts (`ScopeBioseqs::deflines_held`);
-/// a scope whose Bioseqs hold none answers no for each of them.
+/// `writedb::deflines::request_deflines_field`: the first user object of type `ASN1_BlastDefLine`
+/// whose first field holds octet strings, as `CSeqDB::ExtractBlastDefline` deserializes them); the
+/// loader finds no OID for an id that no Bioseq holds and builds none for it (NCBI 2.17.0, rows
+/// `*_bdl_def_line` of tests/blast_formatter/cases.tsv); the note lasts until the next object. The
+/// scope walks a Bioseq's descriptors once, at the first ask for that Bioseq alone, and keeps what
+/// it finds, a refusal too (`ScopeBioseqs::deflines_field`); a scope whose Bioseqs hold none
+/// answers no for each of them.
 #[test]
 fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_where_extracted() {
     use crate::report::serial::asn_input::Names;
@@ -2514,20 +2638,28 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     };
     let user =
         |kind: &str, first: &str| format!("user {{ type str \"{kind}\", data {{ {first} }} }}");
-    let octets = "{ label str \"ASN1_BlastDefLine\", num 1, data oss { '30'H } }";
+    let octets = |hex: &str| {
+        format!("{{ label str \"ASN1_BlastDefLine\", num 1, data oss {{ '{hex}'H }} }}")
+    };
     let text = "{ label str \"ASN1_BlastDefLine\", data str \"x\" }";
-    let defline_user = user("ASN1_BlastDefLine", octets);
+    let defline_user = |hex: &str| user("ASN1_BlastDefLine", &octets(hex));
     let seqs = [
         seq("q0", "title \"plain\""),
-        seq("q1", &defline_user),
+        seq("q1", &defline_user("30")),
         seq("s0", "title \"plain\""),
         // NCBI walks on past a user object of the type whose first field holds no octets.
         seq(
             "s1",
-            &format!("{}, {defline_user}", user("ASN1_BlastDefLine", text)),
+            &format!(
+                "{}, {}",
+                user("ASN1_BlastDefLine", text),
+                defline_user("31")
+            ),
         ),
-        seq("s2", &user("CFastaReader", octets)),
+        seq("s2", &user("CFastaReader", &octets("30"))),
         seq("s3", &user("ASN1_BlastDefLine", text)),
+        // An object without a field, whose Bioseq LOSAT refuses where a report reads the lines.
+        seq("s4", &user("ASN1_BlastDefLine", "")),
     ];
     let set_text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(set_text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -2550,9 +2682,22 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     let subjects: Vec<Bioseq<'_>> = (2..seqs.len()).map(bioseq).collect();
     let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default(), false);
     let (loads, extracts) = (SubjectRead::Loads, SubjectRead::Extracts(&scope));
-    // A load asks the scope nothing; the first read that extracts finds the holders once.
+    // The Bioseqs walked so far: the two queries', then the `-subject` ones.
+    let walked = |scope: &ScopeBioseqs<'_, '_>| -> Vec<bool> {
+        let held = scope.deflines_held.borrow();
+        held.asked
+            .iter()
+            .map(|&asked| asked != DeflinesHeld::NOT_ASKED)
+            .collect()
+    };
+    // A load asks the scope nothing; a read that extracts walks the Bioseq that it reads alone.
     assert!(!SubjectSource::Bioseq(1).builds_deflines(loads));
-    assert!(scope.deflines_held.get().is_none());
+    assert!(walked(&scope).is_empty());
+    assert!(SubjectSource::Bioseq(1).builds_deflines(extracts));
+    assert_eq!(
+        walked(&scope),
+        [false, false, false, true, false, false, false]
+    );
     let holding = [SubjectSource::Query(1), SubjectSource::Bioseq(1)];
     let others = [
         unheld,
@@ -2584,14 +2729,30 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     run.next_object();
     run.note_subject_read(&held, loads);
     assert!(run.subjects_read());
-    let found = scope
-        .deflines_held
-        .get()
-        .expect("found at the first read that extracts");
-    assert_eq!(
-        (&found.queries[..], &found.subjects[..]),
-        (&[1][..], &[1][..])
-    );
+    // What the walk of each Bioseq found, its own octets, and a refusal as a value.
+    let field_of = |at: usize| {
+        crate::writedb::deflines::request_deflines_field(bioseq(at).value().value)
+            .expect("an ASN1_BlastDefLine object")
+    };
+    for (source, at) in holding.iter().zip([1, 3]) {
+        assert!(field_of(at).is_ok());
+        assert_eq!(scope.deflines_field(source), Some(field_of(at)));
+    }
+    assert_ne!(field_of(1), field_of(3));
+    for _ in 0..2 {
+        assert!(SubjectSource::Bioseq(4).builds_deflines(extracts));
+        assert!(field_of(6).is_err());
+        assert_eq!(
+            scope.deflines_field(&SubjectSource::Bioseq(4)),
+            Some(field_of(6))
+        );
+    }
+    assert!(others
+        .iter()
+        .chain([&held])
+        .all(|source| scope.deflines_field(source).is_none()));
+    assert_eq!(walked(&scope), [true; 7]);
+    assert_eq!(scope.deflines_held.borrow().found.len(), 3);
     // A scope whose Bioseqs hold none: no read of them builds the class.
     let plain_queries = [QueryEntry::new(bioseq(0), true)];
     let plain_subjects = [bioseq(2), bioseq(4), bioseq(5)];
@@ -2610,11 +2771,8 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     assert!(!sources
         .iter()
         .any(|source| source.builds_deflines(SubjectRead::Extracts(&plain))));
-    let found = plain
-        .deflines_held
-        .get()
-        .expect("found at the first read that extracts");
-    assert!(found.queries.is_empty() && found.subjects.is_empty());
+    assert_eq!(walked(&plain), [true; 4]);
+    assert!(plain.deflines_held.borrow().found.is_empty());
 }
 
 /// What a prefetch that a lookup's throw ended leaves for the later objects (line DBID
@@ -2830,6 +2988,360 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
         &["pir|AB12.1|"]
     ])));
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
+}
+
+/// `OwnLines` without a "use this seqid" list: outfmt 0 to 4 write the report from the Bioseq where
+/// each part that writes of its definition lines writes the Bioseq's bytes: a description line the
+/// display id and GI of the line that holds the Seq-align id (else of the last line), outfmt 0's
+/// heading the id, GI and title of every line, and the link of a local id a taxid only where the
+/// registry's `[LOCAL_ID] TOOL_URL` takes one. They refuse every other set (`UNREAD_DEFLINES`).
+#[test]
+fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them() {
+    use crate::report::defline::generate_defline;
+    use crate::report::formatter_registry::InitConfig;
+    use crate::report::html_ids::HtmlLinks;
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str]| BlastDefline {
+        title: Some(b"subject one".to_vec()),
+        ids: texts.iter().map(|text| id(text)).collect(),
+        ..BlastDefline::default()
+    };
+    let titled = |title: Option<&[u8]>, of: BlastDefline| BlastDefline {
+        title: title.map(<[u8]>::to_vec),
+        ..of
+    };
+    let taxid = |taxid: i32, of: BlastDefline| BlastDefline {
+        taxid: Some(taxid),
+        ..of
+    };
+    let links_of = |file: Option<&[u8]>| {
+        Arc::new(HtmlLinks {
+            registry: InitConfig::of(None, file.map(|text| (".ncbirc".into(), text.to_vec())))
+                .expect("a registry"),
+            db_name: Vec::new(),
+            nucleotide: false,
+            ncbirc: Default::default(),
+        })
+    };
+    let (plain, with_taxid, without) = (
+        links_of(None),
+        links_of(Some(
+            b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?t=<@taxid@>\n",
+        )),
+        links_of(Some(
+            b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>\n",
+        )),
+    );
+    let ids_of = |links, show_gis| ShownIds { links, show_gis };
+    let text = ids_of(None, false);
+    let gis = ids_of(None, true);
+    let html = ids_of(Some(&plain), false);
+    let taxid_url = ids_of(Some(&with_taxid), false);
+    let other_url = ids_of(Some(&without), false);
+    let titles = BioseqTitles::new(
+        generate_defline(b"subject one", false, false),
+        generate_defline(b"subject one", false, true),
+    );
+    let own = |lines: &[BlastDefline], of: &[&str], shown| {
+        let (set, bioseq) = (DeflineSet::from(lines.to_vec()), titled(None, line(of)));
+        OwnLines::new(0, set, bioseq, &titles, true, shown)
+    };
+    let no_list: [&[u8]; 0] = [];
+    let describes = |lines: &[BlastDefline], aln_id: &str, of: &[&str], shown| {
+        let bytes = own(lines, of, shown).description(&no_list, &id(aln_id));
+        bytes.expect("no string throws").unlisted
+    };
+    let heads = |lines: &[BlastDefline], of: &[&str], shown| {
+        let bytes = own(lines, of, shown).heading(&no_list);
+        bytes.expect("no string throws").unlisted
+    };
+
+    // The description line: neither the titles nor the other members of the lines.
+    let (s1, s2) = (["lcl|s1"], ["lcl|s2"]);
+    let full = [BlastDefline {
+        memberships: Some(vec![1]),
+        links: Some(vec![9606]),
+        ..titled(Some(b"another title"), taxid(9606, line(&s1)))
+    }];
+    for shown in [text, gis, html, other_url] {
+        assert!(describes(&full, "lcl|s1", &s1, shown));
+    }
+    assert!(!describes(&full, "lcl|s1", &s1, taxid_url));
+    assert!(describes(&[taxid(0, line(&s1))], "lcl|s1", &s1, taxid_url));
+    // The first taxid of the lines enters the link, whichever line is shown.
+    let lines = [line(&s1), taxid(9606, line(&s2))];
+    assert!(!describes(&lines, "lcl|s1", &s1, taxid_url));
+    // The line that holds the Seq-align id, else the last one.
+    assert!(describes(&lines, "lcl|s1", &s1, text));
+    assert!(describes(&[line(&s2), line(&s1)], "lcl|s1", &s1, text));
+    assert!(!describes(&lines, "lcl|s3", &s1, text));
+    assert!(describes(&[line(&s2), line(&s1)], "lcl|s3", &s1, text));
+    assert!(!describes(&[line(&s2)], "lcl|s1", &s1, text));
+    // A line without a Seq-id, anywhere.
+    assert!(!describes(&[line(&s1), line(&[])], "lcl|s1", &s1, text));
+    // The GI, where the report shows it: 0 of a line without one, and of a line that does not
+    // hold the Seq-align id.
+    let with_gi = ["gi|7", "ref|NP_000101.1|"];
+    let ref_line = [line(&with_gi[1..])];
+    assert!(describes(&ref_line, with_gi[1], &with_gi, text));
+    assert!(!describes(&ref_line, with_gi[1], &with_gi, gis));
+    assert!(!describes(&ref_line, with_gi[1], &with_gi, html));
+    let gi_line = [line(&with_gi)];
+    assert!(describes(&gi_line, with_gi[1], &with_gi, gis));
+    assert!(!describes(&gi_line, "lcl|s1", &with_gi, gis));
+
+    // The heading: one line, of the Bioseq's title or none.
+    for shown in [text, gis, html, other_url] {
+        assert!(heads(&[taxid(9606, line(&s1))], &s1, shown));
+    }
+    assert!(!heads(&[taxid(9606, line(&s1))], &s1, taxid_url));
+    assert!(heads(&[titled(None, line(&s1))], &s1, text));
+    assert!(heads(&[titled(Some(b""), line(&s1))], &s1, text));
+    assert!(!heads(
+        &[titled(Some(b"another title"), line(&s1))],
+        &s1,
+        text
+    ));
+    assert!(!heads(&[line(&s1), line(&s1)], &s1, text));
+    assert!(!heads(&[line(&s2)], &s1, text));
+    // The two branches' ids: a `lcl|Subject_` id is shown, a bare `>` has no space after it, a
+    // line without a GI has an anchor with the id's version.
+    let subject = ["lcl|Subject_1"];
+    assert!(!heads(&[line(&subject)], &subject, text));
+    assert!(!heads(&[line(&subject)], &subject, html));
+    assert!(describes(&[line(&subject)], subject[0], &subject, text));
+    let ordinal = ["gnl|BL_ORD_ID|1"];
+    assert!(!heads(&[line(&ordinal)], &ordinal, text));
+    assert!(heads(&[line(&ordinal)], &ordinal, html));
+    assert!(heads(&ref_line, &with_gi[1..], text));
+    assert!(!heads(&ref_line, &with_gi[1..], html));
+    assert!(heads(&gi_line, &with_gi, html));
+    assert!(heads(&ref_line, &with_gi, text));
+    assert!(!heads(&ref_line, &with_gi, gis));
+
+    // The id by what is written of it, where it finds the Bioseq: a name is not, a version and
+    // the database (with `-show_gis`) are.
+    let (named, unnamed) = (["gb|AB000001.1|NM"], ["gb|AB000001.1|"]);
+    let other_database = ["emb|AB000001.1|"];
+    for shown in [text, html] {
+        assert!(describes(&[line(&unnamed)], unnamed[0], &named, shown));
+        assert!(heads(&[line(&unnamed)], &named, text));
+        assert!(!describes(
+            &[line(&["gb|AB000001.2|"])],
+            unnamed[0],
+            &named,
+            shown
+        ));
+    }
+    assert!(!describes(
+        &[line(&other_database)],
+        other_database[0],
+        &unnamed,
+        gis
+    ));
+    assert!(!describes(
+        &[line(&["ref|AB000001.1|"])],
+        unnamed[0],
+        &unnamed,
+        text
+    ));
+}
+
+/// `heads_as_the_bioseq` answers for a line of the Bioseq's own Seq-ids without writing both ids
+/// (`-html`: without the links): always as the comparison of what the two branches write does
+/// (`writes_the_same_id`), over ids of every kind, taxids, `-show_gis` and the registries, one that
+/// throws among them.
+#[test]
+fn a_heading_of_the_bioseqs_ids_is_known_without_its_links() {
+    use crate::report::defline::generate_defline;
+    use crate::report::formatter_registry::InitConfig;
+    use crate::report::html_ids::HtmlLinks;
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::BlastDefline;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str], taxid: Option<i32>| BlastDefline {
+        ids: texts.iter().map(|text| id(text)).collect(),
+        taxid,
+        ..BlastDefline::default()
+    };
+    let links_of = |file: Option<&[u8]>| {
+        Arc::new(HtmlLinks {
+            registry: InitConfig::of(None, file.map(|text| (".ncbirc".into(), text.to_vec())))
+                .expect("a registry"),
+            db_name: Vec::new(),
+            nucleotide: false,
+            ncbirc: Default::default(),
+        })
+    };
+    let registries = [
+        links_of(None),
+        links_of(Some(
+            b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?t=<@taxid@>\n",
+        )),
+        links_of(Some(b"this line has no equals sign\n")),
+    ];
+    let throwing = Some(&registries[2]);
+    assert!(registries[2].registry.map_protocol(b"").is_err());
+    let titles = BioseqTitles::new(
+        generate_defline(b"subject one", false, false),
+        generate_defline(b"subject one", false, true),
+    );
+    let kinds: [&[&str]; 9] = [
+        &[],
+        &["lcl|s1"],
+        &["lcl|Subject_1"],
+        &["gnl|BL_ORD_ID|1"],
+        &["gnl|TI|5"],
+        &["ref|NP_000101.1|"],
+        &["gi|7", "ref|NP_000101.1|"],
+        &["gi|7"],
+        &["gi|7", "lcl|Subject_1"],
+    ];
+    let mut known = [0; 2];
+    for links in std::iter::once(None).chain(registries.iter().map(Some)) {
+        for show_gis in [false, true] {
+            let shown = ShownIds { links, show_gis };
+            for (of_line, of_bioseq) in kinds
+                .iter()
+                .flat_map(|line| kinds.iter().map(move |bioseq| (line, bioseq)))
+            {
+                for taxid in [None, Some(0), Some(9606)] {
+                    let (line, bioseq) = (line(of_line, taxid), line(of_bioseq, None));
+                    let same = heads_as_the_bioseq(&line, &bioseq, &titles, shown);
+                    assert_eq!(
+                        same,
+                        writes_the_same_id(&line, &bioseq, shown),
+                        "{of_line:?} {of_bioseq:?} {taxid:?} {show_gis} {links:?}"
+                    );
+                    known[usize::from(same)] += 1;
+                }
+            }
+        }
+    }
+    assert!(known[0] > 0 && known[1] > 0, "{known:?}");
+    // Other bytes in the two branches, which a registry that throws never writes.
+    let subject = line(&["lcl|Subject_1"], None);
+    for (links, same) in [
+        (None, false),
+        (Some(&registries[0]), false),
+        (throwing, true),
+    ] {
+        let shown = ShownIds {
+            links,
+            show_gis: false,
+        };
+        assert_eq!(
+            heads_as_the_bioseq(&subject, &subject, &titles, shown),
+            same
+        );
+    }
+}
+
+/// The own definition lines of a Bioseq that the "use this seqid" lists of a hit's heading and
+/// description line keep, against the Bioseq's bytes without and with the lists (`LineBytes`).
+#[test]
+fn own_lines_under_lists_are_the_bioseqs_or_refused() {
+    use crate::report::defline::generate_defline;
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str]| BlastDefline {
+        ids: texts.iter().map(|text| id(text)).collect(),
+        ..BlastDefline::default()
+    };
+    let titles = BioseqTitles::new(
+        generate_defline(b"subject one", false, false),
+        generate_defline(b"subject one", false, true),
+    );
+    let (gi, other) = (["gi|42", "ref|NP_000101.1|"], ["gb|AB000009.1|"]);
+    let own = |lines: &[&[&str]], of: &[&str], show_gis| {
+        let set = DeflineSet::from(lines.iter().map(|ids| line(ids)).collect::<Vec<_>>());
+        let shown = ShownIds {
+            links: None,
+            show_gis,
+        };
+        OwnLines::new(0, set, line(of), &titles, true, shown)
+    };
+    let bytes = |bytes: Option<LineBytes>| bytes.map(|bytes| (bytes.unlisted, bytes.listed));
+    let heading = |own: OwnLines, list: &[&str]| bytes(own.heading(list));
+    let described = |own: OwnLines, list: &[&str]| bytes(own.description(list, &id(gi[1])));
+    let (named, unnamed, throws) = (["seqid:NP_000101.1"], ["seqid:XP_000999.1"], ["gi:abc"]);
+    let names_other = ["seqid:AB000009.1"];
+    const BOTH: Option<(bool, bool)> = Some((true, true));
+    const UNLISTED: Option<(bool, bool)> = Some((true, false));
+    const LISTED: Option<(bool, bool)> = Some((false, true));
+    const OTHERS: Option<(bool, bool)> = Some((false, false));
+    for show_gis in [false, true] {
+        for lines in [[&gi[..], &other[..]], [&other[..], &gi[..]]] {
+            let own = || own(&lines, &gi, show_gis);
+            // The first line that the description line's list names, of several.
+            assert_eq!(described(own(), &named), BOTH);
+            assert_eq!(described(own(), &names_other), OTHERS);
+            // The lines that the heading's list keeps: the Bioseq's alone, by its id or its GI,
+            // another alone, both, none, and without a list both.
+            assert_eq!(heading(own(), &named), BOTH);
+            assert_eq!(heading(own(), &["gi:42"]), BOTH);
+            assert_eq!(heading(own(), &names_other), OTHERS);
+            assert_eq!(heading(own(), &[named[0], names_other[0]]), OTHERS);
+            assert_eq!(heading(own(), &unnamed), LISTED);
+            assert_eq!(heading(own(), &[]), OTHERS);
+        }
+        // One line: the heading's list keeps it or not.
+        let one = || own(&[&gi], &gi, show_gis);
+        assert_eq!(heading(one(), &named), BOTH);
+        assert_eq!(heading(one(), &unnamed), LISTED);
+        assert_eq!(heading(one(), &[]), BOTH);
+        assert_eq!(
+            (heading(one(), &throws), described(one(), &throws)),
+            (None, None)
+        );
+    }
+    // A line without a Seq-id beside the Bioseq's: NCBI throws at it, whatever the list keeps.
+    let no_ids: &[&str] = &[];
+    for lines in [[&gi[..], no_ids], [no_ids, &gi[..]]] {
+        for list in [&named[..], &unnamed, &[]] {
+            assert_eq!(heading(own(&lines, &gi, false), list), OTHERS, "{list:?}");
+        }
+    }
+    // A list that names no line: the last one's id without a GI.
+    let last = |lines: &[&[&str]], show_gis| described(own(lines, &gi, show_gis), &unnamed);
+    assert_eq!(last(&[&other, &gi], false), BOTH);
+    assert_eq!(last(&[&other, &gi], true), LISTED);
+    assert_eq!(last(&[&gi, &other], false), OTHERS);
+    // The line's GI is not the Bioseq's, which the heading's list then does not name.
+    assert_eq!(described(own(&[&gi], &gi[1..], false), &named), BOTH);
+    assert_eq!(described(own(&[&gi], &gi[1..], true), &named), OTHERS);
+    assert_eq!(heading(own(&[&gi], &gi[1..], false), &["gi:42"]), UNLISTED);
+    // Both parts of a report.
+    let (unlisted, listed) = (
+        LineBytes {
+            unlisted: true,
+            listed: false,
+        },
+        LineBytes {
+            unlisted: false,
+            listed: true,
+        },
+    );
+    assert_eq!(LineBytes::ANY.and(unlisted), unlisted);
+    assert_eq!(
+        unlisted.and(listed),
+        LineBytes {
+            unlisted: false,
+            listed: false
+        }
+    );
 }
 
 #[test]

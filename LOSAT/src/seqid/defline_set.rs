@@ -230,14 +230,23 @@ impl DeflineSet {
     /// `aln_id` or a `general` id of the same database, else the last one. `None` for a set
     /// without definition lines.
     pub fn display_defline(&self, aln_id: &ParsedSeqId) -> Option<DisplayDefline> {
-        let last = self.deflines.len().checked_sub(1)?;
-        let found = self.deflines.iter().position(|defline| {
+        self.display_defline_by(|defline| {
             defline.ids.iter().any(|id| {
                 compare(id, aln_id) == Sic::Yes
                     || matches!((id, aln_id),
                         (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
             })
-        });
+        })
+    }
+
+    /// `display_defline` of the line that `named` finds: of a Seq-align with a "use this seqid"
+    /// list, the first that the list names (`report::use_this_seq::shows`).
+    pub(crate) fn display_defline_by(
+        &self,
+        named: impl Fn(&BlastDefline) -> bool,
+    ) -> Option<DisplayDefline> {
+        let last = self.deflines.len().checked_sub(1)?;
+        let found = self.deflines.iter().position(named);
         let index = found.unwrap_or(last);
         let taxid = self.deflines[..=index]
             .iter()
@@ -394,8 +403,29 @@ fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
 /// binary definition lines, only where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`);
 /// `gi|N|` stays.
 pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
+    write_alignment_line_id(defline, show_gis, record, out);
+}
+
+/// `alignment_line_id` of the definition line `defline` (no `record`), and whether the id has the
+/// same bytes where `defline` is a record.
+pub(crate) fn line_id_is_a_records(
+    defline: &BlastDefline,
+    show_gis: bool,
+    out: &mut Vec<u8>,
+) -> bool {
+    write_alignment_line_id(defline, show_gis, false, out)
+}
+
+/// The one writer of `alignment_line_id`; returns whether `record` changes nothing of the id:
+/// the two branches differ for an id whose FASTA form holds `lcl|Subject_` alone.
+fn write_alignment_line_id(
+    defline: &BlastDefline,
+    show_gis: bool,
+    record: bool,
+    out: &mut Vec<u8>,
+) -> bool {
     let Some(id) = defline.display_id() else {
-        return;
+        return true;
     };
     let gi = defline.gi();
     if show_gis && gi > 0 && id.gi().is_none() {
@@ -423,6 +453,7 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, o
             bare(id, out);
         }
     }
+    !subject
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-913

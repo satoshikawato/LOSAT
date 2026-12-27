@@ -80,6 +80,12 @@ impl KappaResultList {
         let mut hsps = self.hsps.hsps.iter();
         hsps.any(|linked| has_seqalign(linked.hsp.score))
     }
+
+    /// The number of the subject's HSPs that NCBI makes a Seq-align of.
+    pub(super) fn seqalign_hsps(&self) -> usize {
+        let hsps = self.hsps.hsps.iter();
+        hsps.filter(|linked| has_seqalign(linked.hsp.score)).count()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3135,

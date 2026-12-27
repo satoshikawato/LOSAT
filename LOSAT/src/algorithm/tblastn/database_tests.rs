@@ -835,7 +835,8 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
         utf8: shared::CallUtf8::default(),
         titled: std::sync::Mutex::new(titled),
         failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
-        title_reads: shared::TitleReads::Reports,
+        prefetch: RunPrefetch::at(&[], Some(2)),
+        gapped: true,
         title_loads: Default::default(),
     };
     let posts = || {

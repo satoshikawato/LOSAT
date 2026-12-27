@@ -3000,7 +3000,9 @@ fn search(
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
         let prefetch = super::database::RunPrefetch::of(&outputs.formats);
-        let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
+        let reads = CallReads::of(database, (prefetch, resolved.gapped), || {
+            query_input.batches(batch_size)
+        });
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there
         // is none. A batch whose range does not match is searched by the loop.
@@ -3074,6 +3076,25 @@ fn search(
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
+        // The query records that NCBI's scope holds for the batch of the searched queries `span`,
+        // which its titles (`CallReads::titles`) and its prefetch (`shared::PrefetchQueries`, made
+        // only where the batch stops) ask: the PSSM's query of `-in_pssm`
+        // (`PsiSearch::query_scope`), else the input records that NCBI's reader added for the batch
+        // (`RangedBatch::input`: the records that `-query_loc` drops included, numbered in the run,
+        // `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
+        // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches
+        // before.
+        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        );
+        let batch_scope = |span: &std::ops::Range<usize>| {
+            let input = ranged_batches
+                .iter()
+                .find(|batch| batch.searched == *span)
+                .map_or(0..0, |batch| batch.input.clone());
+            let xml_end = xml_scope.then_some(input.end);
+            scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
+        };
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -3208,7 +3229,10 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(&mut batch_results, &range, &mut titles),
+                Some(_) => {
+                    let scope = || batch_scope(&range);
+                    reads.titles(&mut batch_results, &range, &mut titles, &scope)
+                }
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
@@ -3292,24 +3316,6 @@ fn search(
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
         let first_prefetches = first_number.is_some() && prefetch.prefetches_subjects();
-        // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-        // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
-        // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
-        // reader added for the batch (`RangedBatch::input`: the records that `-query_loc` drops
-        // included, numbered in the run, `FastaRecord::local_id`), and in outfmt 5, whose scope
-        // the formatter keeps (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those
-        // of the batches before.
-        let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
-        let batch_scope = |span: &std::ops::Range<usize>| {
-            let input = ranged_batches
-                .iter()
-                .find(|batch| batch.searched == *span)
-                .map_or(0..0, |batch| batch.input.clone());
-            let xml_end = xml_scope.then_some(input.end);
-            scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
-        };
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in
         // its prefetch (`database::prefetch_stop`): as a batch that a database file failed, it is
         // not reported, nor are the batches after it; its error is made after the prefetches of

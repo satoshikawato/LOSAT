@@ -266,19 +266,23 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
     let c = _mm256_shuffle_epi8(p, kb15);
     _mm256_max_epu8(p, _mm256_permute2x128_si256::<0x08>(c, c))
 }
-/// No NCBI counterpart: whether the 8-bit lanes hold these gap costs and this X-drop: the
-/// value-range test of the shared 8-bit kernels (`fits_8bit` of `xdrop_simd.rs`:
-/// `max(x_drop, goe) + goe + 1 <= 127`, `goe` = `gap_open + gap_extend`; the room for the largest
-/// score is tested in `body`) and the bound of the prefix maximum (head of this file). The caller
-/// asks it first, so a search whose gap costs the lanes cannot hold pays these few instructions per
-/// call. `gap_open` at most 62 follows from the test and keeps the sum inside `i32`.
+/// No NCBI counterpart: whether the 8-bit lanes hold these gap costs, this X-drop and `reward`, the
+/// largest score of a BLASTNA matrix (its first cell): the value-range test of the shared 8-bit
+/// kernels (`fits_8bit` of `xdrop_simd.rs`: `max(x_drop, goe) + goe + 2 * reward <= 126`, `goe` =
+/// `gap_open + gap_extend`) and the bound of the prefix maximum (head of this file). The caller asks
+/// it first, so a call the lanes cannot hold pays these few instructions. `gap_open` and `reward` at
+/// most 62 and 63 follow from the test and keep the sums inside `i32`.
 #[inline(always)]
-pub(crate) fn holds(gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
-    if !(1..=8).contains(&gap_extend) || !(0..=62).contains(&gap_open) {
+pub(crate) fn holds(gap_open: i32, gap_extend: i32, x_drop: i32, reward: i32) -> bool {
+    if !(1..=8).contains(&gap_extend)
+        || !(0..=62).contains(&gap_open)
+        || !(0..=63).contains(&reward)
+    {
         return false;
     }
-    let goe = gap_open + gap_extend;
-    goe <= 63 && x_drop <= 126 - goe
+    let room = 63 - (gap_open + gap_extend) - reward;
+    // `x_drop + goe + 2 * reward <= 126`
+    room >= 0 && x_drop <= room + 63 - reward
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3074-3245
@@ -305,7 +309,7 @@ pub(crate) fn align(
     level: u8,
 ) -> Option<(usize, usize, i32, u64)> {
     // (one test with the caller's own `holds`, as this function is inlined into it)
-    if !holds(gap_open, gap_extend, x_drop) {
+    if !holds(gap_open, gap_extend, x_drop, matrix[0]) {
         return None;
     }
     // SAFETY: `level` is `level()` (or a test's choice not above it): the CPU has the features of
@@ -489,7 +493,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
         return Some((0, 0, 0, 0));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3063-3074
-    // (`align` has tested that `x + goe + 1` fits 7 bits and `gap_extend` is 1 to 8)
+    // (`align` has tested that `x + goe + 2 * matrix[0] + 1` fits 7 bits and `gap_extend` is 1 to 8)
     let goe = gap_open + gap_extend;
     let x = x_drop.max(goe);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3125-3134
@@ -531,6 +535,8 @@ unsafe fn body<const REV: bool, const W32: bool>(
     let bias = x + goe + max_m + 1;
     // the largest stored best score a row may start with
     let best_max = 127 - max_m;
+    // (`holds` has refused the call already where the matrix's first cell is its largest, as in every
+    // BLASTNA matrix whose penalty is not above its reward)
     if best_max < bias {
         return None;
     }

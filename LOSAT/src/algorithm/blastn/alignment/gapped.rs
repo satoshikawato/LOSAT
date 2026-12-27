@@ -21,11 +21,10 @@ const BLASTNA_SIZE: usize = 16;
 const BLASTNA_TO_NCBI4NA: [u8; BLASTNA_SIZE] =
     [1, 2, 4, 8, 5, 10, 3, 12, 9, 6, 14, 13, 11, 7, 15, 0];
 
-/// A BLASTNA score matrix, row by row, as `build_blastna_matrix` makes it (its only maker) and never
-/// changed after.
-/// No NCBI counterpart: `id`, the number of its making. Two matrices with one `id` are copies of
-/// one another, so a scratch recognises the matrix it last met without reading its cells
-/// (`x_prepare_matrix`).
+/// A BLASTNA score matrix, row by row, as `build_blastna_matrix` makes it (its only maker); its cells
+/// never change after.
+/// No NCBI counterpart: `id`, the number of its making. Two matrices with one `id` have the same
+/// cells, so a scratch recognises the matrix it last met without reading them (`x_prepare_matrix`).
 #[derive(Clone, Copy)]
 pub struct BlastnaMatrix {
     cells: [i32; BLASTNA_SIZE * BLASTNA_SIZE],
@@ -1725,9 +1724,9 @@ fn blast_align_packed_nucl_with_scratch(
     // No NCBI counterpart (LOSAT_X_DPNTSO): the score-only kernel of this loop alone
     // (`utils/x_xdrop_ntso.rs`): the blocks of the 8-bit kernel below without its per-call
     // and per-row setup. A call it cannot hold (`holds` is false, or None) runs the dispatch
-    // below. `holds` comes first: gap costs past the lanes refuse every call of a search.
+    // below. `holds` comes first: some gap costs refuse every call of a search.
     #[cfg(target_arch = "x86_64")]
-    if crate::utils::x_xdrop_ntso::holds(gap_open, gap_extend, x_drop)
+    if crate::utils::x_xdrop_ntso::holds(gap_open, gap_extend, x_drop, score_matrix[0])
         && query_len != 0
         && subject_len != 0
     {

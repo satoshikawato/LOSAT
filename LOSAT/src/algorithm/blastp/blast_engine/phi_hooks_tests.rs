@@ -962,7 +962,13 @@ fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
     // the search path: `taxids`).
     let loads = |phi: Option<&PhiCall>| -> Result<Vec<u32>, String> {
         let reads = titles
-            .pssm_reads(&db, (&hit_lists, phi), (&prefetch, None), 0.002, (true, false))
+            .pssm_reads(
+                &db,
+                (&hit_lists, phi),
+                (&prefetch, None),
+                0.002,
+                (true, false),
+            )
             .map_err(|error| error.to_string())?;
         let texts = titles
             .pssm_load_texts(&db, &reads, None, 0)

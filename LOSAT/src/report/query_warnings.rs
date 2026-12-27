@@ -2037,10 +2037,11 @@ pub fn query_posts(
 }
 
 /// The posts of each query (`posts`, made for the call's first format) as the first written
-/// format writes them to the diagnostics (`Posts::led_by`; `ReportOutputs::lead_posts`): `lead` gives, where that is a later
-/// format, the ones before it having failed alone, its throw answer where its batches prefetch by
-/// the other answer of NCBI's `s_PreFetchSeqs`, and whether it writes the queries' result
-/// warnings. The posts themselves, not copied, where the call's first format is written.
+/// format writes them to the diagnostics (`Posts::led_by`; `ReportOutputs::lead_posts`): `lead`
+/// gives, where that is a later format, the ones before it having failed alone, its throw answer
+/// where its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`, and whether it
+/// writes the queries' result warnings. The posts themselves, not copied, where the call's first
+/// format is written.
 pub(crate) fn lead_posts(
     posts: &[Posts],
     lead: Option<(Option<usize>, bool)>,

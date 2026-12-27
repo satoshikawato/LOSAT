@@ -1231,10 +1231,7 @@ fn write_delta_batch_archive(
     let later_search = outputs.later_search();
     // The format that writes the search's warnings to the diagnostics: the first one that has not
     // failed alone (`local_blast::later_receivers`).
-    let first_written = outputs
-        .formats
-        .iter()
-        .position(|format| !format.refusal.refused());
+    let first_written = outputs.lead();
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() || !super::blastp_is_archive(format.outfmt) {
             continue;
@@ -4063,10 +4060,7 @@ fn write_round_epilogs(
     // receiver of the format (`local_blast::later_receivers`), as in the formats' loop of a round:
     // the first written format's is copied there from the diagnostics.
     let later_search = outputs.later_search();
-    let first_written = outputs
-        .formats
-        .iter()
-        .position(|format| !format.refusal.refused());
+    let first_written = outputs.lead();
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more (`FormatRefusal`).
         if format.refusal.refused() {

@@ -2556,9 +2556,9 @@ fn query_warning_text(
 /// Each query's warnings (`search`'s `QueryWarnings`): the reader's messages of its batch
 /// (`batches.warnings`), then, where the first written format writes them (`result_warnings`), its
 /// own (`query_warning_text`); and, where the caller takes each format's (`later`), its own kept by
-/// query for the later formats (the second list, `later_lines`, one line per query). A query whose ids repeat
-/// an earlier record's has the messages of its read (`query_warnings::messages_of`) in place of
-/// those of its letters.
+/// query for the later formats (the second list, `later_lines`, one line per query). A query whose
+/// ids repeat an earlier record's has the messages of its read (`query_warnings::messages_of`) in
+/// place of those of its letters.
 fn own_query_warnings(
     queries: &[FastaRecord],
     query_validity: &[bool],

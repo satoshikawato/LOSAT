@@ -38,10 +38,11 @@
 //! to `<out>.<n>.posts` where it is not empty. Where the archive's run alone wrote the rest of it
 //! (`rerun_archives`), all that this run posts goes to `<out>.<n>.rerun` and its receiver to
 //! `<out>.<n>.rerun_posts`, each also where it is empty. A failed call has its error also in
-//! `<out>.error`, and `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
-//! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
-//! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
-//! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
+//! `<out>.error`, and `<out>.silent` where the run ended without a post
+//! (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
+//! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
+//! check of the records for the formats (`run`'s) comes before the call, as the adapter makes none
+//! of the library's.
 
 use std::io::Write;
 use std::path::Path;

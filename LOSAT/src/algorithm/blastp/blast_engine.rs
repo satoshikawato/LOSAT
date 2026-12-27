@@ -15922,9 +15922,9 @@ fn report_call(
     // (`psiblast_pssms`): the warnings of its reads and the posts of the file's write
     // (`PssmFiles::take_read_warnings`) come before the next query's warnings, and the last
     // query's after its report, before the epilog (psiblast_app.cpp:304-308, 319-321 and 562,
-    // `PrintEpilog`; review 2 of line DBID pssmread, H4), where the first written format's writer puts them
-    // (`QueryWarnings::after_last_query`, `BlastpReport::writes_after_last_query`; the others have
-    // no epilog, or psiblast refuses them: after the reports).
+    // `PrintEpilog`; review 2 of line DBID pssmread, H4), where the first written format's writer
+    // puts them (`QueryWarnings::after_last_query`, `BlastpReport::writes_after_last_query`; the
+    // others have no epilog, or psiblast refuses them: after the reports).
     let mut pssm_posts_after = crate::report::diag_log::Posts::new();
     // Those posts at the start of each query's posts, before the reader's messages of its batch
     // (`query_posts` below).

@@ -600,8 +600,8 @@ impl Posts {
     }
 
     /// `write_own`'s texts of the first format's own posts (or of the other answer's reads,
-    /// `Post::OtherAnswer`, `reads_after_results`): where `ledger` is given, its reads' texts, its loads placed in that
-    /// ledger; the later lines in place of its result warnings.
+    /// `Post::OtherAnswer`, `reads_after_results`): where `ledger` is given, its reads' texts, its
+    /// loads placed in that ledger; the later lines in place of its result warnings.
     fn write_reads(
         &self,
         ledger: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,

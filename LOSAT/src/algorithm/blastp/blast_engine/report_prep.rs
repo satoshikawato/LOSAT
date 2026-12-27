@@ -1085,7 +1085,7 @@ impl ReportedPrefetch {
         if outputs.later_warnings.is_none() {
             return;
         }
-        if let Some(lead) = (outputs.formats.iter()).position(|format| !format.refusal.refused()) {
+        if let Some(lead) = outputs.lead() {
             files.set_read_messages(self.messages_of(self.answers.answer_of(lead)).to_vec());
         }
     }

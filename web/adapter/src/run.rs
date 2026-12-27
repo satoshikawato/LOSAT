@@ -3135,10 +3135,10 @@ fn search_all(
     // run, `Diagnostics::rerun`), and its refusal if it failed alone; a search that failed alone
     // (its formats are empty) adds the handler's warnings and its error (line WQA's sweep, D3
     // review r2, 2026-11-19; the order by format: review r1 of the later formats' warnings, L1,
-    // 2026-11-20). Each stream that failed, alone or with its search, is signalled with the place where the sink wrote its error (stream
-    // 9, also where no chunk of it was sent: the host tells which outputs a run could not write,
-    // and where their errors are, from these signals alone; line WQA's sweep, D7, 2026-11-19 and
-    // 2026-11-20).
+    // 2026-11-20). Each stream that failed, alone or with its search, is signalled with the place
+    // where the sink wrote its error (stream 9, also where no chunk of it was sent: the host tells
+    // which outputs a run could not write, and where their errors are, from these signals alone;
+    // line WQA's sweep, D7, 2026-11-19 and 2026-11-20).
     if !streamed {
         let _ = diagnostics.write_all(&outcomes[own].1);
     }
@@ -3328,8 +3328,9 @@ type LineCounts<'t> = std::collections::HashMap<&'t [u8], usize>;
 /// (`Searched::later`: the queries' warnings where it writes them, its writer's lines; or what a
 /// joined archive's run alone wrote, `Diagnostics::rerun`), and then its refusal where it failed
 /// alone (every format of the other search fails alone); the error of a search that failed follows
-/// that search's warnings. An error or a refusal comes once as a whole text (streams 6 and 7 of a search stop at the same row). What is added goes where the
-/// sink writes it (`CallerSink::add`, `CallerSink::error`).
+/// that search's warnings. An error or a refusal comes once as a whole text (streams 6 and 7 of a
+/// search stop at the same row). What is added goes where the sink writes it (`CallerSink::add`,
+/// `CallerSink::error`).
 struct Diagnostics<'t> {
     /// The lines that stream 3 holds, with the number of times it holds each.
     lines: LineCounts<'t>,

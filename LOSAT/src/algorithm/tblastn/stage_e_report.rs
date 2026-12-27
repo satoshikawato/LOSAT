@@ -1308,10 +1308,7 @@ fn write_mapped_empty_prologs(
     // receiver of the format (`local_blast::later_receivers`), as in the formats' loop of the
     // reports: the first written format's is copied there from the diagnostics.
     let later_search = outputs.later_search();
-    let first_written = outputs
-        .formats
-        .iter()
-        .position(|format| !format.refusal.refused());
+    let first_written = outputs.lead();
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;

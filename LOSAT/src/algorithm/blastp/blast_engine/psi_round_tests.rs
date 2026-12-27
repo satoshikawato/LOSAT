@@ -746,7 +746,7 @@ fn the_first_lines_format_after_one_of_a_line_apart_writes_to_its_receiver_alone
         };
         let masked: &[usize] = if apart { &[1] } else { &[] };
         let mask = LineMask::apply(&mut outputs, masked, false);
-        let first = (outputs.formats.iter()).position(|format| !format.refusal.refused());
+        let first = outputs.lead();
         assert_eq!(first, Some(2));
         let later_search = outputs.later_search();
         assert_eq!(later_search, apart && receives);

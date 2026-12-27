@@ -2160,10 +2160,10 @@ fn a_later_archives_receiver_holds_the_utf8_warning_that_its_run_alone_posts() {
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
 // psiblast's outfmt 8 after a table, two rounds a query: its run alone does not prefetch and posts
-// the warning at the load of q0's PSSM, so not again at the search's read of q1's hit, which the
-// archive's run posts it at (`Posts::archive_alone`'s `posted_by`; NCBI BLAST+ 2.17.0, two runs:
-// one (803.10) with outfmt 6, 6 of these fields, 8 and 11; review R-2426b, L2, 2026-12-27). A
-// caller's receivers may be fewer than its formats (L6).
+// the warning at the load of q0's PSSM, so not again at the search's read of q1's hit, where a
+// run of the archive without rounds posts it (`Posts::archive_alone`'s `posted_by`; NCBI BLAST+
+// 2.17.0, two runs: one (803.10) with outfmt 6, 6 of these fields, 8 and 11; review R-2426b, L2,
+// 2026-12-27). A caller's receivers may be fewer than its formats (L6).
 #[test]
 fn a_later_format_holds_the_utf8_warning_of_its_pssms_load_once() {
     let test = "a_later_format_holds_the_utf8_warning_of_its_pssms_load_once";

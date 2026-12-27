@@ -1563,18 +1563,8 @@ pub(super) fn print_object(
         let hits = runs.len();
         let (held_in_hits, refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, view, || {
-                let of_subjects = runs.iter().any(|&source| {
-                    matches!(
-                        subjects.sources.get(source as usize),
-                        Some(SubjectSource::Bioseq(_))
-                    )
-                });
-                let known = prefetched || !of_subjects;
-                displayed_hits(
-                    runs.len(),
-                    sort_inputs,
-                    known.then_some(formatting.counts.num_alignments),
-                )
+                let shown = (prefetched, formatting.counts.num_alignments);
+                displayed_hits((&runs, &subjects.sources), sort_inputs, shown)
             });
         let table_hits = num_descriptions * usize::from(sorted_table || table_steps);
         let described_hits = refusal.and_then(|()| {
@@ -3600,17 +3590,21 @@ fn hits_of_one_subject(
 /// Whether each of a query's `runs` hits is among those that its alignments show: the first
 /// `num_alignments` (`PruneSeqalign`, before `CDisplaySeqalign`), under a sort in its order
 /// (`sorted_order`: a run in a hit that it shows). Every hit where the report ends at the sort,
-/// or without `num_alignments`: of `-subject` Bioseqs without the prefetch, where NCBI's scope
+/// or for `-subject` Bioseqs (`sources`) without the prefetch (`prefetched`), where NCBI's scope
 /// gives an id the loaded Bioseq whose id it matches before its own, which LOSAT does not follow
 /// (in/s7own.asn: `gb||LOCUSZ` finds `emb||LOCUSZ`), so the refusal stays as wide as it was.
 fn displayed_hits(
-    runs: usize,
+    (runs, sources): (&[u32], &[SubjectSource]),
     inputs: SortInputs<'_, '_>,
-    num_alignments: Option<usize>,
+    (prefetched, num_alignments): (bool, usize),
 ) -> Vec<bool> {
-    let Some(num_alignments) = num_alignments else {
+    let of_subject_set =
+        |&source: &u32| matches!(sources.get(source as usize), Some(SubjectSource::Bioseq(_)));
+    let all = !prefetched && runs.iter().any(of_subject_set);
+    let runs = runs.len();
+    if all {
         return vec![true; runs];
-    };
+    }
     if !inputs.sort.sorts() {
         return (0..runs).map(|hit| hit < num_alignments).collect();
     }

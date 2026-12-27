@@ -90,7 +90,7 @@ impl FoundBioseq {
     /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
-        let subject = record.bioseq_record(believed)?;
+        let subject = record.bioseq_record(believed)?.with_molecule(protein);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
         if failed {
@@ -161,7 +161,7 @@ impl FoundBioseq {
             letters: bioseq_letters(record.letters),
         };
         Some(ShownBioseq {
-            record: Arc::new(bioseq),
+            record: Arc::new(bioseq.with_molecule(protein)),
             source,
         })
     }
@@ -206,6 +206,21 @@ impl FoundBioseq {
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
     pub fn letters(&self) -> &[u8] {
         &self.source.letters
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:86-95
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+    /// Whether the Bioseq is a protein (`Seq-inst.mol`, which `CAlnMixSeq::m_IsAA` reads in the
+    /// query-anchored formats): the program's queries' molecule, which BLAST's query reader
+    /// (`CCustomizedFastaReader::AssignMolType`, its length threshold the largest) sets after the
+    /// letters are read, whatever molecule an accession of the record's ids names
+    /// (`BelievedIds::named_molecule` only chooses the alphabet that reads the letters: a TBLASTN
+    /// query with an `NM_` accession is a protein Bioseq of its nucleotide letters). The record
+    /// holds it ([`ParsedSubject::with_molecule`], set by both makers), the one store that its
+    /// title, the description and heading checks and the rows read
+    /// ([`ParsedSubject::bioseq_protein`]); the database's molecule given here is never read.
+    pub fn protein(&self) -> bool {
+        self.record.bioseq_protein(false)
     }
 }
 

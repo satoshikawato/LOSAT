@@ -699,6 +699,9 @@ pub(super) struct QueryEntry<'r> {
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
+    /// Whether a query Bioseq's `Seq-inst.mol` is `aa` (`found_protein`), read once with
+    /// `nucleotide` (`QueryEntry::new`); false for a query that is no Bioseq of the request.
+    bioseq_aa: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
     /// pairwise report's `Query=` text (`title`): of a query Bioseq of the request made at its
     /// first read, so a scope that only finds the request's Bioseqs makes none.
@@ -750,21 +753,38 @@ impl<'r> QueryEntry<'r> {
         self.nucleotide
     }
 
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the query is a protein (`IsProtein`: its
+    /// molecule is `aa`), the one owner of the query's molecule in the rows that read it
+    /// (`CAlnMixSeq::m_IsAA`, as a query row and as a subject, `SubjectSource::found_protein`):
+    /// a query Bioseq's `Seq-inst.mol`, else the sequence's kind (`nucleotide`; a location's
+    /// database sequence has the database's type, which can be of another kind than the program's
+    /// query, line RG item X7-3).
+    pub(super) fn found_protein(&self) -> bool {
+        match self.sequence {
+            QuerySequence::Bioseq(_) => self.bioseq_aa,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => !self.nucleotide,
+        }
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`), its
     /// length (`inst.length`, 0 where unset) and its residue type (`bioseq_protein`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
+        let molecule = bioseq.molecule();
         QueryEntry {
             length: bioseq.length().unwrap_or(0),
-            nucleotide: !bioseq_protein(bioseq),
+            nucleotide: !molecule_protein(molecule),
+            bioseq_aa: molecule == crate::report::archive::read::queries::MOL_AA,
             ..Self::in_scope(bioseq, believe)
         }
     }
 
     /// The query Bioseq `bioseq` of [`new`](Self::new) as a scope that only finds the request's
     /// Bioseqs holds it (`archived_request_subjects`), which reads neither its length nor its
-    /// residue type: those are not read from the Bioseq (`length` 0, `nucleotide` false). Its ids
-    /// and title are [`new`](Self::new)'s.
+    /// residue type: those are not read from the Bioseq (`length` 0, `nucleotide` and `bioseq_aa`
+    /// false). Its ids and title are [`new`](Self::new)'s.
     fn in_scope(bioseq: Bioseq<'r>, believe: bool) -> Self {
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
@@ -773,6 +793,7 @@ impl<'r> QueryEntry<'r> {
             believe,
             length: 0,
             nucleotide: false,
+            bioseq_aa: false,
             title: OnceLock::new(),
             loaded: None,
             location: None,
@@ -885,6 +906,7 @@ impl<'r> QueryEntry<'r> {
             believe,
             length: i64::from(u32::MAX),
             nucleotide: unheld_id_nucleotide(database),
+            bioseq_aa: false,
             title: OnceLock::from(acknowledged_text(ids, [], believe)),
             loaded: None,
             location: Some(id.clone()),
@@ -3112,8 +3134,9 @@ impl<'r> QueryLookups<'r> {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// The `-subject` Bioseq that NCBI's scope finds for `id` among the sequences `loaded`, those that
-/// the Seq-aligns found so far: the one that holds it, else by a weak match (`loaded_choice`); of the holders of one handle the
-/// first added (NCBI BLAST+ 2.17.0, rows `d75_two2_5_np`, `d75_bare_5_np`).
+/// the Seq-aligns found so far: the one that holds it, else by a weak match (`loaded_choice`); of
+/// the holders of one handle the first added (NCBI BLAST+ 2.17.0, rows `d75_two2_5_np`,
+/// `d75_bare_5_np`).
 fn found_bioseq(
     scope: &ScopeBioseqs<'_, '_>,
     loaded: &FxHashSet<ScopeSequence>,
@@ -3197,7 +3220,7 @@ impl DisplayFinds {
     ) -> Option<Self> {
         let mut finds = DisplayFinds::default();
         let mut sources = subjects.sources.iter();
-        if !sources.any(|source| finds.display_shared(scope, source)) {
+        if !sources.any(|source| Self::display_shared(scope, source)) {
             return None;
         }
         if prefetched {
@@ -3216,29 +3239,19 @@ impl DisplayFinds {
     }
 
     /// Whether another Bioseq of the request can be found for the display id of `source`.
-    fn display_shared(&self, scope: &ScopeBioseqs<'_, '_>, source: &SubjectSource) -> bool {
+    fn display_shared(scope: &ScopeBioseqs<'_, '_>, source: &SubjectSource) -> bool {
         let Some(own) = BioseqKey::of_subject(source).map(|key| key.bioseq(scope)) else {
             return false;
         };
         let Some(display) = Self::display_id(own) else {
             return false;
         };
-        self.holders(scope, display, |_| true)
+        scope
+            .request_bioseqs(display, |_| true)
             .map_or(true, |holders| {
                 let mut places = holders.iter().map(|found| found.bioseq(scope).place());
                 places.any(|place| place != own.place())
             })
-    }
-
-    /// The Bioseqs of the request that the scope chooses from for `display`, of the sequences that
-    /// `loaded` takes, the one that it finds first (`ScopeBioseqs::request_bioseqs`).
-    fn holders(
-        &self,
-        scope: &ScopeBioseqs<'_, '_>,
-        display: &ParsedSeqId,
-        loaded: impl Fn(&ScopeSequence) -> bool,
-    ) -> std::result::Result<Vec<BioseqKey>, &'static str> {
-        scope.request_bioseqs(display, loaded)
     }
 
     /// The reads of the object come in an order that is not modelled (a sort, a count that cuts a
@@ -3284,7 +3297,7 @@ impl DisplayFinds {
         let loaded = |sequence: &ScopeSequence| self.loaded.contains(sequence);
         let found = match kept {
             Some(found) => found,
-            None => match self.holders(scope, display, loaded)?.first() {
+            None => match scope.request_bioseqs(display, loaded)?.first() {
                 Some(&found) => found,
                 None => return Ok(Described::Own),
             },
@@ -3294,7 +3307,7 @@ impl DisplayFinds {
         }
         let is_query = |key: BioseqKey| matches!(key, BioseqKey::Query(_));
         if let Some([start, object]) = self.unordered.as_ref().filter(|_| !is_query(found)) {
-            let holders = self.holders(scope, display, |sequence| object.contains(sequence))?;
+            let holders = scope.request_bioseqs(display, |sequence| object.contains(sequence))?;
             // Settled: the first added of all is loaded before every table.
             let first = holders.first().map(|first| first.bioseq(scope).place());
             let settled = first.is_none_or(|first| {
@@ -3492,8 +3505,7 @@ impl SubjectSource {
     /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
     /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
     /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
-    /// be of another kind than the program's subjects. A query given as a location keeps its
-    /// sequence's kind (`QueryEntry::nucleotide`).
+    /// be of another kind than the program's subjects (a query's: `QueryEntry::found_protein`).
     pub(super) fn found_protein(
         &self,
         subjects: &[Bioseq<'_>],
@@ -3507,7 +3519,7 @@ impl SubjectSource {
                 db.expect("a database subject").seqtype() == SeqType::Protein
             }
             SubjectSource::Bioseq(at) => aa(subjects[at]),
-            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            SubjectSource::Query(at) => queries[at].found_protein(),
             // No Bioseq for the scope to find; left out of the sections (`section_hsps`).
             SubjectSource::NoBioseq(_) => false,
         }
@@ -4900,8 +4912,13 @@ fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) 
 /// formatter takes the residue type of each subject from its scope (`GetSequenceType`), not of
 /// the search's program, which is the first object's in an archive of several programs.
 pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+    molecule_protein(bioseq.molecule())
+}
+
+/// Whether a `Seq-inst.mol` value is no nucleotide molecule's (`bioseq_protein`).
+fn molecule_protein(molecule: i64) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
-    !matches!(bioseq.molecule(), 1 | 2 | 4)
+    !matches!(molecule, 1 | 2 | 4)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
@@ -6220,6 +6237,7 @@ fn database_query<'r>(
         believe,
         length,
         nucleotide: !protein,
+        bioseq_aa: false,
         title: OnceLock::from(acknowledged_text(&defline.ids, [title], believe)),
         loaded: Some(subject.clone()),
         location: None,

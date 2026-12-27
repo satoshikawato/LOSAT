@@ -1503,7 +1503,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-libbz2-rs-sys 0.2.6
+libbz2-rs-sys 0.2.8
 License: bzip2-1.0.6
 Repository: https://github.com/trifectatechfoundation/libbzip2-rs
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)

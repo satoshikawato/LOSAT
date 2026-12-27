@@ -3411,12 +3411,13 @@ fn the_models_of_the_shown_lines_are_by_query() {
         plan_of_hits(&two, ReportSort::default(), 2),
     ];
     let (_, made) = shown_lines(&planned, 2, (table, display), false);
-    let runs: Vec<Option<(Vec<usize>, Vec<usize>)>> = made
+    // The runs of the description table and the Seq-aligns of the shown hits, one of each hit here.
+    let parts: Vec<Option<(Vec<usize>, Vec<usize>)>> = made
         .into_iter()
-        .map(|reads| reads.map(|reads| (reads.described, reads.shown)))
+        .map(|reads| reads.map(|reads| (reads.described, reads.aligned)))
         .collect();
     assert_eq!(
-        runs,
+        parts,
         [None, Some((vec![], vec![0])), Some((vec![0, 1], vec![0]))]
     );
 }

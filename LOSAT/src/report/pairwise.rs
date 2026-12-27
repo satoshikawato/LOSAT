@@ -4413,8 +4413,8 @@ fn section_hsps_of(
 /// both, as BLASTX's holds the holder's for `sp|P01001|` and `sp|P01001.1|`); else as their own
 /// records tell (`parsed`, `db_subject::rank_own_bioseq_in_hit`: a `-subject` record shown in
 /// another record's hit, a database sequence that is no copy of the hit's subject or has another
-/// Seq-align id, which the reread after a sort shows there and whose loads give its row, or a Bioseq that blast_formatter finds by a Seq-align's own
-/// id).
+/// Seq-align id, which the reread after a sort shows there and whose loads give its row, or a
+/// Bioseq that blast_formatter finds by a Seq-align's own id).
 fn section_bioseq_in_hit(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     found: FoundRecords<'_>,

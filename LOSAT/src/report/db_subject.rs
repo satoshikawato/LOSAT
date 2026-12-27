@@ -8352,8 +8352,9 @@ pub fn rank_search_joins(
 /// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
 /// sequence, but each id loads by itself, and the section takes the row that the loads give,
 /// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
-/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
-/// subject of blast_formatter's hits ([`ParsedSubject::in_hit`]), which makes one subject of each
+/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is
+/// another, whose Bioseq the scope gives), or another subject of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]), which makes one subject of each
 /// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
 /// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
 /// one sequence `AAA00001.1` and `AAA00001.2`, blast_formatter row `sh1_ids_one_hs2_3`). Copies of

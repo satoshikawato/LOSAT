@@ -1238,8 +1238,8 @@ impl<'d> AlnMap<'d> {
     /// The letters of `GetWholeAlnSeqString` of row `row` without per-line coordinates
     /// (`whole_aln_seq_string`'s `buffer` where `scrn_width` is 0), in place of the bytes `out`
     /// holds (`aln_letters_into` of `out` emptied), which the caller keeps to reuse: the rows of
-    /// the tabular formats and of blast_formatter's pairwise HSPs, which read nothing else of the
-    /// `RowString` (in an anchored map its insertions are not kept).
+    /// the tabular formats, which read nothing else of the `RowString` (in an anchored map its
+    /// insertions are not kept).
     pub(crate) fn whole_aln_letters(
         &self,
         row: usize,
@@ -1268,8 +1268,9 @@ impl<'d> AlnMap<'d> {
     /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
     /// `fills` (columns from the row's first, the first byte of `out`, which it empties; at most
     /// one run a segment, as a run that starts where the one before ends extends it, after the
-    /// runs that `fills` holds): blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`),
-    /// whose `-` there is a residue of the row.
+    /// runs that `fills` holds): the rows of `read_aln_rows`, blast_formatter's pairwise HSPs and
+    /// TBLASTN's of a found query, whose `-` there is a residue of the row (blast_formatter's
+    /// stored gaps, `residue_gaps`; the columns where TBLASTN's masks go, `found_query_rows`).
     pub(crate) fn whole_aln_row(
         &self,
         row: usize,
@@ -1538,3 +1539,38 @@ impl std::fmt::Display for TranslateNaToAa {
 }
 
 impl std::error::Error for TranslateNaToAa {}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// Decodes the two rows of `aln` in order as outfmt 0's `CAlnVec::GetWholeAlnSeqString` over
+/// `letters` (a translated row in the genetic codes that `letters` gives), each with the columns
+/// of its segments that the gap character fills past the letters that its Bioseq holds
+/// (`AlnMap::whole_aln_row`): the row (`Err`) of width 3 that throws `TranslateNAToAA` (a slice
+/// clipped at the end of its Bioseq that is not whole codons, as a protein Bioseq that NCBI's
+/// scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
+/// (`report::pairwise::PairwiseEdge::NullbSkipTranslate`); another error is a row whose letters
+/// do not read. The one reader of such rows: blast_formatter's and those of TBLASTN's subjects
+/// whose Bioseq NCBI's scope finds as a query (line RG item X7-3).
+pub(crate) fn read_aln_rows(
+    aln: &AlnMap<'_>,
+    letters: &dyn Sequences,
+) -> io::Result<Result<AlnRows, usize>> {
+    let mut rows = AlnRows::default();
+    for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
+        match aln.whole_aln_row(row, letters, out, fills) {
+            Ok(()) => {}
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(Err(row)),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Ok(rows))
+}
+
+/// The two rows of an HSP's map (`read_aln_rows`): each row's letters and the columns of its
+/// segments that the gap character fills past the letters that its Bioseq holds.
+#[derive(Default)]
+pub(crate) struct AlnRows {
+    pub(crate) letters: [Vec<u8>; 2],
+    pub(crate) fills: [ColumnRuns; 2],
+}

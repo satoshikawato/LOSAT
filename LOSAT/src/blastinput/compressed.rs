@@ -754,6 +754,19 @@ impl Bzip2Streams {
         }
     }
 
+    /// The decoder's call for one part. Never inlined: it holds libbz2-rs-sys's loop that writes
+    /// and checks each output byte, whose registers would otherwise hang on the code around it
+    /// (inside `Inflater::step`, about 2 instructions more a byte).
+    #[inline(never)]
+    fn decompress(
+        data: &mut bzip2::Decompress,
+        input: &[u8],
+        out: &mut [u8],
+    ) -> io::Result<bzip2::Status> {
+        data.decompress(input, out)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+    }
+
     /// One `Inflater::step` of a `.bz2` file: the parts of the decoder's calls up to the first
     /// output, the end of the file or the end of `input` (all of it taken).
     fn step(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
@@ -786,10 +799,8 @@ impl Bzip2Streams {
             let len = call.read.min(input.len() - taken);
             let part = call.room.min(out.len());
             let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
-            let status = self
-                .data
-                .decompress(&input[taken..taken + len], &mut out[..part])
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            let status =
+                Self::decompress(&mut self.data, &input[taken..taken + len], &mut out[..part])?;
             let consumed = (self.data.total_in() - before_in) as usize;
             let produced = (self.data.total_out() - before_out) as usize;
             self.done = status == bzip2::Status::StreamEnd;

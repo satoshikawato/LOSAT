@@ -1950,13 +1950,19 @@ fn compact_check(
 ) -> CompactSeen {
     let inp = case.inp();
     let (frame_chunks, units) = list_units(&case.pp, &inp, max_dbseq_len);
-    let full = case
-        .pp
-        .run_units(&units, &inp, pool, XPairPar::run_unit::<false>, false);
+    let full = case.pp.run_units(
+        &units,
+        &inp,
+        pool,
+        &mut XTaker::default(),
+        XPairPar::run_unit::<false>,
+        false,
+    );
     let compact = case.pp.run_units(
         &units,
         &inp,
         pool,
+        &mut XTaker::default(),
         XPairPar::run_unit_compact::<false>,
         false,
     );
@@ -2225,6 +2231,7 @@ fn seed_compact_test_listing_is_run_subject_units() {
                         &units,
                         &inp,
                         &serial,
+                        &mut XTaker::default(),
                         XPairPar::run_unit::<false>,
                         x_kmerge::on()
                     )
@@ -2237,6 +2244,7 @@ fn seed_compact_test_listing_is_run_subject_units() {
                         &units,
                         &inp,
                         &serial,
+                        &mut XTaker::default(),
                         XPairPar::run_unit_compact::<false>,
                         x_kmerge::on()
                     )
@@ -2494,6 +2502,7 @@ fn seed_unmap_units_on_search_pools_are_todays() {
                 &units,
                 &inp,
                 pool,
+                &mut XTaker::default(),
                 XPairPar::run_unit_compact::<false>,
                 false,
             );
@@ -2558,6 +2567,7 @@ fn tbx_prefetch_units_are_todays() {
                     &units,
                     &inp,
                     pool,
+                    &mut XTaker::default(),
                     XPairPar::run_unit_compact::<false>,
                     false,
                 );
@@ -2567,6 +2577,7 @@ fn tbx_prefetch_units_are_todays() {
                         &units,
                         &inp,
                         pool,
+                        &mut XTaker::default(),
                         XPairPar::run_unit_compact::<true>,
                         false
                     ),
@@ -2574,10 +2585,22 @@ fn tbx_prefetch_units_are_todays() {
                     "{at}"
                 );
                 assert_eq!(
-                    case.pp
-                        .run_units(&units, &inp, pool, XPairPar::run_unit::<true>, false),
-                    case.pp
-                        .run_units(&units, &inp, pool, XPairPar::run_unit::<false>, false),
+                    case.pp.run_units(
+                        &units,
+                        &inp,
+                        pool,
+                        &mut XTaker::default(),
+                        XPairPar::run_unit::<true>,
+                        false
+                    ),
+                    case.pp.run_units(
+                        &units,
+                        &inp,
+                        pool,
+                        &mut XTaker::default(),
+                        XPairPar::run_unit::<false>,
+                        false
+                    ),
                     "{at}"
                 );
             }

@@ -823,7 +823,7 @@ impl ArchiveHandle {
     /// query's batch (NCBI's application writes them before the batch's archive). Muted (the
     /// first format is another), what `write` saves is held under `query`; unmuted (the archive),
     /// the posts held of the queries up to `query` are saved first, where the archive alone saves
-    /// them. What `write` writes of the first format's own reads (`unheld`) is not held.
+    /// them. What `write` writes of the first format alone (`unsaved`) is not held.
     pub fn at_query<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
         let held = self.with_state(|state| {
             if state.muted {
@@ -840,17 +840,22 @@ impl ArchiveHandle {
         written
     }
 
-    /// Runs `write`, which writes posts that exist because the search's first format reads the
-    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its fetches
-    /// one by one, its batch prefetch where a run of the archive alone does not prefetch,
-    /// `query_warnings::query_posts`, the query's result warnings), with the hold of `at_query`
-    /// suspended: a run of the archive alone makes none of them, so they are not held for the
-    /// archive; they are saved only where the handle is not muted (the archive is the first
-    /// format), as any post.
-    pub fn unheld<R>(&self, write: impl FnOnce() -> R) -> R {
-        let holding = self.with_state(|state| state.holding.take());
+    /// Runs `write` with the handle muted and holding nothing (`at_query`), so that no archive
+    /// saves what it writes: posts that a run of the archive alone does not make, because the
+    /// search's first format reads the subjects or its format alone writes them
+    /// (`diag_log::Posts::first_format`: its fetches one by one, its batch prefetch where a run
+    /// of the archive alone does not prefetch, `query_warnings::query_posts`, the query's result
+    /// warnings). The archive's turn may write them too, where the first format was refused
+    /// before it did.
+    pub fn unsaved<R>(&self, write: impl FnOnce() -> R) -> R {
+        let saving = self.with_state(|state| {
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.take(),
+            )
+        });
         let written = write();
-        self.with_state(|state| state.holding = holding);
+        self.with_state(|state| (state.muted, state.holding) = saving);
         written
     }
 
@@ -911,23 +916,14 @@ impl ArchiveHandle {
         self.write_unsaved(diagnostics, text)
     }
 
-    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
-    /// that the diagnostics stream saves none of it (also the formatting handler's lines of a
-    /// format other than the archive, `HandlerLines::write`).
+    /// Writes `text` to `diagnostics`, whose stream saves none of it (`unsaved`; also the
+    /// formatting handler's lines of a format other than the archive, `HandlerLines::write`).
     pub(crate) fn write_unsaved(
         &self,
         diagnostics: &mut dyn Write,
         text: &[u8],
     ) -> std::io::Result<()> {
-        let saving = self.with_state(|state| {
-            (
-                std::mem::replace(&mut state.muted, true),
-                state.holding.take(),
-            )
-        });
-        let written = diagnostics.write_all(text);
-        self.with_state(|state| (state.muted, state.holding) = saving);
-        written
+        self.unsaved(|| diagnostics.write_all(text))
     }
 
     /// Whether messages are saved since the last archive: of the archive written now, where

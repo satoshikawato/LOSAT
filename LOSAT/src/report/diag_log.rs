@@ -51,8 +51,7 @@ enum Post {
     /// archive's format does not write, and the texts of the first format's reads of the
     /// subjects (its fetches one by one, and its batch prefetch where the archive alone does not
     /// prefetch: `query_warnings::query_posts`), which the archive alone does not make. They show
-    /// on the diagnostics as any post; the archive's handle does not hold them for an archive
-    /// written after the first format (`ArchiveHandle::unheld`).
+    /// on the diagnostics as any post; no archive saves them (`ArchiveHandle::unsaved`).
     FirstFormat(Posts),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
@@ -405,8 +404,8 @@ impl Posts {
     /// its search strategy requests to the strategy stream (`request`); the loads' texts are made
     /// here (`placed`). A later format's lines (`later`) are not the diagnostics': nothing of them
     /// is written; the archive alone's (`archive_alone`) only its handle saves. The lines of
-    /// `cerr` are written with the archive's handle muted; the first
-    /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
+    /// `cerr` and the first format's own posts (`first_format`) are written with the archive's
+    /// handle muted (`ArchiveHandle::unsaved`).
     /// No post writes nothing (`write_posts` is not entered).
     #[inline(always)]
     pub fn write(
@@ -469,7 +468,7 @@ impl Posts {
                         .cerr(text)?
                 }
                 (Post::FirstFormat(posts), Some(handle)) => {
-                    handle.unheld(|| posts.write(&mut *diagnostics, archive))?
+                    handle.unsaved(|| posts.write(&mut *diagnostics, archive))?
                 }
                 (Post::FirstFormat(posts), None) => posts.write(&mut *diagnostics, None)?,
                 (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,

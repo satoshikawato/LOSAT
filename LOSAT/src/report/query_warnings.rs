@@ -1367,6 +1367,14 @@ impl Write for PostsAfterReport<'_> {
     }
 }
 
+/// `ArchiveHandle::unsaved` of a call that may have no archive.
+fn unsaved<R>(archive: Option<&ArchiveHandle>, write: impl FnOnce() -> R) -> R {
+    match archive {
+        Some(archive) => archive.unsaved(write),
+        None => write(),
+    }
+}
+
 impl Drop for QueryWarnings<'_> {
     /// The texts of the reads that the report did not place (a writer that stopped early, or a
     /// read no writer marks) are written when the warnings end, so that standard error keeps
@@ -1375,8 +1383,9 @@ impl Drop for QueryWarnings<'_> {
         if let Some(cursor) = self.reads.as_mut() {
             let text = cursor.unwritten();
             if !text.is_empty() {
-                let _ = self.sink.write_all(&text);
-                let _ = self.sink.flush();
+                let sink = &mut *self.sink;
+                let _ = unsaved(self.archive, || sink.write_all(&text));
+                let _ = sink.flush();
             }
         }
     }
@@ -1687,17 +1696,14 @@ impl<'a> QueryWarnings<'a> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
         // The texts of the reads that the reports before did not place are the first format's
-        // own (a run of the archive alone reads no subject one by one): written before the hold
-        // of the query's posts (`ArchiveHandle::at_query`).
-        let placed = before_report(
-            self.reads.as_mut(),
-            self.before.get(index),
-            index,
-            report,
-            &mut *self.sink,
-        )?;
+        // own (a run of the archive alone reads no subject one by one): no archive saves them
+        // (`ArchiveHandle::unsaved`).
         let archive = self.archive;
         let sink = &mut *self.sink;
+        let (reads, posts) = (self.reads.as_mut(), self.before.get(index));
+        let placed = unsaved(archive, || {
+            before_report(reads, posts, index, report, &mut *sink)
+        })?;
         let write = || -> io::Result<()> {
             let Some(posts) = placed else {
                 return Ok(());

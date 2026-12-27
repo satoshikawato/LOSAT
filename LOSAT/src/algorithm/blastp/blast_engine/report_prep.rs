@@ -5894,8 +5894,7 @@ pub(super) struct ReportValues<'a> {
     /// `-subject` records with parsed ids or the run's reads cannot be refused
     /// (`BlastpReports::records_reads`): nothing made or moved for each call. Its reports' reads
     /// are made by `run_call` after PHI-BLAST's split by pattern occurrence
-    /// (`FormatReads::add_report_reads`), and numbered there by the run's subject indices
-    /// (`FormatReads::numbered_from`).
+    /// (`FormatReads::add_run_reads`), with the run's subject indices.
     pub(super) record_reads: Option<Box<FormatReads>>,
     pub(super) engine_counts: EngineCounts,
     pub(super) uncut: Option<UncutLists>,
@@ -6308,6 +6307,37 @@ impl FormatReads {
         readings: impl IntoIterator<Item = ReportReading>,
     ) {
         self.report_readings = readings.into_iter().collect();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056 (cited at
+    // `PhiCall::lookup_results`)
+    /// The reads of the `-subject` records by the reports of each query whose batch reads one by
+    /// one, in the order of its lookups (`PhiCall::lookup_results`, the one producer of that order
+    /// for the database walk, the pairwise reads and the prefetch's texts), a pairwise report's as
+    /// its writer reads them (`ReportReading`, the database's order: line DBID-HLB item hlb-b3,
+    /// review rvb3 B1, S1). PHI-BLAST's report looks occurrence 1's result up first (review rv2c3
+    /// B3), so the call makes them after its split. Then the reads get the run's subject indices
+    /// (`DeltaResult::first_subject`).
+    #[inline(never)]
+    pub(super) fn add_run_reads(
+        &mut self,
+        lists: (
+            &[Option<BlastpHitList>],
+            Option<&super::phi_hooks::PhiCall>,
+            &EngineCounts,
+        ),
+        (parsed, found_before): (
+            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+            Option<&super::psi_round::FoundBefore>,
+        ),
+        call: &BatchPrefetch,
+        delta_result: Option<super::DeltaResult<'_>>,
+    ) {
+        let found_before = found_before.map(|found| found.found.as_slice());
+        self.add_report_reads(lists, (parsed, found_before), call);
+        let first_subject = delta_result.map_or(0, |result| result.first_subject);
+        // The reads are numbered by value.
+        *self = std::mem::take(self).numbered_from(first_subject);
     }
 
     /// Each reads' `RecordReads::add_report_reads` of the kept readings (`keep_report_readings`),
@@ -6822,7 +6852,7 @@ pub(super) fn report_values<'a>(
     // How the reports read the `-subject` records (`format_report_reading` of each read plan; a
     // call without a format by the rows of `prefetch_format`): their reads are made where the
     // reports' lookup order is known, after PHI-BLAST's split by pattern occurrence
-    // (`FormatReads::add_report_reads`, `blast_engine::run_call`).
+    // (`FormatReads::add_run_reads`, `blast_engine::run_call`).
     if let Some(record_reads) = record_reads.as_mut() {
         let first = match first_read {
             Some(plan) => format_report_reading(plan, args),

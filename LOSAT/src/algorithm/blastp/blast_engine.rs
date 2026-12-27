@@ -14601,7 +14601,7 @@ fn prefetch_call<'a>(
         pssm_making,
         psi_found_before,
         psiblast_hits_found,
-        record_reads,
+        mut record_reads,
         mut engine_counts,
         mut uncut,
     } = report_prep::report_values(
@@ -14641,34 +14641,15 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056 (cited at
-    // `PhiCall::lookup_results`)
-    // The reads of the `-subject` records by the reports of each query whose batch reads one by
-    // one, in the order of its lookups (`PhiCall::lookup_results`, the one producer of that order
-    // for the database walk, the pairwise reads and the prefetch's texts), a pairwise report's as
-    // its writer reads them (`report_prep::ReportReading`, the database's order: line DBID-HLB
-    // item hlb-b3, review rvb3 B1, S1): PHI-BLAST's report looks occurrence 1's result up first
-    // (review rv2c3 B3), so they are made after its split; then the reads by the run's subject
-    // indices (`DeltaResult::first_subject`).
-    let record_reads = record_reads.map(|mut reads| {
-        reads.add_report_reads(
+    // The reads of the `-subject` records by the reports of each query, after PHI-BLAST's split.
+    if let Some(reads) = record_reads.as_mut() {
+        reads.add_run_reads(
             (&hit_lists, phi_call.as_ref(), &engine_counts),
-            (
-                &records_parsed,
-                psi_found_before
-                    .as_ref()
-                    .map(|found| found.found.as_slice()),
-            ),
+            (&records_parsed, psi_found_before.as_ref()),
             &batch_prefetch,
+            reports.delta_result,
         );
-        let first_subject = reports
-            .delta_result
-            .map_or(0, |result| result.first_subject);
-        // The reads leave their box to be numbered (by value) and go back into it.
-        let record_reads = std::mem::take(&mut *reads);
-        *reads = record_reads.numbered_from(first_subject);
-        reads
-    });
+    }
     // The lists before the cut, which the archive reads in the same coordinates. A PHI-BLAST
     // search keeps none (`BlastpArgs::archive_joins`), so the copy is shifted without the split
     // by pattern occurrence (`PhiCall::split_occurrences`). The holders' recount below is not

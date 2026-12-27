@@ -25,7 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal, STRUCTURED_FORMATS};
-use super::scope_adds::{add_queries, check_added};
+use super::scope_adds::{add_queries, check_added, EarlierObjects};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
@@ -114,6 +114,7 @@ pub(crate) fn format_archive(
         formatter_options: None,
         psi_step: Ok(0),
         query_loaders_added: false,
+        giims_before: false,
         taxdb: TaxdbRun::unprefixed(),
         loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
@@ -447,6 +448,9 @@ struct Run<'r, 'o> {
     /// Whether NCBI has added the data loaders to a queries' scope in the place of a query Bioseq
     /// without letters (`scope_adds::add_queries`), once in a run.
     query_loaders_added: bool,
+    /// Whether an object before held a `giim` Seq-id (`SeqIdsRead::giim`), whose handle the
+    /// document of the structured formats keeps (`scope_adds::EarlierObjects`).
+    giims_before: bool,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
     /// What the objects before left in NCBI's database loaders (`tabular::ObjectInputs::loaders`).
@@ -1032,8 +1036,13 @@ impl<'r, 'o> Run<'r, 'o> {
             })
             .map_err(stop_error)?;
         check_queries(&request.queries)?;
+        let earlier = EarlierObjects {
+            formats: STRUCTURED_FORMATS,
+            giims: self.giims_before,
+        };
         let loaders_added = &mut self.query_loaders_added;
-        add_queries(&request.queries, loaders_added, Some(STRUCTURED_FORMATS))?;
+        add_queries(&request.queries, loaders_added, Some(earlier))?;
+        self.giims_before |= search.seq_ids.giim();
         let alignments = search.results.alignments();
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
@@ -1166,6 +1175,7 @@ impl<'r, 'o> Run<'r, 'o> {
         let request = &search.request;
         check_queries(&request.queries)?;
         let added = add_queries(&request.queries, &mut self.query_loaders_added, None)?;
+        self.giims_before |= search.seq_ids.giim();
         let database = match &self.database {
             Some((name, protein)) => Some(opened_database_checked(
                 &mut self.opened,

@@ -36,7 +36,11 @@ pub(crate) fn read_seq_id_into<I: Input, P: PostSink, C: Classes>(
                 0 => ParsedSeqId::Local(object_id(r, ty)?),
                 1 => ParsedSeqId::Gibbsq(int4(r, ty)?),
                 2 => ParsedSeqId::Gibbmt(int4(r, ty)?),
-                3 => ParsedSeqId::Giim(giimport_id(r, ty)?),
+                3 => {
+                    let giim = giimport_id(r, ty)?;
+                    r.note_giim();
+                    ParsedSeqId::Giim(giim)
+                }
                 4 => ParsedSeqId::Genbank(textseq_id(r, ty)?),
                 5 => ParsedSeqId::Embl(textseq_id(r, ty)?),
                 6 => ParsedSeqId::Pir(pir_or_prf(r, ty)?),

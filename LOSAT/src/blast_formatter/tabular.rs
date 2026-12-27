@@ -3789,11 +3789,7 @@ impl<'db> Subjects<'db> {
     /// Notes in `unread_finds` what the prefetch's lookups found for its Seq-align subject ids
     /// `ids`, before the length of a null handle threw: the scope keeps each answer
     /// (`Answers::Every`), or LOSAT does not know one of them (`Answers::Unknown`).
-    fn note_unread_finds(
-        &mut self,
-        scope: &ScopeBioseqs<'_, '_>,
-        ids: &[&ParsedSeqId],
-    ) -> Answers {
+    fn note_unread_finds(&mut self, scope: &ScopeBioseqs<'_, '_>, ids: &[&ParsedSeqId]) -> Answers {
         let mut asked: FxHashSet<&ParsedSeqId> = FxHashSet::default();
         for &id in ids.iter().filter(|&&id| asked.insert(id)) {
             let own = OwnKeys::of(id);

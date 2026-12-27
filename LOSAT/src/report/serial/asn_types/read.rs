@@ -400,25 +400,40 @@ fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> 
 /// reader of the object that looks for a Seq-id of one kind among those of a part of it asks this
 /// first, and walks that part only where the object holds one of that kind. Its one producer is
 /// the reader of the Seq-id (`seq_id::read_seq_id_into`, in the alternatives of that kind alone,
-/// `TypedReader::note_pir_or_prf`, so that another Seq-id costs nothing), which reads every Seq-id
+/// `TypedReader::note_pir_or_prf` and `note_giim`, so that another Seq-id costs nothing), which
+/// reads every Seq-id
 /// value of the object: an object read in another way, or made, has [`SeqIdsRead::ANY`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SeqIdsRead {
     /// Whether a Seq-id kept is a `pir` or `prf` Seq-id (`ParsedSeqId::Pir`, `ParsedSeqId::Prf`).
     pir_or_prf: bool,
+    /// Whether a Seq-id kept is a `giim` Seq-id (`ParsedSeqId::Giim`).
+    giim: bool,
 }
 
 impl SeqIdsRead {
     /// The fact of an object whose Seq-ids no reader saw: any kind may be there.
-    pub(crate) const ANY: SeqIdsRead = SeqIdsRead { pir_or_prf: true };
+    pub(crate) const ANY: SeqIdsRead = SeqIdsRead {
+        pir_or_prf: true,
+        giim: true,
+    };
     /// The fact of an object without Seq-ids, before its first one is read.
-    const NONE: SeqIdsRead = SeqIdsRead { pir_or_prf: false };
+    const NONE: SeqIdsRead = SeqIdsRead {
+        pir_or_prf: false,
+        giim: false,
+    };
 
     /// Whether a Seq-id of the object can be a `pir` or `prf` Seq-id: when not, none is (a lookup
     /// of the object's ids that only such an id makes, `seqid::relation::asks_name_blockers`,
     /// needs no walk of them).
     pub(crate) fn pir_or_prf(self) -> bool {
         self.pir_or_prf
+    }
+
+    /// Whether a Seq-id of the object can be a `giim` Seq-id: when not, none is, and the object
+    /// leaves no handle in NCBI's tree of them (`seqid::mask_handle::GiimTree`).
+    pub(crate) fn giim(self) -> bool {
+        self.giim
     }
 }
 
@@ -2082,6 +2097,12 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     #[inline(always)]
     pub(super) fn note_pir_or_prf(&mut self) {
         self.seq_ids.pir_or_prf |= self.keep;
+    }
+
+    /// `note_pir_or_prf`, of a `giim` Seq-id.
+    #[inline(always)]
+    pub(super) fn note_giim(&mut self) {
+        self.seq_ids.giim |= self.keep;
     }
 
     /// `SkipFileHeader` of the type: the type name of a text document must be the root's.

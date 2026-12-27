@@ -118,7 +118,7 @@ fn the_message_spells_an_accession_as_the_object_s_first_id_of_its_record() {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2964
 /// The handle of a `giim` id is one made from another Giimport-id of its number: an earlier
 /// Bioseq's decides whether two equal ones share it. The earlier Bioseqs' ids are read only for
-/// a Bioseq with two such ids (review 17 of PR #2182, M4: 20,000 Bioseqs of two local ids each
+/// a Bioseq with two such ids of one number (review 17 of PR #2182, M4: 20,000 Bioseqs of two local ids each
 /// took 36.8 s).
 #[test]
 fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
@@ -160,17 +160,29 @@ fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
     assert_eq!(asked(", local str \"S\""), (0, true));
     assert_eq!(asked(&a), (0, false));
     assert_eq!(asked(&[&a[..], &a].concat()), (2, true));
+    assert_eq!(asked(&[&a[..], ", giim { id 8 }"].concat()), (0, false));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:478-489
 /// Review 17 of PR #2182, M3: the formats of one document for all objects add a later object's
 /// queries before its report (rows `d75_q2_5`, `d75_q2_15`); a message that an earlier object's
-/// ids can spell is refused.
+/// ids can spell is refused. Review 18, M3: of two `giim` ids the earlier objects decide only where
+/// the ids have one number and one of the objects held a `giim` id.
 #[test]
 fn a_later_query_of_a_structured_document_that_holds_a_seq_id_twice_throws() {
     let first = archive("", "");
-    let then = |query: &str, outfmt| run(&[first.clone(), archive(query, "")].concat(), outfmt);
+    let after =
+        |first: &str, query: &str, outfmt| run(&[first, &archive(query, "")[..]].concat(), outfmt);
+    let then = |query: &str, outfmt| after(&first, query, outfmt);
     let shared = ", giim { id 7 }, giim { id 7, release \"b\" }";
+    let equal = ", giim { id 7 }, giim { id 7 }";
+    let apart = ", giim { id 7 }, giim { id 8 }";
+    // The query's best id is GenBank's, without its local id.
+    let gb = |giims: &str| {
+        let text = archive(&[GB, giims].concat(), "");
+        text.replacen("local str \"Query_1\", ", "", 1)
+    };
+    let with_giim = gb(", giim { id 9 }");
     for outfmt in ["5", "15"] {
         let twice = then(", local str \"query_1\"", outfmt);
         throws(&twice, "lcl|query_1", "lcl|Query_1 | lcl|query_1");
@@ -181,13 +193,24 @@ fn a_later_query_of_a_structured_document_that_holds_a_seq_id_twice_throws() {
             let whole = run(&first, outfmt).1;
             assert!(whole.starts_with(&twice.1) && twice.1.ends_with(b"</Iteration>"));
         }
-        for (query, what) in [
-            (&[GB, EMB].concat()[..], "spelled by an earlier object's id"),
-            (shared, "two Giimport-ids"),
+        let twice = then(shared, outfmt);
+        throws(&twice, "gim|7", "lcl|Query_1 | gim|7 | gim|7");
+        for (first, query, what) in [
+            (
+                &first,
+                &[GB, EMB].concat()[..],
+                "spelled by an earlier object's id",
+            ),
+            (&with_giim, shared, "two Giimport-ids of one number"),
+            (&with_giim, equal, "two Giimport-ids of one number"),
         ] {
-            let (status, _, err) = then(query, outfmt);
+            let (status, _, err) = after(first, query, outfmt);
             assert_eq!(status, 1, "{err}");
             assert!(err.contains(what), "{err}");
+        }
+        for (first, query) in [(&first, equal), (&first, apart), (&with_giim, apart)] {
+            let (status, _, err) = run(&[&first[..], &gb(query)].concat(), outfmt);
+            assert_eq!(status, 0, "{query} {outfmt}: {err}");
         }
     }
 }

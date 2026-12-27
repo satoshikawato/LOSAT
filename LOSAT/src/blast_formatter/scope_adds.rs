@@ -15,15 +15,24 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::ParsedSeqId;
 
+/// What the document of the formats `formats`, which spans the archive's objects, keeps of the
+/// objects before the one whose Bioseqs are added.
+#[derive(Clone, Copy)]
+pub(super) struct EarlierObjects {
+    pub(super) formats: FormatsName,
+    /// Whether one of them held a `giim` Seq-id (`SeqIdsRead::giim`).
+    pub(super) giims: bool,
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-218
 /// The query Bioseqs of `queries` that NCBI adds to the queries' scope, in order, each checked as
 /// it is added (`check_added`); none for query locations. The first query Bioseq of a run without
 /// letters of its own (`has_raw_sequence`) is not added: NCBI adds the data loaders in its place,
-/// once in the process (`loaders_added`). `kept`: as `check_added`'s.
+/// once in the process (`loaders_added`). `objects`: as `check_added`'s.
 pub(super) fn add_queries<'a>(
     queries: &'a Queries,
     loaders_added: &mut bool,
-    kept: Option<FormatsName>,
+    objects: Option<EarlierObjects>,
 ) -> anyhow::Result<Vec<Bioseq<'a>>> {
     let mut added = Vec::new();
     for bioseq in queries.bioseqs() {
@@ -31,7 +40,7 @@ pub(super) fn add_queries<'a>(
             *loaders_added = true;
             continue;
         }
-        check_added(bioseq, [&added, &[]], kept)?;
+        check_added(bioseq, [&added, &[]], objects)?;
         added.push(bioseq);
     }
     Ok(added)
@@ -44,12 +53,12 @@ pub(super) fn add_queries<'a>(
 /// earlier id of the Bioseq has the handle of a later one, as `lcl|SH` and `lcl|sh`, or one
 /// accession as GenBank's and as EMBL's. The message spells each id as its handle does, by the
 /// first id of the object that made the handle's record (`handle_seq_id`): the handles of an
-/// archive's earlier `-subject` object are gone by then. In the document of the formats `kept`,
-/// which spans the archive's objects, they are not: refused where they can decide.
+/// archive's earlier `-subject` object are gone by then. In a document that spans the archive's
+/// objects they are not (`objects`): refused where they can decide.
 pub(super) fn check_added<'a>(
     bioseq: Bioseq<'a>,
     earlier: [&[Bioseq<'a>]; 2],
-    kept: Option<FormatsName>,
+    objects: Option<EarlierObjects>,
 ) -> anyhow::Result<()> {
     let mut trees = 0u32;
     let shares_tree = bioseq.ids().any(|id| {
@@ -62,19 +71,20 @@ pub(super) fn check_added<'a>(
         // Ids of different trees have different handles.
         return Ok(());
     }
-    if let Some(formats) = kept.filter(|_| holds_giims(bioseq)) {
+    let giims_decide = |objects: &EarlierObjects| objects.giims && holds_one_giim_twice(bioseq);
+    if let Some(objects) = objects.filter(giims_decide) {
         return Err(refused_in(
-            formats,
-            "a query with two Giimport-ids after the archive's first object",
+            objects.formats,
+            "a query with two Giimport-ids of one number after an object with a Giimport-id",
         ));
     }
     let earlier = || earlier.into_iter().flatten().flat_map(|added| added.ids());
     let Some(repeated) = repeated_id(bioseq, earlier()) else {
         return Ok(());
     };
-    if let Some(formats) = kept.filter(|_| !bioseq.ids().all(handle_fasta_is_own)) {
+    if let Some(objects) = objects.filter(|_| !bioseq.ids().all(handle_fasta_is_own)) {
         return Err(refused_in(
-            formats,
+            objects.formats,
             "a query that holds one Seq-id twice, spelled by an earlier object's id",
         ));
     }
@@ -94,14 +104,14 @@ pub(super) fn check_added<'a>(
 }
 
 /// The first id of `bioseq` whose handle an id before it in the Bioseq has. A `giim` id's handle
-/// depends on those made before it, of the ids `earlier` too (`GiimTree`), which are read only
-/// where the Bioseq holds two of them.
+/// depends on those of its number made before it, of the ids `earlier` too (`GiimTree`), which are
+/// read only where the Bioseq holds two of one number.
 fn repeated_id<'a>(
     bioseq: Bioseq<'a>,
     earlier: impl Iterator<Item = &'a ParsedSeqId>,
 ) -> Option<&'a ParsedSeqId> {
     let mut giims = GiimTree::default();
-    if holds_giims(bioseq) {
+    if holds_one_giim_twice(bioseq) {
         for id in earlier {
             if let ParsedSeqId::Giim(giim) = id {
                 giims.find_or_create(giim);
@@ -120,10 +130,14 @@ fn repeated_id<'a>(
     })
 }
 
-/// Whether `bioseq` holds more than one `giim` id.
-fn holds_giims(bioseq: Bioseq<'_>) -> bool {
-    let mut giims = bioseq.ids().filter(|id| matches!(id, ParsedSeqId::Giim(_)));
-    giims.nth(1).is_some()
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2941
+/// Whether `bioseq` holds more than one `giim` id of one number: ids of two numbers never share a
+/// handle.
+fn holds_one_giim_twice(bioseq: Bioseq<'_>) -> bool {
+    let mut numbers = HashSet::new();
+    bioseq
+        .ids()
+        .any(|id| matches!(id, ParsedSeqId::Giim(giim) if !numbers.insert(giim.id)))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329

@@ -2728,22 +2728,25 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
 
 /// Line RG-KB item 12i-d2: each search keeps what the reader saw of its object's Seq-ids
 /// (`Search::seq_ids`, `ObjectStream::seq_ids_read`): a `pir` or `prf` Seq-align id is seen in
-/// the object that holds it, and not in the objects after it.
+/// the object that holds it, and not in the objects after it. So is a `giim` id (review 18 of PR
+/// #2182, M3).
 #[test]
 fn a_search_keeps_whether_its_object_holds_a_pir_or_prf_seq_id() {
-    let pir_or_prf = |text: &[u8]| {
+    let seen = |text: &[u8], kind: fn(SeqIdsRead) -> bool| {
         let (archives, error) = archives(text);
         assert_eq!(error, None);
         archives
             .iter()
             .map(|archive| match &archive.search {
-                Ok(Some(search)) => Some(search.seq_ids.pir_or_prf()),
+                Ok(Some(search)) => Some(kind(search.seq_ids)),
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
+    let pir_or_prf = |text: &[u8]| seen(text, SeqIdsRead::pir_or_prf);
     let batch = fixture("blastn_batch.asn");
     let unchanged = pir_or_prf(&batch);
+    assert_eq!(seen(&batch, SeqIdsRead::giim), [Some(false); 3]);
     assert_eq!(unchanged.len(), 3);
     assert!(
         unchanged.iter().all(|&seen| seen == Some(false)),
@@ -2761,4 +2764,8 @@ fn a_search_keeps_whether_its_object_holds_a_pir_or_prf_seq_id() {
             "{kind}"
         );
     }
+    let changed = batch.replace(subject, "giim { id 7 }");
+    let giim = seen(changed.as_bytes(), SeqIdsRead::giim);
+    assert_eq!(giim, [Some(true), Some(false), Some(false)]);
+    assert_eq!(pir_or_prf(changed.as_bytes()), [Some(false); 3]);
 }

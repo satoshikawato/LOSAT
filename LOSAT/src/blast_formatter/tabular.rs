@@ -28,6 +28,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
+use super::align_rows::{AlignRows, NumberedRows};
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::structured::same_report;
@@ -3279,25 +3280,46 @@ impl Handles {
         })
     }
 
-    /// The entry of `id`, made and kept at its first ask, with whether this is that ask.
-    pub(super) fn note(&mut self, id: &ParsedSeqId) -> (IdEntry, bool) {
+    /// The number of `id`'s entry ([`Self::at`]), made and kept at its first ask, with whether
+    /// this is that ask.
+    pub(super) fn number(&mut self, id: &ParsedSeqId) -> (u32, bool) {
         let slot = match self.find(id) {
-            Ok(number) => return (self.entries[number as usize], false),
+            Ok(number) => return (number, false),
             Err(slot) => slot,
         };
         id.hash(&mut IdBytes(&mut self.ids.bytes));
-        self.ids.keep(slot);
+        let number = self.ids.keep(slot);
         let entry = IdEntry {
             own: OwnKeys::of(id),
             handle: self.handle_number(id),
         };
+        debug_assert_eq!(self.entries.len(), number as usize);
         self.entries.push(entry);
-        (entry, true)
+        (number, true)
+    }
+
+    /// The entry of the number `number` ([`Self::number`]).
+    pub(super) fn at(&self, number: u32) -> IdEntry {
+        self.entries[number as usize]
     }
 
     /// The entry of `id`, made and kept at its first ask.
     pub(super) fn entry(&mut self, id: &ParsedSeqId) -> IdEntry {
-        self.note(id).0
+        let (number, _) = self.number(id);
+        self.at(number)
+    }
+
+    /// Notes the Seq-ids `ids`: those new to the table, each once, with their numbers.
+    pub(super) fn note_new<'i>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Vec<(u32, &'i ParsedSeqId)> {
+        (ids.into_iter())
+            .filter_map(|id| match self.number(id) {
+                (number, true) => Some((number, id)),
+                (_, false) => None,
+            })
+            .collect()
     }
 
     /// The entry kept of `id`.
@@ -3305,7 +3327,7 @@ impl Handles {
         if self.entries.is_empty() {
             return None;
         }
-        (self.find(id).ok()).map(|number| self.entries[number as usize])
+        (self.find(id).ok()).map(|number| self.at(number))
     }
 
     /// The own keys of `id`: those kept, else made now and not kept.
@@ -5958,6 +5980,7 @@ pub(super) fn print_object(
         kept: None,
         query_bioseqs: None,
         table: None,
+        numbered: None,
     };
     let queries = object_queries(
         inputs,
@@ -6549,7 +6572,8 @@ const UNRESOLVED_FRAME: &str =
 /// (`ScopeBioseqs::query_bioseqs_holding`; `None` elsewhere), and the object's table of its
 /// Seq-ids so far (`table`), which the scope of its query locations takes ([`located_in`]), so that
 /// the object has one numbering of its handles ([`QueryBinds`]; `None` elsewhere: a table of its
-/// own).
+/// own); and in an XML2/JSON object the rows of `held` and of `sets` as numbers of that table
+/// (`numbered`, [`AlignRows`]; `None` elsewhere: the replay reads the Seq-aligns).
 #[derive(Clone, Copy)]
 pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
@@ -6563,6 +6587,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) kept: Option<&'p KeptAnswers>,
     pub(super) query_bioseqs: Option<&'p ScopeBioseqs<'p, 'a>>,
     pub(super) table: Option<&'p Cell<Handles>>,
+    pub(super) numbered: Option<NumberedRows<'p>>,
 }
 
 impl PrefetchAligns<'_, '_> {
@@ -7035,6 +7060,13 @@ pub(super) struct SubjectScope {
 struct HandleState {
     resolved: Option<(ScopeAnswer, u32)>,
     queries: Option<Finds>,
+}
+
+impl HandleState {
+    /// Whether a lookup of the handle reads its binding ([`SubjectScope::find_after_queries`]).
+    fn is_bound(&self) -> bool {
+        self.resolved.is_some() || self.queries.is_some()
+    }
 }
 
 /// The binding of a handle in [`SubjectScope`]: the query Bioseqs that the query data source gave
@@ -7540,6 +7572,16 @@ impl SubjectScope {
                 return bound.answer();
             }
         }
+        self.find_unbound(held, entry, id)
+    }
+
+    /// [`Self::find_after_queries`] of `id`, whose entry `entry` has no handle bound before.
+    fn find_unbound(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        entry: IdEntry,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<ScopeAnswer, Finds> {
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
         }
@@ -7669,8 +7711,11 @@ impl SubjectScope {
             if let Some(handles) = &mut self.handles {
                 handles.add_ids(firsts.iter().copied());
             }
-            // The object's Seq-ids: its subjects' families and its result sets' queries.
-            self.ids.reserve(firsts.len() + plan.sets.len());
+            // The object's Seq-ids: its subjects' families and its result sets' queries (in the
+            // table already where its rows are numbered).
+            if plan.numbered.is_none() {
+                self.ids.reserve(firsts.len() + plan.sets.len());
+            }
             for &id in firsts {
                 // `GetBlobs` asks the data sources by priority: the query data source's ids are
                 // not asked of the `-subject` Bioseqs' (and their handles are bound).
@@ -7692,8 +7737,15 @@ impl SubjectScope {
         // The rows of a held report that the object's flush makes (`plan.held`), at the
         // prefetch's turn: no location of theirs is looked up again (`QueryScope::query_lookup`).
         let mut stopped = false;
-        for set in plan.held {
-            stopped = stopped || !self.rows_of(held, set, plan.rows, plan.cut);
+        for (at, set) in plan.held.iter().enumerate() {
+            if stopped {
+                break;
+            }
+            let read = match plan.numbered {
+                Some(numbered) => self.numbered_rows(held, numbered.held, at),
+                None => self.rows_of(held, set, plan.rows, plan.cut),
+            };
+            stopped = !read;
         }
         let mut header = plan.headers;
         for at in 0..locations.len().max(plan.sets.len()) {
@@ -7730,7 +7782,10 @@ impl SubjectScope {
                         self.walk_rows(held, aligns.iter().copied(), plan.rows)
                     })
                 }
-                rows => self.rows_of(held, set, rows, plan.cut),
+                rows => match plan.numbered {
+                    Some(numbered) => self.numbered_rows(held, numbered.own, at),
+                    None => self.rows_of(held, set, rows, plan.cut),
+                },
             };
             stopped = !read;
         }
@@ -7757,6 +7812,27 @@ impl SubjectScope {
             return false;
         };
         self.walk_rows(held, iter_set(&set[..kept], rows.split()), rows)
+    }
+
+    /// [`Self::rows_of`] the result set `set` of an XML2/JSON object's rows `rows`
+    /// ([`RowIds::QuerySubject`]: the query's Seq-id, then the subject's, of each Seq-align that
+    /// the pruning keeps), numbered in this scope's table: a handle bound before is looked up
+    /// again without its Seq-id; `false` where a read throws (the lookups end there).
+    fn numbered_rows(&mut self, held: ScopeHeld<'_, '_>, rows: &AlignRows<'_>, set: usize) -> bool {
+        let Some(kept) = rows.whole_kept(set) else {
+            return false;
+        };
+        for &number in kept.iter().flatten() {
+            let Some(id) = rows.id(number) else {
+                return false;
+            };
+            debug_assert_eq!(self.ids.find(id), Ok(number));
+            let entry = self.ids.at(number);
+            if !(self.state(entry.handle)).is_some_and(HandleState::is_bound) {
+                let _ = self.find_unbound(held, entry, id);
+            }
+        }
+        true
     }
 
     /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of `aligns`, in

@@ -83,6 +83,20 @@ impl RowList {
 }
 
 impl<'i> AlignRows<'i> {
+    /// The rows of the result sets `sets` alone ([`Self::add_sets`]).
+    pub(super) fn of<'s>(
+        sets: impl Iterator<Item = &'s [V<'i>]> + Clone,
+        read: (u32, bool),
+        table: &mut Handles,
+    ) -> Self
+    where
+        'i: 's,
+    {
+        let mut rows = AlignRows::default();
+        rows.add_sets(sets, read, table);
+        rows
+    }
+
     /// Notes `id` in the object's table `table`; the number of its entry.
     pub(super) fn note(&mut self, id: &'i ParsedSeqId, table: &mut Handles) -> u32 {
         let (number, _) = table.number(id);

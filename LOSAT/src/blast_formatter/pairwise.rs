@@ -1030,6 +1030,7 @@ fn report_aligns<'p, 'a>(
         kept: None,
         query_bioseqs: None,
         table: None,
+        numbered: None,
     }
 }
 

@@ -825,6 +825,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             kept: None,
             query_bioseqs: None,
             table: None,
+            numbered: None,
         }
     }
     for value in [&mm2, &mm3] {
@@ -899,7 +900,8 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     // query is a location here that no `-subject` Bioseq holds. NCBI's prefetch resolves each
     // family's first id by the data source, whatever was found before (`GetBlobs`), so the second
     // row takes S0, its first added holder; without the prefetch the rows' lookups in order take
-    // S1, found at the first row.
+    // S1, found at the first row. The same where the rows are numbers of the object's table
+    // (XML2/JSON, `AlignRows`).
     let q1 = "local str \"Query_1\"";
     let lone_q1 = located(&[q1]);
     let gb4 = "genbank { accession \"AB000004\", version 1 }";
@@ -913,13 +915,26 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             .collect();
         let sets = [0..2];
         let prefetch_read = read(&sets, &alignments).unwrap();
-        for (runs, second_at) in [(true, 0), (false, 1)] {
-            let Ok(Located::Found(entries)) = located_queries(
-                &inputs,
-                &subjects,
-                &lone_q1,
-                Some(plan(&sets, &alignments, runs.then_some(&prefetch_read))),
-            ) else {
+        for (runs, numbered, second_at) in [
+            (true, false, 0),
+            (true, true, 0),
+            (false, false, 1),
+            (false, true, 1),
+        ] {
+            let mut table = Handles::default();
+            let own = AlignRows::of([&alignments[..]].into_iter(), (u32::MAX, false), &mut table);
+            let (held_rows, table) = (AlignRows::default(), Cell::new(table));
+            let object = PrefetchAligns {
+                table: Some(&table),
+                numbered: numbered.then_some(NumberedRows {
+                    held: &held_rows,
+                    own: &own,
+                }),
+                ..plan(&sets, &alignments, runs.then_some(&prefetch_read))
+            };
+            let Ok(Located::Found(entries)) =
+                located_queries(&inputs, &subjects, &lone_q1, Some(object))
+            else {
                 panic!("a location of a local id that none holds is not looked up elsewhere");
             };
             assert!(!entries[0].found());
@@ -938,7 +953,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             assert_eq!(
                 kept_at(row_ids[1]),
                 Ok(Some(Finds::One(second_at))),
-                "{first}, prefetch {runs}"
+                "{first}, prefetch {runs}, numbered {numbered}"
             );
         }
     }
@@ -3753,8 +3768,9 @@ fn a_table_numbers_handles_by_their_key_and_makes_each_entry_once() {
             "{id:?}"
         );
         assert_eq!(read.own.keys(), own(id), "{id:?}");
-        let (entry, made) = table.note(id);
-        assert!(made, "{id:?}");
+        let (number, made) = table.number(id);
+        assert_eq!((number as usize, made), (at, true), "{id:?}");
+        let entry = table.at(number);
         assert_eq!(entry.own.keys(), own(id), "{id:?}");
         assert_eq!(entry.handle.is_some(), keys[at].is_some(), "{id:?}");
         if let (Some(handle), Some(key)) = (entry.handle, &keys[at]) {
@@ -3778,9 +3794,11 @@ fn a_table_numbers_handles_by_their_key_and_makes_each_entry_once() {
     assert_ne!(numbers[4], numbers[5]);
     assert_eq!(numbers[4], numbers[6]);
     // Asked again, also by a copy: nothing is made.
-    for (id, &number) in ids.iter().zip(&numbers) {
-        let (entry, made) = table.note(&id.clone());
-        assert_eq!((entry.handle, made), (number, false), "{id:?}");
+    assert!(table.note_new(&ids).is_empty());
+    for (at, (id, &handle)) in ids.iter().zip(&numbers).enumerate() {
+        let (number, made) = table.number(&id.clone());
+        assert_eq!((number as usize, made), (at, false), "{id:?}");
+        assert_eq!(table.at(number).handle, handle, "{id:?}");
         assert_eq!(table.read(id).own.keys(), own(id), "{id:?}");
     }
     assert_eq!(table.entries.len(), ids.len());

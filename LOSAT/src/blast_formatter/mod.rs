@@ -5,6 +5,7 @@
 //! and writes each one's report. NCBI's `-rid`, which fetches the results of a search from NCBI's
 //! servers, is refused (`refusals`), as the search programs refuse `-remote`.
 
+mod align_rows;
 mod archive;
 mod archive_out;
 mod formatter_options;

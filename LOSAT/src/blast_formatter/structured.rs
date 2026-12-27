@@ -19,6 +19,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::align_rows::{AlignRows, NumberedRows};
 use super::archive::{
     cerr_line, check_queries, invalid_archive, post_line, prune_seqalign_len, psi_round,
     stop_error, Output,
@@ -1123,26 +1124,52 @@ impl Document {
         // After those the scope holds the earlier objects' query Bioseqs (`EarlierQueries`).
         let held_values: HeldValues;
         let held_sets: Vec<Vec<V<'_>>>;
+        let held_rows: AlignRows<'_>;
         let obj1_bioseqs = match &self.obj1_queries {
             Some(queries) => queries.bioseqs(),
             None => request_queries.bioseqs(),
         };
-        // The Seq-ids of the object's lookups: of its queries and its Seq-aligns (`lookup_ids`),
-        // and the held reports' queries and Seq-aligns (`held_lookups`); the earlier objects'
-        // query Bioseqs that they find (with the held reports' queries) and the query data
-        // sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
-        let mut lookup_ids: Vec<&ParsedSeqId> = Vec::new();
-        // With them the object's one table of Seq-ids and handles ([`Handles`]), which its queries,
-        // its scope's adds and its replay read after.
-        let (earlier_found, mut table) = if self.obj1_queries.is_some() {
-            lookup_ids.extend(request_queries.bioseqs().iter().flat_map(|b| b.ids()));
-            lookup_ids.extend(request_queries.seq_locs().filter_map(seq_loc_id));
-            align_ids(alignments, !self.head.formatter.gapped, &mut lookup_ids);
+        // The object's one table of Seq-ids and handles ([`Handles`]), which its queries, its
+        // scope's adds and its replay read after, and the Seq-ids of the object's lookups by
+        // their numbers there: of its queries, then of its Seq-aligns, whose rows are kept as
+        // numbers (`rows`, [`AlignRows`]), in XML2/JSON where a lookup of the object asks them:
+        // of objects 2..N, and of an object 1 with `-subject` Bioseqs.
+        let mut table = Handles::default();
+        let mut rows = AlignRows::default();
+        let ungapped = !self.head.formatter.gapped;
+        let numbered = is_xml2 && (self.obj1_queries.is_some() || !subject_bioseqs.is_empty());
+        if numbered {
+            let locations = request_queries.seq_locs().filter_map(seq_loc_id);
+            for id in (request_queries.bioseqs().iter())
+                .flat_map(|b| b.ids())
+                .chain(locations)
+            {
+                rows.note(id, &mut table);
+            }
+            let own_sets = sets.iter().map(|set| &alignments[set.clone()]);
+            rows.add_sets(own_sets, (self.head.hitlist, ungapped), &mut table);
+            // The Seq-aligns after the last result set's match no query
+            // (`Results::alignment_sets`): no report reads them, the scope's finds do.
+            let of_sets = (sets.iter().filter(|set| !set.is_empty()))
+                .map(|set| set.end)
+                .max()
+                .unwrap_or(0);
+            let mut unmatched = Vec::new();
+            align_ids(&alignments[of_sets..], ungapped, &mut unmatched);
+            for id in unmatched {
+                rows.note(id, &mut table);
+            }
+        }
+        // The earlier objects' query Bioseqs that these Seq-ids and the held reports' queries and
+        // Seq-aligns (`held_lookups`) find, with the held reports' queries, and below the query
+        // data sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
+        let earlier_found = if self.obj1_queries.is_some() {
             let (held_ids, held_at) = held_lookups(&self.held_iters);
+            let held_new = table.note_new(held_ids);
             self.earlier
-                .found(lookup_ids.iter().copied().chain(held_ids), held_at)
+                .found(&table, rows.entries().chain(held_new), held_at)
         } else {
-            Default::default()
+            EarlierFound::default()
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
         earlier.note_ids(&mut table);
@@ -1201,7 +1228,12 @@ impl Document {
             let ids = request_queries.seq_locs().map(seq_loc_id);
             held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
             held_sets = held_values.sets();
+            held_rows = held_rows_of(&held_sets, (inputs.hitlist, ungapped), &mut table);
             aligns.held = &held_sets;
+            aligns.numbered = numbered.then_some(NumberedRows {
+                held: &held_rows,
+                own: &rows,
+            });
             let mut rest =
                 held_values.entries(&self.held_iters, &earlier, &subject_bioseqs, believe);
             rest.extend(earlier.entries(&[], &rest, believe));
@@ -1329,7 +1361,12 @@ impl Document {
                 (entries.iter().enumerate()).map(|(q, entry)| own_bioseqs.result_id(q, entry));
             held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
             held_sets = held_values.sets();
+            held_rows = held_rows_of(&held_sets, (inputs.hitlist, ungapped), &mut table);
             aligns.held = &held_sets;
+            aligns.numbered = numbered.then_some(NumberedRows {
+                held: &held_rows,
+                own: &rows,
+            });
             let mut rest =
                 held_values.entries(&self.held_iters, &earlier, &subject_bioseqs, believe);
             rest.extend(earlier.entries(&entries, &rest, believe));
@@ -1406,16 +1443,12 @@ impl Document {
         // finds, for this object and those after it (`ScopeBindings::single_binds`); a report
         // that the object holds past its end makes its own at its flush.
         if query_sources.is_some() {
-            let ungapped = !self.head.formatter.gapped;
             let mut lookups = ObjectLookups::new(&self.held_iters, self.writer.holds_back());
-            for (q, set) in sets.iter().enumerate() {
-                let set = &alignments[set.clone()];
-                let kept = prune_seqalign_len(set, self.head.hitlist, |_, _| {});
+            for (q, query) in queries.iter().enumerate().take(sets.len()) {
                 lookups.result(
-                    own_bioseqs.result_id(q, &queries[q]),
+                    own_bioseqs.result_id(q, query),
                     asked[shown_by_result[q]][0],
-                    &set[..kept.unwrap_or(set.len())],
-                    ungapped,
+                    (&rows, q),
                 );
             }
             let binds = (self.bindings).single_binds(lookups.end(last), &query_scope);
@@ -1440,12 +1473,16 @@ impl Document {
                 inputs.hitlist,
                 self.bindings.kept().filter(|_| is_xml2),
             );
+            aligns.numbered = numbered.then_some(NumberedRows {
+                held: &held_rows,
+                own: &rows,
+            });
         }
         // XML2/JSON: the scope's query data sources answer as the document's one scope binds them
         // (`QueryScope::binds`); the rows' lookups of the `-subject` Bioseqs read the object's
         // scope (`aligns.kept`).
         let (held_ids, _) = held_lookups(&self.held_iters);
-        let ids = lookup_ids.iter().copied().chain(held_ids);
+        let ids = rows.entries().map(|(_, id)| id).chain(held_ids);
         let places = (&earlier, Some(&own_bioseqs));
         bind_and_replay(
             &mut scope,
@@ -2164,7 +2201,9 @@ impl Document {
             .filter(|query| query.location.is_none())
             .filter_map(|query| query.seq_id.as_ref());
         let found = if one_scope {
-            self.earlier.found(stale_ids, Vec::new()).0
+            let mut table = Handles::default();
+            let stale_new = table.note_new(stale_ids);
+            self.earlier.found(&table, stale_new, [])
         } else {
             EarlierFound::default()
         };
@@ -2248,7 +2287,9 @@ impl Document {
             .map(Queries::bioseqs)
             .unwrap_or_default();
         let (held_ids, held_at) = held_lookups(&reports);
-        let (found, mut table) = self.earlier.found(held_ids, held_at);
+        let mut table = Handles::default();
+        let held_new = table.note_new(held_ids);
+        let found = self.earlier.found(&table, held_new, held_at);
         let earlier = found.queries(&obj1_bioseqs);
         earlier.note_ids(&mut table);
         let sources = (self.writer.is_xml2() && self.obj1_queries.is_some()).then(|| {
@@ -2777,7 +2818,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// resolved to the database's sequence ([`Self::located`]): what the object's
     /// [`ScopeBioseqs`] reads (`ScopeBioseqs::bind_queries`), by the
     /// numbers of the handles in the object's table `table`, which holds every id read here
-    /// ([`EarlierStore::found`], [`EarlierQueries::note_ids`]). A
+    /// ([`AlignRows::note`], [`Handles::note_new`], [`EarlierQueries::note_ids`]). A
     /// bound handle that one Bioseq alone can answer ([`Self::contested`]) is left out: the
     /// scope's own find is that Bioseq's query.
     fn binds<'i>(
@@ -3540,23 +3581,19 @@ impl EarlierStore {
 
     /// The Bioseqs of the store that the ids `ids` find (every Bioseq of a key that a lookup
     /// of the id reads: its own keys and its weak keys, `ScopeIndex::finds`), and those at the
-    /// positions `held`, each once, in order, with the values of objects 2..N's expanded; and the
-    /// table of the ids, each made and asked of the store once.
+    /// positions `held`, each once, in order, with the values of objects 2..N's expanded. Each id
+    /// comes once, with the number of its entry in the object's table `table`.
     fn found<'i>(
         &self,
-        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+        table: &Handles,
+        ids: impl IntoIterator<Item = (u32, &'i ParsedSeqId)>,
         held: impl IntoIterator<Item = usize>,
-    ) -> (EarlierFound, Handles) {
-        let mut table = Handles::default();
+    ) -> EarlierFound {
         let mut at: Vec<usize> = held.into_iter().collect();
         let mut keys = Vec::new();
-        for id in ids {
-            let (entry, new) = table.note(id);
-            if !new {
-                continue;
-            }
+        for (number, id) in ids {
             keys.clear();
-            keys.extend_from_slice(entry.own.keys());
+            keys.extend_from_slice(table.at(number).own.keys());
             weak_keys(id, &mut keys);
             for &key in &keys {
                 if let Some(first) = self.index.first_holder(key) {
@@ -3574,7 +3611,7 @@ impl EarlierStore {
                 Some((p, ty, value))
             })
             .collect();
-        (EarlierFound { at, values }, table)
+        EarlierFound { at, values }
     }
 }
 
@@ -4411,14 +4448,13 @@ impl<'i> ObjectLookups<'i> {
     }
 
     /// The next result, of the query id `result_id`, whose report would look up the query
-    /// `query` and whose Seq-aligns are `set` (those that the pruning keeps): it joins the held
-    /// report ([`joins_held`]), which looks its own query up, or ends it.
+    /// `query` and the rows of the result set `set` of `rows` ([`AlignRows::push_lookups`]): it
+    /// joins the held report ([`joins_held`]), which looks its own query up, or ends it.
     fn result(
         &mut self,
         result_id: Option<&'i ParsedSeqId>,
         query: Option<&'i ParsedSeqId>,
-        set: &[V<'i>],
-        ungapped: bool,
+        (rows, set): (&AlignRows<'i>, usize),
     ) {
         let joins = self.holds && (self.first).is_some_and(|first| joins_held(first, result_id));
         if !joins {
@@ -4426,7 +4462,7 @@ impl<'i> ObjectLookups<'i> {
             self.first = Some(result_id);
             self.held.extend(query);
         }
-        align_ids(set, ungapped, &mut self.held);
+        rows.push_lookups(set, &mut self.held);
     }
 
     /// The lookups made by the end of the object, with the held report's where nothing holds it
@@ -4473,7 +4509,8 @@ fn bind_and_replay<'i>(
 
 /// The plan of an object's lookups in a structured format ([`PrefetchAligns`]): of its result
 /// sets `sets` of `alignments`, the held report's `held` that it flushes, the prefetch's read
-/// `prefetch`, the pruning to `cut` subjects and the answers `kept` of XML2/JSON's one scope.
+/// `prefetch`, the pruning to `cut` subjects and the answers `kept` of XML2/JSON's one scope. Its
+/// rows are read of the Seq-aligns until the caller numbers them (`PrefetchAligns::numbered`).
 fn object_aligns<'p, 'a>(
     (sets, alignments): (&'p [Range<usize>], &'p [V<'a>]),
     held: &'p [Vec<V<'a>>],
@@ -4493,7 +4530,15 @@ fn object_aligns<'p, 'a>(
         kept,
         query_bioseqs: None,
         table: None,
+        numbered: None,
     }
+}
+
+/// The rows of the held reports' result sets `sets` ([`HeldValues::sets`]) that an object
+/// flushes, pruned and read as `read` says ([`AlignRows::add_sets`]), numbered in the object's
+/// table `table`.
+fn held_rows_of<'v>(sets: &[Vec<V<'v>>], read: (u32, bool), table: &mut Handles) -> AlignRows<'v> {
+    AlignRows::of(sets.iter().map(Vec::as_slice), read, table)
 }
 
 /// What the flushing object's scope asks the [`EarlierStore`] for the held reports `held`: the
@@ -4579,7 +4624,7 @@ fn make_held<'g, 'r, 'n>(
 fn made_at_error<'q>(
     reports: Vec<HeldReport<'q>>,
     head: &DocHead,
-    (earlier, sources, scope_ids, table): (
+    (earlier, sources, scope_ids, mut table): (
         &EarlierQueries<'_>,
         Option<&ScopeSources<'_>>,
         &ScopeIds,
@@ -4613,7 +4658,11 @@ fn made_at_error<'q>(
     let database = inputs.database.is_some();
     let load_names = super::tabular::load_names(database, &queries, &[], &[], inputs.seq_ids)
         || held_load_names(database, &reports);
-    // With the table of the flush's lookups (`table`), whose numbers its binds have.
+    // With the table of the flush's lookups (`table`), whose numbers its binds and the rows of
+    // the held result sets have.
+    let read = (head.hitlist, !head.formatter.gapped);
+    let held_rows = held_rows_of(&sets, read, &mut table);
+    let own_rows = AlignRows::default();
     let mut scope = ScopeBioseqs::with_query_ids(
         &queries,
         &subject_bioseqs,
@@ -4622,7 +4671,11 @@ fn made_at_error<'q>(
         table,
         |at| queries[at].seq_ids(),
     );
-    let aligns = object_aligns((&[], &[]), &sets, None, head.hitlist, kept.kept());
+    let mut aligns = object_aligns((&[], &[]), &sets, None, head.hitlist, kept.kept());
+    aligns.numbered = Some(NumberedRows {
+        held: &held_rows,
+        own: &own_rows,
+    });
     let query_scope = QueryScope::new(sources, scope_ids, &kept.answers, kept.readded);
     let (held_ids, _) = held_lookups(&reports);
     let places = (earlier, None);

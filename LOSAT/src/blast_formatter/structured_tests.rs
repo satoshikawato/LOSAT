@@ -329,7 +329,7 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
     let [g, unversioned, s, x, y] = [G, UNVERSIONED, S, X, Y].map(first_id);
     let mut store = EarlierStore::default();
     assert_eq!(store.add(&[bioseq(&[S])]), 0);
-    let (found, _) = store.found([s], []);
+    let found = found_of(&store, &[s]);
     let earlier = found.queries(&[]);
     let finds = |sources: &ScopeSources<'_>, id| {
         let [first, second] = sources.single_finds(&OwnKeys::of(id), id);
@@ -414,6 +414,13 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
     assert_eq!(finds(&sources, g), (one(2), None));
     assert_eq!(look_up(&sources, x), Some(false));
     assert_eq!(finds(&sources, g), (one(3), None));
+}
+
+/// What the Seq-ids `ids` find in `store`, with a table of their own.
+fn found_of(store: &EarlierStore, ids: &[&ParsedSeqId]) -> EarlierFound {
+    let mut table = Handles::default();
+    let new = table.note_new(ids.iter().copied());
+    store.found(&table, new, [])
 }
 
 /// The values of one Bioseq for each list of Seq-ids (in the archive's text).
@@ -648,7 +655,7 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
     let key = ScopeHandle::of(id).unwrap();
     let mut store = EarlierStore::default();
     store.add(&[query]);
-    let (found, _) = store.found([id], []);
+    let found = found_of(&store, &[id]);
     let loaders = LoaderRun::default();
     let sources = ScopeSources::new(
         &store,
@@ -690,7 +697,7 @@ fn an_error_object_adds_the_queries_of_the_object_before_it_again() {
     let [five, six] = [0, 1].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
     let [id5, id6] = [five, six].map(|bioseq| bioseq.ids().next().unwrap());
     let look_up = |store: &EarlierStore, id: &ParsedSeqId| {
-        let (found, _) = store.found([id], []);
+        let found = found_of(store, &[id]);
         let loaders = LoaderRun::default();
         let own = (&[][..], store.len());
         let touched = TouchedBioseqs::default();
@@ -740,7 +747,7 @@ fn the_length_of_a_conflict_is_the_whole_first_data_sources() {
     let [id_v, id_x] = [b, own].map(|bioseq| bioseq.ids().next().unwrap());
     let mut store = EarlierStore::default();
     store.add(&[a, b]);
-    let (found, _) = store.found([id_v, id_x], []);
+    let found = found_of(&store, &[id_v, id_x]);
     let (earlier, loaders) = (found.queries(&[]), LoaderRun::default());
     let (own, touched) = ([own], TouchedBioseqs::default());
     let sources = ScopeSources::new(&store, &earlier, (&own, 2), &loaders, [], touched);

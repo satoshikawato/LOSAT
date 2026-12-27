@@ -162,6 +162,7 @@ pub(super) fn print_object(
         kept: None,
         query_bioseqs: None,
         table: None,
+        numbered: None,
     };
     let queries = object_queries(
         inputs,

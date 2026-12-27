@@ -2459,8 +2459,8 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
 /// The removal's listing (`find_volume_paths`, `LocalCopy::Noted`) reads the working directory
 /// once, as dev's did: for a rooted name that is there (makeblastdb's), where the look-up asks
 /// whether `GetCwd` reads it; for a relative name (makeprofiledb's), where the look-up makes the
-/// search path. That read is the local copy's directory of the volumes that an alias file names.
-/// A database of one volume looks for no local copy. The count is of
+/// search path. That read is the local copy's directory of the volumes that an alias file names,
+/// and of a top-level name without a path separator. The count is of
 /// `blastinput::ncbi_environment::ncbi_cwd`, the one reader of the working directory on the
 /// removal's path, so a direct call to it counts too.
 #[test]

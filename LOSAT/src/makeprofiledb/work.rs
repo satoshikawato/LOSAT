@@ -646,8 +646,12 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // command line did not name, LOSAT removes only the volumes and alias files in the output's
 // folder (volumes that its alias file names there, which NCBI removes too) and keeps the others,
 // each volume as one entry (`OutputFolder::split`); the line is written
-// when a file was removed, as NCBI writes it. The RPS and LMDB files are removed by the name as
-// given, as NCBI removes them (`b\db.rps` in the working directory on Unix). The volumes of the
+// when a file was removed, as NCBI writes it. Of an `-out` without a path separator the working
+// directory's own database of one volume is taken in place of the one found elsewhere, as NCBI
+// takes it (seqdbalias.cpp:255-259, :831-859): in a working directory `a:b`, which the look-up does
+// not reach, it is removed, and the other is left (`OldDbFiles::passed_over`). The RPS and LMDB
+// files are removed by the name as given, as NCBI removes them (`b\db.rps` in the working directory
+// on Unix). The volumes of the
 // working directory that NCBI's removal takes for those an alias file names are kept too
 // (PD-LOSAT-NCBI-DEFECTS exception #2199-2, `delete_blast_db`), and so are the files that NCBI's
 // restart of a volume missing there and beside its alias file finds along `BLASTDB` or the

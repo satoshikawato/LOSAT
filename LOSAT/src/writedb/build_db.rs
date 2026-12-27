@@ -475,10 +475,13 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   through that `.` but looks for its volume files as `/db.pin` and so on, and
 //   removes only the alias file and the LMDB files. The volume files that the
 //   new build does not write over stay (of an old database of one volume the
-//   `-parse_seqids` ID index files), and where nothing was removed (an old
-//   version 4 database of one volume) it writes no "Deleted existing" line.
-//   LOSAT removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
-//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A and Q-DELDB-LONGCFG=A).
+//   ID index files of `-parse_seqids` and of makeprofiledb and the
+//   `-hash_index` files), and where nothing was removed (an old version 4
+//   database of one volume) it writes no "Deleted existing" line. LOSAT
+//   removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
+//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A, Q-DELDB-LONGCFG=A and, for
+//   makeprofiledb, nucleotide databases and the `-hash_index` files,
+//   Q-DELDB-LONG3B=A).
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed: the first point
@@ -489,8 +492,13 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // makeblastdb removes the database it finds whole (`FoundOutside::Removed`):
 // its name is from the root (`create_absolute_path`), found by its spelling,
 // except in a working directory that NCBI cannot read, where the relative name
-// is found along `BLASTDB` and NCBI's removal takes that database
-// (tests/makeblastdb_long_cwd.rs).
+// is found along `BLASTDB` and NCBI's removal takes that database.
+//
+// Not a departure, for both programs: of a database found in another folder
+// than the output's, a volume whose index file the working directory holds too
+// (that of a name without a path separator, or one that an alias file names) is
+// left there, as NCBI's look-up passes over it (seqdbalias.cpp:255-259,
+// :831-859; `OldDbFiles::passed_over`; tests/makeblastdb_long_cwd.rs).
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`), of one found outside the output's folder what the program's rule

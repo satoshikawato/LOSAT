@@ -2139,7 +2139,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let kept = (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(entry));
         subject_side(self.with_blockers(|blockers| {
             if kept {
-                self.locations_holding(entry, id, blockers)
+                self.locations_holding(id, blockers)
             } else {
                 self.queries_holding_keys(entry, id, blockers)
             }
@@ -2158,13 +2158,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         match self.query_bioseqs_holding(entry, id, blockers) {
-            None => self.locations_holding(entry, id, blockers),
+            None => self.locations_holding(id, blockers),
             found => Ok(found),
         }
     }
 
-    /// The query location or locations whose Bioseq NCBI's scope finds for `id`, whose entry is
-    /// `entry` (with the handles' unpacked accessions `blockers`); none without a query location.
+    /// The query location or locations whose Bioseq NCBI's scope finds for `id` (with
+    /// the handles' unpacked accessions `blockers`); none without a query location.
+    /// It reads the entry of `id` itself: the finds made with the scope (`bioseqs_found`) have
+    /// no handle in theirs, and the scope's answer is kept by it.
     /// NCBI's query data source holds no Bioseq of a query location (`x_ExtractQueries` adds
     /// none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's where a
     /// location names it (`query_of`), else none of the queries'. Of `-subject` Bioseqs the
@@ -2178,14 +2180,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (`queries_holding_own`).
     fn locations_holding(
         &self,
-        entry: &IdEntry,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         if self.query_of.is_empty() {
             return Ok(None);
         }
-        let found = self.subjects_holding_with(entry, id, blockers);
+        let found = self.subjects_holding_with(&self.id_entry(id), id, blockers);
         let Some(found) = found.or_else(SubjectMiss::taken)? else {
             return Ok(None);
         };

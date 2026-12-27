@@ -389,8 +389,8 @@ impl HitData {
 struct HeldIter<'n> {
     /// The query's ids and names: borrowed from the object's query (`stale_queries`), or those
     /// that a report kept past its object owns (`HeldReport::query`). Its results' query id
-    /// (`StaleQuery::result_id`, `CSearchResults::GetSeqId`) is that of its Seq-aligns
-    /// (`HeldPlace::aligns_conflicted`).
+    /// (`StaleQuery::result_id`, `CSearchResults::GetSeqId`) names its result set; each
+    /// Seq-align's own query id decides its HSP (`group_set`).
     query: Cow<'n, StaleQuery>,
     /// The report's `query_len` (`HeldReport::flushed_len`, or the query's own).
     len: i32,
@@ -1527,11 +1527,14 @@ impl Document {
         // The subject id of each Seq-align that the pruning keeps (`group_set`'s scratch).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         let mut held_groups = Vec::with_capacity(held_sets.len());
-        for set in &held_sets {
+        let query_binds = Some(&query_scope).filter(|scope| is_xml2 && scope.asks());
+        for (set, &located) in held_sets.iter().zip(&held_values.located) {
             let place = GroupPlace {
                 scope: &scope,
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
+                query_scope: query_binds,
+                located,
             };
             held_groups.push(group_set(
                 set,
@@ -1556,6 +1559,8 @@ impl Document {
                 scope: &scope,
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
+                query_scope: query_binds,
+                located: inputs.seq_loc_list,
             };
             query_groups.push(group_set(
                 set,
@@ -1761,14 +1766,7 @@ impl Document {
                             &groups,
                             &mut |groups, data| {
                                 let taxonomy = &mut tax_printer;
-                                maker.fill_hits(
-                                    groups,
-                                    &object_subjects,
-                                    taxonomy,
-                                    None,
-                                    false,
-                                    data,
-                                )
+                                maker.fill_hits(groups, &object_subjects, taxonomy, None, data)
                             },
                         )?;
                         flush_held_iters(
@@ -1791,12 +1789,8 @@ impl Document {
                     continue;
                 }
                 let location = q_stale.location.as_deref();
-                let place = HeldPlace::of(
-                    &query_scope,
-                    [q_stale.seq_id.as_ref(), location],
-                    [q_stale.result_id(), location],
-                    false,
-                )?;
+                let place =
+                    HeldPlace::of(&query_scope, [q_stale.seq_id.as_ref(), location], false)?;
                 self.head.report_data()?;
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
@@ -1804,7 +1798,6 @@ impl Document {
                     &object_subjects,
                     &mut tax_printer,
                     Some(&mut first_load),
-                    place.aligns_conflicted,
                     &mut data,
                 )?;
                 let iter = HeldIter {
@@ -1863,7 +1856,7 @@ impl Document {
                         aligns,
                     )?;
                     let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
-                    let own = own_sources(own, &subjects.sources, &subject_lengths);
+                    let own = own_sources(own, &object_subjects);
                     // The lines of the OID list's build at the object's first load of a subject
                     // (`first_load`), before the texts of that load.
                     if let Some(db) = first_load.take() {
@@ -1935,7 +1928,7 @@ impl Document {
             };
             let made = make_held(held_iters, &scope, &groups, &mut |groups, data| {
                 let taxonomy = &mut tax_printer;
-                maker.fill_hits(groups, &object_subjects, taxonomy, None, false, data)
+                maker.fill_hits(groups, &object_subjects, taxonomy, None, data)
             })?;
             flush_held_iters(
                 made,
@@ -2354,28 +2347,44 @@ fn joins_held(first: Option<&ParsedSeqId>, result_id: Option<&ParsedSeqId>) -> b
     matches!((first, result_id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
 }
 
-/// The subjects `sources` of a hit's Seq-aligns of their own `-subject` Bioseq (`own`: index
-/// among the hit's Seq-aligns, subject index), each with the length its Bioseq declares
-/// (`lengths`).
+/// The subject that a Seq-align's own lookup finds (`HitGroup::own`): its source, the length that
+/// its Bioseq declares and whether it is a nucleotide sequence (`ObjectSubjects::subject_na`).
+#[derive(Clone, Copy)]
+struct OwnSubject<'s> {
+    source: &'s SubjectSource,
+    length: SubjectPos,
+    na: bool,
+}
+
+/// The own subjects of a hit's Seq-aligns `own` (`HitGroup::own`), of `object`'s; `None`: the
+/// Seq-align's HSP is the `catch`'s.
 fn own_sources<'s>(
-    own: &[(usize, usize)],
-    sources: &'s [SubjectSource],
-    lengths: &SubjectLengths,
-) -> Vec<(usize, &'s SubjectSource, SubjectPos)> {
+    own: &[(usize, Option<usize>)],
+    object: &ObjectSubjects<'s, '_>,
+) -> Vec<(usize, Option<OwnSubject<'s>>)> {
     own.iter()
-        .map(|&(at, source)| (at, &sources[source], lengths.get(source)))
+        .map(|&(at, source)| {
+            let subject = source.map(|source| OwnSubject {
+                source: &object.subjects.sources[source],
+                length: object.lengths.get(source),
+                na: object.subject_na(source),
+            });
+            (at, subject)
+        })
         .collect()
 }
 
-/// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
-/// not the hit's.
+/// The subject of a hit's Seq-align `at`: its own (`own_sources`) where it is not the hit's
+/// (`subject`); `None`: its HSP is the `catch`'s.
 fn own_source<'s>(
-    own: &[(usize, &'s SubjectSource, SubjectPos)],
+    own: &[(usize, Option<OwnSubject<'s>>)],
     at: usize,
-) -> Option<(&'s SubjectSource, SubjectPos)> {
-    own.binary_search_by_key(&at, |&(align, _, _)| align)
-        .ok()
-        .map(|found| (own[found].1, own[found].2))
+    subject: Option<OwnSubject<'s>>,
+) -> Option<OwnSubject<'s>> {
+    match own.binary_search_by_key(&at, |&(align, _)| align) {
+        Ok(found) => own[found].1,
+        Err(_) => subject,
+    }
 }
 
 /// Seq-ids in the order added, each with a value, and their [`MatchIndex`], made when a lookup
@@ -2656,6 +2665,12 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         self.ids.obj1_located.first(id, |_| true).is_some()
     }
 
+    /// Whether `query_lookup` can find a conflict: the scope has query data sources of objects
+    /// 2..N, or its `-subject` Bioseqs were added again.
+    fn asks(&self) -> bool {
+        self.readded || self.sources.is_some()
+    }
+
     /// The report's lookup of its query: of its `-subject` location `location`
     /// (`StaleQuery::location`), else of `query_id`. The scope answers as for any Seq-id: a
     /// handle that a lookup before kept (`bound`); then object 1's query Bioseqs (priority -1, or
@@ -2898,7 +2913,7 @@ impl<'a> OwnQueries<'a> {
     /// is `entry`: the best id of its own query Bioseq of the request
     /// (`s_ExtractQueryIdsFromBioseqSet`), also where NCBI's scope gives it another Bioseq (one
     /// that an earlier lookup bound its handle to, or object 1's: `QueryEntry::new` of that
-    /// Bioseq), as its HSPs' lookups ask it (`HeldPlace::aligns_conflicted`); the entry's own
+    /// Bioseq); the entry's own
     /// for any other query (a location's Seq-id; none for one that object 1's location
     /// resolved). Line RG-F3 item WKF-L3, cells `K2ISS_15` and `K2SII_15` of WKFL3-17k (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 2's prefetch binds `lcl|"5"` to object 2's query
@@ -2950,13 +2965,15 @@ impl HitSubject {
 
 /// The Seq-aligns of one `Hit` of a query (one subject, `subject`: a `HitSubject` while the
 /// object's Seq-aligns are grouped, then the index of its names), the query of each (`rows`:
-/// `ScopeBioseqs::row_query`'s index of `QueryLookups::entry`) and those of them of another
-/// `-subject` Bioseq than the first Seq-align's (`own`: index among `aligns`, subject index).
+/// `ScopeBioseqs::row_query`'s index of `QueryLookups::entry`) and those of them whose own
+/// lookups give another answer than the `Hit`'s subject (`own`: index among `aligns`, in order,
+/// with the subject index of another `-subject` Bioseq, or `None` where the lookup of the
+/// Seq-align's query id or subject id gives no Bioseq: its HSP is the `catch`'s).
 struct HitGroup<'a, S> {
     subject: S,
     aligns: Vec<ReadAlign<'a>>,
     rows: Vec<usize>,
-    own: Vec<(usize, usize)>,
+    own: Vec<(usize, Option<usize>)>,
 }
 
 /// The groups of result sets `groups` with each subject an index among the object's `sources`
@@ -2980,11 +2997,24 @@ fn indexed_groups(
 }
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
-/// and those of its lookups.
-struct GroupPlace<'p, 'b, 'r, 'db> {
+/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), where a lookup in
+/// it can conflict (`QueryScope::asks`), and whether the set's query is a location (`located`).
+struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'db>,
     scope_inputs: &'p ScopeInputs<'db>,
+    query_scope: Option<&'p QueryScope<'s, 'k>>,
+    located: bool,
+}
+
+/// What the lookup of a Seq-align's subject id finds (`group_set`): the subject (index), `None`
+/// where it gives no Bioseq, and the conflicts that explain it.
+struct SubjectFound {
+    source: Option<usize>,
+    /// `ScopeBioseqs::subject_conflict`.
+    conflict: Option<(usize, bool)>,
+    /// `ScopeBioseqs::query_conflict`.
+    query_conflict: Option<(usize, bool)>,
 }
 
 /// The FASTA ids of the hits' subjects that no Bioseq of the scope holds (`group_set`), in the
@@ -3029,18 +3059,22 @@ struct GroupState<'s, 'r, 'db, 'a> {
 /// object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`), that a
 /// database lacks (`SubjectSource::NoBioseq`) or that the scope finds in two copies of the
 /// `-subject` Bioseqs (`ScopeBioseqs::subject_conflict`), whose `Hit` is the `catch`'s, named
-/// after the object's subjects (`HitSubject::Unscoped`).
+/// after the object's subjects (`HitSubject::Unscoped`). NCBI looks up both ids of each Seq-align
+/// for its HSP: a later Seq-align of a `Hit` whose own ids are answered otherwise is in
+/// `HitGroup::own`.
 fn group_set<'a, 'r, 'db>(
     set: &[V<'a>],
     ungapped: bool,
     hitlist: u32,
-    place: &GroupPlace<'_, '_, 'r, 'db>,
+    place: &GroupPlace<'_, '_, 'r, 'db, '_, '_>,
     state: GroupState<'_, 'r, 'db, 'a>,
 ) -> Result<Vec<HitGroup<'a, HitSubject>>> {
     let GroupPlace {
         scope,
         inputs,
         scope_inputs,
+        query_scope,
+        located,
     } = *place;
     let GroupState {
         lookups,
@@ -3055,6 +3089,23 @@ fn group_set<'a, 'r, 'db>(
     let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
         matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
     };
+    // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the `-subject`
+    // Bioseqs (`ScopeBioseqs::subject_conflict`), or two objects' query data sources that hold
+    // it, unbound (`ScopeBindings`), gets no Bioseq, as one that nothing holds.
+    let find = |subjects: &mut Subjects<'db>, sid: &ParsedSeqId| -> Result<SubjectFound> {
+        let conflict = scope.subject_conflict(sid);
+        let query_conflict = scope.query_conflict(sid);
+        let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid)? {
+            None
+        } else {
+            Some(subjects.index_of(inputs, scope, sid)?)
+        };
+        Ok(SubjectFound {
+            source,
+            conflict,
+            query_conflict,
+        })
+    };
     let all = read_set(set, ungapped);
     subject_ids.clear();
     let kept = prune_seqalign_len(&all, hitlist, |id, new_subject| {
@@ -3063,12 +3114,28 @@ fn group_set<'a, 'r, 'db>(
     .map_err(stop_error)?;
     let mut groups: Vec<HitGroup<'a, HitSubject>> = Vec::new();
     let mut prev_id: Option<&ParsedSeqId> = None;
+    // The subject id of the Seq-align before and the subject that its own lookup found, and the
+    // query id before with whether its lookup conflicts: equal ids find the same.
+    let mut found_before: Option<(&ParsedSeqId, Option<usize>)> = None;
+    let mut query_before: Option<(&ParsedSeqId, bool)> = None;
     for (&align, &(sid, new_subject)) in all[..kept].iter().zip(subject_ids.iter()) {
         let Some(sid) = sid else {
             return Err(refused("a discontinuous (disc) Seq-align"));
         };
         let query_id = align.seq_id(0).map_err(stop_error)?;
         let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
+        let query_conflicted = match (query_scope, query_before) {
+            (None, _) => false,
+            (Some(_), Some((id, conflicted))) if id == query_id => conflicted,
+            (Some(query_scope), _) => {
+                let location = located.then_some(query_id);
+                let conflicted = query_scope
+                    .query_lookup(Some(query_id), location)
+                    .conflicted;
+                query_before = Some((query_id, conflicted));
+                conflicted
+            }
+        };
         // Where the hit so far is the Seq-align before alone, the pruning compared the two
         // ids already (`prev_id` is that Seq-align's subject id).
         let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
@@ -3081,37 +3148,49 @@ fn group_set<'a, 'r, 'db>(
                 // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
                 // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
                 // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
-                if let HitSubject::Source(first) = group.subject {
-                    if inputs.database.is_none() && !unheld(sid)? {
-                        let source = subjects.index_of(inputs, scope, sid)?;
-                        if source != first {
-                            group.own.push((group.aligns.len(), source));
+                // BLAST+ 2.17.0, line DBID s7wk S1); one whose own lookup finds none has the
+                // `catch`'s HSP. A database's subjects stay the hit's.
+                let first = match group.subject {
+                    HitSubject::Source(first) => Some(first),
+                    HitSubject::Unscoped(_) => None,
+                };
+                let source = if inputs.database.is_some() {
+                    first
+                } else {
+                    match found_before {
+                        Some((id, source)) if id == sid => source,
+                        _ => {
+                            let source = find(subjects, sid)?
+                                .source
+                                .filter(|&source| !no_bioseq(subjects, source));
+                            found_before = Some((sid, source));
+                            source
                         }
                     }
+                };
+                let own = source.filter(|_| !query_conflicted);
+                if own != first {
+                    group.own.push((group.aligns.len(), own));
                 }
                 group.aligns.push(align);
                 group.rows.push(row);
             }
         } else {
-            // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the
-            // `-subject` Bioseqs (`ScopeBioseqs::subject_conflict`): the `catch`'s `Hit`,
-            // whose `len` the data source gives (cells `Fc`, `Ff` of WKFL3-16a).
-            let conflict = scope.subject_conflict(sid);
-            // Of two objects' query data sources that hold it, unbound (`ScopeBindings`): the
-            // `catch`'s `Hit` too, whose `len` the first added holder gives (cell `H8_15p0`).
-            let query_conflict = scope.query_conflict(sid);
-            let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid)? {
-                None
-            } else {
+            // Of a conflict, the `catch`'s `Hit`, whose `len` the data source gives (cells `Fc`,
+            // `Ff` of WKFL3-16a), or the first added holder of two objects' query data sources
+            // (cell `H8_15p0`).
+            let SubjectFound {
+                source,
+                conflict,
+                query_conflict,
+            } = find(subjects, sid)?;
+            if let Some(source) = source {
                 // The hit's report reads its subject's Bioseq (where NCBI makes the hit: a held
                 // report's at its flush).
-                let source = subjects.index_of(inputs, scope, sid)?;
                 inputs
                     .loaders
                     .note_subject_read(&subjects.sources[source], SubjectRead::Extracts(scope));
-                Some(source)
-            };
+            }
             let subject =
                 if let Some(source) = source.filter(|&source| !no_bioseq(subjects, source)) {
                     HitSubject::Source(source)
@@ -3137,11 +3216,17 @@ fn group_set<'a, 'r, 'db>(
                     };
                     HitSubject::Unscoped(unscoped.place(fasta_id, len))
                 };
+            let source = match subject {
+                HitSubject::Source(source) => Some(source),
+                HitSubject::Unscoped(_) => None,
+            };
+            found_before = Some((sid, source));
+            let caught = query_conflicted && source.is_some();
             groups.push(HitGroup {
                 subject,
                 aligns: vec![align],
                 rows: vec![row],
-                own: Vec::new(),
+                own: if caught { vec![(0, None)] } else { Vec::new() },
             });
             prev_id = Some(sid);
         }
@@ -3157,7 +3242,7 @@ struct HitOf<'s, 'n> {
     names: Cow<'n, SubjectNames>,
     length: SubjectPos,
     na: bool,
-    own: Vec<(usize, &'s SubjectSource, SubjectPos)>,
+    own: Vec<(usize, Option<OwnSubject<'s>>)>,
 }
 
 /// Writes the iterations of the currently held XML2/JSON query, their `Hit`s made at its flush
@@ -3179,11 +3264,8 @@ fn flush_held_iters(
     // The report's one query is the first held iteration's shown query (`HeldPlace::of`).
     let first = &iters[0].query;
     let query = [first.seq_id.as_ref(), first.location.as_deref()];
-    let places: Vec<HeldPlace> = (iters.iter().enumerate())
-        .map(|(idx, iter)| {
-            let own = [iter.query.result_id(), iter.query.location.as_deref()];
-            HeldPlace::of(query_scope, query, own, idx > 0)
-        })
+    let places: Vec<HeldPlace> = (0..iters.len())
+        .map(|idx| HeldPlace::of(query_scope, query, idx > 0))
         .collect::<Result<_>>()?;
     let run = head.xml_run();
     for (iter, place) in iters.into_iter().zip(places) {
@@ -3232,6 +3314,8 @@ fn conflict_len(
 #[derive(Default)]
 struct HeldValues {
     sets: Vec<Vec<(u16, Value)>>,
+    /// Whether the query of each kept result set is a location (`GroupPlace::located`).
+    located: Vec<bool>,
 }
 
 impl HeldValues {
@@ -3242,6 +3326,7 @@ impl HeldValues {
             if let HeldSet::Kept { aligns, .. } = &report.set {
                 let set = aligns.iter().map(|(ty, align)| (*ty, align.expand()));
                 values.sets.push(set.collect());
+                values.located.push(report.query.location.is_some());
             }
         }
         values
@@ -4444,11 +4529,13 @@ fn made_at_error<'q>(
     let mut unscoped = Unscoped::default();
     let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
     let mut groups = Vec::with_capacity(sets.len());
-    for set in &sets {
+    for (set, &located) in sets.iter().zip(&values.located) {
         let place = GroupPlace {
             scope: &scope,
             inputs: &inputs,
             scope_inputs: &scope_inputs,
+            query_scope: Some(&query_scope).filter(|scope| scope.asks()),
+            located,
         };
         groups.push(group_set(
             set,
@@ -4505,14 +4592,7 @@ fn made_at_error<'q>(
         kept: &groups,
     };
     make_held(reports, &scope, &groups, &mut |groups, data| {
-        let hits = maker.fill_hits(
-            groups,
-            &object_subjects,
-            &mut tax_printer,
-            None,
-            false,
-            data,
-        )?;
+        let hits = maker.fill_hits(groups, &object_subjects, &mut tax_printer, None, data)?;
         Ok(hits.into_iter().map(HeldHit::into_owned).collect())
     })
 }
@@ -4527,10 +4607,6 @@ struct HeldPlace {
     /// first held iteration: NCBI's report data holds one query) conflicts in NCBI's scope
     /// (`QueryScope::query_lookup`): its `query_id` is the location's Seq-id, without a title.
     query_conflicted: bool,
-    /// The lookups of its Seq-aligns' query id (`StaleQuery::result_id`, its own) conflict
-    /// (`QueryScope::query_lookup`): its `Hit`s are the unloaded subject's (`XmlHit::unloaded`),
-    /// whose HSPs are the `catch`'s.
-    aligns_conflicted: bool,
 }
 
 impl HeldPlace {
@@ -4539,31 +4615,22 @@ impl HeldPlace {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:443-466
     /// The place of a `Search` of a report (`joins_held`: after the report's first) in the scope
     /// `scope`: each `Search` looks the report's one query `query` up (its shown query's Seq-id
-    /// and `-subject` location, of the first held iteration: the report data's `m_Query`), each
-    /// HSP its own Seq-align's query id, which is its iteration's `own` (the results' query id,
-    /// whose Seq-aligns a result holds, and its location), each by
-    /// [`QueryScope::query_lookup`] (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
+    /// and `-subject` location, of the first held iteration: the report data's `m_Query`) by
+    /// [`QueryScope::query_lookup`], each HSP its own Seq-align's query id (`group_set`) (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
     /// BLAST+ 2.17.0, rc 0, twice: in a report of `lcl|5` and `lcl|"5"`, the first `Search`'s
     /// HSPs are the `catch`'s, the second's aligned, its Seq-aligns' query id bound by the
-    /// flushing object's prefetch). The same ids look up the same answer once. Refused where the
+    /// flushing object's prefetch). Refused where the
     /// report shows a query that NCBI picks by memory addresses
     /// ([`QueryLookup::shown`]; an HSP's: `ScopeBioseqs::row_query`).
     fn of(
         scope: &QueryScope<'_, '_>,
         query: [Option<&ParsedSeqId>; 2],
-        own: [Option<&ParsedSeqId>; 2],
         joins_held: bool,
     ) -> Result<Self> {
         let query_conflicted = scope.query_lookup(query[0], query[1]).shown()?;
-        let aligns_conflicted = if own == query {
-            query_conflicted
-        } else {
-            scope.query_lookup(own[0], own[1]).conflicted
-        };
         Ok(HeldPlace {
             joins_held,
             query_conflicted,
-            aligns_conflicted,
         })
     }
 }
@@ -4644,9 +4711,8 @@ fn write_held(
         // Each `Hit` is dropped once written.
         for h in hits {
             let mut hit = XmlHit::of(&h.names, h.slen);
-            if place.aligns_conflicted {
-                hit.unloaded = true;
-            }
+            // Each HSP says itself whether it is the `catch`'s (`OwnedHsp::caught`).
+            hit.unloaded = false;
             sink.hit(&hit, |hsp_sink| {
                 for owned in &data.hsps[h.hsps.clone()] {
                     if owned.caught {
@@ -4951,16 +5017,14 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// report takes them: `Document::object`), its taxonomy notes (`taxonomy`), then its HSPs
     /// (`collect_group_hsps`). The making stops at the `Hit` that raises NCBI's exception that the
     /// report catches, its lookup's (`SubjectNames::lookup_throws`, before any HSP) or an HSP's
-    /// (`HeldHit::thrown`), as NCBI's does. `conflicted`: the lookups of its Seq-aligns' query id
-    /// conflict in NCBI's scope (`HeldPlace::aligns_conflicted`), so that its `Hit`s are the
-    /// unloaded subject's (`XmlHit::unloaded`) and read no alignment.
+    /// (`HeldHit::thrown`), as NCBI's does. A `Hit` looks its subject up before any HSP does its
+    /// query, so the first load is the first `Hit`'s also where its HSPs are the `catch`'s.
     fn fill_hits<'n>(
         &mut self,
         groups: &[HitGroup<'r, usize>],
         object: &ObjectSubjects<'n, '_>,
         taxonomy: &mut TaxdbPrinter<'_>,
         mut first_load: Option<&mut Option<&SeqDb>>,
-        conflicted: bool,
         data: &mut HitData,
     ) -> Result<Vec<HeldHit<'n>>> {
         let mut hits = Vec::with_capacity(groups.len());
@@ -4968,7 +5032,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             let src_idx = group.subject;
             let source = object.subjects.sources.get(src_idx);
             let mut load_lines = Vec::new();
-            if let Some(load) = first_load.as_deref_mut().filter(|_| !conflicted) {
+            if let Some(load) = first_load.as_deref_mut() {
                 if let Some(db) = load.take() {
                     load_lines = db.take_cerr().concat();
                 }
@@ -4978,9 +5042,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 names: Cow::Borrowed(&object.names[src_idx]),
                 length: object.lengths.get(src_idx),
                 na: object.subject_na(src_idx),
-                own: own_sources(&group.own, &object.subjects.sources, object.lengths),
+                own: own_sources(&group.own, object),
             };
-            let hit = self.fill_hit(group, subject, taxonomy, load_lines, conflicted, data)?;
+            let hit = self.fill_hit(group, subject, taxonomy, load_lines, data)?;
             let ends = hit.throws();
             hits.push(hit);
             if ends {
@@ -4999,7 +5063,6 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         subject: HitOf<'_, 'n>,
         taxonomy: &mut TaxdbPrinter<'_>,
         load_lines: Vec<u8>,
-        conflicted: bool,
         data: &mut HitData,
     ) -> Result<HeldHit<'n>> {
         let HitOf {
@@ -5014,7 +5077,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         let mut tax_note = Vec::new();
         taxonomy.at_names(&names, &mut tax_note)?;
         let lookup_throws = names.lookup_throws.is_some();
-        let reads = !names.unloaded && !lookup_throws && !conflicted;
+        let reads = !names.unloaded && !lookup_throws;
         let start = data.hsps.len();
         let mut hit = HeldHit {
             names,
@@ -5029,8 +5092,11 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             self.collect_group_hsps(
                 &group.aligns,
                 &group.rows,
-                source.filter(|_| reads),
-                na,
+                source.filter(|_| reads).map(|source| OwnSubject {
+                    source,
+                    length: slen,
+                    na,
+                }),
                 &own,
                 &mut hit,
                 data,
@@ -5041,25 +5107,22 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
 
     /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of
     /// `hit`), up to the one whose letters raise NCBI's exception that the report catches
-    /// (`CaughtException`, kept as `HeldHit::thrown`); of the subject `source` (`subject_na`, and
-    /// `HeldHit::slen`: `group_hsp`; a Seq-align of `own` of its own subject and its declared
-    /// length) and the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s HSP where
-    /// NCBI's scope gets no Bioseq for either (`source` `None`: `SubjectNames::unloaded`, or a
-    /// `Hit` that reads no alignment; a query of a location that no place holds,
+    /// (`CaughtException`, kept as `HeldHit::thrown`); of the subject `subject` (or the
+    /// Seq-align's own of `own`: `own_source`) and the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s HSP where
+    /// NCBI's scope gets no Bioseq for either (no subject; a query of a location that no place holds,
     /// `QueryEntry::found`).
     fn collect_group_hsps(
         &mut self,
         aligns: &[ReadAlign<'r>],
         rows: &[usize],
-        source: Option<&SubjectSource>,
-        subject_na: bool,
-        own: &[(usize, &SubjectSource, SubjectPos)],
+        subject: Option<OwnSubject<'_>>,
+        own: &[(usize, Option<OwnSubject<'_>>)],
         hit: &mut HeldHit<'_>,
         data: &mut HitData,
     ) -> Result<()> {
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
             let found = self.query(row).found();
-            let Some(source) = source.filter(|_| found) else {
+            let Some(subject) = own_source(own, at, subject).filter(|_| found) else {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
                 let scores = HspScores {
@@ -5069,15 +5132,15 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                     alignment_identities: scores.int_num_ident().map_err(read_stop)?,
                 };
                 data.hsps.push(OwnedHsp {
-                    caught: !found,
+                    caught: true,
                     ..OwnedHsp::unaligned(scores)
                 });
                 hit.hsps.end = data.hsps.len();
                 continue;
             };
             let (kept_rows, kept_ops) = (data.rows.len(), data.ops.len());
-            let (source, slen) = own_source(own, at).unwrap_or((source, hit.slen));
-            match self.group_hsp(align, row, source, subject_na, slen, data) {
+            let OwnSubject { source, length, na } = subject;
+            match self.group_hsp(align, row, source, na, length, data) {
                 Ok(hsp) => {
                     data.hsps.push(hsp);
                     hit.hsps.end = data.hsps.len();
@@ -5100,7 +5163,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     }
 
     /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source` (`subject_na`,
-    /// `slen`: `group_hsp`; a Seq-align of `own` of its own subject and its declared length) and
+    /// `slen`: `group_hsp`; or the Seq-align's own of `own`: `own_source`) and
     /// the queries `rows` of the Seq-aligns `aligns`, or the `catch`'s where the sink reads no
     /// alignment, the subject is a Seq-align id that no Bioseq holds (`None`) or the query a
     /// location that no place holds (`QueryEntry::found`).
@@ -5114,14 +5177,22 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         source: Option<&SubjectSource>,
         subject_na: bool,
         slen: SubjectPos,
-        own: &[(usize, &SubjectSource, SubjectPos)],
+        own: &[(usize, Option<OwnSubject<'_>>)],
     ) -> Result<()> {
-        let source = source.filter(|_| hsp_sink.reads_alignment());
+        let hit = source.filter(|_| hsp_sink.reads_alignment());
+        let hit = hit.map(|source| OwnSubject {
+            source,
+            length: slen,
+            na: subject_na,
+        });
         // Each HSP's rows and edit operations in one store, emptied for the next.
         let mut data = std::mem::take(&mut self.scratch);
         for (at, (align, &row)) in aligns.iter().zip(rows).enumerate() {
             let found = self.query(row).found();
-            let Some(source) = source.filter(|_| found) else {
+            // A `Hit` without a subject keeps the `catch`'s HSPs, a later Seq-align's own subject
+            // too (not probed at NCBI, R9-B2).
+            let subject = hit.and(own_source(own, at, hit));
+            let Some(subject) = subject.filter(|_| found) else {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
                 let hsp = XmlHsp::unaligned(
@@ -5130,7 +5201,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                     scores.evalue,
                     scores.int_num_ident().map_err(read_stop)?,
                 );
-                if found {
+                if found && hit.is_none() {
                     hsp_sink.hsp(&hsp)?;
                 } else {
                     hsp_sink.caught_hsp(&hsp)?;
@@ -5138,8 +5209,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 continue;
             };
             data = data.cleared();
-            let (source, slen) = own_source(own, at).unwrap_or((source, slen));
-            let hsp = self.group_hsp(align, row, source, subject_na, slen, &mut data)?;
+            let OwnSubject { source, length, na } = subject;
+            let hsp = self.group_hsp(align, row, source, na, length, &mut data)?;
             hsp_sink.hsp(&hsp.as_xml_hsp(&data))?;
         }
         self.scratch = data;

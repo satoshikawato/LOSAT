@@ -1233,3 +1233,29 @@ fn a_query_row_of_the_molecule_other_is_no_protein_whichever_query_it_is() {
         }
     }
 }
+
+// Review round 9 M-6 and M-7: a `Hit`'s Seq-align whose own lookups answer otherwise than the
+// `Hit`'s first has its own subject, or none (the `catch`'s HSP), also of a `Hit` without one.
+#[test]
+fn a_seq_align_reads_its_own_subject_or_none() {
+    let (first, second) = (SubjectSource::Bioseq(0), SubjectSource::Bioseq(1));
+    let subject = |source| OwnSubject {
+        source,
+        length: 7,
+        na: false,
+    };
+    let own = [(1, None), (2, Some(subject(&second)))];
+    let bioseq = |at, hit| match own_source(&own, at, hit).map(|found| found.source) {
+        Some(SubjectSource::Bioseq(at)) => Some(*at),
+        _ => None,
+    };
+    let hit = Some(subject(&first));
+    assert_eq!(
+        [0, 1, 2, 3].map(|at| bioseq(at, hit)),
+        [Some(0), None, Some(1), Some(0)]
+    );
+    assert_eq!(
+        [0, 1, 2, 3].map(|at| bioseq(at, None)),
+        [None, None, Some(1), None]
+    );
+}

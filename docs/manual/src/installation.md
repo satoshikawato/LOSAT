@@ -16,13 +16,13 @@ Not published on Homebrew, Docker Hub, or npm.
 
 ## System requirements
 
-Requirements of the published v0.2.0 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
+Requirements of the v0.2.1 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
 
 | Download | Requirements |
 |:---|:---|
-| Linux archives (`x86_64`, `aarch64`) | glibc 2.34 or later and `libgcc_s.so.1` |
+| Linux archives (`x86_64`, `aarch64`) | glibc 2.17 or later; `libgcc_s.so.1` is not needed (v0.2.0: glibc 2.34 or later and `libgcc_s.so.1`) |
 | macOS archives (`x86_64`, `arm64`) | macOS 10.12 or later (`x86_64`), macOS 11.0 or later (`arm64`) |
-| Windows archive (`x86_64`) | Windows 10 or Windows Server 2016, or later (Universal CRT), and `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) |
+| Windows archive (`x86_64`) | Windows 10 or Windows Server 2016, or later; nothing to install (v0.2.0: also `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe)) |
 | Bioconda | Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.13 or later (`x86_64`), 11.0 or later (`arm64`) |
 | `pylosat` wheels | CPython 3.10 or later (not free-threaded); Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.12 or later (`x86_64`), 11.0 or later (`arm64`); Windows 10 or Windows Server 2016, or later (`x64`; Python brings `VCRUNTIME140.dll`, so no separate redistributable is needed) |
 

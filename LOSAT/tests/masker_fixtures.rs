@@ -1120,42 +1120,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
     },
-    // A BLASTX archive of query locations whose protein database sequence holds the query's
-    // Seq-id (line RG-KB item X7-3 PR-D f1b, review D3 L3): NCBI's scope finds that protein for
-    // the nucleotide query and writes the report (exit status 0); a translated query row past
-    // the end of that sequence is refused.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "e6_bx_x_0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated query row past the end of the query's sequence",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "e6_bx_x_0p0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated query row past the end of the query's sequence",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "e6_bx_x_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated query row past the end of the query's sequence",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "e6_bx_x_3",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated query row past the end of the query's sequence",
-    },
     RefusedRow {
         program: "blast_formatter",
         name: "e6_bx_0p0",
@@ -1224,7 +1188,138 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
     },
-    // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
+    // A Seq-align subject whose lookup in the database throws on the id itself (gnl|PIG|abc, a
+    // general id of a string tag), at -outfmt 6 (line DBID pig-bf-throws): NCBI's prefetch warns,
+    // its scope gets no Bioseq, and it stops with the same null-pointer exception at the first
+    // row's subject accession, after the row's first field.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pig_rps_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // The same with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): no warning before it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "piglim_rps_0_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // Such a subject at -outfmt 0 with -show_gis: its description line prints a GI that NCBI never
+    // sets, as that of a subject that nothing holds (`r_bn_subjlcl_gis0`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigo_aaa_qm_0_gis",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "of a subject Seq-id whose lookup in the database throws on the id itself",
+    },
+    // An object after one with such a subject, where the database sequences that NCBI's prefetch
+    // loaded before the throw decide what it does (review 2 S1): NCBI posts the bad bytes of a
+    // definition line in the wrong place only where such a sequence was read.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_dl_6e",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Bad char [0xC3] in string",
+        losat_err: "the database sequences that NCBI BLAST+'s prefetch loads before the throw",
+    },
+    // The same where the object's subject has a second id of such a sequence: NCBI's data loader
+    // gives the sequence for it only if it was loaded (here it was not: a second warning).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_ids_6e",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
+        losat_err: "data loader gives that sequence for the id only if it was loaded",
+    },
+    // The second id in a report where NCBI's order of loads decides, which LOSAT does not follow:
+    // only the row's own query id loads its sequence (`pigl_rowac_*`); the description table reads
+    // the id before a later hit's load gives it to the alignments, or a sort puts that hit first
+    // (`pigl_late_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`),
+    // `-sorthits`' (`pigl_unr_*`, `pigl_axs_*`); and with more descriptions than alignments
+    // (`pigl_axl_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_ac_0_17",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid choice selection",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_late_0_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_unr_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axs_0_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axl_0_d3a2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).
     RefusedRow {
@@ -2355,6 +2450,36 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
     },
+    // The second query Bioseq of kb12h_tn_a700_db_1 and of kb12h_tn_o1_db_1 of the molecule other
+    // (hand-made, review R-6IR-11): NCBI's merge crashes on both, on the first's own Bioseq among
+    // its subjects as kb12h_tn_a700_db_1's, on the second's nucleotide query row alone.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6i_tna700oth_1",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6i_tno1oth_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
+    },
+    // A protein query against itself and then against a nucleotide query Bioseq with a subject
+    // letter alone (hand-made, review R-6IR-12): NCBI's merge crashes on the second subject, not on
+    // the query's own Bioseq among its subjects (the first alignment alone is written).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6i_v_sA_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "kb12h_tn_n900_db_1",
@@ -2532,7 +2657,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2540,7 +2665,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2548,7 +2673,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2556,7 +2681,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2564,7 +2689,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2572,7 +2697,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2580,7 +2705,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2588,7 +2713,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     // An archive whose result's query id is no query's first Seq-id (line RG-F3 item L2Q, review
     // R-L2Q-1b M-2, hand-made: query 1 with the ids lcl|x and the result's, query 2 with another):
@@ -2805,7 +2930,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2813,7 +2938,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2821,7 +2946,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2829,7 +2954,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2837,7 +2962,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2845,7 +2970,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2853,7 +2978,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2861,7 +2986,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a protein alignment whose query id names a nucleotide query sequence",
+        losat_err: "names a nucleotide sequence where the program or the subjects call for a protein",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2869,7 +2994,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2877,7 +3002,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2885,7 +3010,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2893,7 +3018,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
     // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):
@@ -2920,7 +3045,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2928,7 +3053,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: 139,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2936,7 +3061,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: WITHOUT_END,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2944,7 +3069,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "MergeQueryRow",
         ncbi_status: WITHOUT_END,
         ncbi_err: "",
-        losat_err: "a blastn alignment whose query id names a protein query sequence",
+        losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
     // psiblast's archive of a PSSM query of the molecule other whose query letter against a gap
     // of the subject opens a row of its own (`in/ps_other_d10.asn`): NCBI's merge of the
@@ -3047,8 +3172,8 @@ impl RefusedRow {
                 " is not supported by LOSAT's ",
             ),
             "MergeQueryRow" => (
-                "-outfmt 1 to 4 with a ",
-                " query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
+                "-outfmt 1 to 4 with a query id that names a ",
+                " sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
             ),
             "MergeFoundSubject" => (

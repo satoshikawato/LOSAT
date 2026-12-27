@@ -4315,6 +4315,28 @@ impl ScopeWalk {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// The ordinal id of the sequence that the walk's places give for the Seq-align id of
+    /// `subject`, whose lookup in the database throws: the scope's cache, else the loader's map of
+    /// ids, which NCBI reads before that lookup and where a load registered every id of its
+    /// sequence. `None` where no load registered the id (the lookup throws), `Err` where LOSAT
+    /// does not know which load did, or whether the map still holds the id.
+    pub(crate) fn registered_ordinal(&self, subject: &ParsedSubject) -> Result<Option<u32>, ()> {
+        let resolved = subject.id_handle().and_then(|handle| {
+            self.cached(handle).or_else(|| match self.ids.held(handle) {
+                Held::Maybe(registrant) => Some(self.place(registrant, handle).unsure()),
+                Held::Present(_) | Held::Absent => self.registered_place(handle),
+            })
+        });
+        match resolved {
+            _ if self.other.is_some() => Err(()),
+            Some(Resolved::Blob(_, ShownBy::Order, _) | Resolved::Unknown(..)) => Err(()),
+            Some(Resolved::Blob(sequence, ..)) => Ok(Some(sequence.ordinal())),
+            Some(Resolved::Throws | Resolved::Nothing) | None => Ok(None),
+        }
+    }
+
     /// The blob that a load of `subject` by the loader would give without the scope's index
     /// ([`ScopeWalk::loader`] without its records): none where the scope's cache resolved its
     /// Seq-align id, the blob of the sequence that the loader registered for its handle last (by
@@ -6224,11 +6246,22 @@ impl ParsedSubject {
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
-            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
+            Some(FoundInstead::ThrowsOnId(_)) => self.throws_on_id().cloned(),
             _ if self.bioseq_load_throws() => Some(crate::ncbi_exception::NcbiException::new(
                 crate::seqdb::GET_BIOSEQ_SITE,
                 crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
             )),
+            _ => None,
+        }
+    }
+
+    /// The exception of a lookup that throws on the id itself (`FoundInstead::ThrowsOnId`),
+    /// borrowed: [`Self::lookup_throws`]'s answer for such an id, and the whole answer for a
+    /// subject that no Bioseq holds and no file fails (blast_formatter's
+    /// `SubjectSource::load_throws`).
+    pub(crate) fn throws_on_id(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        match &self.resolution.found {
+            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception),
             _ => None,
         }
     }
@@ -6468,28 +6501,35 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-    /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's prefetch,
-    /// made where asked) for this subject's Seq-align id before it calls the BLAST database data
-    /// loader, where that changes what NCBI does: the scope surely finds a query for the id, by the
-    /// id itself (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
+    /// Whether NCBI's scope finds a query Bioseq (`surely_finds`: whether the query scope at a
+    /// batch's prefetch surely finds one for the keys) for this subject's Seq-align id before it
+    /// calls the BLAST database data loader, where that changes what NCBI does: the scope surely
+    /// finds a query for the id, by the id itself
+    /// (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
     /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
     /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
-    /// the data loader's load of it gives no Bioseq or throws at the build of one
+    /// the data loader's load of it gives no Bioseq, throws at the build of one
     /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
-    /// pfoff-9). Such a subject is neither loaded nor looked up at the prefetch: it stops nothing,
-    /// and nothing of it is read there. The one rule of a query that hides a subject at the
-    /// prefetch (the stop, `common::database::batch_stops`; the loads,
+    /// pfoff-9) or throws on the id itself (`ParsedSubject::prefetch_fails`; line DBID
+    /// pig-rps-range, rows db.dlz.rtpig.two.qxyz.mts1). Such a subject is neither loaded nor looked
+    /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one
+    /// rule of a query that hides a subject at the prefetch (the stop,
+    /// `common::database::batch_stops`; the failure,
+    /// `common::database::BatchPrefetch::prefetch_fails_in`; the loads,
     /// `common::database::batch_prefetch`; psiblast's traceback lists, BLASTX's reported subjects).
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
     /// `common::database::stop_lookup_unsure`'s.
     #[inline]
-    pub(crate) fn hidden_by_query<'s>(
+    pub(crate) fn hidden_by_query(
         &self,
-        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
+        surely_finds: impl FnOnce(&crate::seqid::relation::ReportedKeys) -> bool,
     ) -> bool {
-        (self.load_throws || self.scope_finds_none || self.bioseq_load_throws())
-            && scope().surely_finds(self.reported_keys())
+        (self.load_throws
+            || self.scope_finds_none
+            || self.bioseq_load_throws()
+            || self.prefetch_fails())
+            && surely_finds(self.reported_keys())
     }
 
     /// Whether LOSAT's load of this subject writes a text that NCBI's does not make where its
@@ -11298,6 +11338,19 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
+    /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
+    /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
+    /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),
+    /// which its writers load one by one after the failed prefetch.
+    pub fn of_throws(
+        thrown: impl IntoIterator<Item = (usize, crate::ncbi_exception::NcbiException)>,
+    ) -> Self {
+        Self {
+            throws: thrown.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key

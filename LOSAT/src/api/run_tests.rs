@@ -56,11 +56,12 @@ fn groups_follow_the_hit_list_sizes() {
     assert_eq!(search_groups(&same, &[0, 6], None), vec![vec![0, 1]]);
 }
 
-// The archive that shares the search of a psiblast call with rounds fails alone
-// (`FormatRefusal::FailsAlone`: the engine stops it where its own run may differ, and the call
-// goes on with the other formats), and the archive of one round keeps failing the call
-// (`FailsCall`; a FailsCall archive at a stop would fail the call). `joined_archives` decides it
-// from the group alone, on either state of the switch, for every archive of the group alike.
+// The archive that shares the search of a psiblast call with rounds, or with one round that saves
+// its PSSM, fails alone (`FormatRefusal::FailsAlone`: the engine stops it where its own run may
+// differ, and the call goes on with the other formats), and any other archive of one round keeps
+// failing the call (`FailsCall`; a FailsCall archive at a stop would fail the call).
+// `joined_archives` decides it from the group alone, on either state of the switch, for every
+// archive of the group alike.
 #[test]
 fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
     let inputs = Inputs::new(&[], &[]);
@@ -103,15 +104,29 @@ fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
         let one = command(Program::Psiblast, options);
         assert_eq!(archive_of(&one, &["6", "11"]), none, "{options:?}");
     }
-    // A PSSM file is written: the rule refuses, the archive has its own search.
+    // The rounds' PSSM files are not a term of the rule: the archive joins as without them.
     let pssm_file = command(
         Program::Psiblast,
         &["-num_iterations", "3", "-out_pssm", "p.asn"],
     );
-    assert_eq!(archive_of(&pssm_file, &["6", "11"]), none);
+    assert_eq!(archive_of(&pssm_file, &["6", "11"]), expected(&[1]));
+    // A pattern: the rule refuses, the archive has its own search.
+    let pattern = validate(Program::Psiblast, &["-num_iterations", "3"])
+        .unwrap()
+        .command_alone(inputs.phi_pattern(b"PA G"))
+        .unwrap();
+    assert_eq!(archive_of(&pattern, &["6", "11"]), none);
     // After the organism report the archive shares its search whatever the rule, and fails alone:
-    // where the rule refuses, the engine stops it before round 1 (`ArchiveShare::Alone`).
-    for command in [&rounds, &pssm_file] {
+    // where the rule refuses, the engine stops it before round 1 (`ArchiveShare::Alone`), at one
+    // round that saves its PSSM too; one round that makes no PSSM is shared whole.
+    let saved_round = command(
+        Program::Psiblast,
+        &["-out_pssm", "p.asn", "-save_pssm_after_last_round"],
+    );
+    let one_round = command(Program::Psiblast, &["-out_pssm", "p.asn"]);
+    assert_eq!(archive_of(&one_round, &["18", "11"]), none);
+    assert_eq!(archive_of(&saved_round, &["6", "11"]), none);
+    for command in [&rounds, &pssm_file, &pattern, &saved_round] {
         assert_eq!(archive_of(command, &["18", "11"]), expected(&[1]));
         assert_eq!(archive_of(command, &["7", "18", "11"]), expected(&[2]));
     }
@@ -183,9 +198,10 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         vec![vec![1], vec![2], vec![0]]
     );
     // The rule's options: the archive joins the search at any number of rounds (Q-PSIARCH-ROUNDS=A,
-    // the Owner's answer of 2026-12-15), keeps its own search where a PSSM file is written, and
-    // joins the pairwise format 0 as outfmt 6 with `-line_length` (it saves the handler's lines
-    // of `-outfmt 11` alone, Q-PSIARCH-H=A).
+    // the Owner's answer of 2026-12-15), those that write PSSM files too, keeps its own search
+    // with a pattern and where one round saves its PSSM (which has no boundary check), and joins
+    // the pairwise format 0 as outfmt 6 with `-line_length` (it saves the handler's lines of
+    // `-outfmt 11` alone, Q-PSIARCH-H=A).
     let rounds = command(Program::Psiblast, &["-num_iterations", "2"]);
     assert_eq!(
         search_groups(&rounds, &[6, 11], None),
@@ -197,19 +213,35 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     );
     assert_eq!(
         search_groups(&pssm_file, &[6, 11], None),
-        vec![vec![0], vec![1]]
+        joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
     );
+    let pattern = validate(Program::Psiblast, &["-num_iterations", "2"])
+        .unwrap()
+        .command_alone(inputs.phi_pattern(b"PA G"))
+        .unwrap();
+    let saved_round = command(
+        Program::Psiblast,
+        &["-out_pssm", "p.asn", "-save_pssm_after_last_round"],
+    );
+    for command in [&pattern, &saved_round] {
+        assert_eq!(
+            search_groups(command, &[6, 11], None),
+            vec![vec![0], vec![1]]
+        );
+    }
     // The organism report (outfmt 18) keeps the lists as the archive does: the archive after it
-    // shares its search whatever the rule (at rounds, where the rule refuses, the engine stops it
-    // before round 1 and the call runs it alone, `ArchiveShare::Alone`); an archive first, and one
-    // round, share too. The groups are those of `=0`.
+    // shares its search whatever the rule (where the search makes a PSSM and the rule refuses, the
+    // engine stops it before round 1 and the call runs it alone, `ArchiveShare::Alone`); an archive
+    // first, and one round, share too. The groups are those of `=0`.
     let organisms = [
         (&rounds, &[18, 11][..], vec![vec![0, 1]]),
         (&pssm_file, &[18, 11], vec![vec![0, 1]]),
-        (&pssm_file, &[18, 11, 11], vec![vec![0, 1, 2]]),
-        (&pssm_file, &[7, 18, 11], vec![vec![0], vec![1, 2]]),
-        (&pssm_file, &[11, 18], vec![vec![0, 1]]),
-        (&pssm_file, &[11, 18, 11], vec![vec![0, 1, 2]]),
+        (&pattern, &[18, 11], vec![vec![0, 1]]),
+        (&saved_round, &[18, 11], vec![vec![0, 1]]),
+        (&pattern, &[18, 11, 11], vec![vec![0, 1, 2]]),
+        (&pattern, &[7, 18, 11], vec![vec![0], vec![1, 2]]),
+        (&pattern, &[11, 18], vec![vec![0, 1]]),
+        (&pattern, &[11, 18, 11], vec![vec![0, 1, 2]]),
     ];
     for (command, numbers, groups) in organisms {
         assert_eq!(search_groups(command, numbers, None), groups, "{numbers:?}");
@@ -223,11 +255,11 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     {
         use crate::web_adapter::search_groups as web_groups;
         assert_eq!(
-            web_groups(&pssm_file, &[18, 11, 11], Some(0)),
+            web_groups(&pattern, &[18, 11, 11], Some(0)),
             vec![vec![0, 1, 2]]
         );
         assert_eq!(web_groups(&rounds, &[18, 11], Some(0)), vec![vec![0, 1]]);
-        assert_eq!(web_groups(&pssm_file, &[11, 18], Some(0)), vec![vec![0, 1]]);
+        assert_eq!(web_groups(&pattern, &[11, 18], Some(0)), vec![vec![0, 1]]);
         assert_eq!(
             web_groups(&psiblast, &[6, 7, 11, 0], Some(3)),
             joined(vec![vec![3, 0, 1, 2]], vec![vec![3, 0, 1], vec![2]])
@@ -662,19 +694,16 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
-// The archive that shares a psiblast search at rounds (LOSAT_X_PSIARCH) is judged by the reads of
-// the line of the query's rounds that holds it (ad-RG-XT-88's ruling on the merge of #2097 into
-// X7-2h PR 2, `psi_round::ArchiveLines`): on `xpP vpP`, the runs of outfmt 8 and of the archive load
+// The archive that shares a psiblast search at rounds (LOSAT_X_PSIARCH) stops where its own run
+// reads another next PSSM than the search's first format (`psi_round::archives_at_boundary`): on `xpP vpP`, the runs of outfmt 8 and of the archive load
 // one by one, where gi|5201|ref|NP_100001.1| answers vpP's ref|NP_100001| weakly, and outfmt 6's
 // and 0's prefetch gives each its own sequence, so after round 1 the formats of the runs that read
 // another next PSSM search the later rounds as a line of their own (`psi_round::RoundLine`), the
-// archive with outfmt 8 or alone, beside outfmt 6 or 0, and also with outfmt 8 in the first line
-// (`[8, 6, 11]`). Each report of the call, the archive first in the list too (a search of its own),
-// is the one of its format alone, at two rounds and three, with one query and two. On these
-// databases each line's reads at round 1's boundary may differ from the archive's own run's
-// (`ArchiveReads`: the weak answer), so the archive stops there in its line and runs alone; the
-// verdicts by line are pinned by `psi_round`'s test
-// `an_archive_is_judged_by_the_reads_of_the_line_that_holds_it`.
+// archive leaving with outfmt 8 or alone, beside outfmt 6 or 0, and also with outfmt 8 in the
+// first line (`[8, 6, 11]`). Each report of the call, the archive first in the list too (a search of its own),
+// is the one of its format alone, at two rounds and three, with one query and two; the archive stops
+// at round 1's boundary and runs alone (`psi_round`'s test
+// `an_archive_stops_where_its_own_run_makes_another_pssm`).
 #[test]
 fn psiblast_archive_of_a_line_of_rounds_apart_is_its_formats_alone() {
     let database = "tests/db_search/multidb/xpP tests/db_search/multidb/vpP";

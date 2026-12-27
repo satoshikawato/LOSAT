@@ -76,7 +76,7 @@ const turns = () => new Promise((resolve) => setTimeout(resolve, 20));
 /**
  * The page's and the worker's ends of a worker, wired asynchronously with structuredClone and transfer (rpc.test.ts). The
  * post of a result that `refused` picks throws what Chromium threw for the record table of 9 million reads (line
- * WPUB-DB-READ, 2026-12-22). A message that `unreadable` picks arrives as a `messageerror` event, which does not say what it was.
+ * WPUB-DB-READ, 2026-12-22). A message that `unreadable` picks arrives without its data, as Chromium gives one that it cannot read.
  */
 function pair(
   refused: (value: unknown) => boolean = () => false,
@@ -94,8 +94,8 @@ function pair(
         );
       }
       const cloned = structuredClone(message, { transfer });
-      const type = unreadable(message) ? 'messageerror' : 'message';
-      queueMicrotask(() => peer.dispatchEvent(new MessageEvent(type, { data: type === 'message' ? cloned : null })));
+      const data = unreadable(message) ? null : cloned;
+      queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data })));
     },
     addEventListener: (type, listener) => self.addEventListener(type, listener),
   });
@@ -252,21 +252,37 @@ describe('the Data worker while the storage opens', () => {
   });
 
   // Item WPUB-DBREAD-MSGERR (2026-12-27): a lost `end` left the commit waiting for good, and a lost `discard` left a failed
-  // output unnoticed. A message lost after the output's end is none of it.
-  it.each(['end', 'discard'])("fails the commit of a run when its output's %s cannot be read, and of no run whose output had ended", async (lost) => {
+  // output unnoticed. A lost message of anything else fails no run whose output came whole.
+  it.each([
+    ['end', 'the browser could not pass its last message, which can happen when memory runs out'],
+    ['discard', 'the engine sent 1 chunks (6 bytes) and discarded 1 times, but 1 chunks (6 bytes) and 0 discards arrived'],
+  ])("fails the commit of the run whose output's %s could not be read, and of no other", async (lost, detail) => {
     const isLost = (message: unknown) => (message as Partial<RunOutputPost>).message?.type === lost && (message as RunOutputPost).runId === 'run-2';
     const { client, sink } = connect(beginDataSession({ token: 'tab', locks, opfs: slowOpfs(Promise.resolve()).opfs }), {}, undefined, isLost);
+    const writers = [];
     for (const id of ['run-1', 'run-2']) {
       await client.openRun(id, [6]);
       const writer = new RunOutputWriter(sink(id));
       writer.write(6, encoder.encode('a row\n'));
-      if (id === 'run-2') writer.discard(6, 'run');
-      writer.end();
+      writers.push(writer);
     }
+    writers[1]!.discard(6, 'run');
+    writers[1]!.end();
+    // run-1 was staged, and had not ended, when the message was lost.
+    writers[0]!.end();
     expect((await client.commitRun('run-1')).byteLengths[6]).toBe(6);
-    expect((await rejection(client.commitRun('run-2'))).message).toBe(
-      'The output of the run arrived incomplete: the browser could not pass one of its messages, which can happen when memory runs out',
-    );
+    expect((await rejection(client.commitRun('run-2'))).message).toBe(`The output of the run arrived incomplete: ${detail}`);
+  });
+
+  it('keeps nothing of a failed run whose `fail` could not be read, and waits for no other', async () => {
+    const isLost = (message: unknown) => (message as Partial<RunOutputPost>).message?.type === 'fail';
+    const { client, sink } = connect(beginDataSession({ token: 'tab', locks, opfs: slowOpfs(Promise.resolve()).opfs }), {}, undefined, isLost);
+    await client.openRun('run-1', [6]);
+    const writer = new RunOutputWriter(sink('run-1'));
+    writer.write(6, encoder.encode('a row\n'));
+    writer.fail();
+    expect(await client.keepFailedRun('run-1')).toBeUndefined();
+    expect((await client.storageInfo()).sessionBytes).toBe(0);
   });
 
   // Item WPUB-DBREAD-TABLE (2026-12-26): the page gets the record table as columns, and the worker keeps its own for the runs.

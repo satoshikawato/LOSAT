@@ -10,6 +10,7 @@ import { failureName, failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
 import {
+  beginWriting,
   COUNTS_BUSY,
   COUNTS_EXISTS,
   COUNTS_IN_USE,
@@ -348,7 +349,7 @@ export class CountsLoader {
       return { ok: false, reason: 'exists', existing: local.copy };
     }
     const begin = (allowReplace: boolean) =>
-      this.deps.store.beginCounts(taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
+      beginWriting(this.deps.store, taxid, { made: plainMade, size: file.size, from: 0, replace: allowReplace });
 
     let token: string | undefined;
     // Whether a copy of before is overwritten: a failure after the start then says that it is gone.

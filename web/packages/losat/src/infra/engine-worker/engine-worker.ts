@@ -3,6 +3,7 @@
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
 import { failureText } from '../../domain/failure.js';
+import { isUnread } from '../../domain/unread.js';
 import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
@@ -254,11 +255,13 @@ function test(command: WorkerTestCommand): void {
 }
 
 // A command that this worker cannot read (no memory for its copy, for one) is never answered: the Gateway ends the generation.
-scope.onmessageerror = () => scope.postMessage({ type: 'unread' });
+const unread = (): void => scope.postMessage({ type: 'unread' });
+scope.onmessageerror = unread;
 
 scope.onmessage = (event) => {
   const command = event.data;
-  if (command.type === 'init') init(command);
+  if (isUnread(command)) unread();
+  else if (command.type === 'init') init(command);
   else if (command.type === 'threads') threadsSource ??= command.module;
   else if (command.type === 'run') {
     pending = undefined;

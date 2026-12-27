@@ -22,7 +22,7 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/runtime', () => ({
     }
     run(request: { readonly runId: string }, output?: { postMessage(message: unknown, transfer: Transferable[]): void }): Promise<unknown> {
       done.push(`search ${request.runId}`);
-      output?.postMessage({ type: 'end', chunks: 0, bytes: 0 }, []);
+      output?.postMessage({ type: 'end', chunks: 0, bytes: 0, discards: 0 }, []);
       return Promise.resolve({ path: 'serial', threads: 1, engineBuild: 'serial', memory: {}, subjectRetained: false });
     }
     prepare(): Promise<void> {
@@ -142,9 +142,11 @@ describe('Engine worker', () => {
 
   // Item WPUB-DBREAD-MSGERR (2026-12-27): a search whose command the worker could not read waited for good.
   it('tells the page of a command that it cannot read, also of its first', async () => {
-    const { unreadable, events } = await startWorker(undefined);
+    const { post, unreadable, events } = await startWorker(undefined);
     unreadable();
-    expect(events).toEqual([{ type: 'unread' }]);
+    // Chromium gives it as a message without data.
+    post(null as unknown as EngineCommand);
+    expect(events).toEqual([{ type: 'unread' }, { type: 'unread' }]);
   });
 
   it('posts run output messages with generation and runId and transfers chunk buffers', async () => {
@@ -154,7 +156,7 @@ describe('Engine worker', () => {
     await settle();
     const outIdx = events.findIndex((event) => event.type === 'output');
     expect(outIdx).toBeGreaterThanOrEqual(0);
-    expect(events[outIdx]).toEqual({ type: 'output', generation: 3, runId: 'r-out', message: { type: 'end', chunks: 0, bytes: 0 } });
+    expect(events[outIdx]).toEqual({ type: 'output', generation: 3, runId: 'r-out', message: { type: 'end', chunks: 0, bytes: 0, discards: 0 } });
     expect(transfers[outIdx]).toEqual([]);
   });
 

@@ -165,6 +165,8 @@ interface StagedRun {
   failure: Error | undefined;
   /** The commit in progress; a second commitRun waits for the same one. */
   commit: Promise<ResultSetRef> | undefined;
+  /** A message to the Data worker could not be read while the run was staged (`messageUnread`). */
+  unread: boolean;
 }
 
 interface CommittedRun {
@@ -565,6 +567,7 @@ export class DataService implements DataGateway {
       hitLineOpen: false,
       failure: undefined,
       commit: undefined,
+      unread: false,
     };
     this.runs.set(runId, run);
     return run.receiver;
@@ -581,11 +584,17 @@ export class DataService implements DataGateway {
 
   /**
    * A message to the Data worker could not be read, and the browser does not say which: it may have been a part of the
-   * output of a staged run, which then fails when it is committed. The totals of the output's `end` show a chunk that is
-   * missing, but not a `discard`, and a missing `end` would be waited for.
+   * output of a staged run. The totals of the output's `end` or `fail` show a chunk or a `discard` that is missing. The
+   * page asks for the commit after it posted the whole output (coordinator.ts), so an output of such a run that has not
+   * ended by then lost its last message (`endLost`).
    */
   messageUnread(): void {
-    for (const run of this.runs.values()) if (run.state === 'staged') run.receiver.lose();
+    for (const run of this.runs.values()) if (run.state === 'staged') run.unread = true;
+  }
+
+  /** At the commit of `run`, or the keeping of it as a failed run: its output is broken if its last message was lost. */
+  private endLost(run: StagedRun): void {
+    if (run.unread) run.receiver.lose();
   }
 
   commitRun(runId: string): Promise<ResultSetRef> {
@@ -596,6 +605,7 @@ export class DataService implements DataGateway {
   }
 
   private async commit(runId: string, run: StagedRun): Promise<ResultSetRef> {
+    this.endLost(run);
     const result = await run.receiver.finished;
     if (this.runs.get(runId) !== run) throw new Error(`run ${runId} was discarded`);
     const failure =
@@ -647,6 +657,7 @@ export class DataService implements DataGateway {
     const run = this.runs.get(runId);
     if (run?.state !== 'staged') return undefined;
     // The chunks of a failed run, then its `fail`: the outputs and stream 3 are whole once `fail` arrived.
+    this.endLost(run);
     const result = await run.receiver.finished;
     if (result.state === 'failed' && run.failure === undefined && this.runs.get(runId) === run) {
       try {

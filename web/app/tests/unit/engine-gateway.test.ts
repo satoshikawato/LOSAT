@@ -385,14 +385,18 @@ describe('WasmEngine', () => {
     keeper.close();
   });
 
-  // Item WPUB-DBREAD-MSGERR (2026-12-27): the worker never answers a command that it could not read, and the search waited for good.
-  it('fails a search whose command the worker could not read, and starts another worker for the next', async () => {
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the worker never answers a command that it could not read, and the page never got an
+  // answer that it could not read: the search waited for good. `unread` names no generation: it may have been `init`.
+  it.each([
+    ['command the worker could not read', 'to', (worker: FakeWorker) => worker.send({ type: 'unread' })],
+    ['answer the page could not read (Chromium)', 'from', (worker: FakeWorker) => worker.send(null as unknown as EngineEvent)],
+    ['answer the page could not read (WebKit)', 'from', (worker: FakeWorker) => worker.onmessageerror!()],
+  ])('fails a search whose %s, and starts another worker for the next', async (_what, way, lose) => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1'), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    // It names no generation: `init` may be what the worker could not read.
-    worker.send({ type: 'unread' });
-    await expect(run).rejects.toThrow('The engine worker could not read a message of the page, which can happen when memory runs out');
+    lose(worker);
+    await expect(run).rejects.toThrow(`The browser could not pass a message ${way} the part of LOSAT that runs searches, which can happen when memory runs out`);
     void engine.run(request('r2'), output(), () => undefined).catch(() => undefined);
     await posted(() => workers[1], 1);
   });
@@ -818,7 +822,7 @@ describe('WasmEngine', () => {
     const run = engine.run(request('r1'), output(received), () => undefined);
     const worker = await posted(() => workers[0], 1);
     const chunk: RunOutputMessage = { type: 'chunk', stream: 1, bytes: new Uint8Array([1, 2, 3]) };
-    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3 };
+    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3, discards: 0 };
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'other', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: end });

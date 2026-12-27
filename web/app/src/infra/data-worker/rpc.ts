@@ -24,14 +24,15 @@
 // 'DedicatedWorkerGlobalScope': Data cannot be cloned, out of memory." An answer that cannot be sent for another reason (a
 // value that cannot be cloned at all) still fails the call with the browser's error.
 //
-// A message that arrives but cannot be read (the receiving side has no memory for its copy, for one) gives that side a
-// `messageerror` event, which does not say which message it was. The client then sends the numbers of its pending calls
+// A message that arrives but cannot be read (the receiving side has no memory for its copy, for one) gives that side an event
+// that does not say which message it was: a `messageerror`, or in Chromium a `message` without data (isUnread). The client then sends the numbers of its pending calls
 // (RpcCheck), and the served side answers with those that it is not running (RpcLost): it has answered them, or it never read
 // them. Messages arrive in the order they were sent, so every answer sent before RpcLost that could be read has arrived by
 // then: a call that RpcLost names and that is still pending has lost its request or its answer, and fails with
 // MessageLostError. The served side's own `messageerror` asks the client for the same check (RpcUnread). An update that is
-// lost fails nothing: its call still runs. Before line WPUB-DB-READ's fix of 2026-12-27 such a call waited for good.
-import { failureText } from 'losat/domain';
+// lost fails nothing: its call still runs; so does a call whose abort is lost, to its end. A client that can read no message at
+// all fails its pending calls after UNREAD_LIMIT of them in a row. Before line WPUB-DB-READ's fix of 2026-12-27 such a call waited for good.
+import { failureText, isUnread } from 'losat/domain';
 import { isMemoryFailure } from '../memory-failure';
 
 export interface RpcEndpoint {
@@ -93,6 +94,9 @@ export class AnswerMemoryError extends Error {
   }
 }
 
+/** How many messages in a row a client may find unreadable before it fails its pending calls: each asks the served side again. */
+export const UNREAD_LIMIT = 20;
+
 /** Why a call fails whose request or answer arrived but could not be read. */
 export class MessageLostError extends Error {
   constructor() {
@@ -125,20 +129,25 @@ export function serveRpc<T extends object>(
   ready.catch(() => undefined);
   /** The calls that were read and not yet answered, each with its signal's controller if it was given one. */
   const running = new Map<number, AbortController | undefined>();
-  endpoint.addEventListener('messageerror', () => {
+  const unread = () => {
     serving.unread?.();
-    const unread: RpcUnread = { unread: true };
-    endpoint.postMessage(unread, []);
-  });
+    const message: RpcUnread = { unread: true };
+    endpoint.postMessage(message, []);
+  };
+  endpoint.addEventListener('messageerror', unread);
   endpoint.addEventListener('message', (event) => {
-    const request = (event as MessageEvent<RpcRequest | RpcAbort | RpcCheck>).data;
-    if (Array.isArray((request as Partial<RpcCheck> | null)?.check)) {
-      const lost: RpcLost = { lost: (request as RpcCheck).check.filter((id) => !running.has(id)) };
+    const request = (event as MessageEvent<RpcRequest | RpcAbort | RpcCheck | null>).data;
+    if (isUnread(request)) {
+      unread();
+      return;
+    }
+    if ('check' in request) {
+      const lost: RpcLost = { lost: request.check.filter((id) => !running.has(id)) };
       endpoint.postMessage(lost, []);
       return;
     }
     // Not a call: a message of another protocol on the same endpoint (serve.ts, the outputs of runs), not answered.
-    if (!isCall(request)) return;
+    if (typeof request.id !== 'number') return;
     if ('abort' in request) {
       running.get(request.id)?.abort();
       return;
@@ -191,10 +200,6 @@ export function serveRpc<T extends object>(
   endpoint.start?.();
 }
 
-function isCall(message: RpcRequest | RpcAbort | RpcCheck | null | undefined): message is RpcRequest | RpcAbort {
-  return typeof (message as Partial<RpcRequest> | null | undefined)?.id === 'number';
-}
-
 /** How a client learns that its worker could not start or has ended (rpcClient). */
 export interface RpcLife {
   /** The error of every call once the endpoint reported an error before its first answer: a worker that could not start. */
@@ -229,18 +234,31 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
     life.onEnd?.(error);
   };
   // A message was lost on its way here or there: asks which of the pending calls the served side does not run.
+  let unreadInRow = 0;
   const check = () => {
     if (pending.size === 0) return;
+    if (unreadInRow > UNREAD_LIMIT) {
+      for (const call of pending.values()) call.reject(new MessageLostError());
+      pending.clear();
+      return;
+    }
     const message: RpcCheck = { check: [...pending.keys()] };
     endpoint.postMessage(message, []);
   };
-  endpoint.addEventListener('messageerror', () => {
+  const unread = () => {
     answered = true;
+    unreadInRow++;
     check();
-  });
+  };
+  endpoint.addEventListener('messageerror', unread);
   endpoint.addEventListener('message', (event) => {
+    const response = (event as MessageEvent<RpcResponse | RpcUpdate | RpcUnread | RpcLost | null>).data;
+    if (isUnread(response)) {
+      unread();
+      return;
+    }
     answered = true;
-    const response = (event as MessageEvent<RpcResponse | RpcUpdate | RpcUnread | RpcLost>).data;
+    unreadInRow = 0;
     if ('unread' in response) {
       check();
       return;

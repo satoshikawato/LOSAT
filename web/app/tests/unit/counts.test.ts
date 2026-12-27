@@ -493,6 +493,22 @@ describe('BrowserCountsDownloader', () => {
     expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: true, copy: { complete: true } });
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the writing had begun, and nobody had its token to close it.
+  it('lets go of a copy whose opening was answered but the answer lost on the way', async () => {
+    let lose = true;
+    class LostAnswer extends MemoryCountsStore {
+      override async beginCounts(...args: Parameters<MemoryCountsStore['beginCounts']>) {
+        const token = await super.beginCounts(...args);
+        if (lose) throw new Error('the answer was lost');
+        return token;
+      }
+    }
+    const store = new LostAnswer();
+    expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: false, reason: 'not-kept' });
+    lose = false;
+    expect((await run(make(site().fetchImpl, store).downloader)).result).toMatchObject({ ok: true, copy: { complete: true } });
+  });
+
   it('finishes a copy whose bytes all came but that was not finished by asking for its last byte again', async () => {
     const s = site();
     const { downloader, store } = make(s.fetchImpl);

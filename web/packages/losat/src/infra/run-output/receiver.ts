@@ -20,6 +20,7 @@ export class RunOutputReceiver implements RunOutputSink {
   private done = false;
   private chunks = 0;
   private bytes = 0;
+  private discards = 0;
 
   /**
    * `onChunk` receives each chunk in order until the output finishes, and `onDiscard` each
@@ -40,9 +41,9 @@ export class RunOutputReceiver implements RunOutputSink {
     this.receive(message, this.onChunk, this.onDiscard);
   }
 
-  /** A message that may have been one of this run could not be read: the output is broken, unless it had finished. */
+  /** The last message of the output could not be read: the output is broken, unless it had finished. */
   lose(): void {
-    this.finish({ state: 'broken', detail: 'the browser could not pass one of its messages, which can happen when memory runs out' });
+    this.finish({ state: 'broken', detail: 'the browser could not pass its last message, which can happen when memory runs out' });
   }
 
   /** Stops receiving; later messages are dropped. */
@@ -64,19 +65,20 @@ export class RunOutputReceiver implements RunOutputSink {
       return;
     }
     if (data?.type === 'discard' && isStoredOutput(data.stream) && isOutputPlace(data.error)) {
+      this.discards++;
       onDiscard(data.stream, data.error);
       return;
     }
-    if ((data?.type === 'end' || data?.type === 'fail') && typeof data.chunks === 'number' && typeof data.bytes === 'number') {
-      const complete = data.chunks === this.chunks && data.bytes === this.bytes;
+    if ((data?.type === 'end' || data?.type === 'fail') && typeof data.chunks === 'number' && typeof data.bytes === 'number' && typeof data.discards === 'number') {
+      const complete = data.chunks === this.chunks && data.bytes === this.bytes && data.discards === this.discards;
       this.finish(
         complete
           ? { state: data.type === 'end' ? 'ended' : 'failed' }
           : {
               state: 'broken',
               detail:
-                `the engine sent ${data.chunks} chunks (${data.bytes} bytes), ` +
-                `but ${this.chunks} chunks (${this.bytes} bytes) arrived`,
+                `the engine sent ${data.chunks} chunks (${data.bytes} bytes) and discarded ${data.discards} times, ` +
+                `but ${this.chunks} chunks (${this.bytes} bytes) and ${this.discards} discards arrived`,
             },
       );
       return;

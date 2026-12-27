@@ -1173,7 +1173,13 @@ impl Document {
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
         earlier.note_ids(&mut table);
-        let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
+        let read = PrefetchRead::of(
+            prefetch_limit,
+            sets,
+            alignments,
+            numbered.then_some(&rows),
+            inputs.formats(),
+        );
         // XML2/JSON: the prefetch's bulk lookup binds the query data sources' Seq-ids that it
         // asks, before the flush and the object's reports read them (`ScopeBindings`); it makes
         // their handles first (`s_ExtractSeqidsAndRanges`), which its lookups see.

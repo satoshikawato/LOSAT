@@ -196,7 +196,7 @@ pub(super) fn print_object(
     let taken = (subject_taxdb.as_ref()).is_some_and(|taxdb| taxdb.names_taxid_zero());
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
     let read = (prefetch_limit.as_ref().ok())
-        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, inputs.formats()));
+        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, None, inputs.formats()));
     let aligns = PrefetchAligns {
         sets,
         alignments,

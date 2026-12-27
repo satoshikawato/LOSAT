@@ -6002,7 +6002,7 @@ pub(super) fn print_object(
         commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
     // The rows' lookups, which the object's replay makes and the rows' reads follow.
     let row_lookups = RowLookups::of(&spec, blastn, ungapped);
-    let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
+    let read = PrefetchRead::of(prefetch_limit, sets, alignments, None, inputs.formats());
     let aligns = PrefetchAligns {
         sets,
         alignments,
@@ -8312,10 +8312,13 @@ fn post_row_texts(
 /// discontinuous segments, `ReadAlign::row_range` and `ReadAlign::row_strand`).
 /// The subject ids read, one per Seq-align in the order of `sets` (`Some`); `None` where one of
 /// NCBI's exceptions ends them (the prefetch's warning); a stop that NCBI has no result for, and a
-/// form that LOSAT does not read as NCBI, is refused (in the formats of the run, `format`).
+/// form that LOSAT does not read as NCBI, is refused (in the formats of the run, `format`). Where
+/// the object numbers its rows (`rows`), each id is the one reference of its Seq-id
+/// ([`AlignRows::prefetch_id`]).
 fn prefetch_reads<'a>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'a>],
+    rows: Option<&AlignRows<'a>>,
     format: FormatsName,
 ) -> Result<Option<Vec<&'a ParsedSeqId>>> {
     let mut ids = Vec::with_capacity(sets.iter().map(|set| set.len()).sum());
@@ -8344,7 +8347,11 @@ fn prefetch_reads<'a>(
                 stop => end_of(stop),
             });
             match read {
-                Ok(id) => ids.push(id),
+                Ok(id) => {
+                    let noted = rows.and_then(|rows| rows.prefetch_id(ids.len()));
+                    debug_assert!(noted.is_none_or(|noted| noted == id), "the row of {id:?}");
+                    ids.push(noted.unwrap_or(id));
+                }
                 Err(End::Ncbi(_)) => return Ok(None),
                 Err(End::Refusal(error)) => return Err(error),
             }
@@ -8363,24 +8370,36 @@ fn prefetch_reads<'a>(
 /// ended, and [`prefetch_object`] takes it and ends where it ended.
 pub(super) struct PrefetchRead<'a>(Result<Option<PrefetchIds<'a>>>);
 
-/// The subject id of each Seq-align, in order, and the family firsts among them, in order.
-type PrefetchIds<'a> = (Vec<&'a ParsedSeqId>, Vec<&'a ParsedSeqId>);
+/// The Seq-ids of a prefetch's read that did not end.
+struct PrefetchIds<'a> {
+    /// The subject id of each Seq-align, in order.
+    ids: Vec<&'a ParsedSeqId>,
+    /// The family firsts among them, in order ([`family_firsts`]).
+    firsts: Vec<&'a ParsedSeqId>,
+    /// Whether equal ids are one reference (of an object that numbers its rows), so that a
+    /// question of a Seq-id is asked once by its address.
+    shared: bool,
+}
 
 impl<'a> PrefetchRead<'a> {
     /// The read of the Seq-aligns of `sets` among `alignments` in a format `format`; `None` where
     /// the limit `limit` of `PRE_FETCH_SEQS_LIMIT` leaves the prefetch out ([`prefetches`]).
+    /// `rows` are the rows of `sets` where the object numbers them ([`AlignRows`]).
     pub(super) fn of(
         limit: Option<i32>,
         sets: &[std::ops::Range<usize>],
         alignments: &[V<'a>],
+        rows: Option<&AlignRows<'a>>,
         format: FormatsName,
     ) -> Option<Self> {
         prefetches(limit, sets).then(|| {
-            let ids = prefetch_reads(sets, alignments, format);
+            let ids = prefetch_reads(sets, alignments, rows, format);
+            let shared = rows.is_some();
             PrefetchRead(ids.map(|ids| {
-                ids.map(|ids| {
-                    let firsts = family_firsts(&ids);
-                    (ids, firsts)
+                ids.map(|ids| PrefetchIds {
+                    firsts: family_firsts(&ids, shared),
+                    ids,
+                    shared,
                 })
             }))
         })
@@ -8389,8 +8408,8 @@ impl<'a> PrefetchRead<'a> {
     /// The Seq-ids whose handles the prefetch makes, in order ([`family_firsts`]); `None` where
     /// the read ended.
     pub(super) fn firsts(&self) -> Option<&[&'a ParsedSeqId]> {
-        let (_, firsts) = self.0.as_ref().ok()?.as_ref()?;
-        Some(firsts)
+        let read = self.0.as_ref().ok()?.as_ref()?;
+        Some(&read.firsts)
     }
 }
 
@@ -8399,10 +8418,13 @@ impl<'a> PrefetchRead<'a> {
 /// each family that `CSeq_id::CompareOrdered` takes as one ([`ordered_key`]), the key of
 /// `s_ExtractSeqidsAndRanges`'s map, from which alone it makes its handles. A later id of a
 /// family gets its handle at its own lookup (line RG-F3 item WKF-L3, design check C1: cell `Qn`,
-/// NCBI BLAST+ 2.17.0 rc 0, twice).
-fn family_firsts<'i>(ids: &[&'i ParsedSeqId]) -> Vec<&'i ParsedSeqId> {
+/// NCBI BLAST+ 2.17.0 rc 0, twice). Where equal ids are one reference (`shared`), the family of
+/// each is made once.
+fn family_firsts<'i>(ids: &[&'i ParsedSeqId], shared: bool) -> Vec<&'i ParsedSeqId> {
     let mut families = FxHashSet::default();
+    let mut seen: FxHashSet<*const ParsedSeqId> = FxHashSet::default();
     (ids.iter().copied())
+        .filter(|&id| !shared || seen.insert(std::ptr::from_ref(id)))
         .filter(|id| families.insert(ordered_key(id)))
         .collect()
 }
@@ -9079,7 +9101,12 @@ pub(super) fn prefetch_object<'db, 'r>(
     // `s_ExtractSeqidsAndRanges` makes the handles of the first subject id of each family before
     // the lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's
     // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
-    let Some((mut ids, firsts)) = read.0? else {
+    let Some(PrefetchIds {
+        mut ids,
+        firsts,
+        shared,
+    }) = read.0?
+    else {
         return Ok(PrefetchRun::THREW);
     };
     scope.note_handles(firsts.iter().copied());
@@ -9087,16 +9114,15 @@ pub(super) fn prefetch_object<'db, 'r>(
     // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
     // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
     // at its turn below, not here.
-    // The first ids found held here are held at the null handles' pass below too (each by the
-    // reference read, which that pass takes): nothing between the two changes the scope.
-    let mut firsts_held: FxHashSet<*const ParsedSeqId> = FxHashSet::default();
+    // What is found here holds at the null handles' pass below too (each by the reference read,
+    // which that pass takes; where equal ids are one reference, of every row of the id): nothing
+    // between the two changes the scope.
+    let mut unheld: FxHashMap<*const ParsedSeqId, bool> = FxHashMap::default();
     if inputs.database.is_none()
         && firsts.iter().any(|&id| {
             !asks_no_server(id)
                 && scope.holds_none(id, None, formats).is_ok_and(|none| {
-                    if !none {
-                        firsts_held.insert(std::ptr::from_ref(id));
-                    }
+                    unheld.insert(std::ptr::from_ref(id), none);
                     none
                 })
         })
@@ -9125,11 +9151,15 @@ pub(super) fn prefetch_object<'db, 'r>(
             &mut ids,
             aligns(),
             |id| {
-                if firsts_held.contains(&std::ptr::from_ref(id)) {
-                    Ok(false)
-                } else {
-                    scope.holds_none(id, None, formats)
+                let at = std::ptr::from_ref(id);
+                if let Some(&none) = unheld.get(&at) {
+                    return Ok(none);
                 }
+                let none = scope.holds_none(id, None, formats)?;
+                if shared {
+                    unheld.insert(at, none);
+                }
+                Ok(none)
             },
             flipped,
         )?
@@ -9194,7 +9224,7 @@ impl PrefetchRun {
 fn keep_held<I: Copy, A>(
     ids: &mut Vec<I>,
     aligns: impl IntoIterator<Item = A>,
-    unheld: impl Fn(I) -> Result<bool>,
+    mut unheld: impl FnMut(I) -> Result<bool>,
     mut flipped: impl FnMut(&A) -> Result<bool>,
 ) -> Result<bool> {
     let mut kept = 0;

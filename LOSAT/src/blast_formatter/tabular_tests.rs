@@ -803,6 +803,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             None,
             sets,
             alignments,
+            None,
             super::super::refusals::STRUCTURED_FORMATS,
         )
     }
@@ -1452,6 +1453,30 @@ fn the_held_ids_are_those_of_the_two_passes() {
         let one = outcome(one, ids);
         assert_eq!(one, two, "form {kinds:?}");
         assert_eq!(asked_one, asked_two, "form {kinds:?}");
+    }
+}
+
+// Step C2 of line RG-F3 item WKF-L3 (2026-12-27): where equal Seq-ids are one reference
+// (`AlignRows::prefetch_id`), the family firsts are those of the ids read of each Seq-align, over
+// every form of five rows of three ids, two of which differ in their name alone.
+#[test]
+fn the_family_firsts_of_shared_ids_are_those_of_the_rows() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let noted = ["gb|AB000011.1|", "gb|AB000011.1|NAMEX", "lcl|a"].map(|text| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    });
+    for form in 0..3usize.pow(5) {
+        let shared: Vec<&ParsedSeqId> = (0..5)
+            .map(|row| &noted[form / 3usize.pow(row) % 3])
+            .collect();
+        let copies: Vec<ParsedSeqId> = shared.iter().map(|&id| id.clone()).collect();
+        let read: Vec<&ParsedSeqId> = copies.iter().collect();
+        assert_eq!(
+            family_firsts(&shared, true),
+            family_firsts(&read, false),
+            "form {form}"
+        );
     }
 }
 

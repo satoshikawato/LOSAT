@@ -49,6 +49,8 @@ struct Read {
     ids: Vec<String>,
     /// [`AlignRows::whole_kept`] of each set.
     whole: Vec<Option<Vec<[Option<String>; 2]>>>,
+    /// [`AlignRows::prefetch_id`] of each Seq-align, by the number of its Seq-id.
+    prefetch: Vec<Option<u32>>,
     /// [`AlignRows::report_rows`] of each set.
     report: Vec<Vec<[Option<String>; 2]>>,
     /// [`AlignRows::push_lookups`] of each set.
@@ -79,6 +81,13 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
                 )
             })
             .collect(),
+        prefetch: (0..sets.iter().map(Vec::len).sum::<usize>())
+            .map(|align| {
+                let id = rows.prefetch_id(align)?;
+                (rows.entries().find(|(_, noted)| std::ptr::eq(*noted, id)))
+                    .map(|(number, _)| number)
+            })
+            .collect(),
         report: (0..sets.len())
             .map(|set| {
                 (rows.report_rows(set).iter())
@@ -94,6 +103,24 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
             })
             .collect(),
         split: rows.split.is_some(),
+    }
+}
+
+/// The prefetch's Seq-ids are the subjects' of the Seq-aligns as the archive holds them, over
+/// the sets, those that the pruning cuts too, equal ones by the reference first noted.
+#[test]
+fn the_prefetch_ids_are_one_reference_per_seq_id() {
+    let std = align(&std_segs(&[[Some("q"), Some("s")], [Some("q"), Some("u")]]));
+    let [t, s] = ["t", "s"].map(|subject| align(&denseg("q", subject)));
+    let sets: [&[Value]; 3] = [&[t.clone(), std, s], &[], &[t]];
+    for ungapped in [false, true] {
+        let rows = read(&sets, 1, ungapped);
+        let ids: Vec<Option<&str>> = (rows.prefetch.iter())
+            .map(|number| Some(rows.ids[(*number)? as usize].as_str()))
+            .collect();
+        assert_eq!(ids, ["t", "s", "s", "t"].map(Some), "ungapped {ungapped}");
+        assert_eq!(rows.prefetch[0], rows.prefetch[3]);
+        assert_eq!(rows.prefetch[1], rows.prefetch[2]);
     }
 }
 

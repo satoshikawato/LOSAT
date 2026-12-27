@@ -1079,7 +1079,7 @@ pub(super) fn print_object(
 
     let subject_bioseqs = request.subject.bioseqs();
     let read = (prefetch_limit.as_ref().ok())
-        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, inputs.formats()));
+        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, None, inputs.formats()));
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
     let view = ReportFormat::from_number(inputs.choice.number)
         .and_then(PairwiseView::of)

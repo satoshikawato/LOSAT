@@ -147,7 +147,7 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755
     // NCBI's SAM report looks no result set's query up: its formatter looks each Seq-align's
     // reference and target ids up (review 6 M-s of line RG-F3 item WKF-L3, cell `Sx2`).
-    let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
+    let read = PrefetchRead::of(prefetch_limit, sets, alignments, None, inputs.formats());
     let aligns = PrefetchAligns {
         sets,
         alignments,

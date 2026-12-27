@@ -3374,27 +3374,28 @@ fn group_set<'a, 'r, 'db>(
         };
         if same {
             if let Some(group) = groups.last_mut() {
-                // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
-                // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
-                // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                // A Seq-align of another Bioseq, of the `-subject` or the database, than the
+                // hit's first Seq-align's (their ids match, as `gb|X|` and `gb|X.1|`): the hit is
+                // that one's, the HSP its own Bioseq's (its letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                 // BLAST+ 2.17.0, line DBID s7wk S1); one whose own lookup finds none has the
-                // `catch`'s HSP. A database's subjects stay the hit's.
+                // `catch`'s HSP. Equal ids find the same: no lookup.
                 let first = match group.subject {
                     HitSubject::Source(first) => Some(first),
                     HitSubject::Unscoped(_) => None,
                 };
-                let source = if inputs.database.is_some() {
-                    first
-                } else {
-                    match found_before {
-                        Some((id, source)) if id == sid => source,
-                        _ => {
-                            let source = find(subjects, sid, subject_number)?
-                                .source
-                                .filter(|&source| !no_bioseq(subjects, source));
-                            found_before = Some((sid, source));
-                            source
+                let source = match found_before {
+                    Some((id, source)) if id == sid => source,
+                    _ => {
+                        let source = find(subjects, sid, subject_number)?
+                            .source
+                            .filter(|&source| !no_bioseq(subjects, source));
+                        if let Some(source) = source {
+                            // The HSP reads the letters of a database sequence.
+                            (inputs.loaders)
+                                .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
                         }
+                        found_before = Some((sid, source));
+                        source
                     }
                 };
                 let own = source.filter(|_| !query_conflicted);

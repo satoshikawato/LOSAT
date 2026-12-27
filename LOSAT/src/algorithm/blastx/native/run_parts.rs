@@ -467,7 +467,7 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            false,
+                            crate::algorithm::common::database::JoinedHits::None,
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,

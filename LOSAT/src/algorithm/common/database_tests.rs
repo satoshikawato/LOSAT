@@ -3080,7 +3080,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         tabular: true,
         pairwise: true,
         structured: true,
-        joined: true,
+        joined: JoinedHits::ByFirst,
         sam: true,
         taxonomy: true,
         words: printed,

@@ -1,0 +1,60 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: ppig1
+           1 sequences; 120 total letters
+
+
+
+Query= PIG:x001 other query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 other query                                                  254     1e-94
+
+
+>PIG:x001 other query
+Length=360
+
+ Score = 254 bits (650),  Expect = 1e-94, Method: Compositional matrix adjust.
+ Identities = 7/120 (6%), Positives = 10/120 (8%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+                        CA       T   +   +            G               + 
+Sbjct  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+
+Query  181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+                       G                        A                  A    
+Sbjct  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 11449
+
+
+Query= qb query B
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 Unknown                                                      254     1e-94
+
+

@@ -12,7 +12,7 @@
 //! A held database, at a later search, equals a fresh opening in every value the search reads:
 //!
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
-//!   proof of its fields is `seqdb::held`'s);
+//!   proof of its fields is `seqdb::held`'s, with what a later query batch of the run keeps);
 //! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
 //!   a new run would read again to the same answers (the files are not read again: NCBI's process
 //!   opens them once), and the prefix of the posts; the records of its lookups and loads, and what
@@ -128,7 +128,7 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             if let Some(mut database) = opened.database.take() {
                 // One run searches one `-db` (`api::held`).
                 debug_assert!(database.db_name() == name, "a held database of another -db");
-                database.db_mut().begin_search(&opened.state);
+                database.db_mut().begin_search(&opened.state, later_batch);
                 let taxdb = database.taxdb_mut();
                 taxdb.begin_search(later_batch);
                 taxdb.note_calls_before(later_batch);

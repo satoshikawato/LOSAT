@@ -701,8 +701,8 @@ struct SourceShown {
 /// TBLASTX and `-num_descriptions` (`described_runs`); `display` `-num_alignments`, the view
 /// and `-html` (`HitReads`); `psi_task` whether every hit counts as shown
 /// (`refuse_shown_titles`); `links` the run's links with `-html`. The models of the reads of the
-/// queries' hits come with them where a Bioseq with lines of its own asked for them
-/// (`shown_lines`; else none), for `note_shown_subjects_read`.
+/// queries' hits come with them where `reads_lines` or a Bioseq with lines of its own asked for
+/// them (`shown_lines`; else none), for `note_shown_subjects_read`.
 fn shown_sources<'a>(
     planned: &[PlannedQuery<'a>],
     subjects: &mut Subjects<'_>,
@@ -719,13 +719,15 @@ fn shown_sources<'a>(
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let count = subjects.sources.len();
     // What the report reads of each shown subject's definition lines, found at the first ask
-    // (only of a Bioseq with lines of its own: none for a report without one).
+    // (of the merged view under `-html` without a table, `reads_lines`; else only of a Bioseq
+    // with lines of its own: none for a report without one).
     let lines = std::cell::OnceCell::new();
-    let lines_read = |at: usize| {
+    let all_lines = || {
         let (lines, _) =
             lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task));
-        lines[at]
+        lines.as_slice()
     };
+    let lines_read = |at: usize| all_lines()[at];
     let mut records = BioseqRecords::of(
         &subjects.sources,
         scope,
@@ -735,7 +737,7 @@ fn shown_sources<'a>(
         inputs.formats(),
         TitlesRead::Shown {
             shown: &shown_subjects(planned, count, psi_task),
-            reads_lines: reads_lines(planned, display),
+            reads_lines: reads_lines(planned, display, all_lines),
             lines: &lines_read,
             ids: ShownIds { links, show_gis },
         },
@@ -2569,11 +2571,18 @@ fn shown_lines<'a>(
 }
 
 /// Whether an outfmt 0 to 4 report of the queries `planned` has a part that may read a subject's
-/// definition lines (`display` as for `shown_lines`): the pairwise view's headings, the merged
-/// view's row ids under `-html`, or a description table. Where it has none, `shown_lines` gives
-/// no read of any source, and no Bioseq is looked at for lines of its own.
-fn reads_lines(planned: &[PlannedQuery<'_>], (_, view, html): (usize, PairwiseView, bool)) -> bool {
-    view == PairwiseView::Pairwise || html || planned.iter().any(PlannedQuery::shows_table)
+/// definition lines (`display` as for `shown_lines`): the pairwise view's headings, a description
+/// table, or the merged view's local row ids under `-html`, for which alone `lines`, those of
+/// `shown_lines`, are asked. Where it has none, `shown_lines` gives no read of any source, and no
+/// Bioseq is looked at for lines of its own.
+fn reads_lines<'l>(
+    planned: &[PlannedQuery<'_>],
+    (_, view, html): (usize, PairwiseView, bool),
+    lines: impl FnOnce() -> &'l [LinesRead],
+) -> bool {
+    view == PairwiseView::Pairwise
+        || planned.iter().any(PlannedQuery::shows_table)
+        || (html && lines().iter().any(|read| read.merged))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

@@ -2570,35 +2570,44 @@ fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged
 }
 
 /// `reads_lines` is true for each report of which `shown_lines` gives a read of some source, and
-/// false for the merged view without `-html` whose description table does not run, with a sort and
-/// without one.
+/// false for the merged view whose description table does not run, without `-html` or where no row
+/// has a local id, with a sort and without one.
 #[test]
 fn a_report_reads_lines_where_a_part_of_it_reads_a_subject_s() {
     let merged = ReportFormat::from_number(3)
         .and_then(PairwiseView::of)
         .expect("outfmt 3's view");
-    let hits = [
-        vec![align_of(("local str \"s\"", 10), "", "")],
-        vec![align_of(("local str \"t\"", 90), "", "")],
-    ];
+    let hits_of = |[first, second]: [&str; 2]| {
+        [
+            vec![align_of((first, 10), "", "")],
+            vec![align_of((second, 90), "", "")],
+        ]
+    };
+    let local = hits_of(["local str \"s\"", "local str \"t\""]);
+    let genbank = hits_of([
+        "genbank { accession \"A00001\", version 1 }",
+        "genbank { accession \"A00002\", version 1 }",
+    ]);
     for sort in [ReportSort::default(), BY_TOTAL_SCORE] {
-        for (descriptions, view, html, expected) in [
-            (0, PairwiseView::Pairwise, false, true),
-            (0, merged, true, true),
-            (1, merged, false, true),
-            (0, merged, false, false),
+        for (hits, descriptions, view, html, expected) in [
+            (&local, 0, PairwiseView::Pairwise, false, true),
+            (&local, 0, merged, true, true),
+            (&local, 1, merged, false, true),
+            (&local, 0, merged, false, false),
+            (&genbank, 0, merged, true, false),
+            (&genbank, 1, merged, true, true),
         ] {
             // Only the second query has a table, where `descriptions` is not 0.
             let planned = [
-                plan_of_hits(&hits, sort, 0),
-                plan_of_hits(&hits, sort, descriptions),
+                plan_of_hits(hits, sort, 0),
+                plan_of_hits(hits, sort, descriptions),
             ];
             let display = (2, view, html);
-            let row = format!("{descriptions} {html} {}", sort.sorts());
-            assert_eq!(reads_lines(&planned, display), expected, "{row}");
+            let row = format!("{descriptions} {html} {} {expected}", sort.sorts());
             for every_hit in [false, true] {
                 let table = (sort, false, descriptions);
                 let (lines, _) = shown_lines(&planned, hits.len(), (table, display), every_hit);
+                assert_eq!(reads_lines(&planned, display, || &lines), expected, "{row}");
                 let read = lines.iter().any(|read| *read != LinesRead::default());
                 assert_eq!(read, expected, "{row} {every_hit}");
             }

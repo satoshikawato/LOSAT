@@ -2374,7 +2374,7 @@ struct RelatedQueries {
     /// By input record, ascending.
     queries: Vec<(
         usize,
-        crate::blastinput::fasta_reader::believed::BelievedIds,
+        std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>,
     )>,
     /// The input records of the batches noted: the next batch's first.
     end: usize,
@@ -2451,27 +2451,33 @@ impl<'a> SubjectRecords<'a> {
     /// Notes the queries of the batch `ordered` (its input records from `input_before`) that a
     /// `-subject` record's id can find in the scope (`IdScope::collision` not `None`, as BLASTN's
     /// `TakenFindRecords`), once a read met one: a later batch's query that repeats one's ids is
-    /// told by them from a query of its own (`SubjectFinds::resolve`). A batch that the read before
-    /// the search noted is passed over by the search.
+    /// told by them from a query of its own (`SubjectFinds::resolve`). The ids are shared with the
+    /// record (`queries`, the batch's searched ones). A batch that the read before the search noted
+    /// is passed over by the search.
     fn note_related(
         &self,
         ids: &crate::seqid::id_scope::IdScope,
-        ordered: &[ScopeRecord<'_>],
+        (ordered, queries): (&[ScopeRecord<'_>], &[FastaRecord]),
         input_before: usize,
     ) {
+        use super::input::ScopePlace;
+        let shared = |place: ScopePlace<'_>| match place {
+            ScopePlace::Kept(at) => queries.get(at)?.source.as_ref()?.believed.clone(),
+            ScopePlace::Skipped(skipped) => skipped.believed.clone(),
+        };
         let mut related = self.related.borrow_mut();
         if input_before < related.end {
             return;
         }
-        for (at, &(believed, _, _)) in ordered.iter().enumerate() {
+        for (at, &(believed, _, place)) in ordered.iter().enumerate() {
             let found = believed.filter(|believed| {
                 !matches!(
                     ids.collision(&believed.ids, "query"),
                     crate::seqid::id_scope::Collision::None
                 )
             });
-            if let Some(believed) = found {
-                related.queries.push((input_before + at, believed.clone()));
+            if let Some(believed) = found.and_then(|_| shared(place)) {
+                related.queries.push((input_before + at, believed));
             }
         }
         related.end = input_before + ordered.len();
@@ -2574,7 +2580,7 @@ impl<'a> SubjectRecords<'a> {
                 self.show_gis,
             )
         });
-        self.note_related(ids, ordered, input_before);
+        self.note_related(ids, (ordered, queries), input_before);
         // The scope's numbers are the run's input records, those that `-query_loc` skips among
         // them (fix round F2 of #1991, item 11, as F1 numbered BLASTN's): the batch's from
         // `input_before`. A record of an earlier batch, which the batch no longer holds, is one

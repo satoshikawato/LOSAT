@@ -740,7 +740,7 @@ impl BlobKeys {
     }
 
     /// Whether a line of this sequence holds an id of the handle `handle`.
-    fn holds(&self, handle: HandleKey) -> bool {
+    fn registers(&self, handle: HandleKey) -> bool {
         self.handles.contains(&handle)
     }
 
@@ -5819,7 +5819,7 @@ impl ParsedSubject {
         match self.id_handle() {
             Some(handle) => match blob {
                 LoadedBlobRef::Own { .. } => other.holds_handle(handle).then_some(sequence),
-                LoadedBlobRef::External { blob, .. } => blob.holds(handle).then_some(sequence),
+                LoadedBlobRef::External { blob, .. } => blob.registers(handle).then_some(sequence),
             },
             None => Some(sequence),
         }

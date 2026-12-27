@@ -306,6 +306,14 @@ fn emb(accession: &str, version: i32) -> ParsedSeqId {
     })
 }
 
+fn refseq(accession: &str, version: i32) -> ParsedSeqId {
+    ParsedSeqId::Other(crate::seqid::model::TextseqId {
+        accession: Some(accession.as_bytes().to_vec()),
+        version: Some(version),
+        ..Default::default()
+    })
+}
+
 /// The subject of one definition line of `ids` as the database sequence `ordinal`, by which a
 /// run's loads name it ([`ScopeWalk`]).
 fn sequence(ids: Vec<ParsedSeqId>, ordinal: u32) -> ParsedSubject {
@@ -345,7 +353,7 @@ fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     assert_eq!(line(&gb("AAA00006", 2)), Some(2));
     assert_eq!(line(&gb("AAA00007", 1)), Some(4));
     assert_eq!(line(&gb("AAA00007", 2)), None);
-    assert!(keys.holds(handle_key(&gb("AAA00007", 2)).unwrap()));
+    assert!(keys.registers(handle_key(&gb("AAA00007", 2)).unwrap()));
     assert_eq!(line(&gb("AAA00005", 2)), None);
 }
 
@@ -4940,8 +4948,8 @@ fn a_failed_lookup_is_held_where_a_holder_was_loaded_before() {
         )))
     };
     let holder = DbSequence::of_unrestricted(10);
-    // 0: the holder (its own lookup does not fail; another record, as `gi|5001|ref|NP_100001.1|`
-    // is for `ref|NP_100001.1|`: an id of its own handle in its line, so both places hold it); 1:
+    // 0: the holder (its own lookup does not fail; another record, whose line holds that id after
+    // its own `ref|NP_100009.1|`, so both places hold it); 1:
     // a failing lookup that 0 holds; 2: one that no other sequence holds; 3: one whose holders
     // LOSAT cannot list after calls before of which it has no record (`ScopeHolders`); 4: another
     // subject.
@@ -4954,7 +4962,7 @@ fn a_failed_lookup_is_held_where_a_holder_was_loaded_before() {
         scope: Holders::Unknown("its holders".to_owned()),
     };
     let parsed: Vec<ParsedSubject> = vec![
-        sequence(vec![gb("AAA00009", 1), gb("AAA00001", 1)], 10),
+        sequence(vec![refseq("NP_100009", 1), gb("AAA00001", 1)], 10),
         sequence(vec![gb("AAA00001", 1)], 11)
             .found_instead(failure())
             .unrecorded_holders(exact),
@@ -4964,7 +4972,7 @@ fn a_failed_lookup_is_held_where_a_holder_was_loaded_before() {
             .unrecorded_holders(unknown),
         sequence(vec![gb("AAA00004", 1)], 14),
     ];
-    assert_eq!(parsed[0].alignment_fasta(), b"gb|AAA00009.1|");
+    assert_eq!(parsed[0].alignment_fasta(), b"ref|NP_100009.1|");
     let subject = |key: usize| parsed.get(key);
     let none = |_: usize, _: usize| 0;
     let loads = |before: LoadsBefore, after, reports: Vec<(bool, ReportKeys)>| {
@@ -5209,7 +5217,7 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
     // handle no blob registers; 5: another subject. The holders listed from the database are the
     // walk's only after calls of which it has no record.
     let parsed: Vec<ParsedSubject> = vec![
-        sequence(vec![gb("AAA00010", 1), gb("AAA00012", 1)], 10),
+        sequence(vec![refseq("NP_100010", 1), gb("AAA00012", 1)], 10),
         sequence(vec![gb("AAA00011", 1), emb("NP_100013", 1)], 11),
         sequence(vec![gb("AAA00012", 1)], 12)
             .found_instead(failure())
@@ -5229,7 +5237,7 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
             .unrecorded_holders(listed(&[], &[10])),
         sequence(vec![gb("AAA00015", 1)], 15),
     ];
-    assert_eq!(parsed[0].alignment_fasta(), b"gb|AAA00010.1|");
+    assert_eq!(parsed[0].alignment_fasta(), b"ref|NP_100010.1|");
     assert_eq!(parsed[1].alignment_fasta(), b"gb|AAA00011.1|");
     let subject = |key: usize| parsed.get(key);
     let none = |_: usize, _: usize| 0;
@@ -7421,11 +7429,12 @@ fn a_thrown_description_keeps_the_held_alignment() {
 #[test]
 fn a_holder_that_a_batch_loaded_answers_the_loads_of_every_later_batch() {
     // 0: the subject `gb|AAA00030.1|`; 1: a holder whose line holds that id after its own
-    // `gb|AAA00031.1|`, loaded by its own hit in batch 0 (line DBID hr2c2, rows
-    // `db.hr2.mb.slH.*`: NCBI writes the holder in every later batch).
+    // `ref|NP_100031.1|`, loaded by its own hit in batch 0 (line DBID hr2c2, rows
+    // `db.hr2.mb.slH.*`: NCBI writes the holder in every later batch). A line with
+    // `gb|AAA00031.1|` before that id gives no Bioseq for it: row `db.sh1ids.blastp.twogb.b1`.
     let parsed = [
         sequence(vec![gb("AAA00030", 1)], 0),
-        sequence(vec![gb("AAA00031", 1), gb("AAA00030", 1)], 1),
+        sequence(vec![refseq("NP_100031", 1), gb("AAA00030", 1)], 1),
     ];
     let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
     record.write().unwrap().set_keeps_scope(Some(false));

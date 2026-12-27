@@ -1882,7 +1882,7 @@ impl SubjectFound {
         // The finds were resolved before the first batch's search.
         let lists = batch_results.iter().flat_map(|hitlist| hitlist.lists());
         let shown = lists.filter_map(|list| u32::try_from(list.oid).ok());
-        if let Some(refusal) = self.finds.unfollowed((0, shown), |_| false, "TBLASTN") {
+        if let Some(refusal) = self.finds.unfollowed(shown, |_| false, "TBLASTN") {
             return Err(refusal);
         }
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
@@ -2248,7 +2248,7 @@ impl RepeatViews {
 /// Under `-parse_deflines`, builds the batch/run query scope tracker for TBLASTN.
 fn tblastn_query_scopes(
     believed_queries: bool,
-    has_database: bool,
+    (has_database, subjects): (bool, &[FastaRecord]),
     has_pssm: bool,
     args: &TblastnArgs,
     resolved: &ResolvedTblastnArgs,
@@ -2268,6 +2268,7 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
+            .with_subject_types(subjects)
             .with_record_finds(!has_database, false, false)
             .with_batch_starts(
                 has_database
@@ -2798,7 +2799,7 @@ fn search(
         true,
         tblastn_query_scopes(
             believed_queries,
-            database.is_some(),
+            (database.is_some(), subjects),
             pssm.is_some(),
             args,
             &resolved,
@@ -2948,7 +2949,8 @@ fn search(
         // The query Bioseqs that NCBI's scope finds for reported sequences
         // (`report::query_bioseq`), noted at each batch's refusal of a sequence with the id of a
         // query of its scope (below).
-        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
+        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default()
+            .with_hit_records(outputs.hits.is_some());
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST
         // XML report data of the first result NCBI formats: the matrix of its formatting table,
         // found by the name as typed)

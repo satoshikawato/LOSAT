@@ -5793,6 +5793,14 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     run: &crate::report::query_bioseq::SeenRun<'_, '_>,
     program: &str,
 ) -> Result<()> {
+    if let crate::blastinput::query_batch::BatchQueries::Shown(scopes) = queries {
+        // The batches before too: a sequence that one loaded keeps its ids' infos.
+        let parsed = titles.values().filter_map(|title| match title {
+            ReportedHeader::Parsed(subject) => Some(&**subject),
+            _ => None,
+        });
+        scopes.refuse_reported_types(parsed, false)?;
+    }
     if !shown.resolves_subject() {
         return Ok(());
     }

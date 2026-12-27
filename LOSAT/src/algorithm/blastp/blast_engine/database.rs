@@ -3278,6 +3278,9 @@ impl ListedTitles<'_> {
             return Ok(());
         }
         self.seen_first = scopes.first();
+        // The run's queries are read before its first report.
+        let parsed = self.parsed.iter().flatten().map(|subject| &**subject);
+        (scopes.run()).refuse_reported_types(parsed, false)?;
         for query in searched {
             let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;

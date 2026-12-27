@@ -1268,6 +1268,17 @@ fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
     with_handle_key(id, hash_handle_bytes)
 }
 
+/// The first of a record's ids `ids` whose handle ([`exact_handle_key`]) an id before it has.
+pub(crate) fn doubled_id(ids: &[ParsedSeqId]) -> Option<&ParsedSeqId> {
+    let same = |held: &ParsedSeqId, id: &ParsedSeqId| {
+        handle_tree(held) == handle_tree(id)
+            && exact_handle_key(id).is_some_and(|key| exact_handle_key(held) == Some(key))
+    };
+    (ids.iter().enumerate())
+        .find(|&(at, id)| ids[..at].iter().any(|held| same(held, id)))
+        .map(|(_, id)| id)
+}
+
 /// The handle of the id `id` by which a query scope's reader tells the records of one own key
 /// apart ([`QueryHandles`]), written to the end of `form`: its compact form
 /// (`mask_handle::compact_handle_key_into`: two ids' forms are equal exactly where their

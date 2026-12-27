@@ -151,7 +151,7 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
         let batch = nucleotides(fasta.as_bytes());
         for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
             let mut scopes = QueryScopes::new(span, "BLASTN");
-            // The archive of a scope of the run holds no line (`Texts::exact`).
+            // The archive of a scope of the run is refused with a line (`Texts::exact`).
             let archive = span == QueryScopeSpan::Batch;
             let (counted, refusal, warnings) =
                 read_batches(&mut scopes, std::slice::from_ref(&batch), (false, archive));
@@ -268,13 +268,19 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
     let plain = |letters: &str| nucleotides(format!(">gb|ZZZ91010.1| a\n{letters}\n").as_bytes());
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
     let run = [plain("ACGTACG"), masked, plain("ACGTA")];
-    let (_, refusal, warnings) = read_batches(&mut scopes, &run, (false, true));
+    let (_, refusal, warnings) = read_batches(&mut scopes, &run, (false, false));
     let line = warning("gb|ZZZ91010.1|KCNB", "gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
     assert_eq!((refusal, warnings), (None, line.repeat(2)));
     assert_eq!(
         QueryScopes::repeats_in(Some(&scopes), 0..3),
         [(2, repeat_of(0, 7))]
     );
+    // The archive holds the lines on standard output, where the text of a handle may be that of a
+    // `-subject` record's id (NCBI BLAST+ 2.17.0: `emb|ZZZ91010.1|` for the query `gb|ZZZ91010.1|`
+    // beside the record `emb|ZZZ91011.1|`), which the scope of the run does not know.
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let (_, refusal, _) = read_batches(&mut scopes, &run, (false, true));
+    assert!(refusal.is_some_and(|text| text.contains("a warning of its scope")));
 }
 
 // Review RVPPNY H3: the order of the warnings of several handles that do not pack is not NCBI's

@@ -83,7 +83,15 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   (`qn_subgi.fna`, `ssubgi.fna`) `gi|77|gb|X.1|NMA` and `gi|77|gb|X.1|` with other titles and letters, and a query that
   finds the record; `subrep` (`qn_subrep.fna`, `ssubrep.fna`) `gb|X.1|`, `lcl|r` twice, and such a query; `subunseen`
   (`qp_subunseen.faa`, `ssubunseen.faa`, `qn_subunseen.fna`, `ssubunseen.fna`) `gb|X.1|KCNA` and `gb|X.1|`, which find
-  nothing, and a query of the other record.
+  nothing, and a query of the other record; `sublate` (`qn_sublate.fna`, `ssublate.fna`) `lcl|a`, the letters of the
+  record `lcl|o`, then `gb|X.1|KCNA` and `gb|X.1|` with random letters, none of which finds the record `gb|X.1|`.
+- Added 2026-12-27 (review RVPPOF, the types gb, emb and dbj of one accession prefix, number of digits and version):
+  `types` (`qp_types.faa`) `lcl|o0`, letters 1 to 100 of `gb|KCW91010.1|`, `gb|KCW91010.1|` and `gi|7|gb|KCW91010.1|KCNB`
+  with 60 and 40 random letters, and `emb|KCW91010.1|` with the accession's own 120; `typesinfo` (`qp_typesinfo.faa`)
+  the same with the last id `emb|KCW91009.1|`; `typesrec` (`qp_typesrec.faa`, `stypesrec.faa`) `gb|KCW99999.1|KCNA` and
+  the longer `gb|KCW99999.1|` for the record `gb|KCW99999.1|KCNA|emb|KCW99998.1|`; `typesub` (`qp_typesub.faa`,
+  `stypes.faa`) `gb|KCW91010.1|KCNA`, letters 1 to 100 of the record `emb|KCW91010.1|`, and `gb|KCW91010.1|`, letters 21
+  to 100 of the record `lcl|kcb0`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

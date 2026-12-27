@@ -7161,7 +7161,8 @@ impl<'r> RunReader<'r> {
                 seq_range::QueryInput::whole(query_records),
             ),
         };
-        let mut query_scopes = blastp_query_scopes(args, query_records, outputs, database);
+        let mut query_scopes =
+            blastp_query_scopes(args, (&subjects.records, query_records), outputs, database);
         if let Some(scopes) = query_scopes.as_mut() {
             scopes.keep_finds_ahead(finds.to_vec(), self.finds_ahead);
         }
@@ -7975,7 +7976,7 @@ fn expected_record_finds(
 /// scopes that `search_after_formatter` reads its batches with (`QueryScopes::of_search`).
 fn blastp_query_scopes(
     args: &ResolvedBlastpArgs,
-    query_records: &[FastaRecord],
+    (subjects, query_records): (&[FastaRecord], &[FastaRecord]),
     outputs: &ReportOutputs<'_>,
     database: Option<&database::BlastpDatabase>,
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
@@ -7995,6 +7996,7 @@ fn blastp_query_scopes(
     )
     .map(|scopes| {
         scopes
+            .with_subject_types(subjects)
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
@@ -13083,7 +13085,7 @@ fn check_subject_finds(
         &hit_list.hsplist_array[..count]
     });
     // The hits of every batch of the call are at hand.
-    let shown = (scopes.first(), lists.map(|hsp_list| hsp_list.oid));
+    let shown = lists.map(|hsp_list| hsp_list.oid);
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }

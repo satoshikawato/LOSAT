@@ -346,9 +346,16 @@ pub struct FoundShown {
     /// By subject index, the query as which the first report of a `-subject` record showed it:
     /// NCBI's scope, kept for the run, keeps that find for every later report ([`check`]).
     records_shown: rustc_hash::FxHashMap<u32, usize>,
+    /// The `-subject` records that the reports of the batches noted show, as a query or as
+    /// themselves, and the first searched query of the first batch noted
+    /// ([`FoundShown::note_reported_records`]).
+    records_reported: (rustc_hash::FxHashSet<u32>, Option<usize>),
     /// The queries of the scopes that NCBI reads as an earlier one, for a find among them alone
     /// ([`JoinedQueries`]); empty in a run without them.
     joined: JoinedQueries,
+    /// Whether the caller collects the hit records, which have a found query's length whatever the
+    /// reports show ([`FoundShown::with_hit_records`]).
+    hit_records: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -875,6 +882,13 @@ impl FoundShown {
         self.notes.describes_any()
     }
 
+    /// With `collected`, where the caller of the library collects the hit records
+    /// (`FormatObserver::found_subjects`).
+    pub(crate) fn with_hit_records(mut self, collected: bool) -> Self {
+        self.hit_records = collected;
+        self
+    }
+
     /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
     /// (`joined`).
     fn note_joined(
@@ -898,7 +912,8 @@ impl FoundShown {
         // the found query's letters.
         let nucleotide = writers
             .is_some_and(|writers| writers.program == crate::blastinput::app::Program::Blastn);
-        self.joined.record_shown = shown(|writer| writer.shows_found_record())
+        self.joined.record_shown = self.hit_records
+            || shown(|writer| writer.shows_found_record())
             || (!nucleotide && shown(|writer| matches!(writer, FoundWriter::Table(_))));
     }
 
@@ -1145,9 +1160,25 @@ impl FoundShown {
         self.first_reports.noted(keys, query)
     }
 
-    /// Whether a report showed the `-subject` record `record` (its subject index) as a query.
-    pub(crate) fn shows_record(&self, record: u32) -> bool {
-        self.records_shown.contains_key(&record)
+    /// Notes the `-subject` records `records` (their subject indices) that the reports of the batch
+    /// from the searched query `start` on show, for a program that resolves the finds of a batch
+    /// before it reads the next (BLASTN, TBLASTX), in a run that has such finds alone.
+    pub(crate) fn note_reported_records(
+        &mut self,
+        start: usize,
+        records: impl IntoIterator<Item = u32>,
+    ) {
+        let (reported, first) = &mut self.records_reported;
+        first.get_or_insert(start);
+        reported.extend(records);
+    }
+
+    /// Whether a report of a batch before the one from the searched query `start` on may have shown
+    /// the `-subject` record `record` (its subject index): one noted, or any where the batches from
+    /// the run's first on are not all noted ([`Self::note_reported_records`]).
+    pub(crate) fn may_have_shown(&self, start: usize, record: u32) -> bool {
+        let (reported, first) = &self.records_reported;
+        start > 0 && (*first != Some(0) || reported.contains(&record))
     }
 
     /// The finds by which NCBI reads a later batch's query, noted since the last take
@@ -3941,6 +3972,10 @@ pub(crate) fn check(
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
+            let batch_span = scopes.batch_span_of(query);
+            refuse_unfollowed_record(seen, scopes, named, (batch_span, run), |holders| {
+                holders.display_found(keys)
+            })?;
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
             let earlier = earlier_batch(
@@ -3989,6 +4024,9 @@ pub(crate) fn check(
     // its ordinal): noted at every report whose scope finds a query by its Seq-align id, read
     // where it finds several (`several_span`).
     let first = seen.first_report(keys, query);
+    refuse_unfollowed_record(seen, scopes, named, (span.clone(), run), |holders| {
+        holders.found(keys)
+    })?;
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report
     // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside
     // outfmt 5 keeps another scope.
@@ -4183,6 +4221,27 @@ pub(crate) fn check(
             )
         }
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+    }
+}
+
+/// LOSAT's refusal of a reported `-subject` record (`named`) that `find` finds several queries of
+/// `span` for, where the run has Seq-ids that LOSAT does not follow
+/// (`QueryScopes::refuse_unfollowed_ids`): the handles of the queries' ids alone tell which of
+/// them it is.
+fn refuse_unfollowed_record(
+    seen: &mut FoundShown,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    named: Named<'_>,
+    (span, run): (std::ops::Range<usize>, &SeenRun<'_, '_>),
+    find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+) -> anyhow::Result<()> {
+    use crate::seqid::relation::Found;
+    if !matches!(named, Named::Record(_)) || !scopes.has_unfollowed_ids() {
+        return Ok(());
+    }
+    match seen.span_find(span, run.known.clone(), (&run.record, run.skipped), find) {
+        Ok(None | Some(Found::Query { .. })) => Ok(()),
+        _ => scopes.refuse_unfollowed_ids(),
     }
 }
 

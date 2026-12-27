@@ -5846,8 +5846,8 @@ struct XBucketChunks {
 // No NCBI counterpart: the arena and the chunks of `XBucketChunks`.
 /// The buckets' chunks of BLASTX's bucket fill, those of a group of buckets (`X_BX_GROUPS`) cut
 /// from units of its own (`XBxLayout`). Chunk `slot << X_BX_SLOT_SHIFT | k` is the `k`th of the
-/// slot at `slots[slot].place`. An entry has no value until it is appended, so that only the pages
-/// the chunks use are touched.
+/// slot at `slots[slot].place`. A chunk is zeroed when it is opened (`open`), not before, so that
+/// only the pages the chunks use are touched.
 struct XBxChunkStore {
     arena: XBxArena,
     /// The block table.
@@ -6068,7 +6068,17 @@ impl XBxChunkStore {
         }
         self.last[b] = chunk;
         self.chunks[b] += 1;
-        self.at(chunk)
+        let at = self.at(chunk);
+        // Speed only: zeroing the chunk takes its cache lines for writing in one go. Without this the
+        // appends wait for each line on its own, longest where another thread wrote a kept arena's
+        // lines last (`blastx-fast`, 8 and 16 threads: 3 to 4 % more cycles).
+        // SAFETY: the chunk lies in a unit of a slab the arena owns, at an address exposed when the
+        // slab was made; it is no bucket's yet, so it holds no entry, and `&mut self` excludes other
+        // access.
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u32>(at).write_bytes(0, X_BX_CHUNK as usize);
+        }
+        at
     }
 
     #[inline(always)]

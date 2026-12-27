@@ -22,7 +22,8 @@ use crate::masker_fixtures::{
     shell_words, take_variables, GAP_MODIFIER_FASTA, NCBI_GAP_MODIFIER_WARNINGS,
 };
 use crate::ncbi_windows_paths::{
-    alias_list_path_on_windows, ncbi_paths_on_windows, text_file_as_on_linux_or_marked,
+    alias_list_path_on_windows, mapped_file_paths_on_platform, ncbi_paths_on_windows,
+    text_file_as_on_linux_or_marked,
 };
 
 /// `tests/makembindex`.
@@ -383,7 +384,8 @@ fn expected(case: &Case, dir: &Path) -> Run {
     // The rows whose `-input` is an alias file of `OIDLIST /losat-oidlist-fixture-missing/none.msk`
     // (`in/olmiss.nal`, `in/olmissl.nal`): on Windows NCBI joins that value to the alias file's
     // directory, the run's (`alias_list_path_on_windows`; its `DBLIST` names the alias `mvdb/mv`,
-    // so the directory stays the alias file's: `seqdb::alias::compute_masks`).
+    // so the directory stays the alias file's: `seqdb::alias::compute_masks`), and the message has
+    // the path with `/` (`mapped_file_paths_on_platform`).
     let err = if cfg!(windows) && OIDLIST_ROWS.contains(&case.name.as_str()) {
         let text = String::from_utf8(err).unwrap();
         alias_list_path_on_windows(&text, "@CWD@", "/losat-oidlist-fixture-missing/none.msk")
@@ -393,7 +395,7 @@ fn expected(case: &Case, dir: &Path) -> Run {
     };
     (
         here(fs::read(file("out")).unwrap()),
-        here(err),
+        mapped_file_paths_on_platform(here(err)),
         fs::read_to_string(file("rc"))
             .unwrap()
             .trim()

@@ -6193,11 +6193,11 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
-    /// The parsed subject of rank `rank` as the reports of query `query` write it, the record by
-    /// which the writer joins following hits (`QuerySections::joins`): the record of its holder
-    /// or domain sequence that those reports write (`shown`: the record of the scope that
-    /// makes the query's report, that of its batch but for a held report, in
-    /// `ShownRecords::scoped`, by the scopes' queries of `loads`, `HitLoads::scope_reports`, else
+    /// The parsed subject of rank `rank` by which the reports of query `query` join following hits
+    /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
+    /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
+    /// its holder or domain sequence that those reports write (`shown`: the record of the query's
+    /// batch in `ShownRecords::scoped`, by the scopes' queries of `loads`, `HitLoads::scope_reports`, else
     /// the call's in `ShownRecords::call`; both ascending by rank, as `check_parsed_reports`
     /// keeps them), else its own (`None` for a subject without parsed Seq-ids). So two sequences
     /// whose holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are

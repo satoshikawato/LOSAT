@@ -5987,8 +5987,7 @@ where
         return Ok(());
     }
     let shown = loads.joining_hits(report);
-    let by_first = joined == JoinedHits::ByFirst;
-    let search_order = if by_first || (sorts.iter().flatten()).any(|joining| joining.sort.sorts()) {
+    let search_order = if (sorts.iter().flatten()).any(|joining| joining.sort.sorts()) {
         usize::MAX
     } else {
         shown
@@ -6009,7 +6008,7 @@ where
             return Ok(());
         }
     }
-    let matched = refuse_joined_hits(query, subjects(), (search_order, by_first), oids, program)?;
+    let matched = refuse_joined_hits(query, subjects(), (search_order, joined), oids, program)?;
     for joining in sorts.into_iter().flatten() {
         if sorts_hits || (joining.sort.sorts() && matched) {
             refuse_sorted_joined_hits(
@@ -6033,61 +6032,61 @@ where
 /// id and the parsed subject of each HSP list of the hit list, in its order, as the writer joins
 /// it (`QuerySections::joins`: the record of its holder where the reports write one,
 /// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids),
-/// as `refuse_sorted_joined_hits` asks it; `oids` the OIDs, by which the refusal names them. Only
-/// the pairs whose first subject is in one of the first `hits` hits are read, those with matching
-/// ids counted as one hit.
-/// With `by_first` (`JoinedHits::ByFirst`) two such subjects are refused also where others stand
-/// between them that NCBI shows in the hit of the first: its XML, XML2 and JSON reports and the
-/// coverage compare each id with that of the hit's first alignment (`blast_xml::hit_ranges`).
-/// Returns whether any two of them have matching ids (then copies of one record).
+/// as `refuse_sorted_joined_hits` asks it; `oids` the OIDs, by which the refusal names them.
+/// `joined` tells which subject of a hit the call's formats compare the next one with:
+/// - the one before it (`by_previous`, outfmt 0 to 4): only the pairs whose first subject is in one
+///   of the first `hits` hits are read, those with matching ids counted as one hit;
+/// - the hit's first (`by_first`: NCBI's XML, XML2 and JSON reports and the coverage,
+///   `blast_xml::hit_ranges`), in every hit: a subject that matches the first is refused also where
+///   others of the hit stand between them, and one that matches the one before it alone is not.
+///
+/// Returns whether any two subjects of the read pairs have matching ids (then copies of one record).
 fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
-    (hits, by_first): (usize, bool),
+    (hits, joined): (usize, JoinedHits),
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
 ) -> Result<bool> {
+    type Hit<'s> = Option<(u32, &'s crate::report::db_subject::ParsedSubject)>;
+    let ids_match = |a: Hit<'_>, b: Hit<'_>| {
+        a.zip(b).is_some_and(|((_, a), (_, b))| {
+            crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
+        })
+    };
     // The first subject of the hit that the formats of `by_first` show.
-    let mut first: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
-    let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
+    let mut first: Hit<'_> = None;
+    let mut previous: Hit<'_> = None;
     let mut matched = false;
     // The number of the hit of `previous`, from 1 (0 before the first).
     let mut hit = 0;
     for subject in subjects {
-        if hit > hits {
+        if hit > hits && !joined.by_first {
             break;
         }
-        let matches = previous.zip(subject).is_some_and(|((_, a), (_, b))| {
-            crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
-        });
+        let matches = hit <= hits && ids_match(previous, subject);
         matched |= matches;
         hit += usize::from(!matches);
-        let apart = if matches {
-            joined_apart(previous, subject)
-        } else {
-            None
-        };
+        let in_hit = ids_match(first, subject);
+        let before = previous.filter(|_| matches && joined.by_previous);
+        let shown_by = first.filter(|_| in_hit && joined.by_first);
+        let apart = joined_apart(before, subject).or_else(|| joined_apart(shown_by, subject));
         if let Some((before, ordinal)) = apart {
+            let follows = previous.is_some_and(|(previous, _)| previous == before);
+            let place = if follows {
+                format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports", query + 1)
+            } else {
+                format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports", query + 1)
+            };
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
+                "database sequences {} and {} {place} show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
                 oids.oid(ordinal),
-                query + 1
             ))));
         }
         previous = subject;
-        let in_hit = first.zip(subject).is_some_and(|((_, a), (_, b))| {
-            crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
-        });
         if !in_hit {
             first = subject;
-        } else if let Some((before, ordinal)) = joined_apart(first, subject).filter(|_| by_first) {
-            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
-                oids.oid(before),
-                oids.oid(ordinal),
-                query + 1
-            ))));
         }
     }
     Ok(matched)
@@ -6211,9 +6210,9 @@ pub(crate) fn joined_cut<'a>(
     )
 }
 
-/// The ordinal ids of `previous` and `subject`, parsed subjects that follow each other in a hit
-/// list, where their Seq-align ids match (`report::db_subject::joined_in_reports`) but they are
-/// not copies of one record (`joins_as_copy`).
+/// The ordinal ids of `previous` and `subject`, parsed subjects of a hit list, where their Seq-align
+/// ids match (`report::db_subject::joined_in_reports`) but they are not copies of one record
+/// (`joins_as_copy`).
 fn joined_apart(
     previous: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
     subject: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
@@ -6469,34 +6468,29 @@ fn described_refusal(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `report::db_subject::joined_in_reports`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
-/// Whether a call's formats show the alignments of following hits whose Seq-align ids match as one
-/// hit, and with which alignment of the hit NCBI compares the next one (`check_joined_hits`). The
-/// larger holds for a call of several formats.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum JoinedHits {
-    /// No format does.
-    #[default]
-    None,
-    /// The pairwise reports (outfmt 0 to 4) alone: with the one before it.
-    ByPrevious,
+/// How a call's formats show the alignments of following hits whose Seq-align ids match as one hit:
+/// with which alignment of the hit NCBI compares the next one (`check_joined_hits`). A call of
+/// several formats may do both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct JoinedHits {
+    /// The pairwise reports (outfmt 0 to 4): with the one before it.
+    pub(crate) by_previous: bool,
     /// The structured documents (outfmt 5 and 13 to 16) and the tables with `qcovs` or `qcovus`
-    /// (`TabularNeeds::joins_subjects`), with or without pairwise reports: with the hit's first.
-    ByFirst,
+    /// (`TabularNeeds::joins_subjects`): with the hit's first.
+    pub(crate) by_first: bool,
 }
 
 impl JoinedHits {
-    /// Of a call that writes a pairwise report (`pairwise`) and a structured document or a table
-    /// of those fields (`by_first`).
-    pub(crate) fn of(pairwise: bool, by_first: bool) -> Self {
-        match (pairwise, by_first) {
-            (_, true) => Self::ByFirst,
-            (true, false) => Self::ByPrevious,
-            (false, false) => Self::None,
-        }
+    pub(crate) fn any(self) -> bool {
+        self.by_previous || self.by_first
     }
 
-    pub(crate) fn any(self) -> bool {
-        self != Self::None
+    /// Of the formats of either of two calls.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            by_previous: self.by_previous || other.by_previous,
+            by_first: self.by_first || other.by_first,
+        }
     }
 }
 

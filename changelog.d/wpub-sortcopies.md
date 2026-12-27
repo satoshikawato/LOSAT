@@ -45,4 +45,12 @@
   the sequence right before it. Where three such sequences follow each other (such as
   `gb|X00001|`, `gb|X00001.1|` and `gb|X00001.2|`), so that the last is another sequence in the hit
   of the first, BLASTN, TBLASTN and TBLASTX wrote two hits where NCBI BLAST+ writes one. LOSAT now
-  refuses such a search with a message that names the two sequences.
+  refuses such a search with a message that names the two sequences. Where the last matches the
+  sequence right before it but not the first (`gb|X00001.1|`, `gb|X00001|`, `gb|X00001.2|`), LOSAT
+  now writes two hits, as NCBI BLAST+ does; before, it refused the search.
+- `-subject` with `-parse_deflines`, `-outfmt` 5 and 13 to 16 and the tables with `qcovs` or
+  `qcovus`: three subject sequences that follow each other in the hits and whose IDs match in part
+  (`pdb|1ABC|`, `pdb|1ABC|AA` and `pdb|1ABC|BB`: the ID without a chain matches both others) are now
+  shown in the hits, and with the coverage, of NCBI BLAST+: all three in one hit where the ID
+  without a chain comes first, chain `BB` in a hit of its own where chain `AA` does. Before, it was
+  the other way round in BLASTN, BLASTP, BLASTX, TBLASTN, TBLASTX and PSIBLAST.

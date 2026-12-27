@@ -1342,12 +1342,12 @@ pub(crate) fn parsed_shown(
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
-        joined: shared::JoinedHits::of(
-            pairwise,
-            formats
+        joined: shared::JoinedHits {
+            by_previous: pairwise,
+            by_first: formats
                 .iter()
                 .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
-        ),
+        },
         sam: formats
             .iter()
             .any(|format| matches!(format, super::report::TblastxOutputFormat::Sam(_))),

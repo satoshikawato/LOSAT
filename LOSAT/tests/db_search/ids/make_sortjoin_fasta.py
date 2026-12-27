@@ -40,6 +40,15 @@ its codon): three records of 160 residues, which the search finds in the order s
   gb|JHT00001| record one again      residues 61-150 of Q1; NCBI's lookup of its id gives the first: one hit with it
   gb|JHT00001.2| record one, new     residues 81-120 of Q1; its id matches the second's, not the first's
 `-sorthsps 2` (query start) puts the second's HSP last in the hit of the first two, next to the third.
+`psort_qs.faa` (line WPUB S47): residues 1-105 of Q1, a query that finds the three in their own order, first, second,
+third: NCBI's outfmt 0 shows them as one hit (the third's id matches the second's), its outfmt 5 the third in a hit of
+its own (it does not match the first's).
+
+`psort_pdb1.faa` and `psort_pdb2.faa` (line WPUB S47): the letters of the three as `-subject` records with PDB ids, for
+`-parse_deflines`. An id without a chain matches both chains, and the chains do not match each other. With `psort_q.faa`
+the search finds the second record first, then the first, then the third:
+  pdb1  pdb|1ABC|AA, pdb|1ABC|, pdb|1ABC|BB: found first is the one without a chain; one hit in outfmt 5
+  pdb2  pdb|1ABC|, pdb|1ABC|AA, pdb|1ABC|BB: found first is chain AA; the third is a hit of its own in outfmt 5
 
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
@@ -137,6 +146,11 @@ def main() -> int:
     for name, column in (("psort_hs.faa", 0), ("nsort_hs.fna", 1)):
         (out / name).write_text("".join(
             f">{title}\n{wrap(''.join(pair[column] for pair in record))}" for title, record in pieces))
+    (out / "psort_qs.faa").write_text(f">psq1s query one, start\n{wrap(q1[:105])}")
+    for name, ids in (("psort_pdb1.faa", ("AA", "", "BB")), ("psort_pdb2.faa", ("", "AA", "BB"))):
+        (out / name).write_text("".join(
+            f">pdb|1ABC|{chain} chain record\n{wrap(''.join(pair[0] for pair in record))}"
+            for chain, (_, record) in zip(ids, pieces)))
     return 0
 
 

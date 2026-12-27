@@ -738,7 +738,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     refuse_joined_hits(
         0,
         hits(),
-        (every, true),
+        (every, BY_FIRST),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -767,7 +767,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     let error = refuse_joined_hits(
         1,
         pair.clone(),
-        (every, false),
+        (every, BY_PREVIOUS),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -805,6 +805,16 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         1
     );
 }
+
+/// How the pairwise formats join hits, and how outfmt 5 and 13 to 16 and the tables with `qcovs` do.
+const BY_PREVIOUS: JoinedHits = JoinedHits {
+    by_previous: true,
+    by_first: false,
+};
+const BY_FIRST: JoinedHits = JoinedHits {
+    by_previous: false,
+    by_first: true,
+};
 
 /// `check_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`, `-sorthsps`), and
 /// whether it asked for the HSPs. The bit scores and the query starts fall as the ordinal ids rise.
@@ -852,7 +862,7 @@ fn loads_refusal(
     let asked = std::cell::Cell::new(false);
     let result = check_joined_hits(
         1,
-        (loads, 1, JoinedHits::ByPrevious),
+        (loads, 1, BY_PREVIOUS),
         || subjects.iter().copied().map(Some),
         (sorts, false),
         || {
@@ -898,34 +908,50 @@ fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
 
 // psort_hs: gb|JHT00001| finds gb|JHT00001.1|, a copy for the report; gb|JHT00001.2| matches the
 // first, not the one before it. Formats that compare with the hit's first are refused, outfmt 0 is
-// not; the other order shows gb|JHT00001.2| in a hit of its own in both.
+// not. In the order gb|JHT00001.1|, gb|JHT00001|, gb|JHT00001.2| it is the other way round: the
+// third matches the one before it alone, which NCBI's outfmt 5 shows in a hit of its own.
 #[test]
-fn a_subject_that_matches_the_first_of_its_hit_alone_is_refused_for_the_formats_that_ask_it() {
+fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_with() {
     let bare = genbank_subject("JHT00001", None);
     let first = genbank_subject("JHT00001", Some(1));
     let held = crate::report::db_subject::ParsedSubject::shown_by(&first, 0, &bare).unwrap();
     let second = genbank_subject("JHT00001", Some(2));
-    let refused = |subjects: [(u32, &crate::report::db_subject::ParsedSubject); 3], by_first| {
+    let refused = |subjects: [(u32, &crate::report::db_subject::ParsedSubject); 3], joined| {
         refuse_joined_hits(
             0,
             subjects.map(Some),
-            (usize::MAX, by_first),
+            (usize::MAX, joined),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
         )
         .map_err(|error| error.to_string())
     };
     let hits = [(1, &held), (0, &first), (2, &second)];
-    assert_eq!(refused(hits, false), Ok(true));
-    let error = refused(hits, true).unwrap_err();
+    assert_eq!(refused(hits, BY_PREVIOUS), Ok(true));
+    assert_eq!(
+        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
+        refused(hits, BY_FIRST)
+    );
+    let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains("database sequences 1 and 2 are in the hits of query 1"),
         "{error}"
     );
-    assert_eq!(
-        refused([(2, &second), (0, &first), (1, &held)], true),
-        Ok(true)
-    );
+    let hits = [(0, &first), (1, &held), (2, &second)];
+    assert_eq!(refused(hits, BY_FIRST), Ok(true));
+    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+        let error = refused(hits, joined).unwrap_err();
+        assert!(
+            error.contains("database sequences 1 and 2 follow each other in the hits of query 1"),
+            "{error}"
+        );
+    }
+    for joined in [BY_FIRST, BY_PREVIOUS] {
+        assert_eq!(
+            refused([(2, &second), (0, &first), (1, &held)], joined),
+            Ok(true)
+        );
+    }
 }
 
 /// The subject `gb|<accession>|` with the version `version`.
@@ -3080,7 +3106,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
         tabular: true,
         pairwise: true,
         structured: true,
-        joined: JoinedHits::ByFirst,
+        joined: BY_FIRST,
         sam: true,
         taxonomy: true,
         words: printed,

@@ -3963,7 +3963,7 @@ impl<T> XQuerySlots<T> {
                 // the query's count after it): the test is the one `push` makes, so that a
                 // query's later hits cost no more here than in `update_per_query`.
                 if slot.len() == slot.capacity() {
-                    slot.reserve_exact(std::mem::take(&mut counts[query as usize]));
+                    *slot = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
                     touched.push(query);
                 }
                 slot.push(hit);

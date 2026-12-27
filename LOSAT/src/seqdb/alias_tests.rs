@@ -2298,7 +2298,7 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
         super::OldDbFiles {
             files: (bytes(volumes), bytes(alias_files)),
             local_copies: bytes(local),
-            restarted: super::DbFiles::default(),
+            ..Default::default()
         }
     };
     let name = text(b.join("db"));
@@ -2402,7 +2402,6 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
     let (removed, kept) = output.removal(
         super::OldDbFiles {
             files: (vec![text(b.join("db.01"))], vec![text(b.join("db.pal"))]),
-            local_copies: Vec::new(),
             restarted: (
                 vec![
                     text(x.join("db.00")),
@@ -2411,6 +2410,7 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
                 ],
                 vec![text(x.join("a.pal")), text(b.join("c.pal"))],
             ),
+            ..Default::default()
         },
         false,
         SeqType::Protein,

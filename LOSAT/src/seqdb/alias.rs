@@ -727,9 +727,11 @@ pub(crate) struct OutputFolder<'n> {
 /// `[BLAST] BLASTDB` that the command line did not name): the program's rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FoundOutside {
-    /// All of its files, as NCBI's removal takes them: makeblastdb (whose name is from the root,
+    /// All of its files that NCBI's removal takes: makeblastdb (whose name is from the root,
     /// found by its spelling, except in a working directory that NCBI cannot read, where a
-    /// relative name is found along `BLASTDB` and that database is removed, as NCBI removes it).
+    /// relative name is found along `BLASTDB` and that database is removed, as NCBI removes it,
+    /// but for the volumes that NCBI passes over for the working directory's,
+    /// [`OldDbFiles::passed_over`]).
     Removed,
     // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
     /// Its files in the output's folder; the others are kept ([`OutputFolder::split`]):
@@ -855,6 +857,14 @@ impl<'n> OutputFolder<'n> {
     /// neither in this folder nor a volume removed (beside its alias file, the current
     /// directory's own). With nothing restarted the split of the restarted files compares no
     /// folder.
+    ///
+    /// Of a database found in another folder than this one, whatever the program's rule, the
+    /// volumes that NCBI's look-up passes over for the working directory's
+    /// ([`OldDbFiles::passed_over`]) are neither removed nor taken for absent: NCBI's removal
+    /// takes the working directory's file names, which where `GetCwd` does not read it are those
+    /// of the root folder (`/db.pin`; LOSAT removes nothing there). The working directory's
+    /// volume of the output's own name is removed then, as NCBI removes it, where `GetCwd` reads
+    /// it. With no volume passed over no folder is compared for this.
     pub(crate) fn removal(
         &mut self,
         listed: OldDbFiles,
@@ -862,10 +872,24 @@ impl<'n> OutputFolder<'n> {
         seqtype: SeqType,
     ) -> (DbFiles, AbsentFiles) {
         let OldDbFiles {
-            files,
+            mut files,
             local_copies,
+            passed_over,
             restarted,
+            place,
         } = listed;
+        if !passed_over.is_empty() && !self.compare(folder_of(&path_of_bytes(&place))).0 {
+            files.0.retain(|volume| !passed_over.contains(volume));
+            let name = fix_delimiters(self.name);
+            for local in &local_copies {
+                if base_name(local) == base_name(&name)
+                    && !dir_name(local).is_empty()
+                    && self.compare(folder_of(&path_of_bytes(local))).0
+                {
+                    push_unique(&mut files.0, local.clone());
+                }
+            }
+        }
         let (mut removed, mut kept) = if outside {
             self.split(files, seqtype)
         } else {
@@ -1653,6 +1677,8 @@ struct Noted<'a> {
     /// The volumes of the local copy's directory that NCBI's rule takes first, each once, where
     /// the volumes are those beside the alias files ([`OldDbFiles::local_copies`]).
     local_copies: Vec<Vec<u8>>,
+    /// The volumes that NCBI's rule passes over for those ([`OldDbFiles::passed_over`]).
+    passed_over: Vec<Vec<u8>>,
     /// Makes the search path along which NCBI's look-up restarts a name that an alias file names
     /// and that is neither a local copy nor beside the alias file (`find_volume_paths`'
     /// `search`).
@@ -1666,15 +1692,12 @@ struct Noted<'a> {
     restarted: DbFiles,
 }
 
-/// What [`Noted`] gives back: the volumes of the local copy's directory noted
-/// ([`OldDbFiles::local_copies`]) and the files set apart ([`OldDbFiles::restarted`]).
-type NotedParts = (Vec<Vec<u8>>, DbFiles);
-
 impl<'a> Noted<'a> {
     /// Nothing noted yet, with the search path that `make` makes for a restart.
     fn new(make: &'a dyn Fn() -> SearchPath) -> Self {
         Self {
             local_copies: Vec::new(),
+            passed_over: Vec::new(),
             make,
             search: None,
             restarted: DbFiles::default(),
@@ -1707,9 +1730,14 @@ impl<'a> Noted<'a> {
         }
     }
 
-    /// The volumes of the local copy's directory noted and the files set apart.
-    fn into_parts(self) -> NotedParts {
-        (self.local_copies, self.restarted)
+    /// What was noted, without the files of the database's tree.
+    fn into_listed(self) -> OldDbFiles {
+        OldDbFiles {
+            local_copies: self.local_copies,
+            passed_over: self.passed_over,
+            restarted: self.restarted,
+            ..OldDbFiles::default()
+        }
     }
 }
 
@@ -1812,6 +1840,30 @@ impl Resolver<'_, '_> {
         }
         let (dir, _) = self.normal_dir(dir_name(base));
         joined_name(dir, base_name(base))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-859
+    // Where `CDir::GetCwd` gives the empty string (a path of 4095 bytes or more), NCBI finds the
+    // local copy by its name alone, in the working directory, and records it as a file of the
+    // root folder (`NormalizePath("")`, a separator and the name): the open then ends with
+    // "File (/db.pin) not found." `normal_name` gives a search program that name.
+    // PD-LOSAT-NCBI-DEFECTS exception #2199 (Q-DELDB-LONG2=A, Q-DELDB-LONGCFG=A): where the
+    // volume beside the alias file, or the name found, is that same file (`BLASTDB=.`),
+    // makeblastdb's open takes it.
+    /// The name of the volume `local`, a local copy that NCBI's rule takes before the volume
+    /// `beside` ([`LocalCopy::CurrentDir`]), for a look-up without a search path: `local` itself,
+    /// but where `GetCwd` does not read the working directory and `beside` lies in another folder
+    /// NCBI's name of it, in the root folder. Folders are read only where `GetCwd` does not read
+    /// the working directory.
+    fn local_volume(&self, local: Vec<u8>, beside: &[u8]) -> Vec<u8> {
+        if self.search.is_some() || !dir_name(&local).is_empty() {
+            return local;
+        }
+        let here = folder_identity(folder_of(&path_of_bytes(&local)));
+        if here.is_some() && here == folder_identity(folder_of(&path_of_bytes(beside))) {
+            return beside.to_vec();
+        }
+        joined_name(b"", &local)
     }
 
     /// [`normalize_path_settled`] of `dir`: the result of the directory normalised last where it
@@ -1990,8 +2042,8 @@ impl Resolver<'_, '_> {
             let mut noted = false;
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
             // NCBI reads the working directory (`CDir::GetCwd`) for each volume that an alias
-            // file names, where it looks for the volume's local copy; a top-level name with a
-            // path separator skips the local copy (`m_SkipLocal`, seqdbalias.cpp:255-259) and
+            // file names, where it looks for the volume's local copy, and for a top-level name; one
+            // with a path separator skips the local copy (`m_SkipLocal`, seqdbalias.cpp:255-259) and
             // does not read it there. LOSAT reads it once for the whole look-up (`local_dir`).
             // The local copy, unless it is the volume beside the alias file as both are spelled
             // (the alias file's directory is the local copy's, told without making its path):
@@ -2013,7 +2065,7 @@ impl Resolver<'_, '_> {
                             push_unique(&mut listing.local_copies, local_base);
                             noted = true;
                         }
-                        None => found = Some(local_base),
+                        None => found = Some(self.local_volume(local_base, &base)),
                     }
                 }
             }
@@ -2024,7 +2076,11 @@ impl Resolver<'_, '_> {
                 }
             }
             if let Some(volume) = found {
-                push_unique(&mut node.vol_names, self.normal_name(&volume));
+                let volume = self.normal_name(&volume);
+                if let (true, Some(listing)) = (noted, &mut self.noted) {
+                    push_unique(&mut listing.passed_over, volume.clone());
+                }
+                push_unique(&mut node.vol_names, volume);
                 continue;
             }
             // The volume that NCBI's look-up finds in the current directory only, noted: the
@@ -2632,8 +2688,9 @@ pub(super) fn resolve_one_name_as(
 /// `Err(made)`, `made` the search path if the lookup made it ([`SearchPath::find_db`]). Where it
 /// is there, what `take` takes from where the name was found (`find_db`'s answer: nothing for a
 /// look-up, the output's folder for the removal before a build) with the tree, or with the
-/// error of the files that the tree reads, and the volumes noted and the files set apart
-/// ([`LocalCopy::Noted`], [`Noted::into_parts`]; none for the other rules). The search path that
+/// error of the files that the tree reads, and what the listing noted besides the tree
+/// ([`LocalCopy::Noted`], [`Noted::into_listed`]; for the other rules only where the name was
+/// found). The search path that
 /// the look-up made is dropped before the tree is read, where dev drops it
 /// ([`SearchPath::find_db`]); a restart of the removal's listing makes its own ([`Noted::restart`]).
 fn resolve_one_found<T>(
@@ -2644,7 +2701,7 @@ fn resolve_one_found<T>(
     absent: &AbsentFiles,
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
-) -> Result<(T, Result<AliasTree, SeqDbError>, NotedParts), Option<SearchPath>> {
+) -> Result<(T, Result<AliasTree, SeqDbError>, OldDbFiles), Option<SearchPath>> {
     // The working directory is read at most once by the removal (`LocalCopy::Noted`), as by dev's
     // (twice, as by dev's, for a rooted name in a working directory that `GetCwd` does not read):
     // where `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the
@@ -2658,7 +2715,13 @@ fn resolve_one_found<T>(
         let _ = cwd.set(ncbi_cwd_bytes());
     }
     let display_dir = host_display_dir(db_base, report_name);
-    let (found, taken) = SearchPath::find_db(search, &cwd, fix_delimiters(db_base), seqtype, take)?;
+    let name = fix_delimiters(db_base);
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:255-259
+    // `m_SkipLocal`: the working directory's volume of the name is taken before the one that the
+    // search path finds unless the name holds a path separator. makeblastdb's name is from the
+    // root, but where `GetCwd` does not read the working directory; makeprofiledb's is as typed.
+    let skip_local = name.contains(&SEPARATOR);
+    let (found, taken) = SearchPath::find_db(search, &cwd, name, seqtype, take)?;
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
@@ -2682,10 +2745,17 @@ fn resolve_one_found<T>(
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).
     let tree = resolver
-        .expand(&mut root, b"", b"-", std::slice::from_ref(&found), true)
+        .expand(
+            &mut root,
+            b"",
+            b"-",
+            std::slice::from_ref(&found),
+            skip_local,
+        )
         .map(|()| volumes_in_order(root));
-    let noted = resolver.noted.map(Noted::into_parts).unwrap_or_default();
-    Ok((taken, tree, noted))
+    let mut listed = resolver.noted.map(Noted::into_listed).unwrap_or_default();
+    listed.place = found;
+    Ok((taken, tree, listed))
 }
 
 /// Calls `visit` with the kind of each id list of the alias files of the tree `node`
@@ -2745,7 +2815,13 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   keeps them, and the run's later look-ups take them for absent
 //   (`OutputFolder::removal`), as NCBI's run finds them gone; a volume that is
 //   there only is found, as NCBI finds it, so an alias file that names it is
-//   removed with the volumes beside it.
+//   removed with the volumes beside it. That is the rule for the database
+//   being replaced, in the output's folder. Of a database found in another
+//   folder, which the command line did not name, the volumes that NCBI passes
+//   over for the current directory's (`OldDbFiles::passed_over`: one that an
+//   alias file names, or the database itself for a name without a path
+//   separator) are left as NCBI leaves them, and are there for the run's later
+//   look-ups.
 // * A volume named in an alias file that is neither in the current directory
 //   nor beside the alias file NCBI restarts along the search path (the
 //   working directory, `BLASTDB`, the registry's `[BLAST] BLASTDB`;
@@ -2801,7 +2877,7 @@ pub(super) fn list_volume_paths<T>(
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
 ) -> Option<VolumePaths<T>> {
-    let (taken, tree, (local_copies, restarted)) = resolve_one_found(
+    let (taken, tree, noted) = resolve_one_found(
         db_base, db_base, seqtype, local_copy, &NO_FILES, search, take,
     )
     .ok()?;
@@ -2810,8 +2886,7 @@ pub(super) fn list_volume_paths<T>(
         collect_alias_files(&tree.root, &mut alias_files);
         OldDbFiles {
             files: (tree.volumes, alias_files.into_iter().collect()),
-            local_copies,
-            restarted,
+            ..noted
         }
     });
     Some((taken, listed))
@@ -2827,15 +2902,21 @@ pub(crate) type VolumePaths<T> = (T, Result<OldDbFiles, SeqDbError>);
 /// The files of a database that its removal lists ([`find_volume_paths`]): its volumes beside
 /// the alias files that name them and those alias files (`files`), the volumes of the
 /// current directory (paths without extension) that NCBI's removal takes first for volumes that
-/// the alias files name (`local_copies`), which [`OutputFolder::removal`] keeps, and the volumes
-/// and alias files that NCBI's restart of a name along the search path finds other than by the
-/// name's spelling (`restarted`: in a directory of `BLASTDB` or of the registry's
-/// `[BLAST] BLASTDB`), which [`OutputFolder::removal`] keeps outside the output's folder.
+/// the alias files name, or for the name itself where it holds no path separator
+/// (`local_copies`), which [`OutputFolder::removal`] keeps (but the one of the output's own name,
+/// where the database found lies in another folder), those of `files` that NCBI passes over for
+/// them (`passed_over`), which it leaves where the database found lies outside the output's
+/// folder, and the volumes and alias files that NCBI's restart of a name along the search path
+/// finds other than by the name's spelling (`restarted`: in a directory of `BLASTDB` or of the
+/// registry's `[BLAST] BLASTDB`), which [`OutputFolder::removal`] keeps outside the output's
+/// folder; `place` is the path where the search path found the name.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OldDbFiles {
     pub(crate) files: DbFiles,
     pub(crate) local_copies: Vec<Vec<u8>>,
+    pub(crate) passed_over: Vec<Vec<u8>>,
     pub(crate) restarted: DbFiles,
+    pub(crate) place: Vec<u8>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1594

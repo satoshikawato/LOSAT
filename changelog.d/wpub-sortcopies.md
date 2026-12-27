@@ -63,7 +63,7 @@
 - A hit that shows a database sequence whose ID NCBI BLAST+ finds as a query (`-parse_deflines`)
   together with another sequence whose ID matches it: in the query-anchored reports (`-outfmt` 1 to
   4) the other sequence now has its own letters, as in NCBI BLAST+, and a report on which NCBI
-  BLAST+ crashes is refused before anything is written.
+  BLAST+ crashes is refused with a message that names the sequence, before any of its alignments.
 - With the prefetch of the sequences off (`PRE_FETCH_SEQS_LIMIT`), a database ID that matches two
   sequences read before it (such as `gb|X00001|` after `gb|X00001.1|` and `gb|X00001.2|`) now shows
   the one with the higher version in every format, as NCBI BLAST+ does; LOSAT took the one read

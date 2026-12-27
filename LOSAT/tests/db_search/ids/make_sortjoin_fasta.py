@@ -55,6 +55,9 @@ Queries of the line WPUB S49, for these databases:
   psort_qf.faa                Q1 as `psq1`, then its residues 1-159 as gb|JHT00001.3|: NCBI finds the second record's id
                               as this query with -parse_deflines
   nsort_qf.fna                N1 as gb|JHT00001.3|
+Line WPUB S50:
+  psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
+  psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
 
 `psort_pdb1.faa` and `psort_pdb2.faa` (line WPUB S47): the letters of the three as `-subject` records with PDB ids, for
 `-parse_deflines`. An id without a chain matches both chains, and the chains do not match each other. With `psort_q.faa`
@@ -173,6 +176,8 @@ def main() -> int:
         f">{ends[2][0]}\n{wrap(''.join(pair[0] for pair in ends[2][1]))}>psq1b query one, start\n{wrap(q1[:95])}")
     (out / "psort_qf.faa").write_text(
         f">psq1 plain query\n{wrap(q1)}>gb|JHT00001.3| another query\n{wrap(q1[:159])}")
+    (out / "psort_qe.faa").write_text(f">psq1e query one, end and start\n{wrap(q1[100:145] + q1[:60])}")
+    (out / "psort_qm.faa").write_text(f">psq1m query one, middle\n{wrap(q1[34:90])}")
     (out / "nsort_qf.fna").write_text(f">gb|JHT00001.3| query one\n{wrap(''.join(n1))}")
     for name, ids in (("psort_pdb1.faa", ("AA", "", "BB")), ("psort_pdb2.faa", ("", "AA", "BB"))):
         (out / name).write_text("".join(

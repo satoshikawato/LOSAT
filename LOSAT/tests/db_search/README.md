@@ -1248,12 +1248,20 @@ of `ids/make_sortjoin_fasta.py`):
 - Row `db.sortjoin.psiblast.pf1.held.6.qcov.reject` (`psort_hr`: `gb|JHT00001|`, then `gb|JHT00001.1|`; `psort_qb.faa`):
   the first query loads `gb|JHT00001|`, the second finds both, and NCBI counts them as one hit in `qcovs`. They are not
   copies, so LOSAT refuses the report.
-- Rows `db.sortjoin.<program>.*found*.reject` (`psort_h2`, `nsort_h2`, `psort_so`; `psort_qf.faa`, `nsort_qf.fna`;
+- Row `db.sortjoin.blastp.pf1.end.sp2.0.reject` (`psort_hr`; `psort_qe.faa`; `-sorthsps 2`): NCBI loads the sequences in
+  the order of the sorted alignments, `gb|JHT00001|` first, and shows two records in one hit. LOSAT refuses the report
+  after its prolog.
+- Row `db.sortjoin.blastp.pf1.mid.1` (`psort_h2`; `psort_qm.faa`): `gb|JHT00001|` is read as `gb|JHT00001.1|`, and the one
+  row of both shows that sequence's letters also past the end of its own alignment.
+- Rows `db.sortjoin.<program>.*found*` (`psort_h2`, `nsort_h2`, `psort_so`; `psort_qf.faa`, `nsort_qf.fna`;
   `-parse_deflines`): the query `gb|JHT00001.3|` is what NCBI finds for the subject `gb|JHT00001|`, and not for
-  `gb|JHT00001.1|`, the other subject of the same hit. NCBI's reports then name the hit after the first of its sorted
-  alignments or leave rows out (BLASTX and PSIBLAST with the prefetch off, BLASTP and TBLASTN with a batch for each
-  query, BLASTX `-sorthsps 2` in the default environment); LOSAT refuses the pair by name. On `psort_so` NCBI's BLASTX
-  crashes in outfmt 1 (`.blastx.found.so.1.reject`).
+  `gb|JHT00001.1|`, the other subject of the same hit. NCBI's reports name the hit after the first of its sorted
+  alignments, and their query-anchored rows show each subject's own letters (BLASTX and PSIBLAST with the prefetch off,
+  BLASTP and TBLASTN with a batch for each query, BLASTX `-sorthsps 2` in the default environment). On `psort_so` NCBI's
+  BLASTX crashes in outfmt 1: LOSAT refuses it after the prolog (`.blastx.found.so.1.reject`).
+- Row `db.sortjoin.blastp.pdb1.sp2.0` (`-subject ids/psort_pdb1.faa`, `-parse_deflines -sorthsps 2`, the default
+  environment): `pdb|1ABC|AA` is found first, but the hit has the name of `pdb|1ABC|`, whose alignment starts first in
+  the query.
 
 Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
 `runend/q_ej*` of `runend/make_runend.py`): LOSAT does not refuse two such records of a query that the run never

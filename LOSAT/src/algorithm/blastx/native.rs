@@ -971,6 +971,7 @@ fn run_inner(
                 results,
                 options.gapped,
                 asks,
+                &BatchScopes::loads_of(queries, &|| batch_scopes.of_batch(queries)),
                 (&mut posts, None),
             )
             .inspect_err(drop_held)?,
@@ -1382,6 +1383,7 @@ pub(super) fn batch_titles(
     results: &mut [BatchResults],
     gapped: bool,
     asks: ReportedAsks,
+    scope: &crate::algorithm::common::database::LoadScope<'_>,
     (diagnostics, archive): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
@@ -1450,7 +1452,7 @@ pub(super) fn batch_titles(
         }
     };
     database
-        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles))?
+        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), scope)?
         .write(diagnostics, archive)?;
     Ok(Some(titles))
 }
@@ -1760,13 +1762,34 @@ impl<'a> BatchScopes<'a> {
         scope
     }
 
+    /// Whether NCBI's scope holds the records `queries` by their own ids (`-parse_deflines`;
+    /// `query_batch::index_of_shown`'s test).
+    fn named(queries: &[FastaRecord]) -> bool {
+        queries
+            .first()
+            .is_some_and(|record| record.believed().is_some())
+    }
+
+    /// The scope `make` ([`BatchScopes::of_batch`]) as the loads of the batch of the records
+    /// `queries` ask it.
+    pub(super) fn loads_of<'s>(
+        queries: &[FastaRecord],
+        make: &'s dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> crate::algorithm::common::database::LoadScope<'s> {
+        crate::algorithm::common::database::LoadScope::new(Self::named(queries), make)
+    }
+
     /// The batch of the records `queries` was reported: in outfmt 5 its records stay in the scope
-    /// of the batches after it, where a prefetch of the run can stop.
+    /// of the batches after it, where a prefetch of the run can stop or the loads of its batches
+    /// ask the scope (`common::database::LoadScope`).
     pub(super) fn reported(&self, queries: &[FastaRecord]) {
         let Some(database) = self.database else {
             return;
         };
-        if !*self.keeps.get_or_init(|| database.prefetch_can_stop()) {
+        if !Self::named(queries)
+            && !database.db.other_given()
+            && !*self.keeps.get_or_init(|| database.prefetch_can_stop())
+        {
             return;
         }
         let batch =

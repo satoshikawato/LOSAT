@@ -453,6 +453,10 @@ impl ArchiveBatch<'_> {
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
                         ReportedAsks::of_archive(options),
+                        &crate::algorithm::common::database::LoadScope::new(
+                            false,
+                            &Default::default,
+                        ),
                         (&mut *diagnostics, Some(handle)),
                     )? {
                         None => ReportedSubjects::default(),

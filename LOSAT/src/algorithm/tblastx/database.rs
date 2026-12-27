@@ -212,22 +212,29 @@ impl TblastxDatabase {
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
     /// its loads (what the run's reports read, and the batch's distinct subjects,
     /// `shared::BatchSubjects`, whose records are in `titles`), apart: a batch whose prefetch
-    /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
+    /// stops writes the Seq-aligns' alone; `scope`: the batch's queries, which NCBI's scope finds
+    /// before it loads a subject with their id (`shared::batch_title_parts`, asked before the batch's
     /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
         (title_reads, subjects, titles): (shared::TitleReads, &[u32], &DatabaseTitles),
+        scope: &shared::LoadScope<'_>,
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            (title_reads, subjects, &|ordinal| {
-                titled_parsed(titles, ordinal as usize)
-            }),
+            (
+                title_reads,
+                subjects,
+                shared::ParsedOf {
+                    named: scope.named,
+                    of: &|ordinal| scope.load_of(titled_parsed(titles, ordinal as usize)),
+                },
+            ),
             self.program,
         )
     }

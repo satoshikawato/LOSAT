@@ -1888,7 +1888,8 @@ pub enum BlobHeld {
     /// Nowhere: the prefetch loads it.
     Out,
     /// Held or not, by an order of NCBI's that LOSAT does not know (a release of more than the
-    /// cache holds).
+    /// cache holds), or after a load of a sequence that it cannot name
+    /// ([`SeqDb::note_unsure_blobs`]).
     Unsure,
 }
 
@@ -1957,6 +1958,9 @@ struct BlobCache {
     /// The subjects that a batch's prefetch loaded in a run whose formatter keeps its scope
     /// (`batch_kept`).
     kept: rustc_hash::FxHashSet<u32>,
+    /// Whether a load kept the blob of a sequence that LOSAT cannot name
+    /// ([`SeqDb::note_unsure_blobs`]): no answer after it is known.
+    unsure: bool,
 }
 
 /// The subjects of one batch's release that NCBI's cache of released blobs may still hold
@@ -2002,6 +2006,9 @@ impl BlobCache {
 
     /// The reset after a batch releases its subjects.
     fn release(&mut self, subjects: &[u32]) {
+        if self.unsure {
+            return;
+        }
         self.releases
             .retain(|release| !(release.listed.is_empty() && release.subjects.is_empty()));
         // The reset releases the batch's subjects, in an order that LOSAT does not know: the
@@ -2040,7 +2047,9 @@ impl BlobCache {
         subjects
             .iter()
             .map(|&ordinal| {
-                if self.kept.insert(ordinal) {
+                if self.unsure {
+                    BlobHeld::Unsure
+                } else if self.kept.insert(ordinal) {
                     BlobHeld::Out
                 } else {
                     BlobHeld::Held
@@ -2052,6 +2061,9 @@ impl BlobCache {
     /// Where the cache holds the blob of `ordinal` as a batch's prefetch asks for it; it leaves
     /// the cache, locked again.
     fn take(&mut self, ordinal: u32) -> BlobHeld {
+        if self.unsure {
+            return BlobHeld::Unsure;
+        }
         let Some(release) = self.releases.iter_mut().find_map(|release| {
             release.subjects.extend(release.listed.drain(..));
             release.subjects.remove(&ordinal).then_some(release)
@@ -5597,6 +5609,20 @@ impl SeqDb {
                 caches.blobs.kept.extend(subjects);
             } else {
                 caches.blobs.prefetch(subjects);
+            }
+        });
+    }
+
+    /// Notes that a load kept the blob of a sequence that LOSAT cannot name (one of several that
+    /// hold the Seq-align id, `algorithm::common::database::LoadedRecords`): whether NCBI's data
+    /// source holds the blob of any sequence is not known for the rest of the run
+    /// ([`BlobHeld::Unsure`]).
+    #[cold]
+    pub fn note_unsure_blobs(&self) {
+        self.with_title_caches(|caches| {
+            caches.blobs = BlobCache {
+                unsure: true,
+                ..Default::default()
             }
         });
     }

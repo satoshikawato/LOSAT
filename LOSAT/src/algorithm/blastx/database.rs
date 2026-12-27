@@ -225,21 +225,31 @@ impl BlastxDatabase {
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
     /// its loads (what the run's reports read, and the batch's `titles`, with its distinct
     /// subjects; `shared::batch_title_posts`, asked before the batch's prefetch:
-    /// the run's record as it is, `shared::PrefetchLookups::now`).
+    /// the run's record as it is, `shared::PrefetchLookups::now`). `scope`: the batch's queries,
+    /// which NCBI's scope finds before it loads a subject with their id.
     pub(crate) fn batch_title_posts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
         (title_reads, titles): (shared::TitleReads, &BatchTitles),
+        scope: &shared::LoadScope<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_title_posts(
             &self.db,
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            (title_reads, &titles.subjects, &|ordinal| {
-                titles.parsed.get(&(ordinal as usize)).map(Arc::as_ref)
-            }),
+            (
+                title_reads,
+                &titles.subjects,
+                shared::ParsedOf {
+                    named: scope.named,
+                    of: &|ordinal| {
+                        let subject = titles.parsed.get(&(ordinal as usize));
+                        scope.load_of(subject.map(Arc::as_ref))
+                    },
+                },
+            ),
             self.program,
         )
     }

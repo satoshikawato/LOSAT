@@ -2051,7 +2051,7 @@ impl BlastnDatabase {
         loads: &mut Result<crate::report::diag_log::Posts>,
         title_reads: shared::TitleReads,
         hits_only: bool,
-        batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        batch_scope: &shared::LoadScope<'_>,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
@@ -2087,18 +2087,19 @@ impl BlastnDatabase {
             return Err(error);
         }
         // Asked before the batch's prefetch: the run's record as it is.
-        let scope = std::cell::OnceCell::new();
         let parts = shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
             Some(shared::PrefetchLookups::now(&self.taxdb)),
-            (title_reads, subjects.listed(), &|ordinal| {
-                titled_parsed(titles, ordinal as usize).filter(|subject| {
-                    let scope = scope.get_or_init(batch_scope);
-                    !scope.surely_finds(subject.reported_keys())
-                })
-            }),
+            (
+                title_reads,
+                subjects.listed(),
+                shared::ParsedOf {
+                    named: batch_scope.named,
+                    of: &|ordinal| batch_scope.load_of(titled_parsed(titles, ordinal as usize)),
+                },
+            ),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);

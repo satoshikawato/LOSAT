@@ -5548,6 +5548,13 @@ impl ParsedSubject {
         Some((other, kept))
     }
 
+    /// The other sequences of `db`, this subject's database, whose versions the lookup of its
+    /// Seq-align id compared (`SeqDb::version_reads`).
+    pub fn version_reads(&self, db: &crate::seqdb::SeqDb) -> Vec<u32> {
+        self.sequence
+            .map_or_else(Vec::new, |own| db.version_reads(own.ordinal()))
+    }
+
     /// Whether `sequence`, which NCBI's places give for this subject's Seq-align id, is not what
     /// the lookup gives (step 4 of [`ScopeWalk::load`]): another sequence than this record or the
     /// copy of it that the lookup gives, or this subject's own where the lookup gives another

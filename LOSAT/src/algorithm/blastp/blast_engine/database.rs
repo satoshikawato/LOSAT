@@ -4974,8 +4974,9 @@ impl ListedTitles<'_> {
         let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
         let parsed = |ordinal: u32| self.parsed.get(rank(ordinal)?)?.as_deref();
         let seen = self.seen();
-        // The subjects whose loads may read another sequence: not of a batch that loads none, nor
-        // one that the batch's scope finds as a query.
+        // What the load of a subject reads: its own record in a batch that loads none by its
+        // Seq-align id, nothing where the batch's scope finds it as a query (by the display id
+        // too: it is that id, or not known).
         let loaded_in = |batch: &std::ops::Range<usize>, ordinal: u32| {
             let listing = |rank: usize| {
                 let lists = hit_lists.get(batch.clone()).unwrap_or_default();
@@ -4989,8 +4990,20 @@ impl ListedTitles<'_> {
                         listing(rank).next().is_some() && seen.hides_ordinal(listing(rank), ordinal)
                     })
             };
-            parsed(ordinal).filter(|_| loads_subjects(batch.start) && !finds(ordinal))
+            match parsed(ordinal).filter(|_| loads_subjects(batch.start)) {
+                None => shared::LoadOf::Own,
+                Some(subject) if !finds(ordinal) => shared::LoadOf::Parsed(subject),
+                Some(subject)
+                    if subject
+                        .display_id()
+                        .is_none_or(|id| id == subject.alignment_id()) =>
+                {
+                    shared::LoadOf::Found
+                }
+                Some(subject) => shared::LoadOf::Unsure(subject),
+            }
         };
+        let named = seen.any();
         // The title reads of a batch's Seq-aligns and its distinct subjects.
         let aligned_in = |batch: &std::ops::Range<usize>| -> (Vec<u32>, shared::BatchSubjects) {
             if traceback.is_empty() {
@@ -5020,7 +5033,7 @@ impl ListedTitles<'_> {
             if title_reads != shared::TitleReads::Prefetched || run_ends {
                 return Ok(posts);
             }
-            if !db.other_given() {
+            if !db.other_given() && !named {
                 #[cfg(debug_assertions)]
                 self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
                 for subjects in &self.seq_aligns.subjects {
@@ -5030,16 +5043,18 @@ impl ListedTitles<'_> {
             }
         }
         for (batch, number) in batches {
-            let loaded = |ordinal: u32| loaded_in(batch, ordinal);
+            let loaded = shared::ParsedOf {
+                named,
+                of: &|ordinal: u32| loaded_in(batch, ordinal),
+            };
             let (reads, subjects) = aligned_in(batch);
             if !replaced {
-                let loads = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
-                db.prefetch_blobs(loads.kept());
+                shared::LoadedRecords::of(db, subjects.listed(), loaded).prefetch_blobs(db);
                 continue;
             }
             let title_reads = match delta_loads {
                 Some(loads) => {
-                    let read = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
+                    let read = shared::LoadedRecords::of(db, subjects.listed(), loaded);
                     let mut loads = loads.lock().expect("the batch's loads");
                     loads.extend(subjects.listed().iter().copied().map(HeaderLoad::own));
                     loads.extend(read.others);
@@ -5063,7 +5078,7 @@ impl ListedTitles<'_> {
                 reads.iter().copied(),
                 utf8,
                 Some(lookups.of_batch(number)),
-                (title_reads, subjects.listed(), &loaded),
+                (title_reads, subjects.listed(), loaded),
                 self.program,
             )?;
             // Before the next batch's reads. A batch that lists no subject loads none, so loads

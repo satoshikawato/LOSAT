@@ -648,16 +648,15 @@ fn run_inner(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
     // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
     // the reader added it to its scope)
-    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch, which
-    // only a stop of the prefetch asks (`BatchScopes::of_batch`): where a prefetch of the run can
-    // stop (review 5 of line DBID loadord, L2; the gate opens the database's lookup files once),
-    // which the reads at the formatter tell (above; the stream reads no record before its
-    // batches); and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
-    // `QueryStreamSettings::stream`).
+    // The records that `-query_loc` skips are kept for NCBI's scope of a batch, which a stop of
+    // its prefetch and the check of the reported sequences ask (`BatchScopes::of_batch`): against
+    // a database with parsed Seq-ids, which the reads at the formatter tell (above; the stream
+    // reads no record before its batches); and under `-parse_deflines` for the scopes of the
+    // queries (`add_batch_scope`, `QueryStreamSettings::stream`).
     query_stream.keep_skipped |= query_range.is_some()
         && database
             .as_ref()
-            .is_some_and(|database| database.prefetch_can_stop());
+            .is_some_and(|database| database.parsed_seqids());
     // `BL2SEQ_LEGACY` makes NCBI search each `-subject` sequence on its own and write the
     // bl2seq report; LOSAT refuses it before the search, where an empty query has already ended
     // the run as NCBI ends it (`Query is Empty!`, exit status 0).
@@ -1955,7 +1954,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             writers
                 .keeps_run_scope()
                 .then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
-            queries_before..queries_before + queries.len(),
+            super::input::input_numbers(queries).unwrap_or(0..usize::MAX),
         );
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,

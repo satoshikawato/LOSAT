@@ -1122,8 +1122,8 @@ impl<'a> BatchQueries<'a> {
     /// generated id is held (`Ok(Some)`): the caller gives it after the batch's prefetch, whose
     /// error or refusal comes first, as NCBI's prefetch (`LoadSequencesToScope`) runs before the
     /// formatter that takes the query for the sequence: a lookup that fails on a file there stops
-    /// the run with NCBI's error (`db.ldo.*.q1two.6`), and LOSAT's refusal of a stop that NCBI may
-    /// not make keeps its place (`db.ldo.bx.query.6`, `db.ldo.tn.query.6`). A `-parse_deflines`
+    /// the run with NCBI's error (`db.ldo.*.q1two.6`), and the messages of the batch's loads come
+    /// first (`db.ldo.bx.query.6`, `db.ldo.tn.query.6`). A `-parse_deflines`
     /// refusal comes at once, in its place before the prefetch (line RG-KB item 12), whose notes
     /// (`FoundShown`) the batch's later checks read; where every format of the call (`refusals`,
     /// each as `query_bioseq::per_format` left it) has failed alone there or before, the call

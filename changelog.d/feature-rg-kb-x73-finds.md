@@ -15,3 +15,10 @@
   id and the id of a query because the taxonomy database (`taxdb.bti`, `taxdb.btd`) is damaged: NCBI
   takes the query's record and reads no taxonomy for it, as `blastp`, `blastn` and `tblastx` already
   did.
+- `blastx` and `rpstblastn` with `-query_loc`, without `-parse_deflines`: where the range starts past
+  the end of a query and leaves that query out, and the database (made with `-parse_seqids`) has a
+  sequence whose id is the one that BLAST+ gives to a query of the file (`Query_2` for the second),
+  LOSAT 0.2.0 wrote a table (`-outfmt 6`, `7`, `10`) or an organism report (`18`) with
+  that sequence's title, length or tax id and exit status 0, where NCBI takes the query for the
+  sequence and writes the query's, or stops with an error. LOSAT now refuses such a run with a
+  message that names the sequence, as it does without `-query_loc`.

@@ -188,6 +188,20 @@ pub fn shown_ids(
         }))
 }
 
+/// The input records of the reader batch `records`, those that the range skipped included, as the
+/// numbers `N` of their generated ids `Query_N` count them
+/// (`query_batch::GeneratedQueries::new`): the numbers go on over a skipped record, so they are
+/// not the places of the searched queries. `None` for a batch without such an id.
+pub fn input_numbers(records: &[FastaRecord]) -> Option<std::ops::Range<usize>> {
+    let skipped = records.first().and_then(|first| first.skipped.as_deref());
+    let skipped = skipped.unwrap_or_default();
+    let number = |id: &String| crate::seqid::relation::generated_text_number(id.as_bytes());
+    let ends = [records.first(), records.last()].map(|record| number(&record?.internal_id));
+    let skipped = [skipped.first(), skipped.last()].map(|record| number(&record?.internal_id));
+    let numbers = || ends.into_iter().chain(skipped).flatten();
+    Some(numbers().min()? - 1..numbers().max()?)
+}
+
 /// Attaches the records of a reader batch that the range skipped (`skipped`, taken) to the
 /// batch's first record `records` (`FastaRecord::skipped`); a batch of no record (NCBI's query
 /// factory refuses it, `Empty CBlastQueryVector`) drops them.

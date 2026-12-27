@@ -1191,7 +1191,7 @@ pub(super) struct QueryScan {
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
     /// The queries of the batches read (every query of the run where the read ends at the end of
-    /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
+    /// the file), those that `-query_loc` skips included: with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
     /// the run (`native::reported_batch`, line RG item X7-1).
     pub queries: usize,
 }
@@ -1238,6 +1238,7 @@ pub(super) fn prescan_queries(
         QueryScan::default()
     } else {
         let (mut stream, ids) = settings.stream_in_copy(file, Default::default());
+        stream.keep_skipped |= range.is_some();
         // The command line's one format fails the run (`FormatRefusal::FailsCall`).
         let mut run_formats = [crate::api::local_blast::FormatRefusal::FailsCall];
         let mut run_refusals = &mut run_formats[..];
@@ -1357,6 +1358,8 @@ pub(super) fn scan_queries(
     // The input records of the batches added to the scopes (`input::scope_records`), whose
     // numbers the finds of the `-subject` records read.
     let mut inputs = 0usize;
+    // The last generated id's number of the batches read (`QueryScan::queries`).
+    let mut numbered = None;
     let mut held: Vec<Result<()>> = Vec::new();
     // The batches added to the scopes, and the refusals of the batches: those that the run's XML
     // failure for its matrix name may take (`ScopeRefusal::xml_takes`), after which the read goes
@@ -1367,6 +1370,7 @@ pub(super) fn scan_queries(
         if !super::archive::written_batch(batch, options) {
             anyhow::bail!("NCBI stops the run at this batch");
         }
+        numbered = super::input::input_numbers(batch).map_or(numbered, |numbers| Some(numbers.end));
         if let Some(scopes) = query_scopes.as_mut() {
             let ordered = super::input::scope_records(batch);
             let added = scopes.add_batch_records(
@@ -1457,7 +1461,7 @@ pub(super) fn scan_queries(
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
-    scan.queries = written;
+    scan.queries = numbered.unwrap_or(written);
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::blastx::args::ProgramName;
-use crate::algorithm::blastx::input::{scope_records, shown_ids};
+use crate::algorithm::blastx::input::{input_numbers, scope_records, shown_ids};
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::RecordPlacement;
 use std::path::Path;
@@ -333,8 +333,17 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     };
     assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
     assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);
-    // A run whose prefetch cannot stop keeps none of them (review 5 of line DBID loadord, L2);
-    // the numbers stay.
+    // The skipped `b` counts among the batch's input records, so the second batch starts after
+    // four records, not after the two searched ones: the generated ids that NCBI's scope holds at
+    // each batch's prefetch.
+    let numbers: Vec<_> = batches.iter().map(|batch| input_numbers(batch)).collect();
+    assert_eq!(numbers, [Some(0..3), Some(3..5)]);
+    // Records skipped at a batch's ends count too.
+    let ends = batches_of(b">a\nAC\n>b\nACGTACGT\n>c\nAC\n", Some(&range), 100, true);
+    assert_eq!(input_numbers(&ends[0]), Some(0..3));
+    assert_eq!(input_numbers(&[]), None);
+    // A run that asks no scope of its records keeps none of them (review 5 of line DBID loadord,
+    // L2); the numbers stay.
     let unkept = batches_of(data, Some(&range), 15, false);
     assert_eq!(ids(&unkept[0]), ["Query_1", "Query_3"]);
     assert_eq!(ids(&unkept[1]), ["Query_4", "Query_5"]);

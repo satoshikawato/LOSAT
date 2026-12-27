@@ -916,14 +916,14 @@ fn write_run(
         Some(_) => 0,
         None => super::empty_rows::query_letters_around(search_options, subjects),
     };
-    // The records that `-query_loc` skips, for NCBI's scope of a batch's prefetch, where a
-    // prefetch of the run can stop, and under `-parse_deflines` for the scopes of the queries
-    // (as the command line's reader, `native`).
+    // The records that `-query_loc` skips, for NCBI's scope of a batch against a database with
+    // parsed Seq-ids, and under `-parse_deflines` for the scopes of the queries (as the command
+    // line's reader, `native`).
     let keep_skipped = query_range.is_some()
         && (parse_deflines
             || database
                 .as_ref()
-                .is_some_and(|run| run.database.prefetch_can_stop()));
+                .is_some_and(|run| run.database.parsed_seqids()));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264 (cited at
     // `native::run_inner`'s `batch_take`)
     // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch

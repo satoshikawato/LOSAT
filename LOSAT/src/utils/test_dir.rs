@@ -2,8 +2,8 @@
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
 //! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
 //! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
-//! as NCBI's code writes it on the platform (`ncbi_platform_path`), a link to a directory of
-//! 0 bytes (`link_a_directory_of_0_bytes`), and a named pipe (`make_fifo`).
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`, `ncbi_mapped_path`), a link to
+//! a directory of 0 bytes (`link_a_directory_of_0_bytes`), and a named pipe (`make_fifo`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
@@ -255,4 +255,15 @@ pub(crate) fn name_in_dir<'a>(file: &'a str, dir: &std::path::Path) -> Option<&'
 /// elsewhere. A part that NCBI's code writes as it was given (a name as typed) is not passed.
 pub(crate) fn ncbi_platform_path(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5735-5756
+/// `path` as NCBI's text "To be memory mapped the file must exist: '<path>'" writes it on this
+/// platform: every `\` is `/` on Windows; unchanged elsewhere.
+pub(crate) fn ncbi_mapped_path(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    }
 }

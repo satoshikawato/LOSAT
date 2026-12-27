@@ -93,18 +93,19 @@ fn check_call_of(
     qr: usize,
     d: i32,
 ) {
-    check_call_word(matrix, 3, block, subject, sl, sr, qr, d);
+    check_call_word(matrix, 3, block, subject, sl as i32, sr, qr, d);
 }
 
 /// [`check_call_of`] with the word size `w`: the run-time word loop ([`two_hit`]) and the
-/// instance with `w` a constant ([`two_hit_of`]) against the reference's `word_size` `w`.
+/// instance with `w` a constant ([`two_hit_of`]) against the reference's `word_size` `w`. `sl`,
+/// the first hit's offset, may be below 0, as the reference's `Int4`.
 #[allow(clippy::too_many_arguments)]
 fn check_call_word(
     matrix: ScoringMatrix,
     w: usize,
     block: &[u8],
     subject: &[u8],
-    sl: usize,
+    sl: i32,
     sr: usize,
     qr: usize,
     d: i32,
@@ -112,10 +113,9 @@ fn check_call_word(
     let q = query_of(matrix, block, &[d], w).expect("block on the path");
     let s = XSentSubject::new(subject).expect("subject on the path");
     let raw = &subject[1..subject.len() - 1];
-    let expect = extend_two_hit(matrix, block, raw, sl as i32, sr, qr, d, w);
+    let expect = extend_two_hit(matrix, block, raw, sl, sr, qr, d, w);
     // SAFETY: d is in 1..=127 (checked by `query_of`); `two_hit_of`'s `W` is `w`.
     let (got, got_of) = unsafe {
-        let sl = sl as i32;
         let got_of = match w {
             1 => two_hit_of::<1>(&q, s, sl, sr, qr, d),
             2 => two_hit_of::<2>(&q, s, sl, sr, qr, d),
@@ -171,11 +171,7 @@ fn check_pair_word(
         // offsets up to the lengths, so that some words do not fit (the early return)
         let qr = rng.below(block.len() as u64 + 1) as usize;
         let sr = rng.below(slen as u64 + 1) as usize;
-        let sl = if sr > 0 {
-            rng.below(sr as u64 + 4) as usize
-        } else {
-            0
-        };
+        let sl = rng.below(sr as u64 + 8) as i32 - 4;
         check_call_word(matrix, w, block, subject, sl, sr, qr, d);
     }
     calls as u64
@@ -617,4 +613,48 @@ fn sentinel_extension_equals_the_reference_for_every_word_size() {
         }
     }
     assert!(compared >= 8 * 7 * 24 * 90);
+}
+
+/// Every word of up to five letters whose pairs score -4, -1, 0, 1 or 5, after flanks that go on
+/// up, down or level, at the start of the sequences and inside them, with X-drops at and around
+/// the falls inside a word: the left walk taken up before the word (or, where it may stop inside
+/// it, from its best down) gives the reference's result, ties for the best position included.
+#[test]
+fn the_left_walk_taken_up_before_the_word_equals_the_reference() {
+    // pairs of codes with those scores in BLOSUM62
+    let score = crate::utils::matrix::blosum62_score_ncbistdaa_direct;
+    let pairs: Vec<(u8, u8)> = [-4, -1, 0, 1, 5]
+        .into_iter()
+        .map(|t| {
+            (1..24u8)
+                .flat_map(|q| (1..24u8).map(move |s| (q, s)))
+                .find(|&(q, s)| score(q, s) == t)
+                .expect("a pair with the score")
+        })
+        .collect();
+    let mut compared = 0u64;
+    for w in 1..=5usize {
+        for word in 0..pairs.len().pow(w as u32) {
+            // the flanks before the word: none, or three pairs of one score
+            for flank in 0..=pairs.len() {
+                let before = if flank < pairs.len() { 3 } else { 0 };
+                let letters: Vec<(u8, u8)> = std::iter::repeat_n(flank % pairs.len(), before)
+                    .chain((0..w).map(|i| word / pairs.len().pow(i as u32) % pairs.len()))
+                    .chain([4])
+                    .map(|i| pairs[i])
+                    .collect();
+                let block: Vec<u8> = letters.iter().map(|p| p.0).chain([0]).collect();
+                let subject: Vec<u8> = std::iter::once(0)
+                    .chain(letters.iter().map(|p| p.1))
+                    .chain([0])
+                    .collect();
+                for d in [1, 4, 5, 8, 16] {
+                    let m = ScoringMatrix::Blosum62;
+                    check_call_word(m, w, &block, &subject, 0, before, before, d);
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared, (5 + 25 + 125 + 625 + 3125) * 6 * 5);
 }

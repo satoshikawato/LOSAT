@@ -21,6 +21,7 @@ import {
   flagGiven,
   hitLimits,
   orientation,
+  querySpan,
   sortHsps,
   sortSubjects,
   windowAround,
@@ -60,6 +61,8 @@ interface Spec {
   readonly out0?: { readonly heading?: string; readonly section?: string };
   /** NCBI's table has no row for the subject (at its first HSP). */
   readonly noValues?: true;
+  /** The query has no letters (at the subject's first HSP): no Query Cover, its text `N/A` (NCBI's tabular qcovs). */
+  readonly noCover?: true;
 }
 
 const SPECS: readonly Spec[] = [
@@ -80,11 +83,12 @@ function subjectLines(specs: readonly Spec[]): Uint8Array {
     groups.set(key, [...(groups.get(key) ?? []), spec]);
   }
   const lines = [...groups.values()].map((hsps) => {
-    const { q, s, round, occurrence, noValues } = hsps[0]!;
+    const { q, s, round, occurrence, noValues, noCover } = hsps[0]!;
     const best = hsps.reduce((a, b) => (b.bits > a.bits ? b : a));
     const total = hsps.reduce((sum, hsp) => sum + hsp.bits, 0);
-    const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
-    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
+    const cover = noCover ? null : 10 * (s + 1);
+    const numbers = { max_score: best.bits, total_score: total, query_cover: cover, e_value: best.e, percent_identity: 90 + s };
+    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: cover === null ? 'N/A' : `${cover}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
     const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
     return JSON.stringify({
       q_idx: q,
@@ -312,11 +316,10 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     results.selectSubject(2);
     await settle();
     expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
-    const plain = (html: string) => html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
-    const alignments = plain(await renderHtml(AlignmentsView, { results, state: results.state.get() }));
+    const alignments = plainHtml(await renderHtml(AlignmentsView, { results, state: results.state.get() }));
     expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
     expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
-    const notice = plain(await renderHtml(ResultNotices, { state })).replace(/<[^>]*>/g, '');
+    const notice = shownText(await renderHtml(ResultNotices, { state }));
     expect(notice).toContain("The run's outfmt 0 holds the alignments of 2 subjects of this query's 3 (-num_alignments: 250 for each pattern occurrence, or");
     expect(notice).toContain(`The description and alignments of the other subject are not shown: ${PHI_WHY}`);
     const hidden = state.subjects.find((s) => s.sIdx === 0)!;
@@ -400,11 +403,11 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     await results.open('r1');
     results.selectRound(1);
     const state = results.state.get();
-    const second = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[1]! });
+    const second = withoutComments(await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[1]! }));
     expect(second).toContain('data-occurrence="2"');
-    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
+    expect(second).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
     // A space between the caption and the count: Vue drops the whitespace between two elements on separate lines.
-    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/at position 209<\/span> <span[^>]*data-testid="subject-count"[^>]*>2 shown</);
+    expect(second).toMatch(/at position 209<\/span> <span[^>]*data-testid="subject-count"[^>]*>2 shown</);
     expect(second).not.toContain('subject-none');
     // Every row has its values: no cell says that NCBI's table has no row for the subject.
     expect(second).toContain('5.8 bits');
@@ -432,8 +435,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
       results.selectRound(1);
       const state = results.state.get();
       expect(state.outfmt0Subjects).toBe(0);
-      const html = await renderHtml(ResultNotices, { state });
-      return html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+      return plainHtml(await renderHtml(ResultNotices, { state }));
     };
     const html = await notices(PHI_ARGV);
     expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
@@ -1265,6 +1267,15 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
 function shownText(html: string): string {
   return htmlShownText(html).replace(/\s+/g, ' ').trim();
 }
+/** Rendered HTML without the comments that Vue writes around fragments and conditions (`<!--[-->`, `<!---->`). */
+function withoutComments(html: string): string {
+  const [first, ...rest] = html.split('<!--');
+  return first + rest.map((part) => part.slice(part.indexOf('-->') + 3)).join('');
+}
+/** Rendered HTML with its tags: Vue's comments out, white space as one space, quotes as characters. */
+function plainHtml(html: string): string {
+  return withoutComments(html).replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+}
 function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
@@ -1890,6 +1901,58 @@ describe('ResultsBrowser', () => {
       // Empty to the eye (the words are visually hidden), with the words as its title.
       expect(cell(1, field), field).toMatch(new RegExp(`^<span [^>]*title="${words}"[^>]*><span class="visually-hidden">${words}</span></span>`));
       expect(cell(0, field), field).not.toContain('No value');
+    }
+  });
+
+  it("shows Query Cover N/A, as NCBI's tabular qcovs, where the query has no letters", async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 0, s: 1, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    expect(results.state.get().subjects.find((s) => s.sIdx === 1)!.values?.query_cover).toBeNull();
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const cell = (sIdx: number, field: string) => {
+      const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
+      const at = row.indexOf(`data-field="${field}"`);
+      return row.slice(row.lastIndexOf('<span', at), row.indexOf('role="gridcell"', at));
+    };
+    // The engine's text with its title, as every other value: not the cells of a subject without a row in NCBI's table.
+    expect(cell(1, 'querycover')).toMatch(/^<span [^>]*title="N\/A"[^>]*>N\/A(?:<!---->)?<\/span>/);
+    expect(cell(1, 'maxscore')).toMatch(/^<span [^>]*title="95 bits"[^>]*>95 bits(?:<!---->)?<\/span>/);
+    expect(cell(0, 'querycover')).toMatch(/^<span [^>]*title="10%"[^>]*>10%(?:<!---->)?<\/span>/);
+    expect(html).not.toContain('No value');
+  });
+
+  it('spans the positions of the HSPs in the pictures where the query has no letters, else its length', () => {
+    const specs: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+      { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [230, 200, 51, 81] },
+      { q: 0, s: 1, round: 2, bits: 50, e: 1e-16, coords: [5, 380, 1, 41] },
+    ];
+    const index = buildResultIndex(hspTable(makeRun(specs).records));
+    // The arguments that the Graphic Summary and the Dot Plot give: the state's query and round, the last round without one.
+    expect([querySpan(index, 0, 1, 0), querySpan(index, 0, 2, 0), querySpan(index, 0, undefined, 0)]).toEqual([230, 380, 380]);
+    expect([querySpan(index, 0, 1, 398), querySpan(undefined, 0, 1, 398)]).toEqual([398, 398]);
+    // A query without HSPs, no selected query, and results that are not loaded.
+    expect([querySpan(index, 1, 1, 0), querySpan(index, undefined, 1, 0), querySpan(undefined, 0, 1, 0)]).toEqual([1, 1, 1]);
+  });
+
+  it('keeps the engine order by Query Cover in both directions where the query has no letters', async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 2, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+        { q: 0, s: 0, bits: 60, e: 1e-10, coords: [1, 50, 101, 150], noCover: true },
+        { q: 0, s: 1, bits: 50, e: 1e-16, coords: [5, 45, 1, 41], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    const subjects = () => results.state.get().subjects.map((s) => s.sIdx);
+    for (const descending of [false, true]) {
+      results.setSubjectSort({ key: 'query_cover', descending });
+      expect(subjects(), `${descending}`).toEqual([2, 0, 1]);
     }
   });
 

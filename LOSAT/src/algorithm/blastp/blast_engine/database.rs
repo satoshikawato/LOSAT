@@ -2515,13 +2515,6 @@ pub(super) struct HeldTitles {
     prefetch_warning: shared::PrefetchWarning,
 }
 
-impl HeldTitles {
-    /// The subjects with parsed Seq-ids (`ListedTitles::parsed`).
-    pub(super) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
-        &self.parsed
-    }
-}
-
 impl ListedTitles<'_> {
     /// The first query of the batch whose read LOSAT refused (`title_refusal`), where one did.
     pub(super) fn refused_batch(&self) -> Option<usize> {

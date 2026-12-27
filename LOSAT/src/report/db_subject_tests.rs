@@ -6194,14 +6194,6 @@ fn a_read_that_the_places_give_the_subject_itself_takes_its_letters_where_the_lo
     assert_eq!(walk.load(&s), HitLoad::Placed);
 }
 
-fn refseq(accession: &str, version: i32) -> ParsedSeqId {
-    ParsedSeqId::Other(crate::seqid::model::TextseqId {
-        accession: Some(accession.as_bytes().to_vec()),
-        version: Some(version),
-        ..Default::default()
-    })
-}
-
 /// Line PS, PS15b-7 (S1): H (`gi|5301|ref|NP_100001.1|`, sequence 0), S (`ref|NP_100001.1|` with
 /// a second line `ref|NP_200001.1|`, sequence 1) and T (`ref|NP_200001.1|`, sequence 2). S's
 /// Seq-align id is on H's line, and its lookup gives H; T's is on S's second line, and its lookup

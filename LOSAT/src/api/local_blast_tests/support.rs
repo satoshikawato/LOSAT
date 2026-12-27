@@ -510,6 +510,15 @@ pub(super) fn assert_marked_receivers_as_alone(
     argv: &[&str],
     marked: &[(&str, bool)],
 ) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
+    let (called, later) = call_with_receivers_as_alone(argv, marked);
+    (called.refused, later)
+}
+
+/// The call that [`assert_marked_receivers_as_alone`] checks, with each format's receiver.
+pub(super) fn call_with_receivers_as_alone(
+    argv: &[&str],
+    marked: &[(&str, bool)],
+) -> (Called, Vec<Vec<u8>>) {
     let formats: Vec<&str> = marked.iter().map(|&(outfmt, _)| outfmt).collect();
     let mut later = vec![Vec::new(); formats.len()];
     let called = search_owned(argv, marked, false, Some(&mut later), None);
@@ -551,7 +560,7 @@ pub(super) fn assert_marked_receivers_as_alone(
             "{what}: outfmt {outfmt} alone as the call's text of it"
         );
     }
-    (called.refused, later)
+    (called, later)
 }
 
 /// The call of `argv` whose first batch's query hits a sequence that outfmt 6's and 0's prefetch

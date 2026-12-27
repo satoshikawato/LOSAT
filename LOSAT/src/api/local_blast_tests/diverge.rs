@@ -13,7 +13,7 @@
 //! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
 //! callers' owner runs the formats alone).
 
-use super::support::{search_called_to, search_owned};
+use super::support::{call_with_receivers_as_alone, search_called_to, search_owned};
 use crate::lib_child_support;
 
 /// What the command line of each format of `outfmts` of `argv` alone writes (`Ok`: its bytes)
@@ -1135,69 +1135,18 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast()
     assert_alike(unlike);
 }
 
-/// What the call of `outfmts` of `argv` (LOSAT Web's form, `web`; else each format failing alone,
-/// LOSAT Web's other search) through the owner of a format's run alone gives a caller with
-/// receivers (`ReportOutputs::later_warnings`), counted as LOSAT Web counts it (web/adapter,
-/// `copied_lines`, `Diagnostics`), against each format's command line alone: the lines of a
-/// format's run are its `LaterPosts::alone` where it has one, else its `LaterPosts::own` beside
-/// the diagnostics' lines that no report wrote. One line for each format unlike its run alone, and
-/// by format whether it has an `alone`.
-fn receivers_unlike_alone(argv: &[&str], outfmts: &[&str], web: bool) -> (Vec<String>, Vec<bool>) {
-    use crate::api::local_blast::LaterPosts;
-    let lines = |text: &[u8]| -> Vec<String> {
-        let mut lines: Vec<String> = text
-            .split_inclusive(|&byte| byte == b'\n')
-            .map(|line| String::from_utf8_lossy(line).into_owned())
-            .collect();
-        lines.sort();
-        lines
-    };
-    let each = alone(argv, outfmts);
-    let formats: Vec<(&str, bool)> = (outfmts.iter().enumerate())
+/// The call of `outfmts` of `argv` in LOSAT Web's form (`web`: the first format fails the call; else
+/// each format fails alone, as in LOSAT Web's other search) with receivers, each format's text of it
+/// that of its run alone (`support::call_with_receivers_as_alone`): by format, whether that text is
+/// a run's of its own (`LaterPosts::alone`).
+fn ended_alone(argv: &[&str], outfmts: &[&str], web: bool) -> Vec<bool> {
+    let marked: Vec<(&str, bool)> = (outfmts.iter().enumerate())
         .map(|(at, &outfmt)| (outfmt, !web || at > 0))
         .collect();
-    let mut receivers = vec![Vec::new(); outfmts.len()];
-    let called = search_owned(argv, &formats, false, Some(receivers.as_mut_slice()), None);
-    assert_eq!(called.result, Ok(()), "{argv:?} {formats:?}");
-    let received: &[LaterPosts] = &called.received;
-    let mut shared = lines(&called.posts);
-    let copied: Vec<&[u8]> = match &received[0].alone {
-        Some(first) => vec![&first.own],
-        None => {
-            let lead = (received.iter().zip(&called.refused))
-                .position(|(posts, refused)| refused.is_none() && posts.alone.is_none())
-                .unwrap_or(received.len());
-            (received.iter().take(lead + 1))
-                .map(|posts| posts.own.as_slice())
-                .collect()
-        }
-    };
-    for line in copied.into_iter().flat_map(lines) {
-        if let Some(at) = shared.iter().position(|held| *held == line) {
-            shared.remove(at);
-        }
-    }
-    let mut unlike = Vec::new();
-    for (at, (posts, (_, posted))) in received.iter().zip(&each).enumerate() {
-        let of_call = match &posts.alone {
-            Some(alone) => lines(&alone.whole),
-            None => {
-                let mut own = lines(&posts.own);
-                own.extend(shared.iter().cloned());
-                own.sort();
-                own
-            }
-        };
-        if of_call != lines(posted) {
-            unlike.push(format!(
-                "{argv:?} {formats:?}: outfmt {} has {of_call:?} where its run alone posts {:?}",
-                outfmts[at],
-                lines(posted)
-            ));
-        }
-    }
-    let ended_alone = received.iter().map(|posts| posts.alone.is_some());
-    (unlike, ended_alone.collect())
+    let (called, _) = call_with_receivers_as_alone(argv, &marked);
+    (called.received.iter())
+        .map(|posts| posts.alone.is_some())
+        .collect()
 }
 
 /// The FASTA query `text` with a hyphen after the fourth letter of each record, which NCBI BLAST+'s
@@ -1228,9 +1177,9 @@ fn assert_two_batches_of_a_stopping_format(
     outfmts: &[&str],
     web: bool,
     hyphens: &[usize],
-    ended_alone: &[bool],
+    with_alone: &[bool],
 ) {
-    let letters = db_search_letters("multidb/ldo_qc.faa", "ldo_c ");
+    let letters = super::blastp::db_search_letters("multidb/ldo_qc.faa", "ldo_c ");
     let letters = String::from_utf8_lossy(&letters);
     let padding = "X".repeat(10_000);
     let text = format!(">first\n{letters}{padding}\n>second\n{letters}\n");
@@ -1248,10 +1197,9 @@ fn assert_two_batches_of_a_stopping_format(
         written, hyphens,
         "{outfmts:?}: the warnings of each run alone"
     );
-    let (unlike, alone_posts) = receivers_unlike_alone(&argv, outfmts, web);
-    assert_alike(unlike);
     assert_eq!(
-        alone_posts, ended_alone,
+        ended_alone(&argv, outfmts, web),
+        with_alone,
         "{outfmts:?}: texts of a run alone"
     );
 }
@@ -1299,7 +1247,5 @@ fn a_served_format_after_a_first_that_ends_alone_has_its_own_lines_once() {
         eight.contains("Hyphens are invalid") && eight.contains("Seq-annot"),
         "outfmt 8 alone writes the reader's warning and lines of its own: {eight:?}"
     );
-    let (unlike, ended_alone) = receivers_unlike_alone(&argv, &["6", "8", "0"], false);
-    assert_alike(unlike);
-    assert_eq!(ended_alone, [true; 3]);
+    assert_eq!(ended_alone(&argv, &["6", "8", "0"], false), [true; 3]);
 }

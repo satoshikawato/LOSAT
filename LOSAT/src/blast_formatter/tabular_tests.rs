@@ -3321,7 +3321,7 @@ fn a_query_location_and_the_hits_go_by_one_find() {
     };
     let find = |finds: &LocatedFinds, text: &str| {
         let id = id(text);
-        match finds.find(&scope, &OwnKeys::of(&id), &id) {
+        match finds.find(&scope, &OwnKeys::of(&id), &id, Lookup::Handle) {
             Ok(Some(Finds::One(at))) => at,
             _ => panic!("{text} finds no one Bioseq"),
         }

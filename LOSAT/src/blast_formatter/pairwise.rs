@@ -1177,6 +1177,8 @@ pub(super) fn print_object(
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
         let mut rows: Vec<usize> = Vec::new();
+        // Each Seq-align's query id, and its row's query where it is read with the table.
+        let mut row_queries: Vec<(&crate::seqid::ParsedSeqId, Option<usize>)> = Vec::new();
         let (mut first_query_id, mut run_ids) = (queries[q].location(), Vec::new());
         let mut row_ids = HashMap::new();
         let mut joined = JoinedBioseqs::default();
@@ -1311,23 +1313,23 @@ pub(super) fn print_object(
             // server for (local, or of the database SRA) only as itself, which finds the block's
             // own query; another id that no place holds goes to NCBI's servers, which
             // `row_query` refuses. So a row's query is a sequence that the scope gives.
-            // The display reads a query id that is not the location's own after the table.
-            if queries[q].location().is_some_and(|id| id != query_id) {
+            // The display reads a query id that is not the location's own after the table, whose
+            // loads can change what it finds among `-subject` Bioseqs (archive `nq3`).
+            let after_table = queries[q].location().is_some_and(|id| id != query_id);
+            if after_table {
                 scope.reads_unordered();
             }
-            let row = match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
-                Ok(row) => row,
-                Err(error) => {
-                    catch_up_tables!(runs.len().saturating_sub(1));
-                    return Err(error);
+            let row = if after_table && scope.is_located() {
+                None
+            } else {
+                match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
+                    Ok(row) => Some(row),
+                    Err(error) => {
+                        catch_up_tables!(runs.len().saturating_sub(1));
+                        return Err(error);
+                    }
                 }
             };
-            if !lookups.entry(&queries, row).found() {
-                return Err(anyhow::anyhow!(
-                    "LOSAT internal error in blast_formatter: a Seq-align's query id names a \
-                     location that no place holds, another than its block's"
-                ));
-            }
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
@@ -1434,6 +1436,19 @@ pub(super) fn print_object(
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
+            row_queries.push((query_id, row));
+        }
+        for (query_id, row) in row_queries {
+            let row = match row {
+                Some(row) => row,
+                None => scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?,
+            };
+            if !lookups.entry(&queries, row).found() {
+                return Err(anyhow::anyhow!(
+                    "LOSAT internal error in blast_formatter: a Seq-align's query id names a \
+                     location that no place holds, another than its block's"
+                ));
+            }
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }

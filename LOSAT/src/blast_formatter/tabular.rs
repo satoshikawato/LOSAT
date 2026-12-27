@@ -47,6 +47,7 @@ use crate::report::archive::read::queries::seq_vector::{RowVector, SeqMap};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
@@ -1743,6 +1744,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         scope
     }
 
+    /// Whether the queries are locations on the request's `-subject` Bioseqs (`located`).
+    pub(super) fn is_located(&self) -> bool {
+        self.located
+    }
+
     /// From here on the lookups do not come in the order of NCBI's (a sort, a Seq-align of a hit
     /// under another id than the hit's, which NCBI's report reads after the table): without the
     /// prefetch an id is answered only where no order changes the answer (`unordered_reads`).
@@ -1999,7 +2005,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 None => {
                     let own = OwnKeys::of(id);
                     let found = if self.located {
-                        let found = subjects.located.find(self, &own, id);
+                        let found = subjects.located.find(self, &own, id, Lookup::Handle);
                         found.map_err(|what| refused_in(inputs.format, &what))?
                     } else {
                         None
@@ -2186,12 +2192,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 }
 
-/// How NCBI's scope looks a query's Seq-id up in a database (`QueryLookups::database`).
+/// How NCBI's scope looks a Seq-id up in a database (`QueryLookups::database`) or among the
+/// `-subject` Bioseqs (`LocatedFinds::find`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lookup {
     /// `GetBioseqHandle` (`ScopeBioseqs::row_query`): also among the sequences loaded before.
     Handle,
-    /// `GetAccVer` (`ScopeBioseqs::accver_query`): not among the sequences loaded before.
+    /// `GetAccVer` (`ScopeBioseqs::accver_query`, `Subjects::located_name`): not among the
+    /// sequences loaded before.
     AccVer,
 }
 
@@ -3235,19 +3243,20 @@ struct LocatedFinds {
 
 impl LocatedFinds {
     /// The `-subject` Bioseq that `id`, whose own keys are `own`, finds now (`subjects_holding`
-    /// where nothing before decides).
+    /// where nothing before decides, or where `lookup` does not ask the Bioseqs loaded before).
     fn find(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         own: &OwnKeys,
         id: &ParsedSeqId,
+        lookup: Lookup,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
         let kept = with_handle_key(id, |handle| self.found.get(handle).copied());
         if let Some(at) = kept.flatten() {
             return Ok(Some(Finds::One(at)));
         }
         let first = match scope.subjects_holding(own, id)? {
-            Some(Finds::One(at)) if !self.loaded.is_empty() => at,
+            Some(Finds::One(at)) if lookup == Lookup::Handle && !self.loaded.is_empty() => at,
             found => return Ok(found),
         };
         let itself = with_handle_key(id, |handle| holds_handle(scope.subjects[first], handle));
@@ -4420,6 +4429,31 @@ impl<'db> Subjects<'db> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2786
+    /// The Seq-id that NCBI's SAM formatter writes for the Seq-align id `id` of a request whose
+    /// queries are locations on its `-subject` Bioseqs (`GetAccVer`, `forced_accession`): that
+    /// call loads nothing, so without the prefetch the formatter's scope finds and loads Bioseqs
+    /// by the written ids alone (NCBI BLAST+ 2.17.0 on the 180 archives of probe z7G with
+    /// locations, with and without the prefetch).
+    pub(super) fn located_name<'a>(
+        &self,
+        scope: &'a ScopeBioseqs<'_, '_>,
+        id: &'a ParsedSeqId,
+        formats: FormatsName,
+    ) -> Result<&'a ParsedSeqId> {
+        if is_acc_ver(id) {
+            return Ok(id);
+        }
+        let found = self
+            .located
+            .find(scope, &OwnKeys::of(id), id, Lookup::AccVer);
+        Ok(match found.map_err(|what| refused_in(formats, &what))? {
+            Some(Finds::One(at)) => forced_accession(id, scope.subjects[at].ids()),
+            Some(Finds::Several) | None => id,
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-245
     /// Whether NCBI's scope finds for `name`, an id of the Bioseq of the request that the subject
     /// `s_idx` is, a Bioseq that `differs` from it: a query Bioseq, whose data source it asks
@@ -4480,7 +4514,7 @@ impl<'db> Subjects<'db> {
                         )
                     };
                     let found = if scope.located {
-                        self.located.find(scope, &own, id)
+                        self.located.find(scope, &own, id, Lookup::Handle)
                     } else {
                         scope.subjects_holding(&own, id)
                     };
@@ -4543,7 +4577,8 @@ impl<'db> Subjects<'db> {
     pub(super) fn note_line(&mut self, scope: &ScopeBioseqs<'_, '_>, index: usize) {
         if let (true, SubjectSource::Bioseq(at)) = (scope.located, &self.sources[index]) {
             if let Some(display) = DisplayFinds::display_id(scope.subjects[*at]) {
-                let found = self.located.find(scope, &OwnKeys::of(display), display);
+                let own = OwnKeys::of(display);
+                let found = self.located.find(scope, &own, display, Lookup::Handle);
                 if let Ok(Some(Finds::One(found))) = found {
                     self.located.note(scope, display, found);
                 }

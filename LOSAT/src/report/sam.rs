@@ -710,13 +710,9 @@ impl SamDocument {
                 return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
             }
             // `list::sort` is stable.
-            scratch.rows.sort_by(|a, b| {
-                a.start.cmp(&b.start).then(
-                    a.evalue
-                        .partial_cmp(&b.evalue)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-            });
+            scratch
+                .rows
+                .sort_by(|a, b| by_master_start((a.start, a.evalue), (b.start, b.evalue)));
         }
         if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
             self.list_reference(query, &mut scratch.name);
@@ -1134,6 +1130,21 @@ fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
         out.write_all(newline)?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// `SortHspByMasterStartAscending` of two Seq-aligns, each by its query row's start and e-value.
+pub fn by_master_start(a: (Option<i32>, f64), b: (Option<i32>, f64)) -> std::cmp::Ordering {
+    let evalues = a.1.partial_cmp(&b.1);
+    a.0.cmp(&b.0)
+        .then(evalues.unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// The start of the query row that the sort of the default mode reads (`query_row_start`).
+pub fn master_start(dense_seg: &PairDenseg) -> Option<i32> {
+    let mut segments = Segments::default();
+    segments.set_dense_seg(dense_seg);
+    query_row_start(&segments, 0, true)
 }
 
 /// The lesser of `GetSeqStart` and `GetSeqStop` of the Seq-align's query row (row 0), in record coordinates

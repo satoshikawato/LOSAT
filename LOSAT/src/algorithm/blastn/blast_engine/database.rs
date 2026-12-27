@@ -1251,19 +1251,18 @@ impl BlastnDatabase {
     }
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone
-    /// (a block of one sequence in `masks`), with the reader's errors as `error` reports them
-    /// (`stored_masks`): those of the letters of a hard-masked search's fetch.
+    /// (a block of one sequence in `masks`), with the reader's errors as the reports' (`stored_masks`):
+    /// those of the letters of the traceback's fetch in a hard-masked search.
     fn sequence_masks<'m>(
         &self,
         ordinal: u32,
         algo_id: i32,
         masks: &'m mut MaskBlock,
-        error: fn(&SeqDbError, &str) -> anyhow::Error,
     ) -> Result<&'m [(u32, u32)]> {
         let Some(block) = self.db.x_block_range(ordinal, ordinal.saturating_add(1)) else {
             anyhow::bail!("LOSAT internal error: sequence {ordinal} is not in the database");
         };
-        self.stored_masks(block, ordinal, algo_id, masks, error)
+        self.stored_masks(block, ordinal, algo_id, masks, shared::database_error_of)
     }
 
     /// The stored masks of database sequence `ordinal` of the block `block` for the algorithm
@@ -1332,8 +1331,9 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 // ambiguous bases already replaced by makeblastdb's random bases), in the layout of the
 // subject set's packed letters (four bases per byte from the high bits down, the count of
 // the last byte's bases in its two low bits; `encode_subject_ncbi2na_packed`).
-/// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what a
-/// search reads of a sequence after its scan comes from here, without a read of the files again.
+/// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what that
+/// stage reads of a sequence after its scan (the letters of an `-ungapped` search's re-evaluation)
+/// comes from here, without a read of the files again.
 pub(super) struct PrelimBlock {
     /// The sequences of the block, whose masks are read once for all of them
     /// (`BlastnDatabase::stored_masks`).
@@ -1734,7 +1734,7 @@ where
     let hard_masks = |ordinal: u32, algo_id: i32| -> Result<Vec<(u32, u32)>> {
         let mut masks = MaskBlock::default();
         Ok(database
-            .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
+            .sequence_masks(ordinal, algo_id, &mut masks)?
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565

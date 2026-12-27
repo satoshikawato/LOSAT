@@ -1,13 +1,14 @@
 //! `blastn -ungapped -db`: the HSPs of each database sequence are re-evaluated in the preliminary
 //! stage on the letters of the sequence with its ambiguity codes (`Blast_HSPListReevaluateUngapped`,
-//! blast_hits.c:2600-2700), which LOSAT takes from the block that the sequence was searched in
+//! blast_hits.c:2608-2737), which LOSAT takes from the block that the sequence was searched in
 //! (`BlastnDatabase::with_blastna`), at its place in that block.
 //!
 //! The database is generated here with a fixed PRNG (`write_inputs`): 600 sequences of 500 to 799
-//! letters in two volumes, so that nearly every sequence is inside a block and the second volume's
-//! blocks do not start at the volume's ordinal id 0. Every fourth sequence is a copy of one of
-//! four queries with one letter in 25 changed, most of them with ambiguity codes inside the match (a run
-//! of N or single codes), a third with masks. The expected rows are NCBI BLAST+ 2.17.0's
+//! letters in two volumes, so that nearly every sequence is inside a block, the second volume's
+//! blocks do not start at ordinal id 0 and, at 4 threads, most blocks start inside a volume. Every
+//! fourth sequence is a copy of one of four queries with one letter in 25 drawn again, most of them
+//! with ambiguity codes inside the match (a run of N or single codes), a third with masks. The
+//! expected rows are NCBI BLAST+ 2.17.0's
 //! (`tests/fixtures/db_search_long/ungapped_db.<case>.6.out`): NCBI's makeblastdb and blastn
 //! `-num_threads 1` on the same inputs (`UNGAPPED_DB_DIR=<dir>` keeps them there; README.md of
 //! that fixture directory).

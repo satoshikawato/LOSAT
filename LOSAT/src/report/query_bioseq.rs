@@ -2121,6 +2121,9 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
+    /// BLASTX's and RPSTBLASTN's prefetch does not fail at the found sequence itself
+    /// (`common::database::BatchPrefetch::prefetch_fails_in`): their reports read one by one only
+    /// where the prefetch is off or fails at another sequence, and the guard refuses in every batch.
     /// Only BLASTX's (with RPSTBLASTN's) and TBLASTN's walks load such a sequence for their
     /// reports (X7-3 PR-D). BLASTP's walk leaves it out (`db_subject::CallReads::found`), as do
     /// BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found

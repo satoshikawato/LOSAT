@@ -429,6 +429,7 @@ impl LoadTexts {
                 before,
                 &mut report,
                 &mut sink,
+                None,
             )
             .expect("a model writes to no stream");
             if cut(before) {
@@ -437,7 +438,7 @@ impl LoadTexts {
             }
         }
         cursor
-            .before_query(query, &mut report, &mut sink)
+            .before_query(query, &mut report, &mut sink, None)
             .expect("a model writes to no stream");
         Ok(left)
     }
@@ -698,7 +699,7 @@ impl<'a> ReadCursor<'a> {
         if query < self.query || self.ended {
             return Ok(());
         }
-        self.before_query(query, report, sink)?;
+        self.before_query(query, report, sink, None)?;
         let reads = reads_of(self.reads, query);
         for read in &reads[self.next.min(reads.len())..] {
             match (&read.load, &self.ledger) {
@@ -719,18 +720,24 @@ impl<'a> ReadCursor<'a> {
 
     /// Writes to `sink` the texts of the reads of the queries below `query` that their reports
     /// did not place (`subject_read`), after the report written so far (`report`) is flushed:
-    /// they come after those reports.
+    /// they come after those reports. They are the first format's own (a run of the archive alone
+    /// reads no subject one by one): the BLAST archive (`archive`) saves none
+    /// (`ArchiveHandle::unsaved`).
     pub fn before_query(
         &mut self,
         query: usize,
         report: &mut dyn Write,
         sink: &mut dyn Write,
+        archive: Option<&ArchiveHandle>,
     ) -> io::Result<()> {
         if self.ended {
             return Ok(());
         }
         let text = self.unwritten_before(query);
-        write_after(report, sink, &text)
+        if text.is_empty() {
+            return Ok(());
+        }
+        unsaved(archive, || write_after(report, sink, &text))
     }
 
     /// The texts not written yet of every query (a report that ends without placing them).
@@ -1695,15 +1702,18 @@ impl<'a> QueryWarnings<'a> {
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     fn before_query_inner(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
-        // The texts of the reads that the reports before did not place are the first format's
-        // own (a run of the archive alone reads no subject one by one): no archive saves them
-        // (`ArchiveHandle::unsaved`).
+        // The texts of the reads that the reports before did not place are written before the hold
+        // of the query's posts (`ArchiveHandle::at_query`).
         let archive = self.archive;
+        let placed = before_report(
+            self.reads.as_mut(),
+            self.before.get(index),
+            index,
+            report,
+            &mut *self.sink,
+            archive,
+        )?;
         let sink = &mut *self.sink;
-        let (reads, posts) = (self.reads.as_mut(), self.before.get(index));
-        let placed = unsaved(archive, || {
-            before_report(reads, posts, index, report, &mut *sink)
-        })?;
         let write = || -> io::Result<()> {
             let Some(posts) = placed else {
                 return Ok(());
@@ -1838,10 +1848,11 @@ fn before_report(
     query: usize,
     report: &mut dyn Write,
     sink: &mut dyn Write,
+    archive: Option<&ArchiveHandle>,
 ) -> io::Result<Option<Posts>> {
     let ledger = match cursor {
         Some(cursor) => {
-            cursor.before_query(query, report, sink)?;
+            cursor.before_query(query, report, sink, archive)?;
             cursor.ledger.as_ref()
         }
         None => None,

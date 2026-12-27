@@ -765,7 +765,7 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                 let (alone, sinks, _) = search_refusing(argv, &[("0", false)]);
                 assert_eq!(alone, Ok(()), "outfmt 0 alone");
                 let report = String::from_utf8_lossy(&sinks[0]).into_owned();
-                assert!(report.contains(">gb|AAQ00009.1| weak"), "{report}");
+                assert!(report.contains(">AAQ00009.1 weak"), "{report}");
                 for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
                         assert_formats_as_alone(argv, &formats);

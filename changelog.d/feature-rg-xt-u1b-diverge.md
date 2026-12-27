@@ -9,9 +9,12 @@
   `10`, `18` or `20` over databases that use one sequence ID for sequences of different lengths
   (for example two assemblies that both have a `contig_1`) could write wrong subject positions for
   minus-strand matches in the `8`, `9`, `11` or `12` report; those positions are now what that
-  format's command line writes. Except in the rare cases below, a library or `pylosat` call still
-  fails when a format fails on its own command line, with that format's message. A LOSAT Web run
-  fails only when its own `-outfmt` fails; another format that fails shows its own message, and
+  format's command line writes. Before this version, a `psiblast` call with several rounds and
+  `-outfmt 8` or `9` beside other formats could leave out the later queries of the `8` or `9`
+  report, without a message, when LOSAT refused `-outfmt 0`, `6` and `7` for a sequence that a later
+  round found; the report is now whole. Except in the rare cases below, a library or `pylosat` call
+  still fails when a format fails on its own command line, with that format's message. A LOSAT Web
+  run fails only when its own `-outfmt` fails; another format that fails shows its own message, and
   the others are written. A call takes no more searches than before where one search serves every
   format; each format it cannot serve costs one more search of the same inputs. A call that fails
   can cost such searches too before it reports. In rare cases, as before this version, a call of

@@ -5656,6 +5656,15 @@ impl ParsedSubject {
         display_other_id_of(&self.set, &self.alignment_id)
     }
 
+    /// [`ParsedSubject::display_other_id`] of the record of the definition lines `set` in this
+    /// one's place, which the lookup of the Seq-align id gives ([`ParsedSubject::lookup_holder`]).
+    pub fn display_other_id_in<'a>(
+        &self,
+        set: &'a crate::seqid::DeflineSet,
+    ) -> Option<&'a ParsedSeqId> {
+        display_other_id_of(set, &self.alignment_id)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     /// This record as the load of its display id gives it, where that is another lookup than the
     /// Seq-align id's ([`ParsedSubject::display_other_id`]): asked for by that id, and viewed by

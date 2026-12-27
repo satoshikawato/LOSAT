@@ -3389,6 +3389,48 @@ fn held_ids<'s>(
     line.iter().chain(rest)
 }
 
+/// The two databases of the scope of deltablast's `-show_domain_hits` with their lookups, opened
+/// once for the reports of a call where a description line's id asks (`ListedTitles::describe_shown`).
+struct DescribedHolders<'d> {
+    domain: DescribedDatabase<'d>,
+    main: DescribedDatabase<'d>,
+}
+
+/// A database of [`DescribedHolders`] and its lookups.
+type DescribedDatabase<'d> = (
+    &'d BlastpDatabase,
+    std::cell::OnceCell<crate::report::query_bioseq::ScopeLookups<'d>>,
+);
+
+impl DescribedHolders<'_> {
+    /// Whether a sequence of `-db` (`main`), or of the domain database, other than its OID `own`
+    /// holds the id (`ScopeDatabase::holder_beside`), and the database's name in the refusal.
+    fn beside(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        main: bool,
+        own: Option<u32>,
+    ) -> (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str) {
+        use crate::report::query_bioseq::{
+            ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
+        };
+        let ((database, lookups), other, sequence, place) = match main {
+            true => (&self.main, self.domain.0, DATABASE_SEQUENCE, "-db"),
+            false => (
+                &self.domain,
+                self.main.0,
+                DOMAIN_DATABASE_SEQUENCE,
+                "the domain database (-rpsdb)",
+            ),
+        };
+        let holder = lookups
+            .get_or_init(|| ScopeLookups::of(database.seqdb()))
+            .database(sequence, Some(other.seqdb()))
+            .holder_beside(id, own);
+        (holder, place)
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-748
 /// Whether the prefetch of a batch of the call's `queries` queries runs
 /// (`shared::BatchPrefetch::prefetches`; also one that fails after some loads, which made those in
@@ -3927,19 +3969,7 @@ impl ListedTitles<'_> {
                     // no sequence either, so that the `Hit` is written as a missing one.
                     None => {
                         let subject = self.parsed.get(answer.rank).and_then(Option::as_ref);
-                        let unloaded = subject.and_then(|subject| {
-                            if subject.bioseq_load_throws() {
-                                Some((UnloadedHit::MainThrown, CaughtLoad::Reported))
-                            } else if subject.load_throws_by_id() {
-                                Some((UnloadedHit::MainThrown, CaughtLoad::DomainAlone))
-                            } else if subject.scope_finds_none() {
-                                Some((UnloadedHit::MainMissing, CaughtLoad::Reported))
-                            } else if subject.empty_handle() {
-                                Some((UnloadedHit::MainMissing, CaughtLoad::DomainAlone))
-                            } else {
-                                None
-                            }
-                        });
+                        let unloaded = subject.and_then(|subject| Self::unloaded(subject));
                         served = unloaded.is_none();
                         if let Some((hit, load)) = unloaded {
                             self.refuse_held_catch(
@@ -3985,6 +4015,25 @@ impl ListedTitles<'_> {
                 self.joined_ask(&mut answers, asked, (domain, main))
             },
         )
+    }
+
+    /// How `-db`'s loader, asked where the domain database's serves no sequence for a main report's
+    /// subject, gives no sequence for it either: its load of the id throws, the same catch, or it
+    /// finds none; `None` where it serves one.
+    fn unloaded(
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<(UnloadedHit, CaughtLoad)> {
+        if subject.bioseq_load_throws() {
+            Some((UnloadedHit::MainThrown, CaughtLoad::Reported))
+        } else if subject.load_throws_by_id() {
+            Some((UnloadedHit::MainThrown, CaughtLoad::DomainAlone))
+        } else if subject.scope_finds_none() {
+            Some((UnloadedHit::MainMissing, CaughtLoad::Reported))
+        } else if subject.empty_handle() {
+            Some((UnloadedHit::MainMissing, CaughtLoad::DomainAlone))
+        } else {
+            None
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -4559,18 +4608,20 @@ impl ListedTitles<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
-    /// The titles of the description table for the subjects `shown` that the scope's other loader
-    /// serves (`section`: a domain section's that `-db` serves, `section_shown`; else a main
-    /// report's of `hit_lists` that the domain database serves, `domain_shown`). Where such a `Hit`
+    /// The titles of the description table for the reported subjects of `hit_lists` that the scope
+    /// asks a second loader about: `shown`, the subjects that its other loader serves (`section`: a
+    /// domain section's that `-db` serves, `section_shown`; else a main report's that the domain
+    /// database serves, `domain_shown`), and a main report's that `-db` serves. Where such a `Hit`
     /// is shown by another id than its Seq-align id (its record's line of the Seq-align id, or the
     /// last line where none holds it), NCBI looks the title up again by that id, as
-    /// `ScopeWalk::display` does for a `-db` subject of a main report. That lookup is a load, which
-    /// registers every id of what it finds for the rest of the run. Where the record alone holds
-    /// the id, it finds that record, whose first line of the id gives the title. Where another
-    /// sequence of either database holds it (`ScopeDatabase::holder_beside`), the loads before
-    /// decide which one NCBI finds, and the load can change what later reports show: LOSAT
-    /// refuses. A query of the batch that holds it is refused by `refuse_display_ids_of_queries`;
-    /// the scope of the lookup holds no other batch's.
+    /// `ScopeWalk::display` does among `-db`'s sequences. That lookup is a load, which asks the
+    /// domain database first and registers every id of what it finds for the rest of the run. Where
+    /// the record alone holds the id, it finds that record, whose first line of the id gives the
+    /// title. Where another sequence holds it (`ScopeDatabase::holder_beside`; of the domain
+    /// database alone for a main report's that `-db` serves, whose walk answers among `-db`'s), the
+    /// loads before decide which one NCBI finds, and the load can change what later reports show:
+    /// LOSAT refuses. A query of the batch that holds it is refused by
+    /// `refuse_display_ids_of_queries`; the scope of the lookup holds no other batch's.
     pub(super) fn describe_shown(
         &self,
         (shown, section): (
@@ -4581,64 +4632,34 @@ impl ListedTitles<'_> {
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
         answers: &std::sync::Mutex<LoaderAnswers>,
     ) -> Result<()> {
-        use crate::report::query_bioseq::{
-            ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
-        };
         let (sections, mains) = answers
             .lock()
             .expect("deltablast's loader answers")
             .describes;
-        if !(if section { sections } else { mains }) || shown.is_empty() {
+        if !(if section { sections } else { mains }) {
             return Ok(());
         }
-        let of_domain = (
-            DOMAIN_DATABASE_SEQUENCE,
-            "the domain database (-rpsdb)",
-            (domain, main),
-        );
-        let of_main = (DATABASE_SEQUENCE, "-db", (main, domain));
-        // The database that serves the subjects, then the other one.
-        let databases = match section {
-            true => [of_main, of_domain],
-            false => [of_domain, of_main],
+        let holders = DescribedHolders {
+            domain: (domain, std::cell::OnceCell::new()),
+            main: (main, std::cell::OnceCell::new()),
         };
-        let reported = Self::reported(hit_lists);
+        let mut reported = Self::reported(hit_lists);
         for (rank, bioseq) in shown.iter_mut() {
-            let rank = *rank;
+            if !reported.remove(rank) {
+                continue;
+            }
             let Some(asked) = bioseq.record.by_display_id() else {
                 continue;
             };
-            if !reported.contains(&rank) {
-                continue;
-            }
             let id = asked.alignment_id();
-            for (at, (sequence, place, (database, other))) in databases.into_iter().enumerate() {
-                let own = (at == 0).then(|| database.seqdb().oid(bioseq.ordinal()).get());
-                let holder = ScopeLookups::of(database.seqdb())
-                    .database(sequence, Some(other.seqdb()))
-                    .holder_beside(id, own)
-                    .map_err(|error| shared::database_error(error, self.program))?;
-                let holder = match holder {
-                    HolderBeside::None => continue,
-                    HolderBeside::Sequence(oid) => format!("sequence {oid} of {place} also holds"),
-                    HolderBeside::Unsure => {
-                        format!("another sequence of {place} may hold, which LOSAT cannot tell")
-                    }
-                };
-                let mut text = Vec::new();
-                crate::seqid::label::fasta(id, &mut text);
-                return Err(shared::parsed_refusal(
-                    self.oid(rank),
-                    &format!(
-                        "is shown in the description lines by the id {}, which {holder} \
-                         (deltablast -show_domain_hits: NCBI BLAST+ looks the title of that line \
-                         up by the id, and can load that sequence for it, which then shows there \
-                         and in later reports)",
-                        String::from_utf8_lossy(&text),
-                    ),
-                    self.program,
-                ));
-            }
+            let own =
+                |database: &BlastpDatabase| Some(database.seqdb().oid(bioseq.ordinal()).get());
+            let (of_domain, of_main) = match section {
+                true => (None, own(main)),
+                false => (own(domain), None),
+            };
+            self.refuse_other_holder((*rank, id), holders.beside(id, false, of_domain))?;
+            self.refuse_other_holder((*rank, id), holders.beside(id, true, of_main))?;
             // The `Hit`'s own line keeps its title where it holds the id.
             if bioseq.record.found_by(id) == crate::seqid::relation::LoadedFind::NotFound {
                 let mut record = Arc::unwrap_or_clone(Arc::clone(&bioseq.record));
@@ -4646,7 +4667,60 @@ impl ListedTitles<'_> {
                 bioseq.record = Arc::new(record);
             }
         }
+        if section {
+            return Ok(());
+        }
+        for rank in reported {
+            let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
+                continue;
+            };
+            if Self::unloaded(subject).is_some() {
+                continue;
+            }
+            let held;
+            let id = match subject.lookup_holder() {
+                None => subject.display_other_id(),
+                // The report shows the sequence that the lookup gives.
+                Some(holder) => {
+                    held = (main.seqdb())
+                        .defline_set(holder.ordinal())
+                        .map_err(|error| shared::database_error(error, self.program))?;
+                    subject.display_other_id_in(&held)
+                }
+            };
+            if let Some(id) = id {
+                self.refuse_other_holder((rank, id), holders.beside(id, false, None))?;
+            }
+        }
         Ok(())
+    }
+
+    /// LOSAT's refusal of the subject of rank `rank`, whose description line shows the id `id`,
+    /// where `holder` (`DescribedHolders::beside`) names another sequence of it.
+    fn refuse_other_holder(
+        &self,
+        (rank, id): (usize, &crate::seqid::ParsedSeqId),
+        (holder, place): (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str),
+    ) -> Result<()> {
+        let holder = match holder.map_err(|error| shared::database_error(error, self.program))? {
+            HolderBeside::None => return Ok(()),
+            HolderBeside::Sequence(oid) => format!("sequence {oid} of {place} also holds"),
+            HolderBeside::Unsure => {
+                format!("another sequence of {place} may hold, which LOSAT cannot tell")
+            }
+        };
+        let mut text = Vec::new();
+        crate::seqid::label::fasta(id, &mut text);
+        Err(shared::parsed_refusal(
+            self.oid(rank),
+            &format!(
+                "is shown in the description lines by the id {}, which {holder} (deltablast \
+                 -show_domain_hits: NCBI BLAST+ looks the title of that line up by the id, and can \
+                 load that sequence for it, which then shows there and in later reports)",
+                String::from_utf8_lossy(&text),
+            ),
+            self.program,
+        ))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272

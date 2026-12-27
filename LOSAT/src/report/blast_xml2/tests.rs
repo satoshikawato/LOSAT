@@ -3111,7 +3111,7 @@ impl PartsDocument {
             .extend(made.cuts.ends().into_iter().map(|end| base + end));
         self.ends_run.extend(
             made.ends_run
-                .map(|exception| String::from_utf8_lossy(exception.get_msg()).into_owned()),
+                .map(|ending| String::from_utf8_lossy(ending.exception.get_msg()).into_owned()),
         );
         self.failed.extend(made.failed.map(|error| {
             (

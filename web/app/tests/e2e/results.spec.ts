@@ -3043,12 +3043,15 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
 /**
- * Where an element's top is drawn in the window: at the px nearest its top in the layout (a device px, at the scale these
- * tests run at). A change above the plot by a fraction of a px leaves it up to a px from its place in the layout, drawn
- * where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each change's fraction was added
- * to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
+ * Where a canvas's top is drawn in the window: at the px nearest its top in the layout, in WebKit too, whose pages here have
+ * two device px to a px (a box: drawnBoxTop). A change above the plot by a fraction of a px leaves it up to a px from its
+ * place in the layout, drawn where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each
+ * change's fraction was added to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
  */
 const drawnTop = async (locator: Locator): Promise<number> => Math.round(await topIn(locator));
+/** Where a box's top is drawn in the window: at the device px nearest its top in the layout. */
+const drawnBoxTop = (locator: Locator): Promise<number> =>
+  locator.evaluate((element) => Math.round(element.getBoundingClientRect().top * devicePixelRatio) / devicePixelRatio);
 /**
  * Scrolls the page so that `locator`'s top is `y` in the window, to a whole px, which every browser draws at the px nearest
  * the layout (Firefox goes to a fraction of a px too, where it drew a canvas a px off).
@@ -3133,14 +3136,14 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('detail-heading')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
   const rows = page.getByTestId('hsp-list');
-  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll by whole px
-  // draws the table where it was, and leaves the rows less than a px from where they were.
+  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll that
+  // keeps the table leaves the rows less than a px from where they were.
   const table = page.getByTestId('hsp-table').getByRole('grid');
   await scrollTopTo(rows, 300);
   const box = (await rows.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 10);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await drawnTop(table);
+  const before = await drawnBoxTop(table);
   const rowsBefore = await topIn(rows);
   const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
   const height = await above();
@@ -3154,7 +3157,10 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect((await above()) - height, 'the heading is higher than the line in its place').toBeGreaterThan(12);
-  expect(await drawnTop(table)).toBe(before);
+  // Drawn where it was, or at the device px next to it: WebKit scrolls by whole px, so after a change of 43.5 px above the
+  // table no scroll draws it closer than half a px. With one device px to a px (Chromium, Firefox) that is where it was.
+  const after = await drawnBoxTop(table);
+  expect(Math.abs(after - before), `the table drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
   expect(Math.abs((await topIn(rows)) - rowsBefore)).toBeLessThan(1);
 });
 

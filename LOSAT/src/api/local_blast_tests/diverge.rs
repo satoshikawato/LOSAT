@@ -1134,3 +1134,172 @@ fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast()
     let _ = std::fs::remove_file(&pssm);
     assert_alike(unlike);
 }
+
+/// What the call of `outfmts` of `argv` (LOSAT Web's form, `web`; else each format failing alone,
+/// LOSAT Web's other search) through the owner of a format's run alone gives a caller with
+/// receivers (`ReportOutputs::later_warnings`), counted as LOSAT Web counts it (web/adapter,
+/// `copied_lines`, `Diagnostics`), against each format's command line alone: the lines of a
+/// format's run are its `LaterPosts::alone` where it has one, else its `LaterPosts::own` beside
+/// the diagnostics' lines that no report wrote. One line for each format unlike its run alone, and
+/// by format whether it has an `alone`.
+fn receivers_unlike_alone(argv: &[&str], outfmts: &[&str], web: bool) -> (Vec<String>, Vec<bool>) {
+    use crate::api::local_blast::LaterPosts;
+    let lines = |text: &[u8]| -> Vec<String> {
+        let mut lines: Vec<String> = text
+            .split_inclusive(|&byte| byte == b'\n')
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        lines.sort();
+        lines
+    };
+    let each = alone(argv, outfmts);
+    let formats: Vec<(&str, bool)> = (outfmts.iter().enumerate())
+        .map(|(at, &outfmt)| (outfmt, !web || at > 0))
+        .collect();
+    let mut receivers = vec![Vec::new(); outfmts.len()];
+    let called = search_owned(argv, &formats, false, Some(receivers.as_mut_slice()), None);
+    assert_eq!(called.result, Ok(()), "{argv:?} {formats:?}");
+    let received: &[LaterPosts] = &called.received;
+    let mut shared = lines(&called.posts);
+    let copied: Vec<&[u8]> = match &received[0].alone {
+        Some(first) => vec![&first.own],
+        None => {
+            let lead = (received.iter().zip(&called.refused))
+                .position(|(posts, refused)| refused.is_none() && posts.alone.is_none())
+                .unwrap_or(received.len());
+            (received.iter().take(lead + 1))
+                .map(|posts| posts.own.as_slice())
+                .collect()
+        }
+    };
+    for line in copied.into_iter().flat_map(lines) {
+        if let Some(at) = shared.iter().position(|held| *held == line) {
+            shared.remove(at);
+        }
+    }
+    let mut unlike = Vec::new();
+    for (at, (posts, (_, posted))) in received.iter().zip(&each).enumerate() {
+        let of_call = match &posts.alone {
+            Some(alone) => lines(&alone.whole),
+            None => {
+                let mut own = lines(&posts.own);
+                own.extend(shared.iter().cloned());
+                own.sort();
+                own
+            }
+        };
+        if of_call != lines(posted) {
+            unlike.push(format!(
+                "{argv:?} {formats:?}: outfmt {} has {of_call:?} where its run alone posts {:?}",
+                outfmts[at],
+                lines(posted)
+            ));
+        }
+    }
+    let ended_alone = received.iter().map(|posts| posts.alone.is_some());
+    (unlike, ended_alone.collect())
+}
+
+/// The FASTA query `text` with a hyphen after the fourth letter of each record, which NCBI BLAST+'s
+/// reader and LOSAT's leave out with a warning at the record's batch (`CFastaReader: Hyphens are
+/// invalid`), whatever the format: a line that every format's run alone writes, up to the batch at
+/// which it ends.
+fn hyphened_query(name: &str, text: &[u8]) -> super::support::TempFasta {
+    let mut hyphened = Vec::new();
+    let mut first_line = false;
+    for line in text.split_inclusive(|&byte| byte == b'\n') {
+        match first_line {
+            true => hyphened.extend_from_slice(&[&line[..4], b"-", &line[4..]].concat()),
+            false => hyphened.extend_from_slice(line),
+        }
+        first_line = line.starts_with(b">");
+    }
+    let path = super::support::temp_path(name);
+    std::fs::write(&path, hyphened).expect("write the FASTA with hyphens");
+    super::support::TempFasta(path)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The query of the receivers' tests on [`LD_STOP_DB`]: outfmt 6 alone stops at the prefetch of
+/// the first batch, which the record `first` fills (10000 letters), before the second is read; outfmt 8
+/// and 11 prefetch nothing and read both. The lines of outfmt 6's run alone are the first batch's
+/// warning, those of the others both batches'.
+fn assert_two_batches_of_a_stopping_format(
+    outfmts: &[&str],
+    web: bool,
+    hyphens: &[usize],
+    ended_alone: &[bool],
+) {
+    let letters = db_search_letters("multidb/ldo_qc.faa", "ldo_c ");
+    let letters = String::from_utf8_lossy(&letters);
+    let padding = "X".repeat(10_000);
+    let text = format!(">first\n{letters}{padding}\n>second\n{letters}\n");
+    let query = hyphened_query("receivers_two_batches.faa", text.as_bytes());
+    let query = query.0.display().to_string();
+    let argv = ["losat", "blastp", "-query", &query, "-db", LD_STOP_DB];
+    let written: Vec<usize> = (alone(&argv, outfmts).iter())
+        .map(|(_, posts)| {
+            String::from_utf8_lossy(posts)
+                .matches("Hyphens are invalid")
+                .count()
+        })
+        .collect();
+    assert_eq!(
+        written, hyphens,
+        "{outfmts:?}: the warnings of each run alone"
+    );
+    let (unlike, alone_posts) = receivers_unlike_alone(&argv, outfmts, web);
+    assert_alike(unlike);
+    assert_eq!(
+        alone_posts, ended_alone,
+        "{outfmts:?}: texts of a run alone"
+    );
+}
+
+/// A later format that the call's shared search cannot serve beside a first format that it does
+/// (outfmt 8 beside 6): the later one's text is its run alone's standard error, whole
+/// (`LaterPosts::alone`), so that a caller does not count the shared search's lines, which that
+/// text holds too, on top of it, nor the later batch's, which that run never reads.
+#[test]
+fn a_later_format_that_ends_in_its_run_alone_has_that_runs_whole_text() {
+    assert_two_batches_of_a_stopping_format(&["8", "6"], true, &[2, 1], &[false, true]);
+}
+
+/// A first format that the call's shared search cannot serve beside later ones that it does
+/// (outfmt 6 beside 8 and 11): the call's diagnostics are outfmt 6's run alone's, which ends in the
+/// first batch, so each served format has the shared search's lines of both batches with its own.
+#[test]
+fn a_served_format_after_a_first_that_ends_alone_has_the_searchs_lines_too() {
+    assert_two_batches_of_a_stopping_format(&["6", "8"], false, &[1, 2], &[true, true]);
+    assert_two_batches_of_a_stopping_format(&["6", "8", "11"], false, &[1, 2, 2], &[true; 3]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp (cited at
+// `common::database::check_shown_parsed_subject`)
+/// As [`a_served_format_after_a_first_that_ends_alone_has_the_searchs_lines_too`], with a served
+/// format whose reports write lines of their own (outfmt 8's Seq-annot over `tdel`): the shared
+/// search wrote those to its diagnostics and to the format's receiver, and the text holds them once.
+#[test]
+fn a_served_format_after_a_first_that_ends_alone_has_its_own_lines_once() {
+    let text = std::fs::read("tests/db_search/seqannot/q2n_del.fa").unwrap();
+    let query = hyphened_query("receivers_own_lines.fna", &text);
+    let query = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &query,
+        "-db",
+        "tests/db_search/seqannot/tdel",
+        "-parse_deflines",
+    ];
+    let eight = alone(&argv, &["8"]).remove(0).1;
+    let eight = String::from_utf8_lossy(&eight);
+    assert!(
+        eight.contains("Hyphens are invalid") && eight.contains("Seq-annot"),
+        "outfmt 8 alone writes the reader's warning and lines of its own: {eight:?}"
+    );
+    let (unlike, ended_alone) = receivers_unlike_alone(&argv, &["6", "8", "0"], false);
+    assert_alike(unlike);
+    assert_eq!(ended_alone, [true; 3]);
+}

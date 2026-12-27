@@ -380,6 +380,27 @@ jobs:
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_line_ids.py'
       # The steps from here on are not for a pull request whose files they do not read (`scope`). The
       # steps above always run; two of them need the toolchain (crate size, third-party licenses).
+      # No NCBI counterpart: the length of LOSAT's own functions. `cargo test` holds every function at
+      # 1,000 lines or its cap (LOSAT/tests/function_size_limit.rs). Pull requests are not tested
+      # together before they merge, and three times in three days two that each kept the bounds made a
+      # function one line too long on dev (2026-12-24 to 12-26). So a pull request into dev may not
+      # lengthen a function to less than 20 lines below its bound (Owner, 2026-12-26). The base is the
+      # dev that GitHub merged the pull request with, as in the owner-site ratchet. The script compiles
+      # that one test file, not the crate.
+      - name: Function-size margin
+        if: needs.scope.outputs.cargo == 'true' && github.event_name == 'pull_request' && github.base_ref == 'dev'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+          if [[ ${#parents[@]} -eq 2 ]]; then
+            BASE_SHA="${parents[0]}"
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          python3 -I LOSAT/tests/check_function_size.py --root . --base "$BASE_SHA"
+      - name: Function-size margin tests
+        if: needs.scope.outputs.cargo == 'true'
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_function_size.py'
       - run: cd LOSAT && cargo fmt --check
         if: needs.scope.outputs.cargo == 'true'
       - run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings

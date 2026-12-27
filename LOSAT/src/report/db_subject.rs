@@ -676,8 +676,14 @@ pub struct BlobKeys {
 }
 
 impl BlobKeys {
-    /// Builds compact flat keys for `deflines` of `sequence`, targeting `target`.
-    fn of_deflines(sequence: Option<DbSequence>, target: usize, deflines: &[BlastDefline]) -> Self {
+    /// Builds compact flat keys for `deflines` of `sequence`, targeting `target`, with each id's
+    /// handle as `handle_of` gives it ([`handle_key`]).
+    fn of_deflines(
+        sequence: Option<DbSequence>,
+        target: usize,
+        deflines: &[BlastDefline],
+        handle_of: impl Fn(&ParsedSeqId) -> Option<HandleKey>,
+    ) -> Self {
         let lines = deflines.len();
         let ids: usize = deflines.iter().map(|defline| defline.ids.len()).sum();
         let mut handles = Vec::with_capacity(ids);
@@ -691,7 +697,7 @@ impl BlobKeys {
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
             for id in &defline.ids {
-                handles.extend(handle_key(id));
+                handles.extend(handle_of(id));
                 crate::seqid::defline_set::scope_keys(id, &mut keys);
             }
             keys[2 * line_idx] = keys.len() as u64;
@@ -843,16 +849,23 @@ impl Registrant {
 /// when it was last used (`lo` the earliest, `hi` the latest; `lo == 0` where LOSAT does not know
 /// that the handle was ever added: a load that may not have happened). A handle is held ([`Held`])
 /// where fewer than 1,000 others may have been used after its earliest last use, and gone where at
-/// least 1,000 others were used after its latest; in between LOSAT does not know. Timestamp counts
-/// (`by_lo`, `by_hi`) store one entry per distinct timestamp rather than per handle, and `gc`
-/// drops handles that are surely gone.
+/// least 1,000 others were used after its latest; in between LOSAT does not know. As NCBI's map
+/// keeps its handles in the order of their uses, `orders` keeps them in the orders of both times,
+/// each with its 1,000th latest one, so that a use, a find and the count of the handles that are
+/// surely gone cost the same however many handles are held; `gc` drops the latter.
 #[derive(Clone, Debug, Default)]
 struct LoaderIds {
-    entries: rustc_hash::FxHashMap<HandleKey, IdEntry>,
-    /// Count of active entries with each earliest last-use time `lo > 0`.
-    by_lo: std::collections::BTreeMap<u64, u32>,
-    /// Count of active entries with each latest last-use time `hi > 0`.
-    by_hi: std::collections::BTreeMap<u64, u32>,
+    /// The place of each handle in `slots`.
+    places: rustc_hash::FxHashMap<HandleKey, u32>,
+    slots: Vec<IdSlot>,
+    /// The places in `slots` of dropped handles, for the next new ones.
+    free: Vec<u32>,
+    /// The handles by `lo` (those that were surely added, [`BY_LO`]) and by `hi` ([`BY_HI`]).
+    orders: [UseOrder; 2],
+    /// The number of handles that are surely gone ([`Self::gone_before`]), the last ones by `hi`,
+    /// and the latest of them (read only where there is one).
+    gone: u32,
+    latest_gone: u32,
     /// Count of active entries whose registrant is each sequence ordinal (so callers can drop
     /// `BlobKeys` of evicted sequences in O(1)).
     seq_counts: rustc_hash::FxHashMap<u32, u32>,
@@ -861,10 +874,6 @@ struct LoaderIds {
     ambiguous: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>>,
     /// The number of uses so far (each use takes the next time, starting at 1).
     clock: u64,
-    /// The last scan of [`Self::gc`] dropped nothing, and no [`Self::set`] since can have made a
-    /// scan drop anything: `gc(false)` returns at once, as its scan would (see `set`; a forced
-    /// `gc` scans).
-    gc_idle: bool,
 }
 
 /// One handle of [`LoaderIds`].
@@ -874,6 +883,53 @@ struct IdEntry {
     /// `0` means `None` (maybe-only use); `>= 1` is `Some(lo)`.
     lo: u64,
     hi: u64,
+}
+
+/// No place in `LoaderIds::slots`.
+const NO_SLOT: u32 = u32::MAX;
+
+/// The order of `LoaderIds::orders` by the earliest last use of the handles that have one.
+const BY_LO: usize = 0;
+
+/// The order of `LoaderIds::orders` by the latest last use.
+const BY_HI: usize = 1;
+
+/// A handle of [`LoaderIds`] with its entry and its links in the two orders.
+#[derive(Clone, Debug)]
+struct IdSlot {
+    handle: HandleKey,
+    entry: IdEntry,
+    links: [UseLink; 2],
+}
+
+/// The neighbours of a handle in one order of [`LoaderIds`] ([`NO_SLOT`] for none), and whether it
+/// is among the [`LOADER_IDS`] latest there.
+#[derive(Clone, Copy, Debug)]
+struct UseLink {
+    later: u32,
+    earlier: u32,
+    recent: bool,
+}
+
+/// One order of the handles of [`LoaderIds`], from the latest use to the earliest.
+#[derive(Clone, Copy, Debug)]
+struct UseOrder {
+    latest: u32,
+    earliest: u32,
+    len: usize,
+    /// The [`LOADER_IDS`]th latest handle; [`NO_SLOT`] where there are fewer.
+    nth: u32,
+}
+
+impl Default for UseOrder {
+    fn default() -> Self {
+        UseOrder {
+            latest: NO_SLOT,
+            earliest: NO_SLOT,
+            len: 0,
+            nth: NO_SLOT,
+        }
+    }
 }
 
 /// Whether the loader's `m_Ids` holds a handle ([`LoaderIds::held`]): surely, with its
@@ -890,22 +946,102 @@ enum Held {
 const LOADER_IDS: usize = 1000;
 
 impl LoaderIds {
-    /// Increments the count for timestamp `time` in `counts`.
-    #[inline]
-    fn inc_time(counts: &mut std::collections::BTreeMap<u64, u32>, time: u64) {
-        *counts.entry(time).or_insert(0) += 1;
+    /// The entry of `handle`, also of one that is surely gone and not dropped yet.
+    fn entry(&self, handle: HandleKey) -> Option<&IdEntry> {
+        let &slot = self.places.get(&handle)?;
+        Some(&self.slots[slot as usize].entry)
     }
 
-    /// Decrements the count for timestamp `time` in `counts`, removing it at zero.
-    #[inline]
-    fn dec_time(counts: &mut std::collections::BTreeMap<u64, u32>, time: u64) {
-        if let std::collections::btree_map::Entry::Occupied(mut e) = counts.entry(time) {
-            let c = e.get_mut();
-            *c -= 1;
-            if *c == 0 {
-                e.remove();
+    /// The handles with their entries ([`LoaderIds::entry`]), in no order.
+    fn entries(&self) -> impl Iterator<Item = (HandleKey, &IdEntry)> + '_ {
+        (self.places.iter()).map(|(&handle, &slot)| (handle, &self.slots[slot as usize].entry))
+    }
+
+    /// Puts the handle at `slot`, which is not in the order `by`, first there: its time is the
+    /// latest one.
+    fn link(&mut self, by: usize, slot: u32) {
+        let next = self.orders[by].latest;
+        self.slots[slot as usize].links[by] = UseLink {
+            later: NO_SLOT,
+            earlier: next,
+            recent: true,
+        };
+        match next {
+            NO_SLOT => self.orders[by].earliest = slot,
+            next => self.slots[next as usize].links[by].later = slot,
+        }
+        let order = &mut self.orders[by];
+        order.latest = slot;
+        order.len += 1;
+        match order.len.cmp(&LOADER_IDS) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => order.nth = order.earliest,
+            std::cmp::Ordering::Greater => {
+                let left = &mut self.slots[order.nth as usize].links[by];
+                left.recent = false;
+                order.nth = left.later;
             }
         }
+    }
+
+    /// Takes the handle at `slot` out of the order `by`.
+    fn unlink(&mut self, by: usize, slot: u32) {
+        let link = self.slots[slot as usize].links[by];
+        let nth = self.orders[by].nth;
+        if link.recent && nth != NO_SLOT {
+            let next = self.slots[nth as usize].links[by].earlier;
+            if next != NO_SLOT {
+                self.slots[next as usize].links[by].recent = true;
+            }
+            self.orders[by].nth = next;
+        }
+        match link.later {
+            NO_SLOT => self.orders[by].latest = link.earlier,
+            later => self.slots[later as usize].links[by].earlier = link.earlier,
+        }
+        match link.earlier {
+            NO_SLOT => self.orders[by].earliest = link.later,
+            earlier => self.slots[earlier as usize].links[by].later = link.later,
+        }
+        self.orders[by].len -= 1;
+    }
+
+    /// The time before which a handle's latest last use lies where the handle is surely gone: the
+    /// 1,000th latest earliest last use (0 where fewer handles were surely added). No use makes it
+    /// earlier.
+    fn gone_before(&self) -> u64 {
+        match self.orders[BY_LO].nth {
+            NO_SLOT => 0,
+            nth => self.slots[nth as usize].entry.lo,
+        }
+    }
+
+    /// Counts the handles that a later [`LoaderIds::gone_before`] makes surely gone.
+    fn count_gone(&mut self) {
+        let before = self.gone_before();
+        loop {
+            let next = match self.latest_gone {
+                _ if self.gone == 0 => self.orders[BY_HI].earliest,
+                latest => self.slots[latest as usize].links[BY_HI].later,
+            };
+            if next == NO_SLOT || self.slots[next as usize].entry.hi >= before {
+                return;
+            }
+            self.latest_gone = next;
+            self.gone += 1;
+        }
+    }
+
+    /// Takes the handle at `slot` out of the order of latest last uses and of the count of the
+    /// handles that are surely gone.
+    fn unlink_hi(&mut self, slot: u32) {
+        if self.slots[slot as usize].entry.hi < self.gone_before() {
+            self.gone -= 1;
+            if self.latest_gone == slot {
+                self.latest_gone = self.slots[slot as usize].links[BY_HI].earlier;
+            }
+        }
+        self.unlink(BY_HI, slot);
     }
 
     /// Increments the active handle count for sequence `ordinal`.
@@ -968,129 +1104,131 @@ impl LoaderIds {
 
     /// Whether `m_Ids` holds `handle` now.
     fn held(&self, handle: HandleKey) -> Held {
-        let Some(entry) = self.entries.get(&handle) else {
+        let Some(entry) = self.entry(handle) else {
             return Held::Absent;
         };
-        if entry.lo != 0 {
-            // At most `self.clock - entry.lo` handles were used after its earliest last use.
-            let present = self.clock - entry.lo < LOADER_IDS as u64 || {
-                let self_in_range = usize::from(entry.hi > entry.lo);
-                let limit = LOADER_IDS + self_in_range;
-                let mut total = 0usize;
-                for (_, &cnt) in self.by_hi.range((entry.lo + 1)..) {
-                    total += cnt as usize;
-                    if total >= limit {
-                        break;
-                    }
-                }
-                total.saturating_sub(self_in_range) < LOADER_IDS
-            };
-            if present {
-                return Held::Present(entry.registrant);
-            }
+        if self.surely_held(entry) {
+            Held::Present(entry.registrant)
+        } else if entry.hi < self.gone_before() {
+            Held::Absent
+        } else {
+            Held::Maybe(entry.registrant)
         }
-        // Invariant: `entry.lo <= entry.hi`, so `handle` itself is never in `by_lo` past `entry.hi`.
-        let mut after_hi = 0usize;
-        for (_, &cnt) in self.by_lo.range((entry.hi + 1)..) {
-            after_hi += cnt as usize;
-            if after_hi >= LOADER_IDS {
-                return Held::Absent;
-            }
-        }
-        Held::Maybe(entry.registrant)
+    }
+
+    /// Whether `m_Ids` surely holds the handle of `entry`: it was surely added, and fewer than
+    /// [`LOADER_IDS`] others may have been used after its earliest last use (the handle itself is
+    /// among those used then where its latest last use is later).
+    fn surely_held(&self, entry: &IdEntry) -> bool {
+        let used_after = match self.orders[BY_HI].nth {
+            NO_SLOT => NO_SLOT,
+            nth if entry.hi > entry.lo => self.slots[nth as usize].links[BY_HI].earlier,
+            nth => nth,
+        };
+        entry.lo != 0
+            && (used_after == NO_SLOT || self.slots[used_after as usize].entry.hi <= entry.lo)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
     // NCBI reference (598d8ae6): c++/include/util/limited_size_map.hpp:243-250
-    /// Retains in `self.entries` only the handles surely used after `start` (`lo > start`) that
-    /// [`Self::held`] still surely holds (`Held::Present` with a sure registrant) and drops the
-    /// `by_lo`/`by_hi` B-trees, `seq_counts`, and `ambiguous` in place without allocating: at most
-    /// `LOADER_IDS` entries, so [`WalkIds`] keeps neither B-trees nor extra copies across the
-    /// batch's prefetch and note.
+    /// The handles surely used after `start` (`lo > start`) that [`Self::held`] still surely holds
+    /// (`Held::Present` with a sure registrant), at most `LOADER_IDS`: [`WalkIds`] keeps nothing
+    /// else of the walk's `m_Ids` across the batch's prefetch and note.
     fn into_present_after(self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
-        let LoaderIds {
-            mut entries,
-            by_hi,
-            clock,
-            ..
-        } = self;
-        if clock <= start || entries.is_empty() {
+        if self.clock <= start {
             return Default::default();
         }
-        let mut acc = 0usize;
-        let mut k: Option<u64> = None;
-        let mut k_plus: Option<u64> = None;
-        for (&t, &cnt) in by_hi.iter().rev() {
-            acc += cnt as usize;
-            if k.is_none() && acc >= LOADER_IDS {
-                k = Some(t);
-            }
-            if acc > LOADER_IDS {
-                k_plus = Some(t);
-                break;
-            }
-        }
-        drop(by_hi);
-        entries.retain(|_, entry| {
-            if entry.lo <= start || !entry.registrant.sure {
-                return false;
-            }
-            clock - entry.lo < LOADER_IDS as u64
-                || match k {
-                    None => true,
-                    Some(tk) if entry.lo >= tk => true,
-                    Some(_) => entry.hi > entry.lo && k_plus.is_none_or(|tp| entry.lo >= tp),
-                }
-        });
-        if entries.is_empty() {
-            return Default::default();
-        }
-        entries
+        (self.entries())
+            .filter(|(_, entry)| {
+                entry.lo > start && entry.registrant.sure && self.surely_held(entry)
+            })
+            .map(|(handle, &entry)| (handle, entry))
+            .collect()
     }
 
-    /// Moves `handle`'s times to `lo` (`0` for `None`) and `hi`, with the registrant `registrant`.
-    ///
-    /// A scan of [`Self::gc`] that dropped nothing stays so (`gc_idle`) after a set that keeps the
-    /// handle's `lo` (a new handle: none, `lo == 0`) and moves its `hi` to now (`clock`, the
-    /// latest time that any handle holds): `by_lo` is unchanged, so the threshold (the 1,000th
-    /// latest `lo`) is; `hi` goes from its old time, if any, to one at or after the threshold, so
-    /// the least `hi` does not fall below it and the evictable count (`hi` before the threshold)
-    /// does not rise; the entry count does not fall. Every other set (a `lo` that moves, a `hi`
-    /// before now) may make a scan drop handles, so it re-arms the scan (`maybe_use` keeps `lo`
-    /// and moves `hi` to now; `use_now` and `use_unordered_map` move `lo`).
-    fn set(&mut self, handle: HandleKey, registrant: Registrant, lo: u64, hi: u64) {
+    /// Moves the latest last use of `handle` to now (`clock`), with the registrant `registrant`
+    /// and the earliest last use `lo`: the one that it has (`0` for `None`, also of a new handle)
+    /// or one not before any handle's.
+    fn set(&mut self, handle: HandleKey, registrant: Registrant, lo: u64) {
         let new_ord = registrant.sequence.ordinal();
-        let old = self.entries.insert(handle, IdEntry { registrant, lo, hi });
-        if old.map_or(0, |old| old.lo) != lo || hi != self.clock {
-            self.gc_idle = false;
-        }
-        if let Some(old) = old {
-            if old.lo != 0 {
-                Self::dec_time(&mut self.by_lo, old.lo);
+        let entry = IdEntry {
+            registrant,
+            lo,
+            hi: self.clock,
+        };
+        let known = self.places.get(&handle).copied();
+        let (slot, old_lo) = match known {
+            Some(slot) => {
+                let old = self.slots[slot as usize].entry;
+                let old_ord = old.registrant.sequence.ordinal();
+                if old_ord != new_ord {
+                    self.dec_seq(old_ord);
+                    self.inc_seq(new_ord);
+                }
+                self.unlink_hi(slot);
+                if old.lo != 0 && old.lo != lo {
+                    self.unlink(BY_LO, slot);
+                }
+                self.slots[slot as usize].entry = entry;
+                (slot, old.lo)
             }
-            Self::dec_time(&mut self.by_hi, old.hi);
-            let old_ord = old.registrant.sequence.ordinal();
-            if old_ord != new_ord {
-                self.dec_seq(old_ord);
+            None => {
                 self.inc_seq(new_ord);
+                (self.new_slot(handle, entry), 0)
             }
-        } else {
-            self.inc_seq(new_ord);
+        };
+        self.link(BY_HI, slot);
+        if lo != old_lo {
+            debug_assert!(lo >= self.latest_lo(), "a use is not before another");
+            self.link(BY_LO, slot);
+            self.count_gone();
         }
-        if lo != 0 {
-            Self::inc_time(&mut self.by_lo, lo);
-        }
-        Self::inc_time(&mut self.by_hi, hi);
         if registrant.sure {
             self.ambiguous.remove(&handle);
         }
+    }
+
+    /// The latest `lo` of a handle (0 for none).
+    fn latest_lo(&self) -> u64 {
+        match self.orders[BY_LO].latest {
+            NO_SLOT => 0,
+            latest => self.slots[latest as usize].entry.lo,
+        }
+    }
+
+    /// A place in `slots` for the new handle `handle` with `entry`, in no order yet.
+    fn new_slot(&mut self, handle: HandleKey, entry: IdEntry) -> u32 {
+        let link = UseLink {
+            later: NO_SLOT,
+            earlier: NO_SLOT,
+            recent: false,
+        };
+        let new = IdSlot {
+            handle,
+            entry,
+            links: [link; 2],
+        };
+        let slot = match self.free.pop() {
+            Some(slot) => {
+                self.slots[slot as usize] = new;
+                slot
+            }
+            None => {
+                let slot = u32::try_from(self.slots.len()).expect("a handle of m_Ids per u32");
+                assert_ne!(slot, NO_SLOT, "a handle of m_Ids per u32");
+                self.slots.push(new);
+                slot
+            }
+        };
+        self.places.insert(handle, slot);
+        slot
     }
 
     /// A use of `handle` now (a find that marks it used, or an insert of a new one) whose
     /// registrant is `registrant`; then amortized eviction.
     fn use_now(&mut self, handle: HandleKey, registrant: Registrant) {
         self.clock += 1;
-        self.set(handle, registrant, self.clock, self.clock);
+        self.set(handle, registrant, self.clock);
         self.gc(false);
     }
 
@@ -1108,7 +1246,7 @@ impl LoaderIds {
     /// another.
     fn maybe_use(&mut self, handle: HandleKey, registrant: Registrant) {
         self.clock += 1;
-        let (lo, old_seq, registrant) = match self.entries.get(&handle) {
+        let (lo, old_seq, registrant) = match self.entry(handle) {
             Some(entry) => (
                 entry.lo,
                 Some(entry.registrant.sequence),
@@ -1121,7 +1259,7 @@ impl LoaderIds {
             ),
             None => (0, None, registrant),
         };
-        self.set(handle, registrant, lo, self.clock);
+        self.set(handle, registrant, lo);
         if !registrant.sure {
             if let Some(old_seq) = old_seq {
                 self.push_ambiguous(handle, old_seq);
@@ -1145,16 +1283,11 @@ impl LoaderIds {
         }
         let start = self.clock + 1;
         self.clock += total_uses.max(merged.len() as u64);
-        let end = self.clock;
         for (handle, registrant) in merged {
-            self.set(handle, registrant, start, end);
+            self.set(handle, registrant, start);
         }
         for (handle, seqs) in extra_ambiguous {
-            if self
-                .entries
-                .get(&handle)
-                .is_some_and(|e| !e.registrant.sure)
-            {
+            if (self.entry(handle)).is_some_and(|entry| !entry.registrant.sure) {
                 for seq in seqs {
                     self.push_ambiguous(handle, seq);
                 }
@@ -1195,75 +1328,28 @@ impl LoaderIds {
     // NCBI reference (598d8ae6): c++/include/util/limited_size_map.hpp:243-250 (`x_GC`)
     /// Drops the handles that are surely gone: those after whose latest last use at least 1,000
     /// handles were surely used (the 1,000th latest earliest use is after it). When `force` is
-    /// false, runs only once at least `max(LOADER_IDS, entries.len() / 4)` handles are evictable
-    /// so every use pays O(1) amortized cost; when `force` is true (batch boundary), drops every
-    /// surely-evicted handle immediately. Returns whether any entry was removed. A scan that drops
-    /// nothing is not repeated by `gc(false)` until a set re-arms it (`gc_idle`, [`Self::set`]),
-    /// which gives the same handles as scanning each time.
+    /// false, only once more than `2 * LOADER_IDS` handles are held and at least
+    /// `max(LOADER_IDS, handles / 4)` of them are gone; when `force` is true (batch boundary),
+    /// drops every one. Returns whether any entry was removed.
     fn gc(&mut self, force: bool) -> bool {
-        if !force && (self.gc_idle || self.entries.len() <= 2 * LOADER_IDS) {
+        let (held, gone) = (self.places.len(), self.gone as usize);
+        let enough = held > 2 * LOADER_IDS && gone >= (held / 4).max(LOADER_IDS);
+        if gone == 0 || !(force || enough) {
             return false;
         }
-        let dropped = self.drop_gone(force);
-        self.gc_idle = !dropped;
-        dropped
-    }
-
-    /// The scan of [`Self::gc`]: drops the handles that are surely gone where `force` or enough of
-    /// them are; whether it dropped any.
-    fn drop_gone(&mut self, force: bool) -> bool {
-        let mut seen = 0usize;
-        let mut threshold = None;
-        for (&lo, &cnt) in self.by_lo.iter().rev() {
-            seen += cnt as usize;
-            if seen >= LOADER_IDS {
-                threshold = Some(lo);
-                break;
-            }
-        }
-        let Some(threshold) = threshold else {
-            return false;
-        };
-        let Some((&min_hi, _)) = self.by_hi.first_key_value() else {
-            return false;
-        };
-        if min_hi >= threshold {
-            return false;
-        }
-        let evictable: usize = self
-            .by_hi
-            .range(..threshold)
-            .map(|(_, &cnt)| cnt as usize)
-            .sum();
-        if evictable == 0 {
-            return false;
-        }
-        if !force && evictable < (self.entries.len() / 4).max(LOADER_IDS) {
-            return false;
-        }
-        let by_lo = &mut self.by_lo;
-        let by_hi = &mut self.by_hi;
-        let seq_counts = &mut self.seq_counts;
-        let ambiguous = &mut self.ambiguous;
-        self.entries.retain(|handle, entry| {
-            if entry.hi >= threshold {
-                return true;
-            }
+        for _ in 0..gone {
+            let slot = self.orders[BY_HI].earliest;
+            let IdSlot { handle, entry, .. } = self.slots[slot as usize];
+            self.unlink(BY_HI, slot);
             if entry.lo != 0 {
-                Self::dec_time(by_lo, entry.lo);
+                self.unlink(BY_LO, slot);
             }
-            Self::dec_time(by_hi, entry.hi);
-            let ord = entry.registrant.sequence.ordinal();
-            if let std::collections::hash_map::Entry::Occupied(mut e) = seq_counts.entry(ord) {
-                let c = e.get_mut();
-                *c -= 1;
-                if *c == 0 {
-                    e.remove();
-                }
-            }
-            ambiguous.remove(handle);
-            false
-        });
+            self.dec_seq(entry.registrant.sequence.ordinal());
+            self.ambiguous.remove(&handle);
+            self.places.remove(&handle);
+            self.free.push(slot);
+        }
+        self.gone = 0;
         true
     }
 }
@@ -2755,11 +2841,8 @@ impl ScopeRecord {
     /// The sequences that `m_Ids` may hold now, by ordinal id, in order
     /// (`common::database::TaxdbRun::loaded`).
     pub fn registered_sequences(&self) -> Vec<u32> {
-        let mut ordinals: Vec<u32> = self
-            .ids
-            .entries
-            .keys()
-            .filter_map(|&handle| match self.ids.held(handle) {
+        let mut ordinals: Vec<u32> = (self.ids.entries())
+            .filter_map(|(handle, _)| match self.ids.held(handle) {
                 Held::Present(registrant) | Held::Maybe(registrant) => {
                     Some(registrant.sequence.ordinal())
                 }
@@ -2990,7 +3073,7 @@ struct AloneBlobLoad {
 /// The order and answers of a call's walk of its query batch ([`HitLoads::of_noted`]), moved out
 /// of the walk without copying or sorting and consumed by [`ScopeRecord::note_with`]: where
 /// several sequences of the batch registered a handle, `last` holds the walk's sure registrants
-/// still in `m_Ids` ([`LoaderIds::into_present_after`], retained in place, at most `LOADER_IDS`
+/// still in `m_Ids` ([`LoaderIds::into_present_after`], at most `LOADER_IDS`
 /// entries), and `answers` holds the moved scope cache (`m_Seq_idMap`). Each map is dropped as
 /// soon as `note_with` finishes reading it, before `NoteUses`, `LoaderIds`, and
 /// `RecordedBatchScope` allocate.
@@ -3002,9 +3085,8 @@ pub struct WalkIds {
 }
 
 impl WalkIds {
-    /// Moves the order and answers out of a finished [`ScopeWalk`] without allocating or sorting,
-    /// retaining only the sure present entries of `ids` in place and dropping the B-trees and
-    /// `ScopePlaces`.
+    /// Moves the order and answers out of a finished [`ScopeWalk`] without sorting,
+    /// retaining only the sure present entries of `ids` and dropping the rest and `ScopePlaces`.
     fn from_walk(walk: ScopeWalk) -> Self {
         let ScopeWalk {
             ids,
@@ -3439,9 +3521,38 @@ impl ScopeWalk {
         self.scope.first_of(&self.scope.holders(keys, exact))
     }
 
-    /// Loads `subject`'s own blob (as `sequence`) by `line` and `requested`: registers its handles
-    /// directly from `subject.set.deflines` without allocating a `BlobKeys` unless `self.ids`
-    /// retains `sequence`.
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// `RegisterIds` of a load of the blob id `id` of `sequence`, whose lines hold the handles
+    /// `handles`: every one where the blob is new, overwriting; where the run loaded it before,
+    /// none, unless NCBI may have dropped it (more than [`BLOBS_KEPT`] blob ids) or a failed
+    /// prefetch may have loaded it, where its lines may register again
+    /// ([`LoaderIds::maybe_use`]).
+    fn register_blob(
+        &mut self,
+        id: (u32, HandleKey),
+        sequence: DbSequence,
+        handles: impl Iterator<Item = HandleKey>,
+    ) {
+        let before = self.loaded_before(id);
+        if before && !self.many_blobs() {
+            return;
+        }
+        if before || self.maybe_blobs.remove(&id) {
+            for handle in handles {
+                self.ids.maybe_use(handle, Registrant::of(sequence));
+            }
+        } else {
+            self.ids.register(handles, sequence);
+        }
+        if !before {
+            self.blob_ids.insert(id);
+        }
+    }
+
+    /// Loads `subject`'s own blob (as `sequence`) by `line` and `requested`, the handle of its
+    /// Seq-align id (its blob id): its keys are made once, for the handles that it registers, for
+    /// the scope and for `blobs`, which keeps them while `self.ids` retains `sequence`; where
+    /// `blobs` has them, the handles come from `subject.set.deflines` without an allocation.
     fn load_subject_blob(
         &mut self,
         subject: &ParsedSubject,
@@ -3451,43 +3562,36 @@ impl ScopeWalk {
     ) {
         let ord = sequence.ordinal();
         let id = (ord, requested.unwrap_or(0));
-        if self.loaded_before(id) {
-            if self.many_blobs() {
-                for handle in subject.line_handles() {
-                    self.ids.maybe_use(handle, Registrant::of(sequence));
-                }
+        let keys =
+            (!self.blobs.contains_key(&ord)).then(|| subject.blob_keys_with(sequence, requested));
+        match &keys {
+            Some(keys) => {
+                self.register_blob(id, sequence, keys.all_handles().iter().copied());
+                self.scope.add_blob(keys, line);
             }
-        } else if self.maybe_blobs.remove(&id) {
-            for handle in subject.line_handles() {
-                self.ids.maybe_use(handle, Registrant::of(sequence));
+            None => {
+                self.register_blob(id, sequence, subject.line_handles_with(requested));
+                self.scope
+                    .add_ids(sequence, line, &subject.set.deflines[line].ids);
             }
-            self.blob_ids.insert(id);
-        } else {
-            self.ids.register(subject.line_handles(), sequence);
-            self.blob_ids.insert(id);
         }
-        self.scope
-            .add_ids(sequence, line, &subject.set.deflines[line].ids);
-        if self.ids.has_sequence(ord) {
-            self.blobs
-                .entry(ord)
-                .or_insert_with(|| subject.blob_keys_as(sequence));
-        } else if !self.blobs.contains_key(&ord) {
-            self.scope_handles.entry(ord).or_insert_with(|| {
-                let handles: Vec<HandleKey> = subject.line_handles().collect();
-                handles.into_boxed_slice()
-            });
+        if let Some(keys) = keys {
+            if self.ids.has_sequence(ord) {
+                self.blobs.insert(ord, keys);
+            } else {
+                self.scope_handles
+                    .entry(ord)
+                    .or_insert_with(|| keys.all_handles().to_vec().into_boxed_slice());
+            }
         }
         if self.blobs.len() > self.ids.seq_counts.len() * 2 + 64 {
             self.prune_blobs(true);
         }
     }
 
-    /// The blob of `keys` loaded by the requested handle `requested` (its blob id): where it is
-    /// new, `RegisterIds` (every handle of every line, overwriting); where the run loaded it
-    /// before, nothing, unless NCBI may have dropped it (more than [`BLOBS_KEPT`] blob ids) or a
-    /// failed prefetch may have loaded it, where its lines may register again
-    /// ([`LoaderIds::maybe_use`]); then its Bioseq enters the scope by its line `line`.
+    /// The blob of `keys` loaded by the requested handle `requested` (its blob id): its lines
+    /// register ([`ScopeWalk::register_blob`]), then its Bioseq enters the scope by its line
+    /// `line`.
     fn load_blob(
         &mut self,
         keys: &std::sync::Arc<BlobKeys>,
@@ -3499,18 +3603,7 @@ impl ScopeWalk {
         };
         let ord = sequence.ordinal();
         let id = (ord, requested.unwrap_or(0));
-        if self.loaded_before(id) {
-            if self.many_blobs() {
-                self.maybe_register(keys);
-            }
-        } else if self.maybe_blobs.remove(&id) {
-            self.maybe_register(keys);
-            self.blob_ids.insert(id);
-        } else {
-            self.ids
-                .register(keys.all_handles().iter().copied(), sequence);
-            self.blob_ids.insert(id);
-        }
+        self.register_blob(id, sequence, keys.all_handles().iter().copied());
         self.scope.add_blob(keys, line);
         if self.ids.has_sequence(ord) {
             self.blobs.entry(ord).or_insert_with(|| keys.clone());
@@ -3538,9 +3631,14 @@ impl ScopeWalk {
     /// Where NCBI may have dropped the blob of `sequence` (more than [`BLOBS_KEPT`] blob ids in
     /// the run), a read that the scope answers with it may load it again, which registers its
     /// lines ([`LoaderIds::maybe_use`]). Where it is `subject`'s own record
-    /// ([`ParsedSubject::own`]), reads `subject` directly with zero lookup or allocation; another
-    /// sequence's by its keys ([`ScopeWalk::holder_keys`]).
-    fn relock(&mut self, subject: &ParsedSubject, resolved: Option<Resolved>) {
+    /// ([`ParsedSubject::own`]), reads `subject` (`own`: the handle of its Seq-align id) directly
+    /// with zero lookup or allocation; another sequence's by its keys
+    /// ([`ScopeWalk::holder_keys`]).
+    fn relock(
+        &mut self,
+        (subject, own): (&ParsedSubject, Option<HandleKey>),
+        resolved: Option<Resolved>,
+    ) {
         let Some(Resolved::Blob(sequence, ..) | Resolved::Unknown(Some(sequence), ..)) = resolved
         else {
             return;
@@ -3549,7 +3647,7 @@ impl ScopeWalk {
             return;
         }
         if subject.own(sequence) {
-            for handle in subject.line_handles() {
+            for handle in subject.line_handles_with(own) {
                 self.ids.maybe_use(handle, Registrant::of(sequence));
             }
             return;
@@ -3616,7 +3714,7 @@ impl ScopeWalk {
                     // lookup's alignment that this Bioseq holds weakly); it registers its lines
                     // only where its blob id is new (`load_subject_blob`).
                     let line = subject
-                        .line_of_handle(handle)
+                        .line_of_own_handle(handle)
                         .unwrap_or(subject.target as usize);
                     self.load_subject_blob(subject, registrant.sequence, line, Some(handle));
                     if subject.lookup_gives_other_than(registrant.sequence) {
@@ -3791,7 +3889,7 @@ impl ScopeWalk {
         subject: &ParsedSubject,
         kept: bool,
     ) -> (HitLoad, Option<(DbSequence, u32)>) {
-        let resolved = self.resolve(subject, true, kept);
+        let resolved = self.resolve((subject, subject.id_handle()), true, kept);
         let place = match resolved {
             Some(Resolved::Blob(sequence, _, line)) => Some((sequence, line)),
             _ => None,
@@ -3821,7 +3919,7 @@ impl ScopeWalk {
     /// answer for a read (`HitLoad::Loaded`): the read takes the letters that the lookup gives
     /// (`common::database::scope_bioseq`) and loads what the lookup loads.
     pub fn read(&mut self, subject: &ParsedSubject) -> HitLoad {
-        let resolved = self.resolve(subject, true, true);
+        let resolved = self.resolve((subject, subject.id_handle()), true, true);
         let answer = match (Self::answer(subject, resolved), resolved) {
             (HitLoad::Placed, Some(Resolved::Blob(sequence, by, line))) => {
                 HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
@@ -3957,17 +4055,22 @@ impl ScopeWalk {
         )
     }
 
-    /// [`ScopeWalk::load`]'s resolution; `scope`: whether the scope's index answers (a report's
-    /// load, not the prefetch's); `kept`: whether `x_GetOid` keeps the sequence that the lookup
-    /// gives ([`ScopeWalk::loader`]).
-    fn resolve(&mut self, subject: &ParsedSubject, scope: bool, kept: bool) -> Option<Resolved> {
-        let handle = subject.id_handle();
+    /// [`ScopeWalk::load`]'s resolution of `subject`, whose Seq-align id has the handle `handle`
+    /// ([`ParsedSubject::id_handle`], which the prefetch's pass has already); `scope`: whether the
+    /// scope's index answers (a report's load, not the prefetch's); `kept`: whether `x_GetOid`
+    /// keeps the sequence that the lookup gives ([`ScopeWalk::loader`]).
+    fn resolve(
+        &mut self,
+        (subject, handle): (&ParsedSubject, Option<HandleKey>),
+        scope: bool,
+        kept: bool,
+    ) -> Option<Resolved> {
         if let Some(handle) = handle {
             if let Some(resolved) = self.cached(handle) {
                 if resolved == Resolved::Nothing {
                     return None;
                 }
-                self.relock(subject, Some(resolved));
+                self.relock((subject, Some(handle)), Some(resolved));
                 // The cache answers before the lookup too, as the scope's index does: an entry
                 // that the description table's second lookup by a display id made
                 // (`ScopeWalk::display`), which no held load notes, gives its sequence here,
@@ -3983,7 +4086,7 @@ impl ScopeWalk {
             let keys = subject.id_keys();
             match self.scope_match(&keys) {
                 Some((resolved, true)) => {
-                    self.relock(subject, Some(resolved));
+                    self.relock((subject, handle), Some(resolved));
                     if let (Some(handle), Resolved::Blob(sequence, _, line)) = (handle, resolved) {
                         self.note_held(subject, (handle, sequence, line), None, true);
                     }
@@ -4021,7 +4124,7 @@ impl ScopeWalk {
                         }
                         other => {
                             let other = other.unsure();
-                            self.relock(subject, Some(other));
+                            self.relock((subject, handle), Some(other));
                             Some(other)
                         }
                     }
@@ -4185,7 +4288,7 @@ impl ScopeWalk {
     fn holds_no_handle(&self) -> bool {
         self.before.loads == 0
             && !self.before.unrecorded
-            && self.ids.entries.is_empty()
+            && self.ids.places.is_empty()
             && self.blob_ids.is_empty()
             && self.scope.cache.is_empty()
     }
@@ -4213,8 +4316,8 @@ impl ScopeWalk {
             let group = &keyed[at..end];
             let first = group[0].1;
             if first.is_some() && group.iter().all(|&(_, h, _, _)| h == first) {
-                for &(_, _, key, subject) in group {
-                    let resolved = self.resolve(subject, false, true);
+                for &(_, handle, key, subject) in group {
+                    let resolved = self.resolve((subject, handle), false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else if let Some(made) = first_scope
@@ -4222,8 +4325,8 @@ impl ScopeWalk {
                 .flatten()
             {
                 for at in made {
-                    let (_, _, key, subject) = group[at];
-                    let resolved = self.resolve(subject, false, true);
+                    let (_, handle, key, subject) = group[at];
+                    let resolved = self.resolve((subject, handle), false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else {
@@ -4637,7 +4740,7 @@ impl ScopeWalk {
                 .and_then(|(h, _, maybe)| (!maybe).then_some(h));
             let mut record_use = |h: HandleKey, reg: Registrant, maybe: bool| {
                 let effective = if maybe && definite_req != Some(h) {
-                    match self.ids.entries.get(&h) {
+                    match self.ids.entry(h) {
                         Some(entry) => Registrant {
                             sure: entry.registrant.sure
                                 && reg.sure
@@ -5539,11 +5642,34 @@ impl ParsedSubject {
 
     /// Exact handles of every Seq-id of every definition line of this subject, without allocation.
     fn line_handles(&self) -> impl Iterator<Item = HandleKey> + '_ {
+        self.line_handles_with(None)
+    }
+
+    /// [`ParsedSubject::line_handles`] where the caller has the handle `own` of the Seq-align id
+    /// ([`ParsedSubject::handle_of`]).
+    fn line_handles_with(&self, own: Option<HandleKey>) -> impl Iterator<Item = HandleKey> + '_ {
         self.set
             .deflines
             .iter()
             .flat_map(|defline| defline.ids.iter())
-            .filter_map(handle_key)
+            .filter_map(move |id| self.handle_of(id, own))
+    }
+
+    /// The exact handle of `id`: `own`, the handle of the Seq-align id where the caller has it, of
+    /// an id that is the same, so that a walk that reads the lines of its subjects batch after
+    /// batch makes the keys of their other ids alone.
+    fn handle_of(&self, id: &ParsedSeqId, own: Option<HandleKey>) -> Option<HandleKey> {
+        match own {
+            Some(_) if *id == self.alignment_id => own,
+            _ => handle_key(id),
+        }
+    }
+
+    /// [`ParsedSubject::line_of_handle`] of the handle `own` of this subject's Seq-align id.
+    fn line_of_own_handle(&self, own: HandleKey) -> Option<usize> {
+        self.set.deflines.iter().position(|defline| {
+            (defline.ids.iter()).any(|id| self.handle_of(id, Some(own)) == Some(own))
+        })
     }
 
     /// First definition line of this subject that holds `handle`, without allocation.
@@ -5572,10 +5698,21 @@ impl ParsedSubject {
 
     /// Compact flat [`BlobKeys`] for this subject as `sequence`.
     fn blob_keys_as(&self, sequence: DbSequence) -> std::sync::Arc<BlobKeys> {
+        self.blob_keys_with(sequence, None)
+    }
+
+    /// [`ParsedSubject::blob_keys_as`] where the caller has the handle `own` of the Seq-align id
+    /// ([`ParsedSubject::handle_of`]).
+    fn blob_keys_with(
+        &self,
+        sequence: DbSequence,
+        own: Option<HandleKey>,
+    ) -> std::sync::Arc<BlobKeys> {
         std::sync::Arc::new(BlobKeys::of_deflines(
             Some(sequence),
             self.target as usize,
             &self.set.deflines,
+            |id| self.handle_of(id, own),
         ))
     }
 
@@ -5632,7 +5769,12 @@ impl ParsedSubject {
         sequence: DbSequence,
     ) -> std::sync::Arc<BlobKeys> {
         let target = set.bioseq_defline(&self.loader_id()).unwrap_or(0);
-        std::sync::Arc::new(BlobKeys::of_deflines(Some(sequence), target, &set.deflines))
+        std::sync::Arc::new(BlobKeys::of_deflines(
+            Some(sequence),
+            target,
+            &set.deflines,
+            handle_key,
+        ))
     }
 
     /// The keys of the Seq-align id by which NCBI's places find a sequence for it ([`IdKeys`]).

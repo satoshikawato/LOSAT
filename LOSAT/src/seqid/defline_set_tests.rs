@@ -859,3 +859,36 @@ fn seq_id_list_replaces_each_ordinal_or_subject_id_and_replaces_an_id_agrees() {
         assert_eq!(listed.as_ref(), expected.as_slice(), "{ids:?}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:198-216
+// Line RG-XT item X7-2g-R3 (cost): `cmp_nocase`, eight bytes at a time, gives the order of a
+// comparison byte by byte in lower case: texts of 0 to 20 bytes that differ at each place in a
+// letter, its case, a digit, a byte past ASCII, or their length.
+#[test]
+fn texts_compare_without_case_as_byte_by_byte() {
+    let by_byte = |a: &[u8], b: &[u8]| {
+        (a.iter().map(u8::to_ascii_lowercase)).cmp(b.iter().map(u8::to_ascii_lowercase))
+    };
+    let text = b"NM_0001234.5aZ[@`{Qq7x";
+    for len in 0..=20 {
+        for cut in 0..=len {
+            for (at, byte) in (0..len).flat_map(|at| b"Aaz[`{0\0\xc1\xe1".map(|byte| (at, byte))) {
+                let (own, mut other) = (&text[..len], text[..len].to_vec());
+                other[at] = byte;
+                other.truncate(cut);
+                assert_eq!(
+                    cmp_nocase(own, &other),
+                    by_byte(own, &other),
+                    "{own:?} {other:?}"
+                );
+                assert_eq!(
+                    cmp_nocase(&other, own),
+                    by_byte(&other, own),
+                    "{other:?} {own:?}"
+                );
+            }
+        }
+        let (own, lower) = (&text[..len], text[..len].to_ascii_lowercase());
+        assert_eq!(cmp_nocase(own, &lower), std::cmp::Ordering::Equal);
+    }
+}

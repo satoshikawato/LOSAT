@@ -1749,11 +1749,32 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
         )
 }
 
-/// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
+/// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216): eight bytes
+/// at a time where both texts have them (a prefetch sorts its batch's accessions by it,
+/// [`compare_sortable`]), the last eight up to the end of the shorter one.
 pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-    a.iter()
-        .map(u8::to_ascii_lowercase)
-        .cmp(b.iter().map(u8::to_ascii_lowercase))
+    const WORD: usize = std::mem::size_of::<u64>();
+    let word = |text: &[u8], at: usize| {
+        let mut word = [0u8; WORD];
+        word.copy_from_slice(&text[at..at + WORD]);
+        word.make_ascii_lowercase();
+        u64::from_be_bytes(word)
+    };
+    let shared = a.len().min(b.len());
+    if shared < WORD {
+        return (a.iter().map(u8::to_ascii_lowercase)).cmp(b.iter().map(u8::to_ascii_lowercase));
+    }
+    let mut at = 0;
+    loop {
+        let order = word(a, at).cmp(&word(b, at));
+        if order.is_ne() {
+            return order;
+        }
+        if at + WORD == shared {
+            return a.len().cmp(&b.len());
+        }
+        at = (at + WORD).min(shared - WORD);
+    }
 }
 
 /// Optional ASCII case-insensitive byte comparison (`None` before `Some`).

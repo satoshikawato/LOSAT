@@ -5348,9 +5348,9 @@ fn the_loaders_ids_keep_the_1000_most_recently_used_handles() {
     assert_eq!(ids.held(7), Held::Absent);
     ids.register(10_000..20_000, b);
     assert!(
-        ids.entries.len() <= 2 * LOADER_IDS + 1,
+        ids.places.len() <= 2 * LOADER_IDS + 1,
         "{}",
-        ids.entries.len()
+        ids.places.len()
     );
     // A use that may not have happened: maybe held, by that sequence.
     let mut ids = LoaderIds::default();
@@ -5360,32 +5360,72 @@ fn the_loaders_ids_keep_the_1000_most_recently_used_handles() {
     assert_eq!(ids.held(7), Held::Present(Registrant::of(b)));
 }
 
-/// The handles of `ids` with their registrants and times, by handle, the counts of their times,
-/// by sequence and of the unsure registrants, and the clock, for comparing two maps.
-fn loader_ids_state(ids: &LoaderIds) -> String {
-    let mut entries: Vec<_> = ids
-        .entries
-        .iter()
-        .map(|(&handle, entry)| (handle, entry.registrant, entry.lo, entry.hi))
-        .collect();
-    entries.sort_unstable_by_key(|&(handle, ..)| handle);
-    let mut seq_counts: Vec<_> = ids.seq_counts.iter().collect();
-    seq_counts.sort_unstable();
-    let mut ambiguous: Vec<_> = ids.ambiguous.iter().collect();
-    ambiguous.sort_unstable_by_key(|&(&handle, _)| handle);
-    format!(
-        "{entries:?} {:?} {:?} {seq_counts:?} {ambiguous:?} {}",
-        ids.by_lo, ids.by_hi, ids.clock
-    )
+/// The state of `ids` by a count of every handle, as `LoaderIds` keeps it in its orders: each
+/// order from the latest use to the earliest with the 1,000 latest marked, the handles that are
+/// surely gone, and each handle's answer. `at` names the use that made it.
+fn check_loader_ids_by_count(ids: &LoaderIds, at: &str) {
+    let entries: Vec<(HandleKey, IdEntry)> = ids.entries().map(|(h, &entry)| (h, entry)).collect();
+    let count = |holds: &dyn Fn(&IdEntry) -> bool| entries.iter().filter(|(_, e)| holds(e)).count();
+    let times: [fn(&IdEntry) -> u64; 2] = [|entry| entry.lo, |entry| entry.hi];
+    for by in [BY_LO, BY_HI] {
+        let time = times[by];
+        let order = ids.orders[by];
+        let mut times = Vec::new();
+        let (mut slot, mut before) = (order.latest, NO_SLOT);
+        while slot != NO_SLOT {
+            let IdSlot { entry, links, .. } = &ids.slots[slot as usize];
+            assert_eq!(links[by].later, before, "{at}: order {by}");
+            assert_eq!(links[by].recent, times.len() < LOADER_IDS, "{at}: {by}");
+            times.push(time(entry));
+            if times.len() == LOADER_IDS {
+                assert_eq!(order.nth, slot, "{at}: order {by}");
+            }
+            (before, slot) = (slot, links[by].earlier);
+        }
+        assert_eq!(order.earliest, before, "{at}: order {by}");
+        assert_eq!(order.len, times.len(), "{at}: order {by}");
+        assert_eq!(order.nth == NO_SLOT, times.len() < LOADER_IDS, "{at}: {by}");
+        assert!(times.is_sorted_by(|a, b| a >= b), "{at}: order {by}");
+        assert_eq!(times.len(), count(&|entry| time(entry) != 0), "{at}: {by}");
+    }
+    // The last uses of the other handles, from the earliest.
+    let (mut los, mut his): (Vec<u64>, Vec<u64>) =
+        entries.iter().map(|(_, e)| (e.lo, e.hi)).unzip();
+    los.sort_unstable();
+    his.sort_unstable();
+    let after = |times: &[u64], time: u64| times.len() - times.partition_point(|&t| t <= time);
+    let mut gone = 0;
+    for (handle, entry) in &entries {
+        let others = after(&his, entry.lo) - usize::from(entry.hi > entry.lo);
+        let held = if entry.lo != 0 && others < LOADER_IDS {
+            Held::Present(entry.registrant)
+        } else if after(&los, entry.hi) >= LOADER_IDS {
+            gone += 1;
+            Held::Absent
+        } else {
+            Held::Maybe(entry.registrant)
+        };
+        assert_eq!(ids.held(*handle), held, "{at}: {handle} {entry:?}");
+    }
+    assert_eq!(ids.gone, gone, "{at}");
+    let mut seqs: rustc_hash::FxHashMap<u32, u32> = Default::default();
+    for (_, entry) in &entries {
+        *seqs.entry(entry.registrant.sequence.ordinal()).or_default() += 1;
+    }
+    assert_eq!(ids.seq_counts, seqs, "{at}");
+    assert!(
+        (ids.ambiguous.keys()).all(|&handle| ids.entry(handle).is_some_and(|e| !e.registrant.sure)),
+        "{at}"
+    );
 }
 
-// Line DBID hr2w2 (cost recovery): `LoaderIds::gc` does not repeat a scan that dropped nothing
-// until a set re-arms it (`gc_idle`), and drops the same handles as a scan at every use: the
-// reference clears `gc_idle` before each use, so each of its uses scans, as before. A walk's uses
-// (half of them of new handles, the rest of the 3,000 before), sets that keep or move the times,
-// and rare forced scans (the batch boundary), so that unforced scans drop handles too.
+// Line RG-XT item X7-2g-R3 (cost): `LoaderIds` answers by the 1,000th latest use of each order and
+// the running count of the handles that are gone what a count of every handle answers, and drops
+// handles at the same uses: none until 2,000 are held and enough of them (a quarter, at least
+// 1,000) are gone, then every one that is; at a forced drop (the batch boundary) every one. Uses
+// as a walk makes them: half of them of new handles, the rest of the 3,000 before.
 #[test]
-fn the_loaders_ids_drop_the_same_handles_without_repeating_a_scan_that_dropped_none() {
+fn the_loaders_ids_answer_and_drop_as_a_count_of_every_handle_does() {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = move |n: u64| {
         state ^= state << 13;
@@ -5394,131 +5434,119 @@ fn the_loaders_ids_drop_the_same_handles_without_repeating_a_scan_that_dropped_n
         state % n
     };
     let mut ids = LoaderIds::default();
-    ids.register(0..10, DbSequence::of_unrestricted(0));
-    let mut reference = ids.clone();
     let mut fresh: u64 = 10;
-    let (mut skipped, mut dropped, mut unforced) = (0usize, 0usize, 0usize);
+    let (mut dropped, mut unforced) = (0usize, 0usize);
     for step in 0..30_000 {
-        reference.gc_idle = false;
-        let scans = ids.entries.len() > 2 * LOADER_IDS;
-        skipped += usize::from(scans && ids.gc_idle);
-        let before = ids.entries.len();
-        let new = next(2) == 0;
         let back = next(3_000);
-        let handle = HandleKey::from(if new {
-            fresh
+        let handle = HandleKey::from(if next(2) == 0 {
+            fresh += 1;
+            fresh - 1
         } else {
             fresh.saturating_sub(1 + back)
         });
-        fresh += u64::from(new);
         let registrant = Registrant {
             sequence: DbSequence::of_unrestricted(next(50) as u32),
             sure: next(4) != 0,
         };
         let kind = next(10_000);
-        let (lo, hi) = {
-            let hi = [ids.clock, 1 + next(ids.clock)][next(2) as usize];
-            let kept = ids.entries.get(&handle).map_or(0, |entry| entry.lo);
-            ([0, 1 + next(hi), kept, kept][next(4) as usize].min(hi), hi)
-        };
-        let unordered: Vec<(HandleKey, Registrant)> = (0..1 + next(20))
-            .map(|_| {
-                (
-                    HandleKey::from(fresh.saturating_sub(1 + next(3_000))),
-                    registrant,
-                )
-            })
-            .collect();
-        for ids in [&mut ids, &mut reference] {
-            match kind {
-                0..=6_999 => ids.maybe_use(handle, registrant),
-                7_000..=9_799 => ids.use_now(handle, registrant),
-                // A set that keeps or moves `lo` and `hi` (now or before), then a scan.
-                9_800..=9_989 => {
-                    ids.set(handle, registrant, lo, hi);
-                    ids.gc(false);
-                }
-                9_990..=9_994 => ids.use_unordered(&unordered),
-                _ => {
-                    ids.gc(true);
-                }
+        let before = ids.places.len();
+        match kind {
+            0..=6_999 => ids.maybe_use(handle, registrant),
+            7_000..=9_979 => ids.use_now(handle, registrant),
+            9_980..=9_994 => {
+                let uses: Vec<(HandleKey, Registrant)> = (0..1 + next(1_500))
+                    .map(|_| {
+                        (
+                            HandleKey::from(fresh.saturating_sub(1 + next(3_000))),
+                            registrant,
+                        )
+                    })
+                    .collect();
+                ids.use_unordered(&uses);
+            }
+            _ => {
+                ids.gc(true);
             }
         }
-        let fell = ids.entries.len() < before;
+        // A drop leaves no handle that is gone; where there was none, too few are.
+        let fell = ids.places.len() < before;
         dropped += usize::from(fell);
-        unforced += usize::from(fell && kind < 9_990);
-        assert_eq!(ids.entries.len(), reference.entries.len(), "step {step}");
-        if step % 1_000 == 999 {
-            assert_eq!(
-                loader_ids_state(&ids),
-                loader_ids_state(&reference),
-                "step {step}"
-            );
+        unforced += usize::from(fell && kind < 9_980);
+        let (held, gone) = (ids.places.len(), ids.gone as usize);
+        assert!(!fell || gone == 0, "step {step}");
+        assert!(
+            held <= 2 * LOADER_IDS || gone < LOADER_IDS.max(held / 4),
+            "step {step}: {held} {gone}"
+        );
+        assert!(
+            !fell || kind >= 9_980 || before >= 2 * LOADER_IDS,
+            "step {step}"
+        );
+        if step % 100 == 99 || fell {
+            check_loader_ids_by_count(&ids, &format!("step {step}"));
         }
     }
-    assert_eq!(loader_ids_state(&ids), loader_ids_state(&reference));
-    assert!(
-        skipped > 10_000 && dropped > 10 && unforced > 0,
-        "{skipped} {dropped} {unforced}"
-    );
+    assert!(dropped > 10 && unforced > 0, "{dropped} {unforced}");
 }
 
-// Line DBID hr2w2 (cost recovery): what may and may not re-arm the scan of `LoaderIds::gc`
-// (`LoaderIds::set`). 1,200 handles used in turn, then 900 new ones maybe used (`lo` 0): the scan
-// at the 2,001st handle finds 200 evictable (used before the 1,000th latest `lo`), fewer than
-// 1,000, and drops nothing; the uses after do not scan again.
+// The same, by hand: 1,200 handles used in turn, then 900 new ones maybe used (`lo` 0): 200 are
+// gone (used before the 1,000th latest `lo`), fewer than 1,000, and stay.
 #[test]
-fn a_scan_of_the_loaders_ids_that_dropped_none_is_re_armed_only_by_a_set_that_can_change_it() {
+fn the_loaders_ids_drop_the_gone_handles_once_a_thousand_are() {
     let a = DbSequence::of_unrestricted(1);
     let b = DbSequence::of_unrestricted(2);
-    let mut idle = LoaderIds::default();
-    idle.register(0..1_200, a);
-    assert!(!idle.gc_idle);
+    let mut kept = LoaderIds::default();
+    kept.register(0..1_200, a);
     for handle in 5_000..5_900 {
-        idle.maybe_use(handle, Registrant::of(b));
+        kept.maybe_use(handle, Registrant::of(b));
     }
-    assert!(idle.gc_idle);
-    assert_eq!(idle.entries.len(), 2_100);
-    // A use that keeps `lo` and moves `hi` to now (a held handle, or a new one maybe used) does
-    // not re-arm it.
-    let mut ids = idle.clone();
-    ids.maybe_use(7, Registrant::of(b));
-    ids.maybe_use(9_000, Registrant::of(a));
-    assert!(ids.gc_idle);
-    // One that moves `lo` (the threshold may move) or puts `hi` before now (the least `hi` may
-    // fall, the evictable count rise) re-arms it.
-    for (handle, lo, hi) in [(5_000, idle.clock, idle.clock), (5_001, 0, 1), (7, 8, 300)] {
-        let mut ids = idle.clone();
-        ids.set(handle, Registrant::of(b), lo, hi);
-        assert!(!ids.gc_idle, "{handle} {lo} {hi}");
+    assert_eq!((kept.places.len(), kept.gone), (2_100, 200));
+    check_loader_ids_by_count(&kept, "kept");
+    // 799 uses of the maybe-used handles leave 999 gone; one more drops them, the 1,000 used first.
+    let mut ids = kept.clone();
+    ids.register(5_000..5_799, b);
+    assert_eq!((ids.places.len(), ids.gone), (2_100, 999));
+    check_loader_ids_by_count(&ids, "before the drop");
+    ids.register([5_799], b);
+    assert_eq!((ids.places.len(), ids.gone), (1_100, 0));
+    assert!(ids.entry(999).is_none() && ids.entry(1_000).is_some());
+    check_loader_ids_by_count(&ids, "after the drop");
+    // The places of the dropped handles take the next new ones.
+    let slots = ids.slots.len();
+    ids.register(20_000..20_900, a);
+    assert_eq!(ids.slots.len(), slots);
+    check_loader_ids_by_count(&ids, "new handles");
+    // A forced drop (the batch boundary) drops the 200.
+    let mut ids = kept;
+    assert!(ids.gc(true) && !ids.gc(true));
+    assert_eq!(ids.places.len(), 1_900);
+    assert!(ids.entry(199).is_none() && ids.entry(200).is_some());
+    check_loader_ids_by_count(&ids, "forced");
+}
+
+// A walk that has the handle of a subject's Seq-align id reads the same handles, in the same order,
+// line and keys as one that makes each (`ParsedSubject::handle_of`).
+#[test]
+fn the_lines_of_a_subject_give_the_same_handles_with_that_of_its_seq_align_id() {
+    let of_two = lines(vec![
+        vec![gb("AAA00001", 1), ParsedSeqId::Gi(7)],
+        vec![gb("BBB00002", 1)],
+        vec![gb("AAA00001", 1)],
+    ]);
+    let of_one = sequence(vec![gb("CCC00003", 1)], 1);
+    for subject in [&of_two, &of_one] {
+        let own = subject.id_handle();
+        assert!(own.is_some());
+        let each: Vec<HandleKey> = subject.line_handles().collect();
+        assert_eq!(subject.line_handles_with(own).collect::<Vec<_>>(), each);
+        let handle = own.unwrap();
+        assert_eq!(
+            subject.line_of_own_handle(handle),
+            subject.line_of_handle(handle)
+        );
+        let seq = DbSequence::of_unrestricted(4);
+        assert_eq!(subject.blob_keys_with(seq, own), subject.blob_keys_as(seq));
     }
-    // 800 uses of the maybe-used handles move the threshold past 1,000 handles used before: the
-    // last one's scan drops them (the 1,000 used first), as a scan at every use does.
-    let mut ids = idle.clone();
-    let mut reference = idle.clone();
-    for handle in 5_000..5_800 {
-        reference.gc_idle = false;
-        for ids in [&mut ids, &mut reference] {
-            ids.use_now(handle, Registrant::of(b));
-        }
-    }
-    assert_eq!(loader_ids_state(&ids), loader_ids_state(&reference));
-    assert_eq!(ids.entries.len(), 1_100);
-    assert!(!ids.entries.contains_key(&999) && ids.entries.contains_key(&1_000));
-    // 800 sets that keep `lo` and put `hi` before the threshold make 1,000 evictable: the scan
-    // after drops them.
-    let mut ids = idle.clone();
-    for handle in 5_000..5_800 {
-        ids.set(handle, Registrant::of(b), 0, 1);
-    }
-    assert!(ids.gc(false));
-    assert_eq!(ids.entries.len(), 1_100);
-    assert!(!ids.entries.contains_key(&5_000) && ids.entries.contains_key(&5_800));
-    // A forced scan (the batch boundary) scans while idle: it drops the 200 evictable handles.
-    let mut ids = idle.clone();
-    assert!(ids.gc(true));
-    assert_eq!(ids.entries.len(), 1_900);
-    assert!(!ids.entries.contains_key(&199) && ids.entries.contains_key(&200));
 }
 
 #[test]
@@ -8739,7 +8767,7 @@ fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
 fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
     let seq = DbSequence::of_unrestricted;
     let direct_last = |ids: &LoaderIds, start: u64, handle: HandleKey| -> Option<DbSequence> {
-        let entry = ids.entries.get(&handle)?;
+        let entry = ids.entry(handle)?;
         if entry.lo <= start {
             return None;
         }
@@ -9689,9 +9717,8 @@ fn present_after_matches_direct_held_across_random_loader_states() {
             .collect();
         got.sort_unstable_by_key(|&(h, _)| h);
         let mut expected: Vec<(HandleKey, DbSequence)> = ids
-            .entries
-            .iter()
-            .filter_map(|(&handle, entry)| {
+            .entries()
+            .filter_map(|(handle, entry)| {
                 if entry.lo <= start || !entry.registrant.sure {
                     return None;
                 }

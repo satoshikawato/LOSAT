@@ -2376,6 +2376,7 @@ impl FoundWriters<'_> {
             true => Vec::new(),
             false => crate::report::tabular::TabularTaxonomy::of_deflines(record.deflines()).taxids,
         };
+        let (held_taxids, own_taxids) = (taxids(held), taxids(subject));
         let spelled = |ids: [Vec<u8>; 3]| {
             let own_ids = own_ids.as_ref();
             std::array::from_fn(|id| own_ids.is_some_and(|own| own[id] == ids[id]))
@@ -2401,12 +2402,10 @@ impl FoundWriters<'_> {
                     || held.first_title() != subject.first_title(),
                 held.is_record() || subject.is_record() || titles(held) != titles(subject),
             ],
-            all_taxids: taxids(held) != taxids(subject),
-            all_names: taxids(held) != taxids(subject),
+            all_taxids: held_taxids != own_taxids,
+            all_names: held_taxids != own_taxids,
             tax_lines: listed
-                || [held, subject]
-                    .iter()
-                    .any(|record| taxids(record).iter().any(|&id| id != 0))
+                || (held_taxids.iter().chain(&own_taxids)).any(|&id| id != 0)
                     && held.tax_deflines(protein) != subject.tax_deflines(protein),
         };
         self.found_effect(shows, 1, (taxdb, minus), found)

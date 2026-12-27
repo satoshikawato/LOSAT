@@ -3842,8 +3842,8 @@ pub(super) struct Subjects<'db> {
     /// subject index.
     late: FxHashSet<usize>,
     /// The reads of the query's alignments that find a Bioseq of `late` or an id of `shown_by`, in
-    /// their order: the position of the id in `keys`, and when it is read. `end_query` decides
-    /// them.
+    /// their order, and under a sort those of an id that several `-subject` Bioseqs match: the
+    /// position of the id in `keys`, and when it is read. `end_query` decides them.
     further: Vec<(usize, When)>,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
     /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request, or of each
@@ -3968,6 +3968,12 @@ impl<'db> Subjects<'db> {
     ) -> Result<()> {
         for (key_at, when) in std::mem::take(&mut self.further) {
             let (id, index) = &self.keys[key_at];
+            if when == When::Unordered {
+                if self.matches_read_copy(scope, id) {
+                    return Err(loaded_match_refusal(formats));
+                }
+                continue;
+            }
             let key = FoundKey::of(id);
             if key
                 .as_ref()
@@ -4000,6 +4006,25 @@ impl<'db> Subjects<'db> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `id` matches another id that the report has read and that several `-subject` Bioseqs
+    /// hold. Under a sort LOSAT does not know which read is first, so refuses `id` then (archive of
+    /// `gb|AB000013|` and two Bioseqs of `gb|AB000013.2|` at `-sorthits 1`: NCBI BLAST+ 2.17.0
+    /// shows the first of the two for both ids).
+    fn matches_read_copy(&self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId) -> bool {
+        let registered = || scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
+        let matched = |read: &ParsedSeqId| {
+            let read = std::slice::from_ref(read);
+            !one_handle(&read[0], id)
+                && loaded_match(scope, read, registered, id, subject_unsure).unwrap_or(true)
+        };
+        let copies = |read: &ParsedSeqId| {
+            let holds = |bioseq: &&Bioseq<'_>| bioseq.ids().any(|held| one_handle(held, read));
+            scope.subjects.iter().filter(holds).nth(1).is_some()
+        };
+        let mut reads = self.keys.iter();
+        reads.any(|(read, _)| matched(read) && copies(read))
     }
 
     /// Whether the reads of the report load the `-subject` Bioseqs one by one, and so decide which
@@ -4075,7 +4100,14 @@ impl<'db> Subjects<'db> {
                     }
                 }
             }
-            When::Never | When::Unordered => {}
+            When::Unordered => {
+                let several = || matches!(scope.subjects_matched_weakly(id), Some(Finds::Several));
+                if Self::reads_load(scope) && several() {
+                    self.further
+                        .extend(self.last.map(|key_at| (key_at, self.when)));
+                }
+            }
+            When::Never => {}
         }
         if let Ok(at) = self
             .looked
@@ -4653,8 +4685,8 @@ impl<'db> Subjects<'db> {
     /// of the reads before this one in the report's order (`is_loaded`; not of a hit that the
     /// report does not read, `unnoted`). A read of the query's alignments waits for its end, when
     /// all first ids that its description table reads before are known (`end_query`). Not where the
-    /// driver does not know the order (a sort, SAM: `When::Unordered`), nor for an id that the
-    /// report never reads.
+    /// driver does not know the order (SAM; a sort, but for copies, `matches_read_copy`:
+    /// `When::Unordered`), nor for an id that the report never reads.
     fn refuse_loaded_match(
         &self,
         formats: FormatsName,

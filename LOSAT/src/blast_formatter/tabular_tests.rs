@@ -3438,6 +3438,10 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             "genbank { name \"LOCP\", accession \"AB000017\", version 1 }",
             "MKVE",
         ),
+        seq_text("genbank { accession \"AB000018\", version 1 }", "MKVF"),
+        seq_text("genbank { accession \"AB000018\", version 2 }", "MKVG"),
+        seq_text("genbank { accession \"AB000018\", version 2 }", "MKVH"),
+        seq_text("genbank { accession \"AB000018\" }", "MKVI"),
     ];
     let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
     let (twin, twin_named) = ("gb|AB000014.2|LOCO", "gb||LOCO");
@@ -3508,6 +3512,14 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
                 ("gb|AB000017.1|LOCP", table),
                 (bare, letters)
             ]]));
+
+            // A sort: refused only beside a read of an id that two Bioseqs hold, in any order.
+            let sorted = When::Unordered;
+            let (copy, no_version) = (("gb|AB000018.2|", sorted), ("gb|AB000018|", sorted));
+            assert!(!last(&[&[copy, no_version]]));
+            assert!(!last(&[&[no_version, copy]]));
+            assert!(last(&[&[no_version, ("gb|AB000018.1|", sorted)]]));
+            assert!(last(&[&[copy], &[copy]]));
 
             let mut subjects = Subjects::default();
             for (text, when) in [two[0], two[1], (bare, letters)] {

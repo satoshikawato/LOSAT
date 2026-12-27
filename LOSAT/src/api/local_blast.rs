@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use super::alone::CallPlace;
+use super::alone::{CallPlace, Diverging};
 // The posts of the split of the scope spans, which the tests of the split read here.
 #[cfg(test)]
 use super::alone::{new_posts, Posted};
@@ -231,7 +231,7 @@ impl std::error::Error for KeptWriteFailure {}
 /// resolved (`fs::canonicalize`: its `.` and `..` parts and its links), so that `out.txt` and
 /// `./out.txt` name one file; the path as given where the folder cannot be resolved (it does not
 /// exist, and the file cannot be created).
-fn kept_key(path: &Path) -> std::path::PathBuf {
+pub(super) fn kept_key(path: &Path) -> std::path::PathBuf {
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
@@ -611,14 +611,41 @@ pub enum FormatRefusal {
     /// refusal in the order of the process's refusals inside it (`OrderedRefusal`), which the
     /// methods below take off.
     Refused(anyhow::Error),
-    /// `FailsCall` of a format of a call whose formats are searched apart, where two of its
-    /// searches have a format that fails the call (`ReportOutputs::search_apart`, `api::run`'s
-    /// searches of its groups, `SpanCalls`): the error fails the call as `FailsCall`'s, and `check`
+    /// `FailsCall` of a format of a call whose searches take the formats that fail it in another
+    /// order than the call's (`ReportOutputs::search_apart`, `api::run`'s searches of its groups,
+    /// `SpanCalls`): the error fails the call as `FailsCall`'s, and `check`
     /// notes it with the format's place in the call (`CallPlace`), by which the call takes, of its
     /// searches' errors, that of the formats' lowest place. The call gives the format the refusal
     /// it had back after the search; a caller never sees it.
     #[doc(hidden)]
     FailsCallAt(CallPlace),
+    /// `FailsCall`, `FailsCallAt` or `FailsAlone` of a format of a call of several formats in the
+    /// call's shared search (`ReportOutputs::search_formats_alone`, `api::alone`): an error of the
+    /// format diverges it (`Diverged`): the format writes no more, the search goes on for the
+    /// others, and the format's run alone decides it after the search (line RG-XT item X7-2h,
+    /// PLAN_X72H rule 2). The call gives the format its own refusal back after the search; a
+    /// caller never sees it.
+    #[doc(hidden)]
+    Diverges(Diverging),
+    /// A format of a call's shared search that an error diverged (`Diverges`): it writes no more
+    /// (`refused`), and its run alone after the search makes its bytes, its posts and its error
+    /// (`api::alone`). The call gives the format its own refusal back after its run alone.
+    #[doc(hidden)]
+    Diverged(Diverging),
+    /// `FailsCall` of the one format of a format's run alone in a call of several formats
+    /// (`api::alone`, after the call's shared search): an error fails that run, as `FailsCall`'s.
+    /// Its mark names the format's place in the call: the run alone of the call's first format
+    /// writes the call's strategy file after what the shared search wrote of it
+    /// (`ReportOutputs::run_records`, `strategy::CallStrategy`). A caller never sees it.
+    #[doc(hidden)]
+    FailsCallAlone(Diverging),
+    /// A format of psiblast that the running line of a query's rounds does not write
+    /// (`psi_round::LineMask`), whose own line does: it writes nothing in that line's calls
+    /// (`refused`), but its run has not stopped (`stopped`), so it keeps its place among the
+    /// call's formats (`first_live`). The mask gives the format its own refusal back after the
+    /// line; a caller never sees it.
+    #[doc(hidden)]
+    OtherLine,
 }
 
 /// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
@@ -665,14 +692,63 @@ impl FormatRefusal {
     /// make the refusals of a call's formats and `apply_alone` gives them to the formats) keeps
     /// its place in the order of the refusals: it is not ordered again, so that `refused_error`
     /// gives its own error.
+    ///
+    /// In a call's shared search (`Diverges`) an error diverges the format (`Diverged`,
+    /// `Ok(false)`): the shared search cannot tell that it is the error of the format's run alone,
+    /// whose run alone after the search decides it (`api::alone`), but for an error of the
+    /// format's own writer with which its run alone ends alike (`AloneExact`, PLAN_X72H rule 5),
+    /// and an error after a failed write of the caller's writer of the format
+    /// (`Diverging::sink_failed`: its run alone writes into that writer after the same bytes),
+    /// which fails the call at the format's place (`Diverging::fail_call`) or the format alone
+    /// (`Refused`), as without the divergence. A joined archive that the round driver stopped
+    /// (`api::alone::ArchiveDiverged`) fails alone so too, for `api::alone::joined_ends`. The mark
+    /// of an `AloneExact` error is taken off here (`AloneExact::take`): a check gives back or keeps
+    /// the error as its writer raised it.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        let (checked, own) = match checked {
+            Ok(()) => (Ok(()), false),
+            Err(error) => {
+                let (error, own) = AloneExact::take(error);
+                let own = own
+                    || matches!(
+                        &*self,
+                        FormatRefusal::Diverges(diverging) if diverging.sink_failed()
+                    );
+                (Err(error), own)
+            }
+        };
         match (checked, &*self) {
-            (_, FormatRefusal::Refused(_)) => Ok(false),
+            (
+                _,
+                FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine,
+            ) => Ok(false),
             (Ok(()), _) => Ok(true),
-            (Err(error), FormatRefusal::FailsCall) => Err(error),
+            (Err(error), FormatRefusal::FailsCall | FormatRefusal::FailsCallAlone(_)) => Err(error),
             (Err(error), FormatRefusal::FailsCallAt(place)) => {
                 place.note(&error);
                 Err(error)
+            }
+            (Err(error), FormatRefusal::Diverges(diverging)) if own && diverging.fails_call() => {
+                diverging.fail_call();
+                Err(error)
+            }
+            // A format that fails alone at its own error, at a joined archive's stop, or at a
+            // refusal that a walk's copy of this check already made so (`OrderedRefusal`:
+            // `query_bioseq::HeldRefusals` copies `Diverges`, and holds the mark of a divergence,
+            // `Diverging::mark`, else such a refusal) fails alone.
+            (Err(error), FormatRefusal::Diverges(diverging))
+                if !diverging.fails_call()
+                    && (own
+                        || error.is::<super::alone::ArchiveDiverged>()
+                        || error.is::<OrderedRefusal>()) =>
+            {
+                *self = FormatRefusal::FailsAlone;
+                self.check(Err(error))
+            }
+            (Err(_), FormatRefusal::Diverges(diverging)) => {
+                let diverged = diverging.diverge();
+                *self = FormatRefusal::Diverged(diverged);
+                Ok(false)
             }
             (Err(error), FormatRefusal::FailsAlone) if error.is::<OrderedRefusal>() => {
                 *self = FormatRefusal::Refused(error);
@@ -686,18 +762,64 @@ impl FormatRefusal {
         }
     }
 
-    /// Whether the format failed alone (`Refused`): the call writes no more of its report
-    /// (`FailsAlone`).
+    /// Whether the format failed alone (`Refused`), or diverged in a call's shared search
+    /// (`Diverged`): the call writes no more of its report (`FailsAlone`); or another line of the
+    /// query's rounds writes it (`OtherLine`): the running line writes nothing of it.
     pub(crate) fn refused(&self) -> bool {
+        matches!(
+            self,
+            FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine
+        )
+    }
+
+    /// Whether the format's run stopped where it failed alone (`Refused`): its run alone writes no
+    /// more either. A diverged format (`Diverged`) writes no more in the call's shared search, but
+    /// its run alone, after the search, goes on (`api::alone`).
+    pub(crate) fn stopped(&self) -> bool {
         matches!(self, FormatRefusal::Refused(_))
     }
 
-    /// Whether an error of the format fails the call (`FailsCall`, and `FailsCallAt` of a format
-    /// of a call whose formats are searched apart): `check` gives the error back.
+    /// Whether an error diverged the format in a call's shared search (`Diverged`).
+    pub(crate) fn diverged(&self) -> bool {
+        matches!(self, FormatRefusal::Diverged(_))
+    }
+
+    /// Whether the format ends in its run alone after a call's shared search whose run ends with
+    /// `result` (`api::alone`): an error diverged it (`Diverged`), or the run's error is the shared
+    /// search's own, which diverges it (`Diverges`, `Diverging::diverged_by`). The shared search
+    /// writes nothing of it at the run's end (the BLAST archive's error archive, `finish_archive`):
+    /// its run alone writes its end after the bytes that the shared search wrote before, also
+    /// where the call fails before that run, for an archive that fails the call
+    /// (`ReportOutputs::end_rest_alone`).
+    pub(crate) fn ends_alone(&self, result: &anyhow::Result<()>) -> bool {
+        match (self, result) {
+            (FormatRefusal::Diverged(_), _) => true,
+            (FormatRefusal::Diverges(diverging), Err(error)) => diverging.diverged_by(error),
+            _ => false,
+        }
+    }
+
+    /// The position of the first of `refusals` (those of a call's formats, in their order) whose
+    /// run has not stopped (`stopped`): the call's first format where it is still written or its
+    /// run alone goes on (a diverged format keeps its place), or another line of the query's rounds
+    /// writes it (`OtherLine`), else the next. The one owner of "the
+    /// first live format" of a call (the queries' warnings, `ReportOutputs::first_writes_query_warnings`;
+    /// BLASTX's batches and epilogs; line RG item X7-2h PR 2, L2L4 part (a), PLAN_X72H U1b).
+    pub(crate) fn first_live<'r>(
+        refusals: impl IntoIterator<Item = &'r FormatRefusal>,
+    ) -> Option<usize> {
+        refusals.into_iter().position(|refusal| !refusal.stopped())
+    }
+
+    /// Whether an error of the format fails the call (`FailsCall`, `FailsCallAt` of a format of a
+    /// call whose formats are searched apart, and `FailsCallAlone` of a format's run alone):
+    /// `check` gives the error back.
     pub(crate) fn fails_call(&self) -> bool {
         matches!(
             self,
-            FormatRefusal::FailsCall | FormatRefusal::FailsCallAt(_)
+            FormatRefusal::FailsCall
+                | FormatRefusal::FailsCallAt(_)
+                | FormatRefusal::FailsCallAlone(_)
         )
     }
 
@@ -711,19 +833,6 @@ impl FormatRefusal {
             ),
             _ => None,
         }
-    }
-
-    /// `refused_error`, to replace before the caller takes it (the error of a format's run alone
-    /// in place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), the place of
-    /// the refusal kept.
-    pub(crate) fn refused_error_mut(&mut self) -> Option<&mut anyhow::Error> {
-        let FormatRefusal::Refused(error) = self else {
-            return None;
-        };
-        if error.is::<OrderedRefusal>() {
-            return (error.downcast_mut::<OrderedRefusal>()).map(|ordered| &mut ordered.error);
-        }
-        Some(error)
     }
 
     /// The refusal of a format that failed alone, taken by the caller after the call.
@@ -750,6 +859,9 @@ impl FormatRefusal {
     /// Whether every one of `refusals`, those of a call's formats, has failed alone (`refused`),
     /// at this point of the call or before: each format's run alone ended with its refusal there,
     /// so the call writes, reads and searches nothing more (line RG item X7-2h, review RV2H-1 A3).
+    /// In a line of psiblast's rounds the formats of the other lines (`OtherLine`) count too: the
+    /// line's call writes nothing more, and the rounds go on with the other lines
+    /// (`psi_round::LineMask::line_ended`).
     /// A call without formats (a library call of hits only) is not one; neither is the command
     /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
     /// stops at the first format that is still written.
@@ -808,6 +920,49 @@ impl std::fmt::Display for FormatsAllFailed {
 }
 
 impl std::error::Error for FormatsAllFailed {}
+
+/// The mark of an error of a format's own writer with which the format's run alone ends alike
+/// (PLAN_X72H rule 5 of line RG-XT X7-2h, `AloneExact`): the exception of NCBI's XML object stream at
+/// a string of the query or of the run that a document cannot write (outfmt 5's header, a report of
+/// outfmt 14 outside its `Hit`s: `report::blast_xml::writer::RunEnding`), or the engine error of
+/// psiblast's archive of a PSSM search with `-subject` (`report_write`'s `psi_archive`), which the
+/// run of the format alone meets at the same byte, whatever the call's other formats read. In a call's
+/// shared search (`FormatRefusal::Diverges`) such an error fails the call, or the format alone, at
+/// once (`FormatRefusal::check`), so that the call is not searched again for it (the 6,560 ordinary
+/// variants of GRCA's gate whose own outfmt 5 or 14 meets a UTF-8 or Latin-1 query title, where
+/// NCBI BLAST+ 2.17.0 exits 255 too: R0 of PLAN_X72H). Every other error of a format diverges it,
+/// as the call's model of the format may differ from its run alone. The mark is the error's root
+/// cause under the `NativeError`, whose text and downcasts it leaves as they are; the format's
+/// check (`FormatRefusal::check`) and the end of a run (`ReportOutputs::run_records`) take it off,
+/// so that no caller sees it.
+#[derive(Debug)]
+pub(crate) struct AloneExact;
+
+impl std::fmt::Display for AloneExact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the format's run alone ends with this error")
+    }
+}
+
+impl std::error::Error for AloneExact {}
+
+impl AloneExact {
+    /// `native`, an error of a format's own writer with which its run alone ends alike, marked so.
+    pub(crate) fn error(native: crate::cli::NativeError) -> anyhow::Error {
+        anyhow::Error::new(AloneExact).context(native)
+    }
+
+    /// `error` without the mark (`error`), and whether it had it.
+    pub(crate) fn take(error: anyhow::Error) -> (anyhow::Error, bool) {
+        if !error.root_cause().is::<AloneExact>() {
+            return (error, false);
+        }
+        match error.downcast::<crate::cli::NativeError>() {
+            Ok(native) => (anyhow::Error::new(native), true),
+            Err(error) => (error, true),
+        }
+    }
+}
 
 impl FormatOutput<'_> {
     /// The `-out` of this format: the one that the caller's receiver of side files names them by
@@ -1004,6 +1159,28 @@ impl FoundSubject {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
+// NCBI makes every occurrence's result of a query batch with the batch's first query
+// (`PhiBlastResults2SeqAlign_OMF`), and `PrintPhiResult` heads the report with that query.
+/// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the result of NCBI's report that
+/// holds one HSP of the call's hit list (`FormatObserver::phi_occurrences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhiOccurrence {
+    /// The call's query (as `Hit::q_idx` counts) whose result reports the HSP: the first query of
+    /// the HSP's query batch, which NCBI's reports name (`Query=`, `qseqid`). A record without
+    /// letters before a query joins its batch, so the rows of that query (their `Hit::q_idx`) are
+    /// reported under the record without letters.
+    pub query: u32,
+    /// The length of `query` as the tables' `qlen` counts it: with `-query_loc` that of the
+    /// interval as given, whatever the record holds, else the record's (0 for a record without
+    /// letters). Outfmt 0 heads the result with the record's own length (`Length=`) in both.
+    pub query_length: usize,
+    /// The pattern occurrence (1-based) whose result holds the HSP (`Significant alignments for
+    /// pattern occurrence N`).
+    pub number: u32,
+}
+
 /// Reports which HSP a formatter is writing, so that a caller can relate each HSP to its
 /// bytes in every output, and the statistics of each query of the search. The written bytes do
 /// not change. The query-anchored reports (outfmt 1 to 4) write one section of all of a query's
@@ -1106,6 +1283,13 @@ pub trait FormatObserver {
     /// numbers start again at 0. A search without rounds never calls it.
     fn round_begin(&mut self, _query: usize, _round: u32) {}
 
+    /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run
+    /// alone of a format of a call, after the call's shared search, gives the events of the
+    /// format's rows in that round (`api::alone`, line RG-XT X7-2h unit U1b). The HSP and subject
+    /// events after it belong to that round, whose hit list and own events the call gave
+    /// before. It comes only after that round's `round_begin`.
+    fn round_again(&mut self, _nth: usize) {}
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:525-528
     /// The rounds of the searched query `query` converged (NCBI's `HasConverged`): every subject
     /// below `-inclusion_ethresh` in its last round was below it in the round before too. It
@@ -1116,17 +1300,19 @@ pub trait FormatObserver {
     // NCBI's PHI-BLAST search gives one result set per pattern occurrence of a query
     // (`PHIBlast_HSPResultsSplit`); the call's hit list (`ReportOutputs::hits`) holds them one
     // after the other.
-    /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the pattern occurrence (1-based)
-    /// of each HSP of the call's hit list (`ReportOutputs::hits`), by its index there. The call
-    /// comes before the hit list is handed over, only in a PHI-BLAST call.
-    fn phi_occurrences(&mut self, _occurrences: Vec<u32>) {}
+    /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the result that reports each HSP
+    /// of the call's hit list (`ReportOutputs::hits`), by its index there: its query and pattern
+    /// occurrence (`PhiOccurrence`). The call comes before the hit list is handed over, only in a
+    /// PHI-BLAST call.
+    fn phi_occurrences(&mut self, _occurrences: Vec<PhiOccurrence>) {}
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     /// psiblast's PHI-BLAST search (`-phi_pattern`): the 1-based positions of the pattern's
-    /// occurrences in the searched query `query` (the `q_idx` of its HSPs), every one of them,
-    /// those without HSPs included, as outfmt 0 writes them (`at position(s)` and `Significant
-    /// alignments for pattern occurrence N at position P`). It comes for each searched query of
-    /// a PHI-BLAST call, before `phi_occurrences`.
+    /// occurrences in a searched query batch, every one of them, those without HSPs included, as
+    /// outfmt 0 writes them under the query that heads the batch's report (`at position(s)` and
+    /// `Significant alignments for pattern occurrence N at position P`); `query` is that query
+    /// (`PhiOccurrence::query` of the batch's HSPs). It comes for each searched query batch of a
+    /// PHI-BLAST call, before `phi_occurrences`.
     fn phi_pattern_positions(&mut self, _query: usize, _positions: Vec<u64>) {}
 }
 
@@ -1135,11 +1321,38 @@ pub trait FormatObserver {
 pub struct FormatProbe<'o> {
     observer: &'o mut dyn FormatObserver,
     format: usize,
+    /// The bytes of the row that `whole_row` writes, kept for the next.
+    row: Vec<u8>,
 }
 
 impl<'o> FormatProbe<'o> {
     pub fn new(observer: &'o mut dyn FormatObserver, format: usize) -> Self {
-        Self { observer, format }
+        Self {
+            observer,
+            format,
+            row: Vec::new(),
+        }
+    }
+
+    /// Writes the row of the HSP `hsp` that `make` makes, marked as its HSP's, as one write of
+    /// `writer`: an observed format's writer is the caller's (the library's, LOSAT Web's), with no
+    /// buffer of NCBI's before it, whose insertions a row's pieces are on the command line's stream
+    /// (`report::ostream::ReportStream`).
+    #[inline(always)]
+    pub(crate) fn whole_row<W: Write + ?Sized>(
+        &mut self,
+        writer: &mut W,
+        hsp: HspIndex,
+        make: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        writer.flush()?;
+        self.begin(hsp);
+        self.row.clear();
+        make(&mut self.row)?;
+        writer.write_all(&self.row)?;
+        writer.flush()?;
+        self.end(hsp);
+        Ok(())
     }
 
     pub fn begin(&mut self, hsp: HspIndex) {
@@ -1256,6 +1469,12 @@ pub struct ReportOutputs<'a> {
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
     /// rows for every HSP, which the reports read while the caller keeps it for its records.
+    /// A pair whose reported database sequence NCBI's scope finds as a query of the call (line
+    /// RG item X7-3: a `-parse_deflines` query whose Seq-id a database sequence holds) has the
+    /// rows and identities of that query's letters, as outfmt 0 to 4 show them, where the program
+    /// looks the found queries up: TBLASTN only where the call writes one of outfmt 0 to 4 (a run
+    /// without them makes no lookup, and such a pair's rows read the database sequence's
+    /// letters), TBLASTX whenever hits are asked (line RG-KB X7-3 PR-D review D2 LOW-1).
     /// Where a call searches the formats of outfmt 5's scope apart from those of one batch's
     /// (`search_spans_apart`), it is the list of the search of the formats of one batch's scope,
     /// whose rows the observer marks.
@@ -1270,12 +1489,15 @@ pub struct ReportOutputs<'a> {
     /// The `-outfmt` values of the call's other searches (`api::run`'s searches, one for each
     /// hit list size, `search_groups`), which this search does not write: in the programs whose
     /// formats of one search take one answer to a subject whose lookup throws where its batch's
-    /// prefetch is off (BLASTN, BLASTX, TBLASTN and TBLASTX), the refusal of such a subject is the
-    /// call's, decided over all of its formats (`report::db_subject::FormatThrow::of_search`;
-    /// review 3 of line DBID pfoff-3, N2). BLASTP's programs take none: each format of a search
-    /// answers as its run alone (`blastp::report_prep::run_answers`). Empty where the call is one
-    /// search (the command line, every other caller), and in the rerun of a joined archive, the
-    /// archive's call alone (`api::alone`).
+    /// prefetch is off (BLASTN, BLASTX, TBLASTN and TBLASTX), the shared search refuses such a
+    /// subject over all of the call's formats (`report::db_subject::FormatThrow::of_search`;
+    /// review 3 of line DBID pfoff-3, N2), a refusal that diverges each of its formats, whose run
+    /// alone decides it (`api::alone`, `ReportOutputs::search_formats_alone`: every caller of
+    /// several searches, `api::run` and `run_collect`, searches through it, so the call never
+    /// returns that refusal). BLASTP's programs take none: each format of a search answers as its
+    /// run alone (`blastp::report_prep::run_answers`). Empty where the call is one search (the
+    /// command line, every other caller), in a format's run alone and in the rerun of a joined
+    /// archive, the archive's call alone (`api::alone`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`
@@ -1324,13 +1546,20 @@ impl<'a> ReportOutputs<'a> {
     /// Whether the first format writes the queries' result warnings with its reports (a call
     /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`),
     /// nor does a later search of its call (`later_search`), none of whose formats is the call's
-    /// first.
+    /// first. The first format is the first whose run has not stopped (`FormatRefusal::first_live`;
+    /// the first where every format's has): one that failed alone in an earlier batch writes no
+    /// more, and its run alone never reaches the later queries (line RG item X7-2h PR 2, lead item
+    /// L2L4, part (a) of its d4fcef86bc). A diverged first format (`FormatRefusal::Diverged`)
+    /// writes none in the call's shared search: its run alone writes its own, and the later
+    /// formats keep theirs for their receivers (`keeps_later_query_warnings`; PLAN_X72H U1b).
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
+        let first = FormatRefusal::first_live(self.formats.iter().map(|format| &format.refusal))
+            .or((!self.formats.is_empty()).then_some(0));
         !self.later_search()
-            && self
-                .formats
-                .first()
-                .is_none_or(FormatOutput::writes_query_warnings)
+            && first.is_none_or(|at| {
+                let format = &self.formats[at];
+                !format.refusal.diverged() && format.writes_query_warnings()
+            })
     }
 
     /// Whether these outputs are a later search of their call (`html_posts` is given: `api::run`'s
@@ -1505,6 +1734,12 @@ impl<'a> ReportOutputs<'a> {
         for index in archives {
             handle.set_format(index, true);
             let format = &mut self.formats[index];
+            // An archive that diverged in a call's shared search, or that the shared search's own
+            // error diverges, ends in its run alone, which writes its error archive
+            // (`api::alone`): the shared search writes none of it.
+            if format.refusal.ends_alone(&result) {
+                continue;
+            }
             // `PrintErrorArchive` reads this archive's `-outfmt` text.
             let handle = &handle.clone().with_outfmt_text(format.outfmt);
             // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
@@ -1652,6 +1887,17 @@ impl<'a> ReportOutputs<'a> {
         no_query: bool,
         run: impl FnOnce(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        // The strategy file of a call of several formats (`strategy::CallStrategy`): the call's
+        // shared search writes it until the call's first format ends in its run alone, which
+        // writes the rest of it.
+        let call = self.call_strategy();
+        if let (Some(strategy), Some((call, alone))) = (strategy, &call) {
+            if *alone {
+                strategy.continue_call(call)?;
+            } else {
+                strategy.join_call(std::sync::Arc::clone(call));
+            }
+        }
         let run = |outputs: &mut ReportOutputs<'_>| {
             crate::report::archive::read::import::before_database_of_records(
                 &args,
@@ -1668,10 +1914,20 @@ impl<'a> ReportOutputs<'a> {
             };
             // A call whose formats have all failed alone has ended (`FormatsAllFailed`): its run
             // ends as one that searched every batch to the end, each format holding its refusal.
+            // A format's own error that no check took ends the run as its writer raised it
+            // (`AloneExact::take`).
             let result = match result {
                 Err(error) if error.is::<FormatsAllFailed>() => Ok(()),
-                result => result,
+                result => result.map_err(|error| AloneExact::take(error).0),
             };
+            // An error of the shared search itself that diverges the call's first format leaves
+            // the file to that format's run alone, as the format's divergence does
+            // (`api::alone::Diverging::diverge`).
+            if let Some((call, false)) = &call {
+                if outputs.first_ends_alone(&result) {
+                    call.first_alone();
+                }
+            }
             let result = crate::report::archive::strategy::end_run(
                 strategy,
                 &mut *outputs.diagnostics,

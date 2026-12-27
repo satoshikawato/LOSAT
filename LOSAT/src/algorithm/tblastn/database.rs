@@ -149,7 +149,16 @@ impl TblastnDatabase {
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, PROGRAM, PROGRAM)?;
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            crate::seqdb::SearchProfiles::None,
+            diagnostics,
+            PROGRAM,
+            PROGRAM,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -461,7 +470,9 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        // A subject that the scope finds as a query is read as the others: the reports write the
+        // found query only where that read writes no text (`SeenRun::loads_found` of
+        // `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
@@ -651,10 +662,11 @@ pub(super) struct CallReads<'a> {
     /// after a report whose load ends the run.
     titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
-    /// prefetch stops (`stop_titles`); or LOSAT's refusal of the failed batch's title reads or of
-    /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
-    /// the batch (`take_title_posts`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), all of them where its
+    /// prefetch stops (`stop_titles`), or all of them and its loads' where it fails after they
+    /// were read (`fail_titles`); or LOSAT's refusal of the failed batch's title reads or of
+    /// their posts (`titles`, `fail_titles`), held as `titled` holds a batch's: raised where the
+    /// run reaches the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
@@ -728,6 +740,34 @@ impl<'a> CallReads<'a> {
                 Ok(posts)
             }
         }
+    }
+
+    /// The batch of the queries from `failed` (its first query; `None`: no batch of the run
+    /// failed) failed after its Seq-aligns read their titles (the crash of its loads or of a
+    /// title's source, LOSAT's held refusal, the prefetch environment's error): the posts of those
+    /// titles and of its loads are the failed batch's, written with its messages before its error
+    /// (`write_failed`, the search's `failed_batch_end`), as NCBI makes them after the reports of
+    /// the batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
+    /// reaches it, `take_title_posts`, which the search asks after this). (They went after the
+    /// last reported query's posts, where the BLAST archive of a call of several formats saved
+    /// them as the messages of its last batch's archive, which the archive alone does not: line
+    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
+    /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
+    /// Returns `failed`.
+    pub(super) fn fail_titles(&self, failed: Option<usize>) -> Option<usize> {
+        let first = failed?;
+        let mut titled = self
+            .titled
+            .lock()
+            .expect("the title posts are not poisoned");
+        if let Some(index) = titled.iter().position(|(at, _)| *at == first) {
+            let posts = titled.remove(index).1.and_then(shared::TitlePosts::joined);
+            *self
+                .failed_titled
+                .lock()
+                .expect("the title posts are not poisoned") = Some((first, posts));
+        }
+        failed
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
@@ -1484,13 +1524,15 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
-/// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
+/// the tabular reports of taxonomy fields), whether the first format's batches prefetch the
 /// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
-/// (`RunPrefetch`, which makes both once).
+/// (`RunPrefetch`, which makes both once), and whether a pairwise report sorts the hits by the
+/// run's `sort` (`ParsedShown::sorted_pairwise`).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     format: shared::PrefetchFormat,
     limit: Option<i32>,
+    sort: crate::report::hit_sort::ReportSort,
 ) -> crate::algorithm::common::database::ParsedShown {
     let pairwise = formats
         .iter()
@@ -1522,6 +1564,7 @@ fn parsed_shown(
             )
         }),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
@@ -1608,21 +1651,25 @@ pub(super) struct RunPrefetch {
 }
 
 impl RunPrefetch {
-    /// Of the run's formats `formats`, at the run's `PRE_FETCH_SEQS_LIMIT`.
-    pub(super) fn of(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> Self {
-        Self::at(formats, shared::prefetch_seqs_limit())
+    /// Of the run's formats `formats` and sorts `sort`, at the run's `PRE_FETCH_SEQS_LIMIT`.
+    pub(super) fn of(
+        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
+        Self::at(formats, shared::prefetch_seqs_limit(), sort)
     }
 
-    /// Of the formats `formats`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
+    /// Of the formats `formats` and sorts `sort`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
     pub(super) fn at(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
+        sort: crate::report::hit_sort::ReportSort,
     ) -> Self {
         let format = prefetch_format(formats);
         Self {
             format,
             limit,
-            shown: parsed_shown(formats, format, limit),
+            shown: parsed_shown(formats, format, limit, sort),
         }
     }
 
@@ -1991,16 +2038,33 @@ pub(super) fn reported_subjects(
     };
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
-            shared::refuse_joined_hits(
-                query,
+            let lists = || {
                 hitlist
                     .lists()
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
-                    .map(|list| {
-                        let rank = usize::try_from(list.oid).ok()?;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
+            };
+            // A pairwise report that sorts the hits reads them in the order of its sort
+            // (`pairwise_read_order`, by rank).
+            let sorted = || {
+                reading
+                    .pairwise
+                    .filter(|_| shown.sorted_pairwise)
+                    .map(|pairwise| {
+                        pairwise_read_order(
+                            lists(),
+                            |rank| Ok(lengths[rank]),
+                            |rank| parsed.get(rank).and_then(Option::as_deref),
+                            pairwise,
+                        )
+                    })
+                    .transpose()
+            };
+            shared::refuse_joined_hits(
+                query,
+                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
+                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                sorted,
                 database.db.oid_map(),
                 PROGRAM,
             )?;

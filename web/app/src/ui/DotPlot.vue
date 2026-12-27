@@ -18,6 +18,7 @@
 // proportions (S13b decision 26).
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
+import { querySpan } from '../domain/result-index';
 import { runInputRecords } from '../domain/run';
 import {
   clipToBox,
@@ -103,7 +104,9 @@ const subjectLength = computed(() => subject.value?.length ?? 1);
 const queryId = computed(() => query.value?.id ?? '');
 const subjectId = computed(() => subject.value?.first.sseqid ?? '');
 const units = computed(() => loaded.value?.units ?? { query: '', subject: '' });
-const extent = computed(() => ({ x: Math.max(1, queryLength.value), y: Math.max(1, subjectLength.value) }));
+/** The query axis is as long as the Graphic Summary's bar (`querySpan`: a query without letters has its HSPs' positions). */
+const querySpanned = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, queryLength.value));
+const extent = computed(() => ({ x: querySpanned.value, y: Math.max(1, subjectLength.value) }));
 
 const weights = computed(() => (loaded.value === undefined ? undefined : codonWeights(loaded.value.kinds.query, loaded.value.kinds.subject)));
 const size = computed(() => plotSize(extent.value, stageWidth.value - MARGIN.left - MARGIN.right, weights.value));

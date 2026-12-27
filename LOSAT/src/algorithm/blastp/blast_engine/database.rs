@@ -4266,9 +4266,11 @@ impl ListedTitles<'_> {
     /// loaded that sequence, rc 0). The same refusal holds for a subject that neither database
     /// serves (that row again with `-db` `dlz/pg`, which does not hold the id), and, of the domain
     /// database's sequences alone, for one whose load by the domain loader throws (that row with
-    /// `pdbdomkh` and `-num_iterations 2`). Each hit that a loader answers is an ask of the run's
+    /// `pdbdomkh` and `-num_iterations 2`), and, of `-db`'s alone, for one that `-db` serves
+    /// (`CaughtLoad::MainServed`). Each hit that a loader answers is an ask of the run's
     /// `answers` (`LoaderAnswers`), refused where one of its handle shows another sequence
-    /// (`joined_ask`), where the section's prefetch (`batch_prefetch`) runs a load of the batch
+    /// (`joined_ask`; with every id of a `-db` sequence that the hit's load loads), where the
+    /// section's prefetch (`batch_prefetch`) runs a load of the batch
     /// (`LoaderAsk::batch_load`); `last_report`, whether the section is part of the batch's last
     /// report (`LoaderAsk::last_report`).
     /// The OIDs of the domain database sequences whose blobs the domain loader reads for the
@@ -4501,9 +4503,9 @@ impl ListedTitles<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
     /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as a load of its
-    /// Seq-align id `id` that gives no sequence (`domain_shown`, `section_shown`; `load`, which one:
-    /// `CaughtLoad`; or, `MainServed`, by a load that gives it `-db`'s own), where another sequence of the domain database `domain` or of `-db` (`main`)
-    /// holds the id: each load registers every id of its sequence for the whole run, which the
+    /// Seq-align id `id` that gives no sequence, or (`MainServed`) as one that gives the sequence of
+    /// `-db`'s lookup (`domain_shown`, `section_shown`; `load`, which one: `CaughtLoad`), where
+    /// another sequence of the domain database `domain` or of `-db` (`main`) holds the id: each load registers every id of its sequence for the whole run, which the
     /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
     /// it. Only the holders that the run's reads of the subject's id can meet count (`reads`:
     /// `LoaderAnswers::holder_reads`; `None`: none). Which sequences NCBI has

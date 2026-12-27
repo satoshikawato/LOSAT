@@ -3216,7 +3216,13 @@ fn loader_answers_records_answer_as_every_batch_ask() {
                     pssm_read,
                     ..loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0)
                 };
-                let held: Vec<_> = match ask.domain && next(2) == 0 {
+                // `-db`'s ask that no sequence answers, and the ids of the sequence that it loads
+                // for a domain section.
+                let ask = LoaderAsk {
+                    served: ask.domain || next(4) != 0,
+                    ..ask
+                };
+                let held: Vec<_> = match (ask.domain || ask.section) && next(2) == 0 {
                     true => vec![&ids[5], &ids[next(5) as usize]],
                     false => Vec::new(),
                 };
@@ -3520,6 +3526,81 @@ fn loader_answers_join_the_last_report_where_a_pssm_reads_it_in_its_batch() {
                 "{earlier:?} {later:?} {last_report:?}"
             );
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The ids of the sequence that `-db`'s loader loads for a domain section's `Hit` (`section_shown`):
+/// `-db`'s `Hit` of such an id shows that sequence where NCBI asks it after the load, or in an order
+/// not known (NCBI BLAST+ 2.17.0, a domain `Hit` `pdb|1AB1|A` that `-db` alone serves, by
+/// `pdb|1AB1|A ^A gb|AB700001.1|` of 212 letters, and the `-db` `Hit` `gb|AB700001.1|` of 207: its
+/// row has 212), also where the domain `Hit` itself shows none (`LoaderAsk::served`); not where the
+/// main reports' prefetch of one round asks it first, nor where the domain database answers it. A
+/// `-db` `Hit` that no sequence answers shows the loaded one alike, its own sequence too, and shows
+/// none in the place of another `Hit`'s.
+#[test]
+fn loader_answers_join_the_ids_of_a_main_sequence_loaded_for_a_section() {
+    let (domain_hit, second) = (test_id(b"pdb|1AB1|A"), test_id(b"gb|AB700001.1|"));
+    let unserved = |ask: LoaderAsk| LoaderAsk {
+        served: false,
+        ..ask
+    };
+    let loaded = loader_ask(true, false, 6, false);
+    // (the section's ask, the ask of the held id, whether it is of a later batch, the two join)
+    for (load, later, next_batch, joins) in [
+        (loaded, loader_ask(false, false, 1, false), false, true),
+        (loaded, loader_ask(false, false, 1, true), false, false),
+        (loaded, loader_ask(false, false, 1, true), true, true),
+        (loaded, loader_ask(false, true, 1, false), true, false),
+        (loaded, loader_ask(false, false, 6, false), true, false),
+        (
+            loaded,
+            unserved(loader_ask(false, false, 6, false)),
+            true,
+            true,
+        ),
+        (
+            unserved(loaded),
+            loader_ask(false, false, 1, false),
+            true,
+            true,
+        ),
+    ] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(
+            answers.ask_joins(&domain_hit, [&domain_hit, &second], load),
+            None
+        );
+        if next_batch {
+            answers.next_batch(false, false, LastReport::InBatch);
+        }
+        let held = LoaderAsk {
+            served: true,
+            ..load
+        };
+        assert_eq!(
+            answers.ask_joins(&second, [], later),
+            joins.then_some((&second, held, true)),
+            "{load:?} {later:?} {next_batch}"
+        );
+    }
+    // Two asks of one id: the one that no sequence answers shows the other's, not the reverse.
+    let main = loader_ask(false, false, 1, false);
+    for (first, later, joins) in [
+        (unserved(loaded), main, false),
+        (loaded, unserved(main), true),
+        (unserved(loaded), unserved(main), false),
+    ] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(one_ask(&mut answers, b"pdb|1AB1|A", first), None);
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(
+            one_ask(&mut answers, b"pdb|1AB1|A", later),
+            joins.then_some(first),
+            "{first:?} {later:?}"
+        );
     }
 }
 
@@ -3903,6 +3984,9 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 /// - The domain section's `Hit` of the dual record that `-db` (`dlz/pg`) does not hold: the row
 ///   above again; and that of `pdbdomkh`, whose own load throws, so that a holder in `-db`, which
 ///   NCBI's scope then does not ask, does not count (`pdbdualdom` with `pdbdualmh`).
+/// - The main report's `Hit` that neither database gives: `pdbonly`'s `pdb|1AB1|A` with the holder
+///   `pdbdualdomh` (NCBI BLAST+ 2.17.0, two rounds, `-outfmt "6 qseqid sseqid slen"`: `qh pdb|1AB1|A
+///   220`), and `kb12i/pv4`'s `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`, with `kb12i/pv6`.
 /// - The `Hit`'s own record where it has an id of another handle, by which the run can load it:
 ///   `dlz/dg`'s `lcl|777 ^A gi|777` (OID 1), which the loader does not serve for `gi|777` (NCBI
 ///   BLAST+ 2.17.0 with a dual record of the lines `pdb|1AB1|A` (chain 321) and `pdb|1AB2|A`, and a
@@ -4001,11 +4085,12 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
             )
             .map(|(_, caught)| caught.iter().map(|&rank| listed.ordinals[rank]).collect())
     };
-    // The main report of `-db`'s dual record (OID 1), without the prefetch: the subjects shown.
-    let main_report = |answers: &std::sync::Mutex<LoaderAnswers>,
-                       (domain, main): (&BlastpDatabase, &BlastpDatabase),
-                       outfmt: &str| {
-        let mut hit_lists = listed_hits(&[1]);
+    // The main report of `-db`'s sequence `oid`: the subjects shown.
+    let main_report_of = |answers: &std::sync::Mutex<LoaderAnswers>,
+                          (domain, main): (&BlastpDatabase, &BlastpDatabase),
+                          oid: u32,
+                          (outfmt, limit): (&str, Option<i32>)| {
+        let mut hit_lists = listed_hits(&[oid]);
         let listed = ListedSubjects::read(main, &mut hit_lists, &mut []).unwrap();
         let titles = listed.read_titles(main, &hit_lists, &[0]).unwrap();
         titles
@@ -4014,10 +4099,14 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
                 (&[], &[]),
                 (domain, main),
                 &mut Vec::new(),
-                (answers, &prefetch(outfmt, Some(0))),
+                (answers, &prefetch(outfmt, limit)),
                 false,
             )
             .map(|(shown, ordinals)| shown.len() + ordinals.len())
+    };
+    // Of its dual record (OID 1), without the prefetch.
+    let main_report = |answers: &std::sync::Mutex<LoaderAnswers>, databases, outfmt: &str| {
+        main_report_of(answers, databases, 1, (outfmt, Some(0)))
     };
     let refused_for = |error: anyhow::Error, (oid, place): (u32, &str)| {
         let words = error.to_string();
@@ -4120,6 +4209,122 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     let off = (on.0, Some(0));
     let caught = section(&run(on.0, false), databases, &[1], off).unwrap();
     assert!(caught.is_empty());
+    // The main report's `Hit` that neither database gives: `pdbonly`'s OID 0, which its loader does
+    // not keep, and `kb12i/pv4`'s `pdb|1ABC|` (OID 2), whose lookup gives `pdb|1ABC|A` first; the
+    // `Hit`'s own record, which that id alone looks up, is no other holder.
+    let (blank, blank_held) = (open_db("../kb12i/pv4"), open_db("../kb12i/pv6"));
+    let of_oid = |oid: u32, databases, (outfmt, limit)| {
+        main_report_of(&run(outfmt, false), databases, oid, (outfmt, limit))
+    };
+    for outfmt in ["15", "5", "6 qseqid sseqid slen"] {
+        for limit in [Some(0), None] {
+            let at = (outfmt, limit);
+            let error = of_oid(0, (&held, &int_chain), at).unwrap_err();
+            refused(error, of_domain);
+            let error = of_oid(2, (&blank_held, &blank), at).unwrap_err();
+            refused_for(error, (1, of_domain));
+            for (oid, main) in [(0, &int_chain), (2, &blank)] {
+                of_oid(oid, (&alone, main), at).expect("no other holder");
+            }
+        }
+    }
+    for at in [on, off] {
+        for (oid, databases) in [(0, (&held, &int_chain)), (2, (&blank_held, &blank))] {
+            of_oid(oid, databases, at).expect("a table that shows nothing of the load");
+        }
+    }
+    // The holder whose load by the id throws (`pdbchain`'s OID 1), as for the domain section.
+    let databases = (&int_chain_gb, &int_chain);
+    let error = of_oid(1, databases, on).unwrap_err();
+    refused_for(error, (1, of_domain));
+    of_oid(1, databases, off).expect("no load");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// deltablast's `-show_domain_hits` domain section (`ListedTitles::section_shown`) whose `Hit` the
+/// domain database does not serve and `-db`'s lookup does: refused where another sequence of `-db`
+/// holds the `Hit`'s Seq-align id (`CaughtLoad::MainServed`: `pdbdualmh`'s third record beside
+/// `pdbdualdomok`'s `pdb|1AB1|A`), which NCBI BLAST+ 2.17.0 shows once a main report has loaded it
+/// (`q_domh_dn.faa`: the row `qdn pdb|1AB1|A 220 main holder`, `240 dom ok` for `qdn` alone);
+/// written without that sequence, or in a format that shows nothing of a domain `Hit`'s load. The ids of the sequence that `-db` loads for the `Hit`
+/// (`kb12i/pv6d`'s `gb|DDD00001.1| ^A pdb|1ABC|` for `kb12i/pv4`'s `pdb|1ABC|`) join a later `-db`
+/// ask of one of them, where the run shows what such an ask gives.
+#[test]
+fn a_domain_section_hit_that_the_main_database_serves_counts_its_other_holders() {
+    use crate::blastinput::app::Program;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::FormatThrow;
+    let db_search = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let open_db = |names: &[&str]| {
+        let paths: Vec<_> = (names.iter())
+            .map(|name| db_search.join(name).to_str().unwrap().to_owned())
+            .collect();
+        BlastpDatabase::open(
+            &paths.join(" "),
+            &ApplicationSettings::default(),
+            "DELTABLAST",
+        )
+        .unwrap_or_else(|error| panic!("{paths:?}: {error:#}"))
+    };
+    // The section of one query that lists the sequence `oid` of `domain`, without the prefetch:
+    // the count of the subjects shown, and the run's answers.
+    let section = |(domain, main): (&BlastpDatabase, &BlastpDatabase), oid: u32, outfmt: &str| {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::InBatch);
+        let format =
+            FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false);
+        answers.catch_sections([format], false);
+        let answers = std::sync::Mutex::new(answers);
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(oid, 90)],
+            best_evalue: 1e-9,
+        });
+        let mut hit_lists = vec![Some(hit_list)];
+        let listed = ListedSubjects::read(domain, &mut hit_lists, &mut []).unwrap();
+        let titles = listed.read_titles(domain, &hit_lists, &[0]).unwrap();
+        let number = outfmt.split_whitespace().next().expect("number");
+        let format = shared::PrefetchFormat::of(number.parse().expect("number"), false);
+        let prefetch = shared::BatchPrefetch::at(Some(0), format, 1, 0, &[], (|_| 0, |_| false));
+        titles
+            .section_shown(
+                &hit_lists,
+                (domain, main),
+                &mut Vec::new(),
+                (&answers, &prefetch),
+                (false, &Default::default),
+            )
+            .map(|(shown, _)| (shown.len(), answers.into_inner().unwrap()))
+    };
+    let domain = open_db(&["pdbchain/pdbdualdomn"]);
+    let served = open_db(&["pdbchain/pdbdualdomok"]);
+    let two_holders = open_db(&["pdbchain/pdbdualdomok", "pdbchain/pdbdualmh"]);
+    let (blank, loaded) = (open_db(&["kb12i/pv4"]), open_db(&["kb12i/pv6d"]));
+    for outfmt in ["15", "5", "0", "6 qseqid sseqid slen", "8"] {
+        let shows = outfmt != "8";
+        assert_eq!(section((&domain, &served), 1, outfmt).unwrap().0, 1);
+        match section((&domain, &two_holders), 1, outfmt) {
+            Ok((shown, _)) => assert!(!shows && shown == 1, "{outfmt}"),
+            Err(error) => {
+                let words = error.to_string();
+                assert!(
+                    shows && words.contains("sequence 3 of -db also holds"),
+                    "{words}"
+                );
+            }
+        }
+        let (shown, mut answers) = section((&blank, &loaded), 2, outfmt).unwrap();
+        assert_eq!(shown, 1, "{outfmt}");
+        let later = loader_ask(false, false, 9, false);
+        let joined = one_ask(&mut answers, b"gb|DDD00001.1|", later);
+        assert_eq!(
+            joined.map(|ask| ask.ordinal),
+            shows.then_some(0),
+            "{outfmt}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173

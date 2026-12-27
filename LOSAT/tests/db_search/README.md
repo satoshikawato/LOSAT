@@ -3181,8 +3181,10 @@ third record holds `pdb|1AB1|A` in a second definition line: NCBI's data loader 
 has loaded it, in place of a load that throws. `pdbdualmh` is such a `-db` (`pdbdual` with another third record), and
 `pdbdomkh` such a domain database, `pdbdualdomh` with the dual record's Seq-ids of `pdbdualdom`, whose load throws.
 Queries: `q_domh_dn.faa` (the third record's letters, then `pdbdualdomn`'s dual record's), `q_dnhdual.faa` and
-`q_hdual.faa` (one query of parts of the records), and for the rows `db.fqb.o3l.dl.own.*` `q_n_own.faa`, whose second query is
-`pdbdualnorm`'s own record of the id.
+`q_hdual.faa` (one query of parts of the records; row `db.fqb.o3l.dl.domh.only.hdual.pf0.6s` searches it in `pdbonly`), and for the rows `db.fqb.o3l.dl.own.*` `q_n_own.faa`, whose second query is
+`pdbdualnorm`'s own record of the id. Row `db.fqb.o3l.dl.domn.okmh.hdn.it1.6st` searches the sequences of `pdbdualdomok` and
+`pdbdualmh` together as `-db`: the lookup of `pdb|1AB1|A` gives `dom ok` (240 letters), and NCBI writes `main holder` (220)
+for the domain hit of the id once the first query's report has loaded that record.
 `pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
 `make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
 (`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI

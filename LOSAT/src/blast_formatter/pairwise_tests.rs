@@ -2550,15 +2550,25 @@ fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
                    every_hit: bool,
                    unread: &[usize]| {
         let descriptions = if pq.sorted_table { 1 } else { pq.table_rows };
-        let planned = plan_hit_lists(
-            &[pq],
-            (&sources, &shown, &own),
-            ((sort, false, descriptions), (alignments, view, false)),
-            every_hit,
-            &[(0, skipped_aligns(unread))],
-            &|_, _| Ok(()),
-        );
-        let error = planned.err().map(|error| format!("{error:#}"));
+        let planned = [pq];
+        let plan = || {
+            let planned = plan_hit_lists(
+                &planned,
+                (&sources, &shown, &own),
+                ((sort, false, descriptions), (alignments, view, false)),
+                every_hit,
+                &[(0, skipped_aligns(unread))],
+                &|_, _| Ok(()),
+            );
+            planned.err().map(|error| format!("{error:#}"))
+        };
+        let error = plan();
+        // Seq-aligns whose scores say that none has a list are asked for none, with the same end.
+        let unlisted = |align: &ReadAlign<'_>| align.scores().is_ok_and(|scores| !scores.listed);
+        if planned[0].aligns.iter().all(unlisted) {
+            planned[0].may_list.store(false, Ordering::Relaxed);
+            assert_eq!(plan(), error);
+        }
         if let Some(text) = &error {
             assert!(text.contains(UNREAD_DEFLINES), "{text}");
         }

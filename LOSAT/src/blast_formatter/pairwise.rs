@@ -411,7 +411,8 @@ struct PlannedQuery<'a> {
     /// The hits whose Seq-aligns carry a "use this seqid" list, by run (`plan_hit_lists`).
     hit_lists: OnceLock<Vec<HitLists>>,
     /// Whether a Seq-align may carry one: noted by `validate_object_hits`, which reads the
-    /// scores (`AlnScores::listed`), or does not read those of a Seq-align.
+    /// scores (`AlnScores::listed`), or does not read those of a Seq-align, or finds that they
+    /// do not read. Where it is not set, every Seq-align's scores read and none has a list.
     may_list: AtomicBool,
 }
 
@@ -843,7 +844,10 @@ fn plan_hit_lists(
         };
         let runs = u32::try_from(pq.runs.len()).unwrap_or(u32::MAX);
         let has_own = !own_lines.is_empty() && (0..runs).any(|run| own_of(run).is_some());
-        if pq.hits == 0 || !(has_own || pq.may_list.load(Ordering::Relaxed)) {
+        // Where no Seq-align may have a list, none is looked for and no score is read again: the
+        // parts that print the Bioseqs' own lines are asked for the bytes without a list.
+        let may_list = pq.may_list.load(Ordering::Relaxed);
+        if pq.hits == 0 || !(has_own || may_list) {
             continue;
         }
         let shows_table = pq.table_rows > 0 || pq.sorted_table;
@@ -867,7 +871,7 @@ fn plan_hit_lists(
                 let run = pq.subject_of(i);
                 let index = u32::try_from(i).unwrap_or(u32::MAX);
                 if described && at < firsts {
-                    let listed = pq.lists_description(i).then_some(index);
+                    let listed = (may_list && pq.lists_description(i)).then_some(index);
                     let own = own_of(run);
                     if listed.is_some() || own.is_some() {
                         let found = HitLists::of_run(&mut lists, hit_at, run);
@@ -886,14 +890,20 @@ fn plan_hit_lists(
                         break;
                     }
                     if !ends.is_some_and(|ends| ends.skips(i))
-                        && !matches!(align.scores(), Err(ReadStop::Stop(_)))
+                        && !(may_list && matches!(align.scores(), Err(ReadStop::Stop(_))))
                     {
                         heads += 1;
-                        let found = HitLists::of_run(&mut lists, hit_at, run);
-                        pq.join_list(&mut found.heading, index, ListReads::Scores)?;
-                        if let Some(own) = own_of(run) {
-                            let list = pq.list_of(Some(index), ListReads::Scores);
-                            found.join_own(own.heading(&list.map_err(read_stop)?))?;
+                        let listed = may_list.then_some(index);
+                        let own = own_of(run);
+                        if listed.is_some() || own.is_some() {
+                            let found = HitLists::of_run(&mut lists, hit_at, run);
+                            if listed.is_some() {
+                                pq.join_list(&mut found.heading, index, ListReads::Scores)?;
+                            }
+                            if let Some(own) = own {
+                                let list = pq.list_of(listed, ListReads::Scores);
+                                found.join_own(own.heading(&list.map_err(read_stop)?))?;
+                            }
                         }
                     }
                 }

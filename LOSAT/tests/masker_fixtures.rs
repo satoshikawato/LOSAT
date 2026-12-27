@@ -2513,6 +2513,17 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Invalid input format for BLAST Archive.",
         losat_err: "with -sorthits or -sorthsps above 0 whose seq_ scores do not read",
     },
+    // One hit of `AAA00001.1`, `AAA00001` and `AAA00001.2` after the sort, of which the display
+    // skips `AAA00001`: NCBI writes a second heading inside the hit, for `AAA00001.2`, whose id does
+    // not match `AAA00001.1` (#2271; line WQA item D63-mid writes it).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_cut_far_sh1na1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "in which NCBI BLAST+ writes a second heading",
+    },
     // An archive whose Seq-align's query id names a query sequence of the other molecule than
     // its subjects (line RG-F3 item L2Q, hand-made: a BLASTP Seq-align of a nucleotide query row
     // with a query letter alone, a BLASTN Seq-align of a protein query row with a subject letter

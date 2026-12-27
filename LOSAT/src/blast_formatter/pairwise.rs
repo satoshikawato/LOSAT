@@ -1760,6 +1760,13 @@ pub(super) fn print_object(
         (sort, view),
         links.as_ref(),
     );
+    let counts = &formatting.counts;
+    let write_end = stopped.as_ref().map_or(planned.len(), |(q, ..)| *q);
+    refuse_heading_in_hit(
+        (&planned[..write_end], table, counts.num_alignments),
+        (&display_skips, &config, protein_subjects),
+        (&subjects.sources, &shown),
+    )?;
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
         .map(|query| Arc::from(query.title.as_slice()))
@@ -1778,7 +1785,6 @@ pub(super) fn print_object(
     );
     let (database, num_sequences, total_letters) =
         database_lines(db, options.db_filtering_algorithm_id, &subject_bioseqs)?;
-    let counts = &formatting.counts;
 
     let cell = SinkCell::new(sink);
     let mut out = StreamOut(&cell);
@@ -1854,10 +1860,6 @@ pub(super) fn print_object(
         return Err(super::archive::invalid_archive());
     }
 
-    let write_end = match &stopped {
-        Some((q, _, _)) => *q,
-        None => planned.len(),
-    };
     note_shown_subjects_read(
         &planned[..write_end],
         table,
@@ -2246,6 +2248,88 @@ fn note_shown_subjects_read(
             );
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// Refuses outfmt 0's report of a query (of `written`) in which a hit that `-sorthits` or
+/// `-sorthsps` makes (`table`) needs a second heading among the first `count` hits. NCBI's display
+/// compares each Seq-align's subject id with that of the one it showed last (`previousId`), which
+/// one that it skips (`skips`) does not set. The Seq-aligns of a hit each `Match` the one before,
+/// but not all each other (`X.1`, `X`, `X.2`): where the display skips `X`, `X.2` does not `Match`
+/// `X.1` and NCBI writes its heading inside the hit; LOSAT's writer makes one heading of a hit
+/// (`x_pairwise_par::heading_state`). Line WQA item D63-mid writes that heading and lifts this
+/// refusal; a run `[X.1, X, X.2]` without a sort, whose heading LOSAT leaves out, is that item's
+/// too. `starts` as `note_shown_subjects_read` asks it: a heading that throws sets no
+/// `previousId`, nor does a subject that no Bioseq holds (whose local or SRA id `Match`es equal
+/// ids alone, so that it parts no hit). Asked only for the queries of which the display skips a
+/// Seq-align and whose sorted hits are read by their ids.
+fn refuse_heading_in_hit(
+    (written, (sort, tblastx, _), count): (&[PlannedQuery<'_>], (ReportSort, bool, usize), usize),
+    (skips, config, protein): (&DisplaySkips, &PairwiseConfig, bool),
+    (sources, shown_sources): (&[SubjectSource], &[SourceShown]),
+) -> Result<()> {
+    if !sort.sorts() {
+        return Ok(());
+    }
+    let html_throws = config.html_registry_throws();
+    for (q, skipped) in &skips.skipped {
+        let Some(pq) = written.get(*q).filter(|pq| pq.id_matches.regroup()) else {
+            continue;
+        };
+        let HitOrder::Sorted(hits, ids) = HitOrder::of(pq, (sort, tblastx)) else {
+            continue;
+        };
+        let starts = |i: usize| {
+            let at = pq.runs[pq.subject_of(i) as usize] as usize;
+            display_starts(&sources[at], &shown_sources[at], protein, html_throws)
+        };
+        let same_ids = |a, b| crate::report::pairwise::seq_align_ids_match(&ids, a, b);
+        if heading_in_hit(&hits[..count.min(hits.len())], skipped, same_ids, starts) {
+            return Err(refused(
+                "a hit of -sorthits or -sorthsps in which NCBI BLAST+ writes a second heading (a \
+                 Seq-align whose subject id does not match that of the last one shown before it)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// Whether NCBI's display of `hits` (the Seq-aligns of each, in order) tries a heading at a
+/// Seq-align of a hit after one of the hit that set `previousId`: `skipped` (in order), the
+/// Seq-aligns that it skips; `same_ids`, whether the subject ids of two `Match`; `starts` of each
+/// one's subject (`refuse_heading_in_hit`).
+fn heading_in_hit(
+    hits: &[Vec<usize>],
+    skipped: &[usize],
+    same_ids: impl Fn(usize, usize) -> bool,
+    starts: impl Fn(usize) -> crate::report::x_pairwise_par::HeadingStarts,
+) -> bool {
+    use crate::report::x_pairwise_par::HeadingStarts;
+    let mut previous = None;
+    for hit in hits {
+        let mut set_here = false;
+        for &i in hit {
+            if skipped.binary_search(&i).is_ok() {
+                continue;
+            }
+            let start = starts(i);
+            if start == HeadingStarts::Never {
+                continue;
+            }
+            if !previous.is_some_and(|before| same_ids(before, i)) {
+                if set_here {
+                    return true;
+                }
+                if start == HeadingStarts::EachAlignment {
+                    continue;
+                }
+            }
+            previous = Some(i);
+            set_here = true;
+        }
+    }
+    false
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268

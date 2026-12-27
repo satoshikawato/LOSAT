@@ -911,6 +911,41 @@ fn shown_hits_head_at_the_first_seq_align_the_display_shows_that_continues_nothi
     );
 }
 
+// #2271 (I-2271r6fix3f): NCBI's `previousId` (showalign.cpp:1941-1984) is the id of the Seq-align
+// shown last, which a skipped one does not set. Seq-aligns 0, 1, 2 have the ids `X.1`, `X`, `X.2`:
+// `X` matches both, which do not match each other. Frozen: rows `sh1_ids_cut_far*`.
+#[test]
+fn a_hit_has_a_second_heading_where_the_align_between_ids_that_differ_is_skipped() {
+    use crate::report::x_pairwise_par::HeadingStarts;
+    let ids = |a: usize, b: usize| a % 3 == 1 || b % 3 == 1 || a % 3 == b % 3;
+    let once = |_: usize| HeadingStarts::Once;
+    let one_hit = [vec![0, 1, 2]];
+    assert!(heading_in_hit(&one_hit, &[1], ids, once));
+    // `X` shown, or no second one shown after it: no heading inside the hit.
+    assert!(!heading_in_hit(&one_hit, &[], ids, once));
+    assert!(!heading_in_hit(&one_hit, &[0], ids, once));
+    assert!(!heading_in_hit(&one_hit, &[1, 2], ids, once));
+    // `X.2` first of a hit of its own: its heading is that hit's.
+    assert!(!heading_in_hit(&[vec![0, 1], vec![2]], &[1], ids, once));
+    // The first shown after `X` is `X.1` again (Seq-align 3): it continues the hit.
+    assert!(!heading_in_hit(&[vec![0, 1, 3]], &[1], ids, once));
+    // A hit that continues the one before (`X.1`, then `X.1`, `X`, `X.2`) needs `X.2`'s too.
+    let continued = [vec![0], vec![3, 4, 5]];
+    assert!(heading_in_hit(&continued, &[4], ids, once));
+    // Headings that throw set no `previousId`: each Seq-align tries its own, as LOSAT's writer.
+    let each = |_: usize| HeadingStarts::EachAlignment;
+    assert!(!heading_in_hit(&one_hit, &[1], ids, each));
+    // A subject that no Bioseq holds is not shown: as a skipped Seq-align.
+    let without_x = |i: usize| {
+        if i == 1 {
+            HeadingStarts::Never
+        } else {
+            HeadingStarts::Once
+        }
+    };
+    assert!(heading_in_hit(&one_hit, &[], ids, without_x));
+}
+
 // I-2271o1b of #2271 (review m5r o1): NCBI's `x_PrintDefLine` extracts the definition lines
 // (`CSeqDB::ExtractBlastDefline`, showalign.cpp:2299-2302) before the title, whose throw the
 // per-Seq-align `try` takes (1950-1981) without setting `previousId`: the next Seq-align of the

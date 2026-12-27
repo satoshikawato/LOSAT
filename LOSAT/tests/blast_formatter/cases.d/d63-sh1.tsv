@@ -147,6 +147,9 @@ sh1_ids_cut_late_1sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 1 -sorthits 1 
 sh1_ids_cut_other_sh1na1	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 1
 sh1_ids_cut_other_sh1na2	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 2
 sh1_ids_cut_far_sh1na1	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthits 1 -num_alignments 1
+# Rows sh1_ids_cut_far and sh1_ids_cut_far_hs2 (#2271, I-2271r6fix3f of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn), rows jg.0 and jg.0hs2 of web-qa-20261119/wqa115/I-2271m9b/mk_cut.py. In sh1_ids_cut_far_sh1na1 the sort makes one hit of AAA00001.1, AAA00001 and AAA00001.2: the display skips AAA00001, and AAA00001.2, whose id does not match AAA00001.1, gets a heading of its own inside the hit, which LOSAT refuses by name (refused/; line WQA item D63-mid writes it). Here no sort (three Seq-aligns, two hits) and -sorthsps 2 (another order) give no such hit.
+sh1_ids_cut_far	-archive in/sh1_ids_cut_far.asn -outfmt 0
+sh1_ids_cut_far_hs2	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthsps 2
 # More rows sh1_ids_* (#2271, review r6, I-2271r6fix3c of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0, local (two runs identical, unshare -cn); databases e, f and archives by web-qa-20261119/wqa115/I-2271r6fix3c/mk_freeze.sh. Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) an id that a loaded Bioseq holds gives that Bioseq; with it each id that is a key of its own is a load of its own. namey, namer, namel, namem (database e: gb||NAMEA line L1, gb|AAA00005.1|NAMEA line L2): the title of a description line is that of the Bioseq that the shown id finds. pair (database f): a line whose first id is another accession.
 sh1_ids_apart_1sh1	-archive in/sh1_ids_apart.asn -outfmt 1 -sorthits 1
 sh1_ids_apart_3sh1	-archive in/sh1_ids_apart.asn -outfmt 3 -sorthits 1

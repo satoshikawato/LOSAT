@@ -1,6 +1,6 @@
 //! The preliminary stage's reads of a database (`x_read_block`, `StageBlock`,
-//! `SubjectPacked`): a long sequence's stored bytes past its first job stay in the file and are
-//! read where the kernel needs them. The loops give the kernel the bytes that the whole read of
+//! `SubjectPacked`, `StageWindow`): a long sequence's stored bytes stay in the file and are read
+//! where the kernel needs them. The loops give the kernel the bytes that the whole read of
 //! each block gives (`SeqDb::read_nucleotide_search_block`), at one thread, in the rounds and in
 //! the window, and a failed read of a deferred sequence's bytes is its block's error, at that
 //! block's place in ordinal order.
@@ -155,15 +155,15 @@ fn loops() -> Vec<Loop> {
 
 /// The stored bytes of `subject` as the preliminary stage reads them (`StageWindow`): each
 /// chunk of its split (`SubjectSplitState`, NCBI's overlap of 100 letters) reads the bytes of
-/// `SubjectChunk::packed_range` through `SubjectPacked::bytes`, into one buffer reused across
-/// the chunks, the search of the subject stopping at a failed read.
+/// `SubjectChunk::packed_range` through `SubjectPacked::bytes`, into one window for all the
+/// chunks, the search of the subject stopping at a failed read.
 /// The chunks' bytes put together, each overlap checked equal to the bytes put there before, or
 /// `None` after a failed read. Also the number of chunks.
 fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
     let stored = subject.packed.stored_len();
     let mut out = vec![None::<u8>; stored];
     let mut split = super::super::SubjectSplitState::new(subject.length, Vec::new());
-    let (mut buf, mut chunks) = (ChunkBytes::default(), 0);
+    let (mut window, mut chunks) = (None, 0);
     loop {
         let chunk = match split.next_chunk(false, crate::core::subject_split::DBSEQ_CHUNK_OVERLAP) {
             super::super::SubjectChunkStatus::Ok(chunk) => chunk,
@@ -172,7 +172,7 @@ fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
         };
         chunks += 1;
         let (from, to) = chunk.packed_range(stored, &[]);
-        let bytes = subject.packed.bytes(from, to, &mut buf);
+        let bytes = subject.packed.bytes(from, to, &mut window);
         for (place, &byte) in out[from..to].iter_mut().zip(bytes?) {
             assert!(
                 place.is_none_or(|kept| kept == byte),
@@ -204,10 +204,7 @@ fn run_by(
     let seen = Mutex::new(Vec::new());
     let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
         let bytes = match read {
-            Read::Whole => {
-                let mut buf = ChunkBytes::default();
-                subject.packed.whole(&mut buf)?.to_vec()
-            }
+            Read::Whole => subject.packed.whole(&mut None)?.to_vec(),
             Read::Chunks => chunk_read(&subject)?.0,
         };
         assert_eq!(bytes.len(), subject.packed.stored_len());
@@ -300,7 +297,7 @@ fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u
     let db = &database.db;
     let range = block_of(db, ordinal);
     let read = db
-        .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
+        .x_read_nucleotide_stage_block(range, Some((JOB_BYTES, || true)), None)
         .unwrap();
     let deferred = read.deferred().expect("a deferred sequence");
     // A database of one volume has no volume number in its files' names.
@@ -315,14 +312,14 @@ fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u
     (path, deferred.start, deferred.stored)
 }
 
-/// The first job's bound (`FIRST_JOB_BYTES`): a sequence of up to 5,000,003 letters (1,250,001
+/// The bound of one job's bytes (`JOB_BYTES`): a sequence of up to 5,000,003 letters (1,250,001
 /// stored bytes) is held whole by its block, read in one read; one of 5,000,004 letters or more
-/// is deferred, its block reading its first job's bytes and its last byte, and its other bytes
+/// is deferred, its block reading its last byte only, not into the worker's buffer, and its bytes
 /// read where the kernel reads them. A block of several short sequences is read in one read, as
 /// the whole read of it.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
+fn a_block_holds_a_sequence_whole_up_to_one_jobs_bytes() {
     let (_dir, name) = copied("forms");
     let database = open(&name);
     let db = &database.db;
@@ -338,22 +335,19 @@ fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
         // its first byte (`DbFile::open`), and the reads counted below are the block's own.
         let whole = db.read_nucleotide_search_block(range).unwrap();
         failing_ranges::watch(&path);
+        let mut kept = vec![7u8; 100];
         let read = db
-            .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
+            .x_read_nucleotide_stage_block(range, Some((JOB_BYTES, || true)), Some(&mut kept))
             .unwrap();
         let deferred = len > 5_000_003;
         assert_eq!(read.is_deferred(0), deferred, "{len} letters");
-        assert_eq!(
-            failing_ranges::reads(&path),
-            1 + usize::from(deferred),
-            "{len} letters"
-        );
+        assert_eq!(failing_ranges::reads(&path), 1, "{len} letters");
         if deferred {
             assert_eq!(read.deferred_len().unwrap(), len);
-            let first = read.deferred().unwrap().first.len();
-            assert_eq!(first as u64, FIRST_JOB_BYTES, "{len} letters");
             let (packed, _) = whole.nucleotide_packed_len(0).unwrap();
-            assert_eq!(read.deferred().unwrap().first, &packed[..first]);
+            assert_eq!(read.deferred().unwrap().stored, packed.len());
+            read.x_into_kept(&mut kept);
+            assert_eq!(kept, [7u8; 100]);
         } else {
             assert_eq!(
                 read.nucleotide_packed_len(0).unwrap(),
@@ -371,7 +365,7 @@ fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
     let whole_reads = failing_ranges::reads(&path);
     failing_ranges::watch(&path);
     let read = db
-        .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
+        .x_read_nucleotide_stage_block(range, Some((JOB_BYTES, || true)), None)
         .unwrap();
     assert_eq!(failing_ranges::reads(&path), whole_reads);
     assert_eq!(read.len(), whole.len());
@@ -459,7 +453,7 @@ fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read()
     );
 }
 
-/// A failed read of a deferred sequence's bytes past its first job (a middle range of a file
+/// A failed read of a deferred sequence's bytes past its first chunk (a middle range of a file
 /// whose later bytes read) is its block's error: each loop returns it before a later block's
 /// read error; the one-thread order that a cut search returns (`x_one_thread_error`) is the same.
 #[cfg(target_os = "linux")]
@@ -527,8 +521,8 @@ fn chunks_of(length: usize) -> usize {
 }
 
 /// `SubjectPacked::bytes` gives the whole read's bytes at any range of a subject: random ranges
-/// and the edges of the bytes that a deferred sequence's block holds (its first job's), the
-/// first and last stored bytes (the last one holds the count of letters in it).
+/// and the edges of one job's bytes in a deferred sequence, the first and last stored bytes (the
+/// last one holds the count of letters in it).
 #[test]
 fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
     let (_dir, name) = copied("ranges");
@@ -543,9 +537,9 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
         let stored = subject.packed.stored_len();
         assert_eq!(stored, whole.len());
         let mut pairs = vec![(0, stored), (stored - 1, stored), (0, 1)];
-        if let SubjectPacked::Deferred(block) = subject.packed {
+        if let SubjectPacked::Deferred(_) = subject.packed {
             deferred.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let first = block.deferred().first.len();
+            let first = JOB_BYTES as usize;
             pairs.extend([
                 (first - 1, first),
                 (first - 1, first + 1),
@@ -565,9 +559,9 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
             let (a, b) = (next(), next());
             pairs.push((a.min(b), a.max(b) + 1));
         }
-        let mut buf = ChunkBytes::default();
+        let mut window = None;
         for (from, to) in pairs {
-            let bytes = subject.packed.bytes(from, to, &mut buf).unwrap();
+            let bytes = subject.packed.bytes(from, to, &mut window).unwrap();
             assert!(bytes == &whole[from..to], "{ordinal} {from}..{to}");
         }
         Some(ordinal)
@@ -590,11 +584,11 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
 }
 
 /// The reads of the sequence files: a deferred sequence of `k` chunks is read in `k + 1` reads
-/// (its block's first job and last byte, then its chunks past the first one, each in one read)
+/// (its last byte with its block, then its chunks, each in one read)
 /// where the whole read of its block was one; the other blocks read what the whole read reads.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
+fn a_deferred_sequence_is_read_once_per_chunk() {
     let (_dir, name) = copied("preads");
     let database = open(&name);
     let db = &database.db;
@@ -635,27 +629,40 @@ fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
     assert_eq!(seen.len(), SHORT_BEFORE + LONG.len() + SHORT_AFTER);
 }
 
-/// A failed read of a deferred sequence's bytes in its last chunk only (past its block's first
-/// job and before its last byte, which the block reads) is its block's error in each loop, the
-/// chunks before it read.
+/// Every loop's error is that of the test's failing `range` of `path`.
 #[cfg(target_os = "linux")]
-#[test]
-fn a_failed_read_of_a_later_chunk_is_its_blocks_error() {
-    let (_dir, name) = copied("late-chunk");
-    let database = open(&name);
-    let (path, start, stored) = stored_at(&database, &name, long_ordinal(5));
-    let at = start + stored as u64 - 16;
-    failing_ranges::fail(&path, at, at + 8);
+fn fails_with(database: &BlastnDatabase, path: &Path, range: std::ops::Range<u64>) {
     let expected = read_error(
-        &database,
-        &path,
-        std::io::Error::other(format!("the test's failing range {at}..{}", at + 8)),
+        database,
+        path,
+        std::io::Error::other(format!(
+            "the test's failing range {}..{}",
+            range.start, range.end
+        )),
     );
     for how in loops() {
         for read in [Read::Whole, Read::Chunks] {
-            let error = run_by(&database, how, read).unwrap_err();
+            let error = run_by(database, how, read).unwrap_err();
             assert_eq!(error, expected, "{how:?} {read:?}");
         }
+    }
+}
+
+/// A failed read of a deferred sequence's bytes in its first chunk or in its last one only (before
+/// its last byte, which the block reads) is its block's error in each loop, the other chunks'
+/// bytes readable; where its last byte cannot be read either, that is the error: the block reads it
+/// first.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_read_of_one_chunk_is_its_blocks_error() {
+    let (_dir, name) = copied("one-chunk");
+    let database = open(&name);
+    let (path, start, stored) = stored_at(&database, &name, long_ordinal(5));
+    let last = start + stored as u64 - 1;
+    // Each range is added to those before it; a read names the lowest one that it meets.
+    for range in [last - 15..last - 7, start + 16..start + 24, last..last + 1] {
+        failing_ranges::fail(&path, range.start, range.end);
+        fails_with(&database, &path, range);
     }
 }
 

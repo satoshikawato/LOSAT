@@ -1107,11 +1107,12 @@ impl Volume {
     }
 
     /// No NCBI counterpart (only where the bytes are kept): [`Self::read_nucleotide_search_block_mt`]
-    /// as blastn's preliminary stage reads a block (`SeqDb::x_read_nucleotide_stage_block`): the
-    /// block's bytes up to `held` bytes past its last sequence's start; a last sequence whose
-    /// stored bytes pass them is deferred (`XStageBlock`), if the function given with `held`, called
-    /// for a block with such a sequence only, returns true; `None`: the whole block. Into `kept`
-    /// (`x_read_range_into`) or a new buffer.
+    /// as blastn's preliminary stage reads a block (`SeqDb::x_read_nucleotide_stage_block`): where
+    /// the data of the block's last sequence pass `whole` bytes, without that sequence's ambiguity
+    /// data, and without its stored bytes too where these pass `whole` bytes (it is deferred,
+    /// `XStageBlock`), if the function given with `whole`, called for a block with such a sequence
+    /// only, returns true; `None`: the whole block. Into `kept` (`x_read_range_into`) or a new
+    /// buffer.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn x_read_nucleotide_stage_block_mt(
         &self,
@@ -1119,7 +1120,7 @@ impl Volume {
         end: u32,
         first_ordinal: u32,
         first_oid: u32,
-        held: Option<(u64, fn() -> bool)>,
+        whole: Option<(u64, fn() -> bool)>,
         kept: Option<&mut Vec<u8>>,
         stop_at_negative: bool,
     ) -> Result<XStageBlock, SeqDbError> {
@@ -1134,12 +1135,12 @@ impl Volume {
             first_oid,
             buffer,
             stop_at_negative,
-            held,
+            whole,
         )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1839
-    /// `read_nucleotide_search_block_in`, with `held` (`x_read_nucleotide_stage_block_mt`) or the
+    /// `read_nucleotide_search_block_in`, with `whole` (`x_read_nucleotide_stage_block_mt`) or the
     /// whole block (`None`). The checks and their order are the same for both.
     #[allow(clippy::too_many_arguments)]
     fn read_nucleotide_stage_block_in(
@@ -1150,7 +1151,7 @@ impl Volume {
         first_oid: u32,
         buffer: BlockBuffer<'_>,
         stop_at_negative: bool,
-        held: Option<(u64, fn() -> bool)>,
+        whole: Option<(u64, fn() -> bool)>,
     ) -> Result<XStageBlock, SeqDbError> {
         let (seq_offsets, amb_offsets, contiguous) = self.x_nucleotide_offsets(first, end)?;
         if contiguous {
@@ -1160,7 +1161,7 @@ impl Volume {
                 seq_offsets,
                 amb_offsets,
                 buffer,
-                held,
+                whole,
             );
         }
         // Only a damaged database comes here (makeblastdb writes `start < amb <= next` and a
@@ -1261,7 +1262,7 @@ impl Volume {
 
     /// No NCBI counterpart (only where the bytes are kept): the stored bytes of this volume's
     /// sequence file from `from_byte` into `buf`, one positioned read (`DbFile::read_exact_at`):
-    /// the later reads of a deferred sequence of `XStageBlock` (`SeqDb::x_read_nucleotide_job`).
+    /// the reads of a deferred sequence of `XStageBlock` (`SeqDb::x_read_nucleotide_job`).
     pub(super) fn x_read_stage_bytes(
         &self,
         from_byte: u64,
@@ -1437,10 +1438,10 @@ impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
     // NCBI's search lends each sequence's bytes in its mapping of the file and reads its length
     // from its last stored byte (cited above `XStageBlock`).
-    /// `read_checked_block_with_offsets`; with `held` (a nucleotide block of blastn's preliminary
-    /// stage), the data only up to `held` bytes past the start of the block's last sequence, after
-    /// the checks of the whole range, and, where the last sequence's stored bytes pass that, its
-    /// last stored byte (`XStageBlock`).
+    /// `read_checked_block_with_offsets`; with `whole` (a nucleotide block of blastn's preliminary
+    /// stage), after the checks of the whole range: where the data of the block's last sequence pass
+    /// `whole` bytes, not its ambiguity data, and where its stored bytes pass them, of these the last
+    /// one only (`XStageBlock`).
     fn read_checked_stage_block(
         &self,
         first_ordinal: u32,
@@ -1448,42 +1449,48 @@ impl Volume {
         seq_offsets: Vec<u32>,
         amb_offsets: Vec<u32>,
         buffer: BlockBuffer<'_>,
-        held: Option<(u64, fn() -> bool)>,
+        whole: Option<(u64, fn() -> bool)>,
     ) -> Result<XStageBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
         let data_start = self.block_start(u64::from(seq_offsets[0]));
         let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
         let file = self.seq_file()?;
-        // The last sequence's start and the end of its stored bytes (a block holds one sequence
-        // or more, `contiguous_offsets`: `start < amb <= next`).
-        // Only where that sequence's data pass `held` bytes: the caller's switch is not read for
-        // other blocks.
-        let last = held.and_then(|(held, on)| {
+        // Where the last sequence's data pass `whole` bytes (only there the caller's switch is
+        // read): its start and the end of its stored bytes (a block holds one sequence or more,
+        // `contiguous_offsets`: `start < amb <= next`), and whether those pass them too.
+        let last = whole.and_then(|(whole, on)| {
             let count = seq_offsets.len() - 1;
             let start = u64::from(seq_offsets[count - 1]);
-            let held_end = start.saturating_add(held);
-            (data_end > held_end && on()).then(|| {
+            let whole_end = start.saturating_add(whole);
+            (data_end > whole_end && on()).then(|| {
                 let amb = u64::from(amb_offsets[count - 1]);
-                (start, amb, held_end)
+                (start, amb, amb > whole_end)
             })
         });
-        let read_end = last.map_or(data_end, |(_, _, held_end)| held_end);
+        let read_end = match last {
+            Some((start, _, true)) => start,
+            Some((_, amb, false)) => amb,
+            None => data_end,
+        };
         if read_end < data_end {
             // The whole range's checks, with the errors of a read of it (`read_range`).
             file.x_check_range(data_start, data_end)?;
         }
         let data = match buffer {
+            // The block of one deferred sequence: a worker's buffer stays as it is
+            // (`XStageBlock::x_into_kept`).
+            _ if read_end == data_start => Vec::new(),
             BlockBuffer::New => file.read_range(data_start, read_end)?,
             BlockBuffer::Mapped => file.x_read_range_mapped(data_start, read_end)?,
             BlockBuffer::Given(kept) => file.x_read_range_into(data_start, read_end, kept)?,
         };
         let deferred = match last {
-            Some((start, amb, _)) if amb > read_end => {
+            Some((start, amb, true)) => {
                 let mut last_byte = [0u8];
                 file.read_exact_at(&mut last_byte, amb - 1)?;
-                Some(XDeferredLetters {
+                Some(XDeferred {
                     start,
-                    stored: amb - start,
+                    stored: (amb - start) as usize,
                     last: last_byte[0],
                 })
             }
@@ -2853,38 +2860,27 @@ pub struct SequenceBlock {
 // NCBI's preliminary stage lends each sequence's bytes in its mapping of the volume and copies
 // none; its length comes from the sequence's last stored byte.
 /// No NCBI counterpart (only where the bytes are kept): a block of nucleotides as blastn's
-/// preliminary stage reads it (`SeqDb::x_read_nucleotide_stage_block`): its bytes from its first
-/// sequence's start up to `held` bytes past its last sequence's start (all of a block of several
-/// sequences, each shorter than the block's cut, and of a sequence of up to `held` stored bytes).
-/// A last sequence whose stored bytes pass what was read is deferred: the block holds its first
-/// `held` bytes and its last stored byte (its length), and its other bytes are read where they are
-/// needed (`SeqDb::x_read_nucleotide_job`). The ambiguity data of a deferred sequence and of a
-/// last sequence whose data pass `held` bytes are not read: the stage does not read them.
+/// preliminary stage reads it (`SeqDb::x_read_nucleotide_stage_block`): the stored bytes of its
+/// sequences, all of a block of several sequences (each shorter than the block's cut) and of a
+/// sequence whose data are no more than the caller's number of bytes. A last sequence with more
+/// stored bytes is deferred: the block holds its last stored byte (its length), and its bytes are
+/// read where they are needed (`SeqDb::x_read_nucleotide_job`). The ambiguity data of a last
+/// sequence whose data pass that number are not read: the stage does not read them.
 #[derive(Debug)]
 pub struct XStageBlock {
     block: SequenceBlock,
-    deferred: Option<XDeferredLetters>,
+    deferred: Option<XDeferred>,
 }
 
-/// The deferred last sequence of an `XStageBlock`: its stored bytes' offset in the sequence file,
-/// their number (whole bytes and the last byte with the count of its bases) and its last byte.
+/// The deferred last sequence of an `XStageBlock`.
 #[derive(Debug, Clone, Copy)]
-struct XDeferredLetters {
-    start: u64,
-    stored: u64,
-    last: u8,
-}
-
-/// The stored bytes of a deferred sequence of an `XStageBlock` (`XStageBlock::deferred`): the
-/// first ones, which the block holds, their offset in the sequence file and their number.
-#[derive(Debug, Clone, Copy)]
-pub struct XDeferred<'a> {
-    /// The first stored bytes (all bytes the block read of the sequence).
-    pub first: &'a [u8],
-    /// The offset of the stored bytes in the volume's sequence file.
+pub struct XDeferred {
+    /// The offset of its stored bytes in the volume's sequence file.
     pub start: u64,
-    /// The number of stored bytes.
+    /// The number of its stored bytes (whole bytes and the last byte with the count of its bases).
     pub stored: usize,
+    /// Its last stored byte.
+    last: u8,
 }
 
 impl XStageBlock {
@@ -2916,9 +2912,12 @@ impl XStageBlock {
         self.block.stopped_at_negative()
     }
 
-    /// `SequenceBlock::x_into_kept`.
+    /// `SequenceBlock::x_into_kept`; a block that read no bytes (one deferred sequence) did not
+    /// take `kept`, which stays.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
-        self.block.x_into_kept(kept);
+        if !self.block.data.is_empty() {
+            self.block.x_into_kept(kept);
+        }
     }
 
     /// Whether sequence `i` is the deferred one.
@@ -2941,17 +2940,13 @@ impl XStageBlock {
     pub fn deferred_len(&self) -> Result<usize, SeqDbError> {
         let deferred = self.deferred.expect("a deferred sequence");
         let i = self.block.len() - 1;
-        let length = stored_bases_of(deferred.stored - 1, deferred.last);
+        let length = stored_bases_of(deferred.stored as u64 - 1, deferred.last);
         refuse_long_letters(length, |message| self.block.format(i, message))
     }
 
-    /// The deferred sequence's stored bytes; `None` in a block without one.
-    pub fn deferred(&self) -> Option<XDeferred<'_>> {
-        self.deferred.map(|deferred| XDeferred {
-            first: self.block.slice(deferred.start, self.block.data_end()),
-            start: deferred.start,
-            stored: deferred.stored as usize,
-        })
+    /// The deferred sequence; `None` in a block without one.
+    pub fn deferred(&self) -> Option<XDeferred> {
+        self.deferred
     }
 }
 

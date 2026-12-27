@@ -306,8 +306,7 @@ fn run_with(args: &[&str], vars: &[(&str, &str)]) -> (String, String) {
     )
 }
 
-/// The reads of long sequences' bytes past their first jobs that `LOSAT_X_STATS` shows (no line:
-/// none).
+/// The reads of long sequences' bytes that `LOSAT_X_STATS` shows (no line: none).
 fn reads_of(stats: &str) -> u64 {
     stats
         .lines()
@@ -319,16 +318,16 @@ fn reads_of(stats: &str) -> u64 {
 }
 
 /// Line ANONMEM item BNREAD step B2: the preliminary stage reads the bytes of a long database
-/// sequence's chunks past its block's first job where it searches them (`three`, 10,000,000
-/// letters, is the only sequence over 5,000,003 letters, which its block holds whole). The rows
+/// sequence's chunks where it searches them (`three`, 10,000,000 letters, is the only sequence
+/// over 5,000,003 letters, up to which a block holds a sequence whole). The rows
 /// of each task, of the MegaBLAST index (`-use_index`) and of 1 and 16 threads equal those of
 /// the block read whole (`LOSAT_X_BNREAD=0`) and (but the index's) the copies' rows, and
-/// `LOSAT_X_STATS` shows the reads (`[X_STATS] BNREAD reads=`). `three` is not read past its first
-/// job where the index has no seed of the query in it (`IndexSeeds::has_seeds`; `pad`). The word
+/// `LOSAT_X_STATS` shows the reads (`[X_STATS] BNREAD reads=`). `three` is not read
+/// where the index has no seed of the query in it (`IndexSeeds::has_seeds`; `pad`). The word
 /// finder of a window below 0 (an imported search strategy's `WindowSize`,
 /// `neg_window::neg_chunk_hits`) gets the same bytes: its rows are the whole read's and the copies'.
 #[test]
-fn chunks_past_the_first_job_read_their_bytes_as_the_whole_block() {
+fn a_long_sequences_chunks_read_their_bytes_as_the_whole_block() {
     let dir = unique_dir("losat-blastn-bnread");
     let expected: String = write_inputs(&dir).concat();
     let db = dir.join("subjects").to_str().unwrap().to_string();
@@ -421,9 +420,8 @@ const GAPS_LEN: usize = 12_000_000;
 const GAPS_PERIOD: usize = 2_000;
 
 /// A long sequence with a pair of masks (47 and 50 letters, 3 letters between them) at the end of
-/// every 2,000 letters: with `-db_hard_mask` 12,000 chunks of 1,900 and of 3 letters, 7,000 of them
-/// past the first job's bytes. The bytes are read by jobs, not by chunks: a job is at most
-/// 5,000,000 letters of consecutive chunks (three jobs), whose bytes past the first job's take one
+/// every 2,000 letters: with `-db_hard_mask` 12,000 chunks of 1,900 and of 3 letters. The bytes are read by jobs, not by chunks: a job is at most
+/// 5,000,000 letters of consecutive chunks (three jobs), whose bytes take one
 /// read, or two where the job with its masked letters is longer than one read. The rows are those
 /// of the block read whole (`LOSAT_X_BNREAD=0`), one HSP per copied region.
 #[test]

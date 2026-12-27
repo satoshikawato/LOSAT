@@ -139,11 +139,11 @@ const BLASTNA_TO_IUPACNA: [u8; 16] = *b"ACGTRYMKWSBDHVN-";
 // blocks, read again for each block. It is allocated once per worker and grows only for a larger
 // block, and only its bytes past the last block's length are zeroed.
 /// `SeqDb::read_block` (the preliminary stage's blocks), as the stage reads them
-/// (`SeqDb::x_read_nucleotide_stage_block`, `StageBlock`): with LOSAT_X_BNREAD (`x_bn_read`) a long
-/// sequence's stored bytes past its first job (`FIRST_JOB_BYTES`) stay in the file, which its
-/// chunks read (`SubjectChunk::packed_range`); at `0` the block is read whole. With
+/// (`SeqDb::x_read_nucleotide_stage_block`, `StageBlock`): with LOSAT_X_BNREAD (`x_bn_read`) the
+/// stored bytes of a long sequence (more than `JOB_BYTES`) stay in the file, where its chunks read
+/// theirs (`StageWindow`); at `0` the block is read whole. With
 /// LOSAT_X_BNMAPPED, into the worker's block buffer `kept` (below 1 MiB the worker's own buffer,
-/// kept from one block to the next; a block of 1 MiB or more, a long sequence's first job or at one
+/// kept from one block to the next; a block of 1 MiB or more, one long sequence or at one
 /// thread a block of exactly 1 MiB, in a buffer of `utils::x_mapped::X_BYTES`); `x_done_kept_block`
 /// gives the buffer back. Out of line, as the read of a block was before: inlined into the
 /// one-thread loop (`search_blocks_of`), its call of `Volume::read_block_in` with arguments on the
@@ -155,18 +155,11 @@ fn x_read_block<'db>(
     range: BlockRange,
     kept: &mut Vec<u8>,
 ) -> Result<StageBlock<'db>, SeqDbError> {
-    /// The next `StageBlock::id`.
-    static X_NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let kept = super::x_bn_mapped().then_some(kept);
     // The switch is read only for a block with a longer sequence.
-    let held = Some((FIRST_JOB_BYTES, super::x_bn_read as fn() -> bool));
-    let read = db.x_read_nucleotide_stage_block(range, held, kept)?;
-    let id = match read.deferred() {
-        Some(_) => X_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        None => 0,
-    };
+    let whole = Some((JOB_BYTES, super::x_bn_read as fn() -> bool));
+    let read = db.x_read_nucleotide_stage_block(range, whole, kept)?;
     Ok(StageBlock {
-        id,
         db,
         range,
         read,
@@ -192,22 +185,19 @@ fn x_done_kept_block(block: StageBlock<'_>, kept: &mut Vec<u8>) -> Result<(), Se
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
 // A subject's chunks are `MAX_DBSEQ_LEN` letters long (`s_GetNextSubjectChunk`); a chunk is read
 // from its first byte and its letters' bounds are the chunk's.
-/// The stored bytes of a database sequence that its block holds (`x_read_block`): those of its
-/// first job, the chunk of `MAX_DBSEQ_LEN` letters at its start (`MAX_DBSEQ_LEN / 4` bytes), and
-/// the byte after it that the chunk's scans and extensions read (`SubjectChunk::packed_range`). A
-/// block of several sequences (each shorter than the block's cut) and a sequence whose stored bytes
-/// and ambiguity data are no more than these (none of more than 5,000,003 letters) are read whole,
-/// in one read, as before.
-const FIRST_JOB_BYTES: u64 = (crate::core::subject_split::MAX_DBSEQ_LEN / 4 + 1) as u64;
+/// The stored bytes that the search of a full chunk reads: its `MAX_DBSEQ_LEN` letters
+/// (`MAX_DBSEQ_LEN / 4` bytes) and the byte after them, which the chunk's scans and extensions read
+/// (`SubjectChunk::packed_range`). A block of several sequences (each shorter than the block's cut)
+/// and a sequence whose stored bytes and ambiguity data are no more than these (none of more than
+/// 5,000,003 letters) are read whole, in one read (`x_read_block`); the bytes of a longer sequence
+/// are read this many at a time (`StageWindow`).
+const JOB_BYTES: u64 = (crate::core::subject_split::MAX_DBSEQ_LEN / 4 + 1) as u64;
 
 /// No NCBI counterpart (where LOSAT keeps its bytes; NCBI lends its mapping of the volume,
 /// `seqdb::XStageBlock`): a block of the preliminary stage (`x_read_block`): its sequences, and
 /// for a deferred last sequence (`BlastnSubjectRef::packed`, `SubjectPacked::Deferred`) what its
-/// later reads need: the database, the block's volume, and the first of their errors.
+/// reads need: the database, the block's volume, and the first of their errors.
 pub(super) struct StageBlock<'db> {
-    /// The number of this read of the block in the process, from 1, for a block with a deferred
-    /// sequence (whose bytes a `ChunkBytes` holds); 0 for the others.
-    id: u64,
     db: &'db SeqDb,
     range: BlockRange,
     read: crate::seqdb::XStageBlock,
@@ -227,8 +217,8 @@ impl StageBlock<'_> {
         self.read.stopped_at_negative()
     }
 
-    /// The deferred sequence's stored bytes (`seqdb::XDeferred`).
-    pub(super) fn deferred(&self) -> crate::seqdb::XDeferred<'_> {
+    /// The deferred sequence (`seqdb::XDeferred`).
+    pub(super) fn deferred(&self) -> crate::seqdb::XDeferred {
         self.read.deferred().expect("a deferred sequence")
     }
 
@@ -250,110 +240,18 @@ impl StageBlock<'_> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328,375 (cited at
-    // `seqdb::XStageBlock`)
-    /// The deferred sequence's stored bytes at hand that hold `[from, to)` (`to` <= its stored
-    /// bytes): those its block holds, or `kept`'s; where neither holds them, they are read into
-    /// `kept` first with the bytes after them, up to one job's (`FIRST_JOB_BYTES`) from `from` or
-    /// the stored end, so that the short chunks of a hard-masked sequence that follow are slices of
-    /// one read; a full chunk is one job's bytes already. Where that longer read fails, the bytes
-    /// `[from, to)` are read alone: a page that no chunk needs fails nothing. `None` when their own
-    /// read fails, its error kept as the block's (`record`). The one reader of a deferred
-    /// sequence's bytes past its first job, out of line and cold: a sequence of more than
-    /// 5,000,003 letters.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn x_held_bytes<'s>(
-        &'s self,
-        from: usize,
-        to: usize,
-        kept: &'s mut ChunkBytes,
-    ) -> Option<StageLetters<'s>> {
-        let crate::seqdb::XDeferred { first, stored, .. } = self.deferred();
-        debug_assert!(from <= to && to <= stored);
-        if to <= first.len() {
-            return Some(StageLetters {
-                packed: first,
-                from: 0,
-                stored,
-            });
+    /// A window on the deferred sequence's stored bytes, with none at hand yet.
+    pub(super) fn x_window(&self) -> StageWindow<'_> {
+        StageWindow {
+            block: self,
+            bytes: Vec::new(),
+            from: 0,
+            to: 0,
         }
-        if !kept.covers(self.id, from, to) {
-            let job_end = to.max(stored.min(from + FIRST_JOB_BYTES as usize));
-            let mut read = self.x_read_into(from, job_end, kept);
-            if read.is_err() && job_end > to {
-                read = self.x_read_into(from, to, kept);
-            }
-            if let Err((at, error)) = read {
-                self.record(at, error);
-                return None;
-            }
-        }
-        Some(StageLetters {
-            packed: &kept.bytes,
-            from: kept.from,
-            stored,
-        })
-    }
-
-    /// Fills `kept` with the deferred sequence's stored bytes `[from, to)`: the ones the block
-    /// holds copied, the others read from the file in one read (`SeqDb::x_read_nucleotide_job`).
-    /// `kept` keeps its room; only the bytes past its length are zeroed before the read writes
-    /// them, and its room grows to what is asked, not to twice what it was. After a failed read
-    /// (its byte in the sequence file and its error) `kept` holds no sequence's bytes.
-    fn x_read_into(
-        &self,
-        from: usize,
-        to: usize,
-        kept: &mut ChunkBytes,
-    ) -> Result<(), (u64, SeqDbError)> {
-        let deferred = self.deferred();
-        let (len, buf) = (to - from, &mut kept.bytes);
-        kept.block = 0;
-        if buf.len() < len {
-            buf.reserve_exact(len - buf.len());
-            buf.resize(len, 0);
-        } else {
-            buf.truncate(len);
-        }
-        // The bytes the block holds from `from` on: none for a chunk past its first job.
-        let held = deferred.first.get(from..).unwrap_or_default();
-        let held = &held[..held.len().min(len)];
-        buf[..held.len()].copy_from_slice(held);
-        if held.len() < len {
-            x_count_read();
-            let at = deferred.start + (from + held.len()) as u64;
-            self.db
-                .x_read_nucleotide_job(&self.range, at, &mut buf[held.len()..])
-                .map_err(|error| (at, error))?;
-        }
-        (kept.block, kept.from) = (self.id, from);
-        Ok(())
     }
 }
 
-/// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the bytes of
-/// a deferred sequence that a job scratch keeps from one chunk to the next
-/// (`StageBlock::x_held_bytes`), and whose they are: the block's `StageBlock::id`, which no
-/// other block of the process has (another sequence, volume, database, or a later read of the same
-/// block), so that no chunk is given another sequence's bytes.
-#[derive(Default)]
-pub(super) struct ChunkBytes {
-    bytes: Vec<u8>,
-    /// The block whose deferred sequence the bytes are of; 0 for none.
-    block: u64,
-    /// The first of the bytes in the sequence's stored bytes.
-    from: usize,
-}
-
-impl ChunkBytes {
-    /// Whether these are the bytes of the sequence of the block `id`, `[from, to)` among them.
-    fn covers(&self, id: u64, from: usize, to: usize) -> bool {
-        self.block == id && self.from <= from && to <= self.from + self.bytes.len()
-    }
-}
-
-/// No NCBI counterpart: bytes at hand of a deferred sequence (`StageBlock::x_held_bytes`).
+/// No NCBI counterpart: bytes at hand of a deferred sequence (`StageWindow::x_held`).
 pub(super) struct StageLetters<'s> {
     /// The stored bytes from `from` on.
     pub(super) packed: &'s [u8],
@@ -363,97 +261,136 @@ pub(super) struct StageLetters<'s> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483
-/// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the buffer of a
-/// chunk loop over a deferred sequence (`prelim_subject::collect_subject_prelim`), out of its
-/// scratch (`SubjectScratch::chunk_bytes`) while the loop runs, since the chunks' search uses the
-/// scratch and reads the buffer.
-pub(super) struct StageWindow {
-    kept: ChunkBytes,
-    /// Counts the buffer once it is used (LOSAT_X_STATS).
-    counted: Option<ChunkBufInUse>,
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328,375 (cited at
+// `seqdb::XStageBlock`)
+/// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the one reader
+/// of the bytes of a deferred sequence, for a loop over its chunks
+/// (`prelim_subject::collect_subject_prelim`): one job's bytes (`JOB_BYTES`) at hand at a time, in a
+/// buffer of `utils::x_mapped::X_BYTES` that goes back when the loop is done, so that the next loop
+/// takes it with its pages resident and nothing in it is zeroed again.
+pub(super) struct StageWindow<'s> {
+    block: &'s StageBlock<'s>,
+    /// Empty until the first read; then `JOB_BYTES` long or more.
+    bytes: Vec<u8>,
+    /// The sequence's stored bytes `[from, to)` are at the start of `bytes`.
+    from: usize,
+    to: usize,
 }
 
-impl StageWindow {
-    /// The buffer of a scratch, for a `deferred` subject; else an empty one.
-    #[inline(always)]
-    pub(super) fn take(scratch: &mut ChunkBytes, deferred: bool) -> Self {
-        StageWindow {
-            kept: if deferred {
-                std::mem::take(scratch)
-            } else {
-                ChunkBytes::default()
-            },
-            counted: None,
-        }
-    }
-
-    /// Gives the buffer back to its scratch.
-    pub(super) fn give_back(self, scratch: &mut ChunkBytes) {
-        *scratch = self.kept;
-    }
-
-    /// The bytes at hand of the deferred sequence of `block` with those that the search of `chunk`
-    /// reads (`SubjectChunk::letters_end`), read where they are not. `None` when their read fails
-    /// (the block's error, `StageBlock::record`).
+impl StageWindow<'_> {
+    /// The bytes at hand with those that the search of `chunk` reads (`SubjectChunk::letters_end`),
+    /// read where they are not. `None` when their read fails (the block's error,
+    /// `StageBlock::record`). `window`: a deferred sequence's.
     #[cold]
     #[inline(never)]
     pub(super) fn refill<'s>(
-        &'s mut self,
-        block: Option<&'s StageBlock<'_>>,
+        window: &'s mut Option<Self>,
         chunk: &super::SubjectChunk,
         soft_ranges: &[(i32, i32)],
     ) -> Option<StageLetters<'s>> {
-        let block = block.expect("a deferred sequence's block");
-        let crate::seqdb::XDeferred { first, stored, .. } = block.deferred();
+        let window = window.as_mut().expect("a deferred sequence's window");
         let from = chunk.offset / super::COMPRESSION_RATIO;
-        let to = (chunk.letters_end(soft_ranges) / super::COMPRESSION_RATIO + 1).min(stored);
-        if to > first.len() && self.counted.is_none() && crate::utils::xstats::on() {
-            self.counted = Some(ChunkBufInUse::start());
+        let to = chunk.letters_end(soft_ranges) / super::COMPRESSION_RATIO + 1;
+        window.x_held(from, to.min(window.block.deferred().stored))
+    }
+
+    /// The bytes at hand that hold the stored bytes `[from, to)` (`from < to`, `to` <= their
+    /// number). Where they do not, they are read first with the bytes after them, up to one job's
+    /// from `from` or the stored end, so that the short chunks of a hard-masked sequence that follow
+    /// are slices of one read; a full chunk is one job's bytes already. Where that longer read
+    /// fails, the bytes `[from, to)` are read alone: a page that no chunk needs fails nothing. `None`
+    /// when their own read fails, its error kept as the block's (`StageBlock::record`).
+    pub(super) fn x_held(&mut self, from: usize, to: usize) -> Option<StageLetters<'_>> {
+        let stored = self.block.deferred().stored;
+        debug_assert!(from < to && to <= stored);
+        if from < self.from || self.to < to {
+            let job_end = to.max(stored.min(from + JOB_BYTES as usize));
+            let mut read = self.x_read(from, job_end);
+            if read.is_err() && job_end > to {
+                read = self.x_read(from, to);
+            }
+            if let Err((at, error)) = read {
+                self.block.record(at, error);
+                return None;
+            }
         }
-        block.x_held_bytes(from, to, &mut self.kept)
+        Some(StageLetters {
+            packed: &self.bytes[..self.to - self.from],
+            from: self.from,
+            stored,
+        })
+    }
+
+    /// Reads the stored bytes `[from, to)` from the file in one read
+    /// (`SeqDb::x_read_nucleotide_job`). After a failed read (its byte in the sequence file and its
+    /// error) no bytes are at hand.
+    fn x_read(&mut self, from: usize, to: usize) -> Result<(), (u64, SeqDbError)> {
+        let len = to - from;
+        (self.from, self.to) = (0, 0);
+        if self.bytes.len() < len {
+            self.x_give_back();
+            self.bytes = crate::utils::x_mapped::X_BYTES.x_filled(len.max(JOB_BYTES as usize), 0u8);
+            x_count_buffer(true);
+        }
+        x_count_read();
+        let StageBlock { db, range, .. } = self.block;
+        let at = self.block.deferred().start + from as u64;
+        db.x_read_nucleotide_job(range, at, &mut self.bytes[..len])
+            .map_err(|error| (at, error))?;
+        (self.from, self.to) = (from, to);
+        Ok(())
+    }
+
+    /// Gives the buffer, if there is one, back to `utils::x_mapped::X_BYTES`.
+    fn x_give_back(&mut self) {
+        let mut bytes = std::mem::take(&mut self.bytes);
+        if !bytes.is_empty() {
+            crate::utils::x_mapped::X_BYTES.give(&mut bytes);
+            x_count_buffer(false);
+        }
+    }
+}
+
+impl Drop for StageWindow<'_> {
+    fn drop(&mut self) {
+        self.x_give_back();
     }
 }
 
 // No NCBI counterpart: counters of the summary line (`x_bn_read_print_summary`, LOSAT_X_STATS):
-// the reads of deferred sequences' bytes past their first jobs (`StageBlock::x_read_into`,
-// LOSAT_X_BNREAD), and the chunk buffers in use at once (a worker stolen into another job while its
-// own chunk is searched uses two) with their high, counted only where LOSAT_X_STATS is set
-// (`xstats::on`); they change no value NCBI computes.
+// the reads of deferred sequences' bytes (`StageWindow::x_read`, LOSAT_X_BNREAD), and the windows
+// with a buffer at once (a worker stolen into another job while its own chunk is searched has two)
+// with their high, counted only where LOSAT_X_STATS is set (`xstats::on`); they change no value NCBI
+// computes.
 static X_CHUNK_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_CHUNK_BUFS_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static X_CHUNK_BUFS_HIGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// No NCBI counterpart (LOSAT_X_STATS): counts a read of `StageBlock::x_read_into`.
+/// No NCBI counterpart (LOSAT_X_STATS): counts a read of `StageWindow::x_read`.
 fn x_count_read() {
     if crate::utils::xstats::on() {
         X_CHUNK_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-/// No NCBI counterpart (LOSAT_X_STATS): a chunk loop's buffer (`StageWindow`) in use, from its first
-/// use to the loop's end.
-struct ChunkBufInUse;
-
-impl ChunkBufInUse {
-    fn start() -> Self {
-        use std::sync::atomic::Ordering::Relaxed;
+/// No NCBI counterpart (LOSAT_X_STATS): counts a buffer that a `StageWindow` took (`taken`) or gave
+/// back.
+fn x_count_buffer(taken: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !crate::utils::xstats::on() {
+        return;
+    }
+    if taken {
         let live = X_CHUNK_BUFS_LIVE.fetch_add(1, Relaxed) + 1;
         X_CHUNK_BUFS_HIGH.fetch_max(live, Relaxed);
-        ChunkBufInUse
-    }
-}
-
-impl Drop for ChunkBufInUse {
-    fn drop(&mut self) {
-        X_CHUNK_BUFS_LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        X_CHUNK_BUFS_LIVE.fetch_sub(1, Relaxed);
     }
 }
 
 /// No NCBI counterpart: the summary line `main` prints at exit with LOSAT_X_STATS when a deferred
-/// sequence's bytes past its first job were read (LOSAT_X_BNREAD): `reads=` those reads,
-/// `bufs_high=` the most chunk buffers in use at once. It leaves out the first job's bytes that each
-/// such sequence's block holds until the sequence is done (1,250,001 bytes a block), and the
-/// buffers that idle scratches keep.
+/// sequence's bytes were read (LOSAT_X_BNREAD): `reads=` those reads (not that of its last byte with
+/// its block), `bufs_high=` the most buffers of one job's bytes in use at once.
 pub(super) fn x_bn_read_print_summary() {
     use std::sync::atomic::Ordering::Relaxed;
     if crate::utils::xstats::on() {

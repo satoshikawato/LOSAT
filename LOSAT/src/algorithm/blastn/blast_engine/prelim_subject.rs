@@ -1249,8 +1249,12 @@ pub(super) fn collect_subject_prelim<
     let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
     // Only the ranges of a soft-masked subject reach past their chunk (`SubjectChunk::letters_end`).
     let soft_masked = subject_masked && !HARD;
-    // The bytes at hand of a deferred sequence: none yet, so its first chunk takes its own.
-    let mut window = StageWindow::take(&mut subject_scratch.chunk_bytes, DEFERRED);
+    // The bytes at hand of a deferred sequence: none yet, so its first chunk's are read.
+    let mut window = if DEFERRED {
+        deferred.map(StageBlock::x_window)
+    } else {
+        None
+    };
     let mut held = HeldLetters::none(subject);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:82-88
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-536
@@ -1351,7 +1355,7 @@ pub(super) fn collect_subject_prelim<
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
                         if DEFERRED && !held.has_chunk(chunk, soft_masked, soft_ranges) {
-                            match window.refill(deferred, chunk, soft_ranges) {
+                            match StageWindow::refill(&mut window, chunk, soft_ranges) {
                                 Some(letters) => held = HeldLetters::new(subject, letters),
                                 None => return Vec::new(),
                             }
@@ -1510,7 +1514,7 @@ pub(super) fn collect_subject_prelim<
                     crate::utils::threading::report_stage("blastn", "subject_chunks", 1, false);
                     let soft_ranges = split_state.soft_ranges.as_slice();
                     if DEFERRED && !held.has_chunk(&chunk, soft_masked, soft_ranges) {
-                        match window.refill(deferred, &chunk, soft_ranges) {
+                        match StageWindow::refill(&mut window, &chunk, soft_ranges) {
                             Some(letters) => held = HeldLetters::new(subject, letters),
                             None => return Vec::new(),
                         }
@@ -1558,9 +1562,6 @@ pub(super) fn collect_subject_prelim<
             }
         }
     }
-    if DEFERRED {
-        window.give_back(&mut subject_scratch.chunk_bytes);
-    }
     combined_prelim_hits
 }
 
@@ -1583,11 +1584,15 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
 ) {
     let (gap_scratch, subject_scratch) = state;
     let soft_masked = subject.subject_masked && !HARD;
-    let mut window = StageWindow::take(&mut subject_scratch.chunk_bytes, DEFERRED);
+    let mut window = if DEFERRED {
+        deferred.map(StageBlock::x_window)
+    } else {
+        None
+    };
     let mut held = HeldLetters::none(subject);
     for chunk in job {
         if DEFERRED && !held.has_chunk(chunk, soft_masked, soft_ranges) {
-            match window.refill(deferred, chunk, soft_ranges) {
+            match StageWindow::refill(&mut window, chunk, soft_ranges) {
                 Some(letters) => held = HeldLetters::new(subject, letters),
                 None => break,
             }
@@ -1603,9 +1608,6 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
             false,
         );
         keep((chunk.offset, chunk.overlap, hits));
-    }
-    if DEFERRED {
-        window.give_back(&mut subject_scratch.chunk_bytes);
     }
 }
 

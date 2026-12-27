@@ -1888,12 +1888,12 @@ Rebuilding less:
   added it (#2411, which holds its measurements): on unless it is `0`; acts on a database sequence whose stored
   bytes and ambiguity data pass 1,250,001 bytes: every one of more than 5,000,003 letters, and one near that length
   with ambiguity data) the preliminary stage reads a long sequence's bytes where its jobs need them instead of
-  keeping the whole sequence and its ambiguity data. Its block holds the first job's bytes, at most 1,250,001
-  (`blastn/blast_engine/database.rs` `x_read_block`), until the sequence is done, and a later chunk takes its own from
-  its job scratch's buffer (`run.rs` `SubjectScratch::chunk_bytes`), read there one job's bytes at a time
-  (`database.rs` `StageBlock::x_held_bytes`; if that longer read fails, the chunk's own bytes are read alone). NCBI
-  lends the mapped volume and each job sees its chunk (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every
-  block check stays at the block, and a failed read of a later chunk is its block's error; what fails differently is in
+  keeping the whole sequence and its ambiguity data. Its block reads the sequence's length only
+  (`blastn/blast_engine/database.rs` `x_read_block`), and each loop over its chunks reads one job's bytes at a time,
+  1,250,001 at most for a full chunk, into one buffer of the shared pool (`database.rs` `StageWindow`; if that longer
+  read fails, the chunk's own bytes are read alone). NCBI lends the mapped volume and each job sees its chunk
+  (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every block check stays at the block, and a failed read
+  of a chunk is its block's error; what fails differently is in
   `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
   several sequences and the other sequences are read as before at both values. The traceback, and the re-evaluation of
   an `-ungapped` search, read only the last stored byte and the ambiguity data of a sequence of
@@ -1901,8 +1901,7 @@ Rebuilding less:
   64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI touches only the bytes it decodes
   (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
   the sequence whole. With `LOSAT_X_STATS=1`,
-  `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the file reads of chunks past a first job and the most chunk buffers
-  in use at once (not the first jobs' bytes that the blocks hold, nor the buffers that idle scratches keep). Tests:
+  `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts those reads and the most such buffers in use at once. Tests:
   `blast_engine/database_stage_read_tests.rs`, `tests/blastn_chunk_bytes.rs` and, for the traceback,
   `seqdb/volume_tests.rs`, `seqdb/damaged_files_tests.rs`, `tests/blastn_db_search.rs` and
   `tests/blastn_db_hard_long.rs`.

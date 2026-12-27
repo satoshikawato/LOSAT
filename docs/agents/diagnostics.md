@@ -8573,11 +8573,10 @@ Scheduling (each value computed by one thread with the original function; order 
   are built with one set of neighbour lists shared by all threads (filled on first use as each thread's memo was,
   `tblastx/lookup/x_lut_direct.rs` `XSharedMemo`, the lists in `x_bx_pool.rs` `XSharedLists`), and on vectors kept between builds: a table's backbone, overflow
   and pv vectors when the table is dropped (`blastx::seed::Lookup`'s drop), and the build's counts, layout and fill
-  vectors and the cell vector of its exact backbone after the build (the chains' memory is freed with each build), each
-  cleared and zero-filled to the new table's sizes as calloc gives them (an overflow vector short of room grows to
-  n + n/4). Each thread kept its own neighbour memo (about 1.1 MiB)
+  vectors and its exact backbone (chains and slabs) after the build, each cleared and zero-filled to the new table's
+  sizes as calloc gives them (a kept overflow vector short of room grows to n + n/4). Each thread kept its own neighbour memo (about 1.1 MiB)
   and every thread that built a table kept a table's worth (3-6 MiB) in its arena after the table was freed. The
-  pool keeps at most as many sets as there are other units alive (`LOSAT_X_BXPOOLN1`). The table equals `x_build_direct`'s (unit test
+  pool keeps fewer sets than tables and builds were ever alive at once (`LOSAT_X_BXPOOLN1`). The table equals `x_build_direct`'s (unit test
   `pooled_tables_equal_the_reference_on_kept_vectors`: smaller and larger tables in turn, two alive at once, a
   change of matrix).
 - `LOSAT_X_BXUNITCAP=1` or `=K` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24:
@@ -9471,17 +9470,18 @@ Scheduling (each value computed by one thread with the original function; order 
   diagnostics mode is built by the pooled build at every thread count (`blastx::seed::Lookup::x_standard_with` takes a unit,
   `x_bx_unit`; `tblastx/lookup/x_bx_pool.rs`). A unit (`XBxUnit`) is counted from before its build until its table is
   dropped, also when a panic unwinds. The pool keeps at most as many sets of table vectors, and as many sets of build
-  temporaries, as there are *other* units alive, and frees the sets over that. No thread count, size or option is asked
-  for this. Where one unit is alive at a time (a search on one thread) each build's temporaries and each table's vectors
-  are freed, as NCBI frees its tables. On 64-bit glibc a pooled vector of 128 KiB or more (`X_POOL_MAPPED_FROM`) and the
-  exact backbone's cells and chains are mapped, and freeing them does not raise glibc's mmap threshold; the chains'
-  memory is given back at the end of each build. `=0` keeps every set until the process ends. Results do not change:
+  temporaries, as the most units ever alive side by side, less one, and frees the sets over that. No thread count, size or
+  option is asked for this. Where one unit is alive at a time (a search on one thread) nothing is kept: each build's
+  temporaries and each table's vectors are freed, as NCBI frees its tables, into the heap that the next build and the
+  traceback use again. Units side by side hand their sets on, and the sets stay, their pages resident, when no unit is
+  alive for a moment. The count is the process's and only grows (a host that runs k one-thread searches at the same time
+  keeps up to k - 1 sets until it ends). `=0` keeps every set until the process ends. Results do not change:
   the table is the one `x_build_direct_in` builds (unit tests compare it with the reference builder's). Diagnostics mode
   runs the reference builder, without the pool. `LOSAT_X_STATS=1` prints
-  `[X_STATS] BXPOOL units= taken= freed= most= left=` at exit when a pooled table was built. Tests: the unit tests in
+  `[X_STATS] BXPOOL units= side= taken= freed= most= left=` at exit when a pooled table was built. Tests: the unit tests in
   `tblastx/lookup/x_lut_direct_tests.rs`, and `tests/blastx_unit_cap.rs`
   (`queries_give_the_report_without_pool_n1`: 4 x 4 kb queries and one 45 kb split query at 1, 4, 8 and 16 threads,
-  report equal to `=0`, and the `BXPOOL` line: nothing left at the end, nothing kept at one thread).
+  report equal to `=0`, and the `BXPOOL` line: fewer sets kept than units side by side, none at one thread).
   Measured for the form before with #<PR> (one thread built without the pool; ws, 2x Xeon 6338; dev f5326a59 against e85c95c3 and its `=0`; outputs byte-identical): peak `RssAnon`
   sampled every 50 ms (as v4-MEM), AP027131 (660 kb genome, 68 chunk tables) x 543 proteins (AP027133) `-subject` at
   one thread 26.0 / 22.7 / 26.0 MiB (dev / default / `=0`, 4 runs each; the MF floor is 22.5); sampled every 2 ms
@@ -9498,7 +9498,12 @@ Scheduling (each value computed by one thread with the original function; order 
   800 cDNAs x 50 proteins at one thread to 15.0-16.7 MiB (after the first free of a mapped table glibc's dynamic mmap
   threshold rises and each later table comes from the heap); freeing a table that lived alone raised AP027131
   `-subject` at 16 threads by 3-5 MiB (`LOSAT_X_BXCHUNKFLOW` builds chunk tables one at a time while other threads
-  allocate).
+  allocate). Two more forms not taken with #<PR> (ws; each against the dev it was made on): keeping a set only while
+  another unit is alive, with plain frees, left freed sets in the threads' arenas (AP027131 `-subject` at 16 threads:
+  peak `RssAnon` 38.4 MB against 33.8); the same with every vector of 128 KiB or more mapped, so that a freed set leaves
+  the process, faulted the pages again for each table (800 cDNAs x 8 / 50 proteins: CPU x1.098 / x1.086 at one thread,
+  x1.079 / x1.053 at 8; minor faults 5,700 -> 91,600 at one thread). As the one form, `=0` keeps a set at one thread too
+  (AP027131 `-subject`: 14.8-15.3 MB against 13.5).
 
 Counters and tests: `LOSAT_X_STATS=1` (counters on stderr; DP and Newton counts need the
 `xstats` cargo feature), `LOSAT_X_ADJMEMO_STATS=1` (diagnostic build; distinct composition-adjustment inputs),

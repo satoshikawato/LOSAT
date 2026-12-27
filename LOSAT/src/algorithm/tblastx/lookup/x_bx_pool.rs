@@ -17,7 +17,7 @@
 //! unwinds), and one rule holds at every thread count: the kept sets of table vectors, and those of
 //! build temporaries, are at most *the most units ever alive side by side, less one*, and the sets
 //! over that are freed. Units that run side by side hand their sets on: the pool keeps, for the
-//! units after them, every set but the last one given back when none is alive, and the kept pages
+//! units after them, every set but one also when none is alive for a moment, and the kept pages
 //! stay resident. Where one unit is alive at a time (a search on one thread) nothing is kept: each
 //! build's temporaries are freed with the build and each table with its unit, as NCBI does, into
 //! the heap of the one thread, whose next build, composition-based statistics and traceback use the

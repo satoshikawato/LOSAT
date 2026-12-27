@@ -328,6 +328,21 @@ impl IdScope {
         collision
     }
 
+    /// Gives `emit` the keys of the query ids `ids` by which a lookup of a subject record of this
+    /// scope can find the query: the own keys that a subject has too, and the weak keys that a
+    /// subject's id looks up (`met`'s two tests, key by key).
+    pub(crate) fn asked_query_keys(&self, ids: &[ParsedSeqId], mut emit: impl FnMut(u64)) {
+        let records = self.lock();
+        let [_, subjects] = &records.roles;
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        for id in ids {
+            Self::keys_of(id, true, (&mut keys, &mut weak));
+            keys.retain(|key| subjects.own.contains_key(key));
+            weak.retain(|key| subjects.weak.contains(key));
+            keys.iter().chain(&weak).for_each(|&key| emit(key));
+        }
+    }
+
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)
     /// or a subject record.
     fn keys_of(id: &ParsedSeqId, query: bool, (keys, weak): (&mut Vec<u64>, &mut Vec<u64>)) {

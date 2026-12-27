@@ -135,6 +135,8 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("gb|AAQ00001.2|").finds_as(&several, find));
+    // The keys that such a query holds one of: those of the id that finds it, as weakly.
+    assert_eq!(several.of_find(find), several.weak);
     // Not a query that finds the record by the id itself where the find is weak, nor one found
     // by the other id (the display id).
     assert!(!one("gb|AAQ00001|").finds_as(&several, find));
@@ -166,6 +168,7 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("lcl|QQ").finds_as(&display, find));
+    assert_eq!(display.of_find(find), display.display);
     assert!(!one("gi|5").finds_as(&display, find));
     assert_eq!(finds.record_found(&reported("gi|5", Some("lcl|zz"))), None);
     // A later batch's generated id, which a query of that id finds by the id itself.
@@ -179,6 +182,7 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(one("lcl|query_4").finds_as(&generated, find));
+    assert_eq!(generated.of_find(find), generated.own);
     assert!(!one("lcl|Query_3").finds_as(&generated, find));
     // A weak find that the weak keys alone make (superset only: a `pir` accession that packs,
     // which `weak_match_holds` refuses) holds its query as weakly, as a true weak find does.
@@ -942,6 +946,40 @@ fn added_handles_confirm_a_key_by_the_handle() {
         built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
         None
     );
+}
+
+// Line RG-XT item qloc-ownid, P4: a scope that reads on adds the handles of the Bioseqs read since
+// (`query_bioseq::SpanHolders::first_added`): the same finds as of handles made of all at once.
+#[test]
+fn added_handles_that_read_on_find_as_those_made_at_once() {
+    let added = [
+        "gb|AB000011.1|",
+        "lcl|kco1",
+        "gb|AB000011.2|",
+        "lcl|KCO1",
+        "gb|AB000012.1|NAMEQ",
+        "emb|AB000011.1|",
+        "gb|AB000012.1|",
+    ]
+    .map(id);
+    let ids_of = |item: usize| [&added[item]];
+    let made = AddedHandles::new(added.iter().enumerate(), ids_of);
+    for from in 0..=added.len() {
+        let mut grown = AddedHandles::new(added.iter().enumerate().take(from), ids_of);
+        grown.extend(added.iter().enumerate().skip(from), ids_of);
+        for text in [
+            "gb|AB000011|",
+            "gb|AB000011.2|",
+            "lcl|kco1",
+            "gb|AB000012|",
+            "gb|AB000012.1|",
+            "lcl|none",
+        ] {
+            let finds =
+                |handles: &AddedHandles| handles.finds(&id(text), NameBlockers::Unknown, ids_of);
+            assert_eq!(finds(&grown), finds(&made), "{text} from {from}");
+        }
+    }
 }
 
 // Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,

@@ -7664,6 +7664,51 @@ fn a_display_id_that_one_query_has_reads_no_other_query() {
     }
 }
 
+// Line RG-XT item qloc-ownid, P4 of the finds: a record whose display id was first looked up before
+// any query of it was read is the record itself at every later lookup, which the run's scope tells:
+// no query read by then is read again into holders, though a later batch's queries match the id.
+#[test]
+fn a_display_id_first_looked_up_before_its_queries_reads_none() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let named = id("gb|KCW91004.1|");
+    let writers = blastn_writers(FoundWriter::Pairwise);
+    let ids = ["lcl|r", "lcl|s", "gb|KCW91004.1|", "gb|KCW91004.2|"];
+    let fasta = ids.map(|id| format!(">{id} q\nACGTACGT\n")).concat();
+    let read = parsed_queries(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    scopes.add_batch(&read[..2], &[false; 2], 0).unwrap();
+    scopes.add_batch(&read[2..], &[false; 2], 2).unwrap();
+    let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+    let run = one_batch_run(&record, &writers);
+    let mut seen = FoundShown::default();
+    let looked = Looked {
+        lines: Described::Yes,
+        ..Looked::NONE
+    };
+    let keys = sequence.reported_keys();
+    seen.first_reports.note_described(keys, 0, looked);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    check(
+        &mut seen,
+        &sequence,
+        Named::Record(&named),
+        (3, 0),
+        &hsps,
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTN",
+    )
+    .unwrap();
+    assert!(seen.described_query(3, 0).is_none());
+    assert!(seen.holders.is_empty());
+    assert_eq!(seen.read_picks.len(), 1);
+}
+
 // Line RG-XT item qloc-ownid, P4 of the finds: the reports that look no display id up check no pair
 // of a record found by it alone (`SubjectFinds::asked_by`); a record found by its Seq-align id, and
 // the writers that look a display id up, they check.
@@ -7913,6 +7958,74 @@ fn finds_by_batch(
         }
     }
     shown
+}
+
+// Line RG-XT item qloc-ownid, P4 (review RVQLY B1): the find of a record as several queries names the
+// first of them, and SAM's letters are those of each. Every batch resolves the finds of the run's
+// records again, but reads a query for its keys once, then only the queries that a find is of: not
+// the run's queries up to it, for each record at each batch.
+#[test]
+fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    const BATCHES: usize = 12;
+    let sequences: Vec<ParsedSubject> = (0..BATCHES)
+        .map(|n| subject(&format!("gi|{}|gb|KCW91{n:03}|", n + 1)))
+        .collect();
+    let fasta: String = (0..2 * BATCHES)
+        .map(|n| format!(">gb|KCW91{:03}.{}| q\nACGTACGT\n", n / 2, n % 2 + 1))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let sam = FoundWriter::Sam {
+        target_letters: true,
+        subject_reference: false,
+    };
+    // Of each find: the query that it names, and with SAM's letters both.
+    for (writer, letters, of_each) in [(FoundWriter::Table(None), false, 1), (sam, true, 3)] {
+        let scope = IdScope::new();
+        for sequence in &sequences {
+            scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+        }
+        let writers = blastn_writers(writer);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let asked = std::cell::Cell::new(0);
+        let record = |h: usize| {
+            asked.set(asked.get() + 1);
+            read.get(h).map(QueryRecordRef::of)
+        };
+        for batch in 0..BATCHES {
+            let start = 2 * batch;
+            let queries = &read[start..start + 2];
+            for query in queries {
+                scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+            }
+            scopes.add_batch(queries, &[false; 2], start).unwrap();
+            let finds = SubjectFinds::resolve(
+                &scope,
+                scopes.of_query(start),
+                scopes.read_items(true),
+                (0..).zip(&sequences),
+                &record,
+                &writers,
+                "BLASTN",
+            )
+            .unwrap();
+            assert_eq!(finds.finds().len(), batch + 1);
+            for n in 0..=batch {
+                let named = id(&format!("gb|KCW91{n:03}.1|"));
+                assert_eq!(finds.named(n as u32), Some(&named));
+            }
+            let held: Vec<usize> = if letters {
+                (0..start + 2).collect()
+            } else {
+                Vec::new()
+            };
+            assert_eq!(finds.queries(), held);
+        }
+        let found = BATCHES * (BATCHES + 1) / 2;
+        assert_eq!(asked.get(), 2 * BATCHES + of_each * found);
+    }
 }
 
 // Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query that repeats an earlier

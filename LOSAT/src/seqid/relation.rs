@@ -1530,21 +1530,33 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let mut handles = Self::default();
+        handles.extend(added, ids_of);
+        handles
+    }
+
+    /// Adds the handles of the ids `added` (as [`AddedHandles::new`] takes them), of Bioseqs after
+    /// those added before.
+    pub(crate) fn extend<'i, 'j, I>(
+        &mut self,
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        ids_of: impl Fn(usize) -> I,
+    ) where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
         for (item, id) in added {
             with_handle_key(id, |handle| {
-                handles.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
             });
             let Some(text) = id.textseq() else {
                 continue;
             };
             for key in class_keys(text) {
-                let items = handles.classes.entry(key).or_default();
+                let items = self.classes.entry(key).or_default();
                 if items.last() != Some(&item) {
                     items.push(item);
                 }
             }
         }
-        handles
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
@@ -2150,6 +2162,17 @@ impl ReportedKeys {
             keys.spelling = Some(spelling_key(text));
         }
         keys
+    }
+
+    /// The keys that the find `find` of the sequence ([`QueryFinds::record_found`]) is by: each
+    /// query that it is of holds one of them ([`QueryIndex::finds_as`]).
+    pub(crate) fn of_find(&self, find: RecordFound) -> &[u64] {
+        match (find.own, find.found.weak()) {
+            (true, false) => &self.own,
+            (true, true) => &self.weak,
+            (false, false) => &self.display,
+            (false, true) => &self.display_weak,
+        }
     }
 }
 

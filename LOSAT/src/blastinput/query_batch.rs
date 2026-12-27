@@ -1431,8 +1431,26 @@ impl SubjectFinds {
             &|writer| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters),
         );
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
-        // Made and asked only in a run that holds a repeat.
-        let apart = (!repeats.repeats.is_empty()).then(|| repeats.apart(record));
+        // Made and asked only for a find by a display id in a run that holds a repeat.
+        let apart = std::cell::OnceCell::new();
+        let kept_apart = |keys: &crate::seqid::relation::ReportedKeys| {
+            !repeats.repeats.is_empty()
+                && (apart.get_or_init(|| repeats.apart(record)))
+                    .display_found(keys)
+                    .is_some()
+        };
+        // The queries read that hold a key of a find of several (`QueryHolders`), read on from the
+        // resolution before at the first such find.
+        let unkept = std::sync::Mutex::default();
+        let holders = std::cell::OnceCell::new();
+        let holders = || {
+            holders.get_or_init(|| {
+                let kept = repeats.holders.unwrap_or(&unkept).lock();
+                let mut kept = kept.unwrap_or_else(|error| error.into_inner());
+                kept.read_to(read.end, scope, record);
+                kept
+            })
+        };
         let describes = reports(&pairwise);
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
@@ -1480,7 +1498,7 @@ impl SubjectFinds {
                         Some(RecordFound { found, own })
                     });
                     if let Some(weak) = weak {
-                        let other = (0..read.end).find_map(|item| {
+                        let other = holders().holding(keys.of_find(weak)).find_map(|item| {
                             let query = record(item)?.believed?;
                             let id = query.ids.iter().find(|&id| {
                                 index_of_bioseq_ids(std::slice::from_ref(id)).finds_as(keys, weak)
@@ -1536,7 +1554,7 @@ impl SubjectFinds {
                 (Some(_), _) => query.and_then(met_id),
                 // The first query read that the record's lookup finds as `found` does (a scope
                 // of that one query, `QueryIndex::finds_as`).
-                (None, Some(find)) => (0..read.end).find_map(|item| {
+                (None, Some(find)) => holders().holding(keys.of_find(find)).find_map(|item| {
                     let query = record(item)?.believed?;
                     met_id(query).filter(|_| index_of_bioseq_ids(&query.ids).finds_as(keys, find))
                 }),
@@ -1556,8 +1574,7 @@ impl SubjectFinds {
                     query,
                 );
             let by_display = found.is_some_and(|find| !find.own);
-            let pair = by_display
-                && (apart.as_ref()).is_some_and(|apart| apart.display_found(keys).is_some());
+            let pair = by_display && kept_apart(keys);
             let refused = unseen
                 || sam_other.is_some()
                 || read.start == 0
@@ -1594,7 +1611,8 @@ impl SubjectFinds {
                                 index_of_bioseq_ids(&query.ids).finds_as(keys, find)
                             })
                     };
-                    resolved.queries.extend((0..read.end).filter(holds));
+                    let holding = holders().holding(keys.of_find(find));
+                    resolved.queries.extend(holding.filter(holds));
                 }
                 _ => {}
             }
@@ -1822,6 +1840,9 @@ pub(crate) struct QueryScopes {
     repeats_read: Vec<RepeatRead>,
     /// What the resolutions of the run's finds met so far (`SubjectFinds::resolve`).
     apart_met: ApartMet,
+    /// The queries that they have read for the finds of several queries; empty in a run without
+    /// such a find.
+    holders: std::sync::Mutex<QueryHolders>,
 }
 
 /// A query of `QueryScopes::repeats` by the input records of the run (`QueryScopes::repeats_read`).
@@ -1851,11 +1872,69 @@ struct ApartMet {
 
 /// The repeats that `SubjectFinds::resolve` judges (`QueryScopes::read_items`): those of the last
 /// batch read, in a program that resolves the finds of each batch before it reads the next; else
-/// every one of the run. `met`: what the run's resolutions before met.
+/// every one of the run. `met`: what the run's resolutions before met; `holders`: the queries that
+/// they read (`QueryHolders`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RepeatsRead<'s> {
     repeats: &'s [RepeatRead],
     met: Option<&'s ApartMet>,
+    holders: Option<&'s std::sync::Mutex<QueryHolders>>,
+}
+
+/// The queries of a run that hold a key by which one of its `-subject` records is looked up
+/// (`IdScope::asked_query_keys`), by that key, for the resolutions of its finds of several queries
+/// (`SubjectFinds::resolve`), which ask for the queries that a find is of. The run's scope tells of
+/// such a key only the first query that holds it (`ScopeIndex`), and an ordinary run keeps no more.
+/// Kept from resolution to resolution (`QueryScopes::holders`), so that each query read is read
+/// here once, not at every batch after it for every record found.
+#[derive(Debug, Default)]
+struct QueryHolders {
+    /// By key, the scope's numbers of the queries that hold it, ascending.
+    by_key: rustc_hash::FxHashMap<u64, Vec<usize>>,
+    /// The scope's numbers below it are read.
+    read: usize,
+}
+
+impl QueryHolders {
+    /// Reads the queries (the scope's numbers) before `end` that are not read yet: `record` gives
+    /// the ids of each, `None` for one that no `-subject` record's id matches, at its batch and
+    /// after it alike.
+    fn read_to<'r>(
+        &mut self,
+        end: usize,
+        scope: &crate::seqid::id_scope::IdScope,
+        record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+    ) {
+        for item in self.read..end {
+            let Some(query) = record(item).and_then(|record| record.believed) else {
+                continue;
+            };
+            scope.asked_query_keys(&query.ids, |key| {
+                let holders = self.by_key.entry(key).or_default();
+                if holders.last() != Some(&item) {
+                    holders.push(item);
+                }
+            });
+        }
+        self.read = self.read.max(end);
+    }
+
+    /// The queries read that hold one of the keys `keys`, each once, ascending.
+    fn holding<'s>(&'s self, keys: &[u64]) -> impl Iterator<Item = usize> + 's {
+        let mut lists: Vec<&'s [usize]> = (keys.iter())
+            .filter_map(|key| self.by_key.get(key))
+            .map(Vec::as_slice)
+            .collect();
+        std::iter::from_fn(move || {
+            let next = *lists.iter().filter_map(|list| list.first()).min()?;
+            for list in &mut lists {
+                if list.first() == Some(&next) {
+                    *list = &list[1..];
+                }
+            }
+            Some(next)
+        })
+    }
 }
 
 impl RepeatsRead<'_> {
@@ -2946,6 +3025,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             repeats_read: Vec::new(),
             apart_met: ApartMet::default(),
+            holders: Default::default(),
         }
     }
 
@@ -3569,6 +3649,7 @@ impl QueryScopes {
         let repeats = RepeatsRead {
             repeats: &self.repeats_read[from..],
             met: Some(&self.apart_met),
+            holders: Some(&self.holders),
         };
         (self.first_end..self.input_records, repeats)
     }
@@ -3745,6 +3826,12 @@ impl QueryScopes {
         let end = self.read_records_of(query);
         let held = |keys| finds.first_holder(keys).is_some_and(|first| first < end);
         held(own).then_some(false).or(held(weak).then_some(true))
+    }
+
+    /// Whether the run's scope tells that `taken_at` is the sequence itself; `false` of the scope
+    /// of one batch, which keeps no record's number.
+    pub(crate) fn takes_none_at(&self, query: usize, own: &[u64], weak: &[u64]) -> bool {
+        self.span == QueryScopeSpan::Run && self.taken_at(query, own, weak).is_none()
     }
 
     /// Whether a searched query of the batches added has one of the own keys `own` of an id

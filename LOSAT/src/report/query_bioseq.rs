@@ -1566,7 +1566,8 @@ impl FoundShown {
     /// the id. `scopes` and the searched query whose batch the caller `run` reads. The scope's own
     /// find of the id there (`found`) tells it where it is of one query read by then: every other
     /// query read by then is one of the scope's, which the id then finds neither itself nor, where
-    /// this one is found weakly, weakly. Else the holders do ([`SpanHolders`]): a span that ends at
+    /// this one is found weakly, weakly; and where no record read by then holds the id
+    /// (`QueryScopes::takes_none_at`). Else the holders do ([`SpanHolders`]): a span that ends at
     /// the caller's batch reads on in the holders of the batches before
     /// ([`FoundShown::read_span`]), one that ends before is read for this lookup alone. Each such
     /// lookup once ([`FoundShown::read_picks`]).
@@ -1603,6 +1604,12 @@ impl FoundShown {
         }
         if let Some(pick) = at.and_then(|at| self.read_picks.get(&at)) {
             return Ok(*pick);
+        }
+        if known && scopes.takes_none_at(of, &keys.display, &keys.display_weak) {
+            if let Some(at) = at {
+                self.read_picks.insert(at, None);
+            }
+            return Ok(None);
         }
         let reads_on = span == scopes.read_span_of(query);
         if reads_on {
@@ -1936,10 +1943,12 @@ struct SpanHolders {
     /// that read them.
     next_input: usize,
     /// The handles of the ids of the places added so far (`first_added`), made by the first
-    /// lookup whose keys find several of them, and made again after `read` adds more. A plain
-    /// field that `first_added` lends to the scope's rule as its cell: the report's threads
-    /// share `FoundShown`, which a `OnceCell` would keep from being `Sync`.
+    /// lookup whose keys find several of them and added to by the next one after `read` adds more
+    /// (`handled`: the places whose handles it holds). A plain field that `first_added` lends to
+    /// the scope's rule as its cell: the report's threads share `FoundShown`, which a `OnceCell`
+    /// would keep from being `Sync`.
     handles: Option<crate::seqid::relation::AddedHandles>,
+    handled: usize,
     /// Whether `read` left out records of its caller that the span's queries do not reach: a
     /// longer span cannot read on from here.
     cut: bool,
@@ -1955,6 +1964,7 @@ impl SpanHolders {
             next: first,
             next_input: 0,
             handles: None,
+            handled: 0,
             cut: false,
         }
     }
@@ -2015,7 +2025,6 @@ impl SpanHolders {
             self.index.add(place, id);
         }
         self.holders.push(holder);
-        self.handles = None;
     }
 
     /// The holder at the place `place` of `index`.
@@ -2039,28 +2048,31 @@ impl SpanHolders {
             Option<SkippedOf<'_, 'r>>,
         ),
     ) -> Option<usize> {
-        let handles = self
-            .handles
-            .take()
-            .map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+        let handles = self.handles.take();
         let ids_of = |place: usize| {
             holder_record(self.holder(place), self.first, record, skipped)
                 .map_or(&[][..], QueryRecordRef::bioseq_ids)
         };
         let places = self.holders.len();
+        let added = |places: std::ops::Range<usize>| {
+            places.flat_map(move |place| ids_of(place).iter().map(move |id| (place, id)))
+        };
+        let handles = handles.map(|mut handles| {
+            handles.extend(added(self.handled..places), ids_of);
+            handles
+        });
+        let handles = handles.map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
         let found = self
             .index
             .first_added(
                 (&crate::seqid::relation::OwnKeys::of(id), id),
                 &handles,
-                || {
-                    (0..places)
-                        .flat_map(move |place| ids_of(place).iter().map(move |id| (place, id)))
-                },
+                || added(0..places),
                 ids_of,
             )
             .map(|place| self.holder(place));
         self.handles = handles.into_inner();
+        self.handled = places;
         found
     }
 }

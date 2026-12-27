@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:72
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -db tests/db_search/kb12i/pn4 -query tests/db_search/kb12i/zq.fna -outfmt 17 -num_threads 1 	PN:blastn
+1ABC	0	Query_1	1	255	57M	*	0	0	*	*	AS:i:57	EV:f:6.34429e-29	NM:i:0	PI:f:100.00	BS:f:106.379
+1ABC_AB	0	Query_1	1	255	57M	*	0	0	*	*	AS:i:57	EV:f:6.34429e-29	NM:i:0	PI:f:100.00	BS:f:106.379

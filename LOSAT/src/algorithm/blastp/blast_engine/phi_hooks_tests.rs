@@ -311,6 +311,173 @@ fn each_phi_result_carries_the_messages_of_the_batch_query_of_its_index() {
     assert_eq!(unsearched.results(), 3);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
+// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): each row of the library's hit list is reported in a
+// result of its batch's first query, as NCBI's reports name it (`PhiBlastResults2SeqAlign_OMF`;
+// rows `db.phi.e1.*`: `Query= e1 empty`, `Length=0`), with the length that the tables' `qlen`
+// writes for it (with `-query_loc` that of the interval as given: NCBI writes 99900 for
+// `-query_loc 100-99999` and 100 for e1 under `1-100`), and the positions of the batch's
+// occurrences come under that query.
+#[test]
+fn each_library_row_is_reported_under_its_batch_s_first_query() {
+    #[derive(Default)]
+    struct Seen {
+        positions: Vec<(usize, Vec<u64>)>,
+        occurrences: Vec<PhiOccurrence>,
+    }
+    impl crate::api::local_blast::FormatObserver for Seen {
+        fn hsp_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+        fn hsp_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+        fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
+            self.occurrences = occurrences;
+        }
+        fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+            self.positions.push((query, positions));
+        }
+    }
+    let hsp = |q_idx: u32| BlastpHsp {
+        identity: 100.0,
+        length: 3,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 2,
+        q_end: 4,
+        s_start: 1,
+        s_end: 3,
+        gapped_q_start: 1,
+        gapped_s_start: 0,
+        e_value: 1e-3,
+        bit_score: 20.0,
+        num_ident: 3,
+        query_context: 0,
+        query_frame: 0,
+        subject_frame: 0,
+        query_length: 15,
+        q_idx,
+        s_idx: 0,
+        raw_score: 40,
+        gap_info: None,
+        num_positives: 3,
+        comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
+        engine_uncounted: false,
+        num: 1,
+    };
+    let list = |hsps: usize, q_idx: u32| {
+        let mut list = BlastpHitList::new(1);
+        list.hsplist_array.push(BlastpHspList {
+            oid: 0,
+            query_index: q_idx,
+            hsps: (0..hsps).map(|_| hsp(q_idx)).collect(),
+            best_evalue: 1e-3,
+        });
+        list.hsplist_count = 1;
+        Some(list)
+    };
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    // Query 0 has no letters and joins query 1's batch; query 2 is a batch of its own.
+    let batches = vec![
+        PhiBatch {
+            queries: 0..2,
+            searched: 1,
+        },
+        PhiBatch {
+            queries: 2..3,
+            searched: 2,
+        },
+    ];
+    let mut call = phi_call(
+        &pattern,
+        &["", "MGKSWGKSLGKSAAA", "MKAGKSTLL"],
+        batches,
+        None,
+    );
+    call.occurrence_lists = vec![
+        Vec::new(),
+        vec![list(2, 1), None, list(1, 1)],
+        vec![list(1, 2)],
+    ];
+    let mut seen = Seen::default();
+    let whole = seq_range::QueryInput::default();
+    let subject_placements = seq_range::Placements::default();
+    let ranges = super::super::BlastpRanges::searched(&[], &whole, &subject_placements, 0);
+    // One row per HSP, of the searched query (`first`), as the engine's `row_inputs.build` gives them.
+    let rows_of_lists = |lists: &[Option<BlastpHitList>],
+                         first: usize|
+     -> Result<Vec<crate::report::PairwiseHit>> {
+        let row = crate::report::PairwiseHit::from(crate::common::Hit {
+            identity: 100.0,
+            length: 3,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 2,
+            q_end: 4,
+            s_start: 1,
+            s_end: 3,
+            e_value: 1e-3,
+            bit_score: 20.0,
+            num_ident: 3,
+            query_frame: 0,
+            query_length: 15,
+            q_idx: first as u32,
+            s_idx: 0,
+            raw_score: 40,
+            sort_query_offset: 1,
+            sort_query_end: 4,
+            sort_subject_offset: 0,
+            sort_subject_end: 3,
+            has_sort_offsets: true,
+            gap_info: None,
+            num_positives: 3,
+        });
+        Ok(vec![row; lists.iter().map(list_hsps).sum()])
+    };
+    let (rows, results) = call
+        .library_rows(
+            &rows_of_lists,
+            Some((&[0, 15, 9], &ranges, Some(&mut seen))),
+        )
+        .unwrap();
+    // The rows keep their searched query, whose letters they read; their results name the batch's
+    // first.
+    let row_queries: Vec<u32> = rows.iter().map(|row| row.hit.q_idx).collect();
+    assert_eq!(row_queries, [1, 1, 1, 2]);
+    let result = |query, query_length, number| PhiOccurrence {
+        query,
+        query_length,
+        number,
+    };
+    assert_eq!(
+        results,
+        [
+            result(0, 0, 1),
+            result(0, 0, 1),
+            result(0, 0, 3),
+            result(2, 9, 1)
+        ]
+    );
+    assert_eq!(seen.occurrences, results);
+    assert_eq!(seen.positions, [(0, vec![2, 6, 10]), (2, vec![4])]);
+    for range_length in [100, 99_900] {
+        let ranged = seq_range::QueryInput {
+            range_length: Some(range_length),
+            ..Default::default()
+        };
+        let ranges = super::super::BlastpRanges::searched(&[], &ranged, &subject_placements, 0);
+        let (_, results) = call
+            .library_rows(&rows_of_lists, Some((&[0, 15, 9], &ranges, None)))
+            .unwrap();
+        let given: Vec<(u32, usize)> = results
+            .iter()
+            .map(|result| (result.query, result.query_length))
+            .collect();
+        assert_eq!(given, [0, 0, 0, 2].map(|query| (query, range_length)));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
 // The final HSP of an edit script that reads past the query's last letter (review PS8a-2 B1:

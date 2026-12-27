@@ -67,9 +67,8 @@ pub(crate) struct RpsTraceback<'a> {
 pub(crate) struct RpsTraceScratch {
     pub(super) gap: PssmGapScratch,
     pub(super) pssm: QueryPssm,
-    /// The frequency ratios of the profile being redone.
-    pub(super) ratios: Vec<[f64; 28]>,
-    /// The bytes of those rows as the `.freq` file holds them.
+    /// The frequency-ratio rows of the profile being redone, as the `.freq` file holds them
+    /// (`TracebackProfile::freq_rows` reads the ratios from these bytes).
     pub(super) freq_bytes: Vec<u8>,
     /// The Smith-Waterman redo's memory (`-use_sw_tback`).
     pub(super) sw: PssmSwScratch,
@@ -86,7 +85,6 @@ impl RpsTraceScratch {
         Self {
             gap: PssmGapScratch::new(),
             pssm: QueryPssm::new(Vec::new()),
-            ratios: Vec::new(),
             freq_bytes: Vec::new(),
             sw: PssmSwScratch::new(),
             lists: Vec::new(),

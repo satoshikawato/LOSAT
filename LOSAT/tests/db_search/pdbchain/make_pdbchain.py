@@ -109,6 +109,9 @@ chain 65, ALT_X2 letters of seed ALT_X2_SEED), and `q_dual2x.faa` the query `gb|
 of X's letters, then X2's: X2's Seq-align id is another than X's, and its `Hit` is caught too. `pdbdualy` holds
 `first`, the dual record and Y, a record of X's letters with the Seq-id `gb|AB600005.1|` alone: with the prefetch
 off, `q_dualx.faa` (`qx`) runs two rounds whose second report carries the dual record's caught `Hit`.
+`q_dualfirst.fna` (line RG-KB item X7-3 PR-D, review rv70r8 LOW-1) is the query `gb|AB600001.1|`, the Seq-id of
+`first`, of the duplicated record's letters back-translated: read with `-parse_deflines`, NCBI's scope finds the query
+for `first` in `pdbdualx`, and BLASTX's prefetch of the batch stops at the dual record, whose Bioseq's build throws.
 `q_tagdualdt.faa` (`qdt`) is the query of `qd`'s letters, then `qa`'s: on `pdbtagdual` with the prefetch off, its
 report catches the dual record's `Hit`, and the later `Hit` of the record with the text tag throws on its id in
 the `catch` too (the length's lookup, outside any `try`), which ends the report where NCBI's ends.
@@ -546,6 +549,8 @@ def main(ncbi_bin, names):
                 + seq + "\n")
     with open(os.path.join(HERE, "q_dual.fna"), "w") as f:
         f.write(">qndual the duplicated record's letters back-translated\n" + back(seq) + "\n")
+    with open(os.path.join(HERE, "q_dualfirst.fna"), "w") as f:
+        f.write(">gb|AB600001.1| q1\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_dual2.fna"), "w") as f:
         f.write(">qnalt pdbndual's alt record\n" + back(alt) + "\n>qndual the duplicated record's letters "
                 "back-translated\n" + back(seq) + "\n")

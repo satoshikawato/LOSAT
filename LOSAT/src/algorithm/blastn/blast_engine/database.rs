@@ -618,6 +618,7 @@ impl BlastnDatabase {
             name,
             list,
             mask,
+            crate::seqdb::SearchProfiles::None,
             diagnostics,
             app.name(),
             app.ncbi_name(),
@@ -1672,18 +1673,14 @@ where
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
 /// sequence, or with `=0` every sequence that is not damaged, is decoded whole.
 ///
-/// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
-/// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
-/// LOSAT_X_QGROUPPAR's gate: off with either switch `=0` and on the diagnostic paths) the
-/// sequences are handed out from an atomic counter, the largest `weight` (its kept HSPs) first and
-/// ties in listed order (`x_qgroup_par::run`, `Stage::Listed`), so that a heavy sequence deep in
-/// the list does not start last and end the stage alone; each claim job makes one scratch at its
-/// first claim (there are at most as many jobs as the pool has threads). Every sequence is traced,
-/// and the results, put back at their listed places, are walked in listed order (`put_in_order`):
-/// the results and the first error come in the order of `listed`, as with the parallel iterator
-/// and its idle scratches that runs without `by_weight`.
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1518-1521
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:91-96,599-603
+/// The parallel iterator gives each thread runs of neighbours in listed (ordinal id) order, as
+/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. Handing out the
+/// heaviest first instead traces the largest sequences at the same time, whole decodes included:
+/// more memory, no time saved (measured 2026-12-26).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn traceback_listed<T, P, R, I, K, S, L, W>(
+pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,
     gapped: bool,
     hard_mask: Option<i32>,
@@ -1694,8 +1691,6 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, L, W>(
     traceback: &K,
     spans: &S,
     lists: &L,
-    weight: &W,
-    by_weight: bool,
 ) -> Result<Vec<R>>
 where
     T: Send,
@@ -1705,7 +1700,6 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
     S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
     L: Fn(&P) -> Vec<P> + Sync + Send,
-    W: Fn(&P) -> usize + Sync + Send,
 {
     let db = &database.db;
     let (program, mt_threads) = (database.program, database.mt_threads);
@@ -1847,30 +1841,6 @@ where
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if parallel && by_weight {
-        // No NCBI counterpart (scheduling only): the claim order, most kept HSPs first (the sort
-        // is stable, so ties stay in listed order). A listed sequence is an ordinal id, which is
-        // a `u32`, and the ids are distinct, so the indices of `listed` count up in a `u32`.
-        let mut order: Vec<u32> = (0u32..).zip(listed).map(|(at, _)| at).collect();
-        order.sort_by_key(|&at| std::cmp::Reverse(weight(&listed[at as usize].1)));
-        let found = super::x_qgroup_par::run(
-            pool,
-            super::x_qgroup_par::Stage::Listed,
-            &order,
-            listed.len(),
-            new_scratch,
-            |scratch: &mut T, at: u32| one(scratch, &listed[at as usize]),
-        );
-        return put_in_order(
-            found
-                .into_iter()
-                .map(|traced| traced.expect("every listed sequence is in the order")),
-        );
-    }
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
     if parallel {
         // No NCBI counterpart (scheduling only): the scratches that no worker holds.
         let scratches: std::sync::Mutex<Vec<T>> = std::sync::Mutex::new(Vec::new());
@@ -1898,7 +1868,7 @@ where
         not(feature = "parallel"),
         all(target_arch = "wasm32", not(feature = "wasm-threads"))
     ))]
-    let _ = (pool, parallel, weight, by_weight);
+    let _ = (pool, parallel);
 
     let mut scratch = new_scratch();
     let mut results = Vec::new();
@@ -2029,16 +1999,24 @@ pub(super) fn fetch_excluded(database: &BlastnDatabase) -> Option<shared::FetchE
     shared::FetchExcluded::of(&database.db)
 }
 
-/// LOSAT's refusal of a search whose fetch with `check_oid_exclusion` cannot read the header
-/// of a subject (`shared::FetchExcluded::refusal`), where NCBI's search of the batch fails: after the
-/// reports of the batches before, which NCBI's batch loop has printed (`super::after_batch_reports`;
-/// for the first batch, the prologs), as TBLASTN's and TBLASTX's (line RG item X-short-bat-2),
-/// naming the running application (`BlastnDatabase::program`).
+/// The error of a search whose fetch with `check_oid_exclusion` cannot read the header of a
+/// subject, where NCBI's search of the batch fails: the traceback's
+/// (`shared::FetchExcluded::refusal`), or with `preliminary` that of an `-ungapped` search's
+/// re-evaluation, in the preliminary stage (`shared::FetchExcluded::preliminary_refusal`). It
+/// comes after the reports of the batches before, which NCBI's batch loop has printed
+/// (`super::after_batch_reports`; for the first batch, the prologs), as TBLASTN's and TBLASTX's
+/// (line RG item X-short-bat-2), naming the running application (`BlastnDatabase::program`).
 pub(super) fn fetch_refusal(
     database: &BlastnDatabase,
     failed: (u32, crate::seqdb::SeqDbError),
+    preliminary: bool,
 ) -> anyhow::Error {
-    super::after_batch_reports(shared::FetchExcluded::refusal(failed, database.program))
+    let error = if preliminary {
+        shared::FetchExcluded::preliminary_refusal(failed, database.program)
+    } else {
+        shared::FetchExcluded::refusal(failed, database.program)
+    };
+    super::after_batch_reports(error)
 }
 
 impl BlastnDatabase {
@@ -2205,10 +2183,14 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the first format's batches prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
+/// taxids; the first format's batches prefetch the subjects; a pairwise report sorts the hits by
+/// the run's `sort` (`ParsedShown::sorted_pairwise`). It reads `PRE_FETCH_SEQS_LIMIT` once
 /// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
 /// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
-pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
+pub(super) fn parsed_shown(
+    output_formats: &[BlastnOutputFormat],
+    sort: crate::report::hit_sort::ReportSort,
+) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
     let prefetch = prefetch_format(output_formats);
@@ -2224,6 +2206,7 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             .iter()
             .any(|format| format.tabular_reads_subject()),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
@@ -3134,9 +3117,23 @@ pub(super) fn reported_subjects(
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
     if shown.joined && !parsed.is_empty() {
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        let subject = |rank: usize| Some((ordinals[rank], parsed[rank].as_deref()?));
+        for (query, listed) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = listed else {
                 continue;
+            };
+            // Where a pairwise report sorts the hits, their order as its writer reads them (the
+            // loads' `pairwise_read_order`, as `hit_loads` above takes it).
+            let sorted = || -> Result<_> {
+                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                    pairwise_read_order(
+                        std::slice::from_ref(listed),
+                        |_| placements.offset(query),
+                        !gapped,
+                        reading,
+                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                    )
+                }))
             };
             shared::refuse_joined_hits(
                 first_query + query,
@@ -3144,10 +3141,9 @@ pub(super) fn reported_subjects(
                     .hsplist_array
                     .iter()
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
+                    .map(|hsp_list| hsp_list.oid as usize),
+                subject,
+                sorted,
                 db.oid_map(),
                 database.program,
             )?;

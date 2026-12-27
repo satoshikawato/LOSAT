@@ -72,10 +72,16 @@ impl DbSequence {
         Self::of_worker(hits, scratch, known)
     }
 
-    /// `of` on a worker's table.
+    /// `of` on a worker's table. The list waits for its hand-over without the spare room it grew
+    /// with, which makes up for what the check needs beside it.
     #[inline(never)]
-    fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
+    fn of_worker(
+        mut hits: Vec<PrelimHit>,
+        scratch: &mut SubjectScratch,
+        known: bool,
+    ) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
+        hits.shrink_to_fit();
         Some(Self { hits, chunks })
     }
 }
@@ -835,13 +841,18 @@ impl SubjectPasses<'_> {
                             parallel_pool,
                             use_parallel,
                             &new_scratch,
-                            &|$state: &mut SubjectState,
-                              $ordinal: u32,
-                              $subject: BlastnSubjectRef<'_>| {
-                                let known = is_first($ordinal) && $state.1.diag_hash.begin_first();
-                                let (_, prelim_hits) = $search;
-                                DbSequence::of(prelim_hits, &mut $state.1, known)
-                            },
+                            &database::block_kernel(
+                                // (Always inline: it runs once per sequence.)
+                                #[inline(always)]
+                                |$state: &mut SubjectState,
+                                 $ordinal: u32,
+                                 $subject: BlastnSubjectRef<'_>| {
+                                    let known =
+                                        is_first($ordinal) && $state.1.diag_hash.begin_first();
+                                    let (_, prelim_hits) = $search;
+                                    DbSequence::of(prelim_hits, &mut $state.1, known)
+                                },
+                            ),
                             &mut |ordinal: u32, found: DbSequence| {
                                 let prelim_hits = owner.hand_over(
                                     ordinal,

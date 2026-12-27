@@ -233,6 +233,16 @@ pub(super) enum ScratchUse {
     Worker,
 }
 
+/// No NCBI counterpart: `search`, the kernel of `search_blocks`, as it is. A closure takes an
+/// attribute (`#[inline(always)]`) only as an argument of a call.
+#[inline(always)]
+pub(super) fn block_kernel<T, R, K>(search: K) -> K
+where
+    K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+{
+    search
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
 /// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
 /// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on

@@ -1065,12 +1065,10 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // NCBI BLAST+ 2.17.0 ends with an exception, which LOSAT writes too (rows db.x73.bx.v_minus.*),
 // fails outfmt 1 and 3 alone, and outfmt 0 and 8 write it. A second query found for a database
 // sequence whose lookup by its id throws (row db.x73.bx.thr.f0.reject) refuses outfmt 0 alone, and
-// outfmt 8 writes it; the engine's own call of both is refused whole, as that of all such formats
-// whose prefetch meets that lookup (`db_subject::ThrowRefusal::Mixed`), since BLASTX asks the
-// call's answer (`ReportedSubjects::for_batch`) before its found check judges each format, where
-// TBLASTN's check comes first (line RG-KB's item x73-finds). The calls of the library and of LOSAT
-// Web then give each format its run alone (`assert_owned_formats_as_alone`, as for the merge's
-// exception, which ends outfmt 1 and 3 part-way). (The tables refuse both queries.) The query
+// outfmt 8 writes it, also in one call: the batch's scope finds the query, so
+// `ReportedSubjects::for_batch` checks nothing of the lookup (`ParsedSubject::hidden_by_query`), and
+// the found check judges each format, as TBLASTN's does; the calls of the library and of LOSAT Web
+// too (`assert_owned_formats_as_alone`). (The tables refuse both queries.) The query
 // lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8 that
 // `-query_loc` skips: outfmt 0 writes that record's title (rows db.x73.bx.disp.skip.ql.*), so no
 // format refuses. The other formats of a call write as their command lines alone (LOSAT Web's
@@ -1113,15 +1111,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "1e-5",
         "-parse_deflines",
     ];
-    assert_formats_as_alone(&throws, &[("8", false)]);
-    assert_formats_as_alone(&throws, &[("0", true)]);
-    let (both, ..) =
-        super::support::search_refusing_posts_with(&throws, &[("8", false), ("0", true)], false);
-    let both = both.expect_err("the call of both formats");
-    assert!(
-        both.contains("whose formats NCBI BLAST+ stops at different places after it"),
-        "{both}"
-    );
+    assert_formats_as_alone(&throws, &[("8", false), ("0", true)]);
     super::support::assert_owned_formats_as_alone(&throws, &[("8", false), ("0", true)]);
     let skipped = [
         "losat",

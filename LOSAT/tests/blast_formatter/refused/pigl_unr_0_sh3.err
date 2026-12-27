@@ -1,0 +1,2 @@
+Warning: Examining 5 or more matches is recommended
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is are not supported by LOSAT's BLAST_FORMATTER

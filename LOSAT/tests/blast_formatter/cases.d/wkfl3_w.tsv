@@ -8,3 +8,10 @@ wkfl3_qsubj2_15	-archive in/wkfl3_qsubj2.asn -outfmt 15
 wkfl3_heldtie_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_heldtie.asn -outfmt 15
 wkfl3_otherver_15	-archive in/wkfl3_otherver.asn -outfmt 15
 wkfl3_dbver_15	-archive in/wkfl3_dbver.asn -outfmt 15
+# Rows of review 10, H-2 (line RG-F3, ad-RG-F3-114, item FIXP2, 2026-12-27): object 1 is a location of a database sequence, a later object's query Bioseq holds another Seq-id of that sequence. dbask (gb AB000021, then gb AB000021.1), dbgi (gi 5, then its pir AB12) and dbfam (pir AB12, then its gb ABXY): a Seq-align of object 1 asks that Seq-id, so the query is the database's sequence; dbmid: object 2 alone asks it, for object 3; dbunask: nothing asks it, so the query is its own Bioseq. NCBI BLAST+ 2.17.0 as above, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/r10/fixp2/freeze.py.
+wkfl3_dbask_15	-archive in/wkfl3_dbask.asn -outfmt 15
+wkfl3_dbask_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_dbask.asn -outfmt 15
+wkfl3_dbunask_15	-archive in/wkfl3_dbunask.asn -outfmt 15
+wkfl3_dbgi_15	-archive in/wkfl3_dbgi.asn -outfmt 15
+wkfl3_dbfam_15	-archive in/wkfl3_dbfam.asn -outfmt 15
+wkfl3_dbmid_15	-archive in/wkfl3_dbmid.asn -outfmt 15

@@ -192,3 +192,6 @@ sh1_ids_held_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 5
 sh1_ids_held_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 6
 sh1_ids_held_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 15
 sh1_ids_held_np16	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 16
+# Rows nb_aba_x4_2na3, nb_aba_x4_2sh1na2 (#2271, I-2271r6fix9 of ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn) on in/nb_aba_x4.asn, whose Bioseq AB000013 is in the second and the fourth hit: -num_alignments leaves one of the two (no sort) or both (-sorthits 1) out of the alignments (PruneSeqalign), so CAlnMix joins no rows of two hits; with all four hits shown the report is refused (nb_aba_x4_1).
+nb_aba_x4_2na3	-archive in/nb_aba_x4.asn -outfmt 2 -num_alignments 3
+nb_aba_x4_2sh1na2	-archive in/nb_aba_x4.asn -outfmt 2 -sorthits 1 -num_alignments 2

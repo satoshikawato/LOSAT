@@ -1331,7 +1331,7 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows() {
         anchored: true,
     };
     let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], view| {
-        hits_of_one_subject((runs, joined), sources, view)
+        hits_of_one_subject((runs, joined), sources, view, || vec![true; runs.len()])
     };
     let (held, refusal) = of(&runs, &joined, &[], anchored);
     assert!(held && refusal.is_err());
@@ -1343,6 +1343,16 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows() {
     assert!(!held && refusal.is_ok());
     let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, PairwiseView::Pairwise);
     assert!(!held && refusal.is_ok());
+    // Only the hits that the alignments show count (`PruneSeqalign`), also a joined Bioseq's.
+    let of_shown = |runs: &[u32], joined: &JoinedBioseqs<'_>, shown: &[bool]| {
+        hits_of_one_subject((runs, joined), &[], anchored, || shown.to_vec())
+    };
+    for (shown, refused) in [([true, true, false], false), ([true, false, true], true)] {
+        let (held, refusal) = of_shown(&[0, 1, 0], &none, &shown);
+        assert!(held && refusal.is_err() == refused);
+        let (held, refusal) = of_shown(&runs, &joined, &shown);
+        assert!(held && refusal.is_err() == refused);
+    }
 }
 
 // Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one

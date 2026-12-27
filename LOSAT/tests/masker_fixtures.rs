@@ -1780,14 +1780,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     RefusedRow {
         program: "blast_formatter",
-        name: "qa3_l2_s3split_sh1_na2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
-    },
-    RefusedRow {
-        program: "blast_formatter",
         name: "qa1_sh1_s3drop_sh1",
         kind: "NotCovered",
         ncbi_status: 0,
@@ -1821,14 +1813,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     RefusedRow {
         program: "blast_formatter",
         name: "qa1_sh1_s3drop_sh2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "qa3_sh1_s3drop_sh1_na2",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

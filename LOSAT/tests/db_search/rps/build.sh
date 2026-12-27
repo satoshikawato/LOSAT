@@ -73,6 +73,11 @@
 #   Usage: build.sh - OUT_DIR lineless    (NCBI_BIN unused; then: gzip -9 -n OUT_DIR/ln*.p?? and copy the .gz files here,
 #   OUT_DIR/ln*.faa and ln*.fna to tests/fasta/rps)
 #
+# rps_pig (line RG-KB, item x73-finds): one profile whose Seq-id is gnl|PIG|x001 (NCBI's lookup of a PIG id with a string tag
+#   throws), from psiblast's PSSM of the first protein of ../kbx73/thr_qy.faa against ../paja (rows db.x73.rtbn.thr*).
+#   Usage: build.sh NCBI_BIN OUT_DIR pig    (then: gzip -9 -n OUT_DIR/rps_pig.*; makeprofiledb writes the build date, so a
+#   rebuild gives the committed .aux, .freq, .loo, .psq and .rps, and other index files)
+#
 # Usage: build.sh NCBI_BIN OUT_DIR    (then: gzip -9 -n OUT_DIR/rps_mini*.* and copy the .gz files here)
 set -euo pipefail
 N=$1
@@ -106,6 +111,26 @@ fi
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 cd "$W"
+if [ "${3:-}" = pig ]; then
+  { echo ">x001 throwing record"; awk '/^>/ { n++; next } n == 1' "$HERE/../kbx73/thr_qy.faa"; } > hd1.faa
+  "$N/psiblast" -query hd1.faa -db "$HERE/../paja" -num_iterations 2 -out_pssm hd1.smp -save_pssm_after_last_round \
+    -num_threads 1 > /dev/null
+  python3 -I - <<'P'
+import re
+text = open("hd1.smp").read()
+pig = 'id {\n        general {\n          db "PIG",\n          tag str "x001"\n        }\n      }'
+text, count = re.subn(r'id \{\s*local str "[^"]*"\s*\}', pig, text, count=1)
+assert count == 1
+start = text.index(",\n    finalData {")
+end = text.index("\n    }", start) + len("\n    }")
+open("x001.smp", "w").write(text[:start] + text[end:])
+P
+  echo x001.smp > list.txt
+  "$N/makeprofiledb" -in list.txt -out rps_pig -title rps_pig -dbtype rps -blastdb_version 5
+  mv rps_pig.* "$O/"
+  ls -l "$O"
+  exit 0
+fi
 # The fragments: (CDD tag, WSSV record, first residue, last residue), 1-based.
 cat > fragments.tsv <<'TSV'
 101	YP_009220601.1	1	190

@@ -1,0 +1,97 @@
+RPSTBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: rps_pig
+           1 sequences; 120 total letters
+
+
+
+Query= qb query B
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 other query                                                  233     3e-86
+
+
+>PIG:x001 other query
+Length=360
+
+ Score = 233 bits (595),  Expect = 3e-86, Method: Composition-based stats.
+ Identities = 7/120 (6%), Positives = 10/120 (8%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+                        CA       T   +   +            G               + 
+Sbjct  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+
+Query  181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+                       G                        A                  A    
+Sbjct  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0524    0.140     1.90     42.6     43.6 
+
+Effective search space used: 11449
+
+
+Query= PIG:x001 other query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 other query                                                  233     3e-86
+
+
+>PIG:x001 other query
+Length=360
+
+ Score = 233 bits (595),  Expect = 3e-86, Method: Composition-based stats.
+ Identities = 7/120 (6%), Positives = 10/120 (8%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+                        CA       T   +   +            G               + 
+Sbjct  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+
+Query  181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+                       G                        A                  A    
+Sbjct  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 11449
+
+
+  Database: rps_pig
+    Posted date:  Dec 27, 2026  9:23 AM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

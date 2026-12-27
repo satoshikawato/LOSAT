@@ -949,8 +949,7 @@ The queries of its reviews put x001 in one query batch and a query that does not
 `lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
-`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses, in the formats that read its load, a subject that a batch of its call finds as its query and whose
-lookup throws (`db.thr.tblastn.*.reject`). TBLASTX writes NCBI's report there (`db.thr.tblastx.{txy,txyr}.*` of outfmt 0,
+`lcl|qa` of `thr_qr` does not report it). TBLASTN writes NCBI's report there (`db.thr.tblastn.{py,pyr}.b1.*`; line RG-KB, item x73-finds), and TBLASTX writes NCBI's report there (`db.thr.tblastx.{txy,txyr}.*` of outfmt 0,
 1 and 3; `thr_nqyr.fna` is `thr_nqy.fna` reversed; line RG-KB, PR #2070). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
 run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
 (but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).
@@ -4200,11 +4199,13 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `db.x73.{bx,tn,tx}.disp.skip2.f0`). PR #2070, review rv2070r LOW-3.
 - `kbx73/thr_nqy.fna` (blastx) and `kbx73/thr_qy.faa` (tblastn): `lcl|qb query B`, then `gnl|PIG|x001 other query` with the same
   letters, the nucleotides (protein) of the `t5/ppig1` (`t5/npig1`) record `gnl|PIG|x001`, whose lookup by that id throws (`t5/`
-  above): rows `db.x73.{bx,tbn}.thr.f<0-4>.reject` (line RG-KB fx70thr, 2026-12-23; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`
+  above): rows `db.x73.{bx,tbn}.thr.*` (NCBI's report: the batch's own query is the record, so nothing looks the id up; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`
   and `qy.faa`, the inputs of probe `K/kb/m78/pr70thr`).
   `kbx73/thr_qy_rev.faa` (tblastn): the same two records in the other order (`gnl|PIG|x001 other query`, then `lcl|qb query B`),
-  rows `db.x73.tbn.thr_rev.b1.f<0-4>.reject` (with `thr_qy.faa`'s rows `db.x73.tbn.thr.b1.*`: `BATCH_SIZE=1`, line DBID review S4,
-  2026-12-24).
+  rows `db.x73.tbn.thr_rev.*`; blastx's other order is `t5/thr_nqyr.fna` (rows `db.x73.bx.thr_rev.*`). Rows `.b1` run
+  `BATCH_SIZE=1`: the batch of `lcl|qb` does not find the record, its prefetch fails, and outfmt 0 to 4 end with exit 255.
+- `rps/rps_pig.*.gz` (rpstblastn; rows `db.x73.rtbn.thr.*` and `thr_rev.*` with `t5/thr_nqy.fna` and `t5/thr_nqyr.fna`): one
+  profile `gnl|PIG|x001` of 120 columns, made from the protein of `kbx73/thr_qy.faa` by `rps/build.sh NCBI_BIN OUT_DIR pig`.
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

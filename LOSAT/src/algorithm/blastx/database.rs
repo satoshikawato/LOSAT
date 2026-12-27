@@ -1186,7 +1186,7 @@ impl ReportedSubjects {
                     // A load that would succeed is left out too where the scope finds a query.
                     let found = || {
                         let keys = parsed[&oid].reported_keys();
-                        scope.get_or_init(prefetch_scope).surely_finds_each(keys)
+                        scope.get_or_init(prefetch_scope).surely_finds(keys)
                     };
                     let titles = database.db.replaced_titles() && database.db.other_given();
                     shared::check_loaded_title(

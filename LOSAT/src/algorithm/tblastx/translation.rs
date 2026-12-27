@@ -370,10 +370,40 @@ thread_local! {
     static X_WINDOW_LETTERS: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
-/// The six slices of the frames that one window of `x_frames_on_pool` fills: for each residue
-/// class f of its codon starts (q % 3 = f), the indices of forward frame f and of reverse frame
-/// (len - 3 - f) % 3, empty where the class has no codon start.
-type XWindowResidues<'a> = [(&'a mut [u8], &'a mut [u8]); 3];
+/// Slices of the six frames: for each residue class f of codon starts (q % 3 = f), residues of
+/// forward frame f and as many of reverse frame (len - 3 - f) % 3, empty where the class has no
+/// codon start.
+type XClassResidues<'a> = [(&'a mut [u8], &'a mut [u8]); 3];
+
+/// The codon starts from `from` on that no window of `x_frames_on_pool` has taken yet, and their
+/// residues in the six frames.
+struct XCodonsLeft<'a> {
+    from: usize,
+    residues: XClassResidues<'a>,
+}
+
+impl<'a> XCodonsLeft<'a> {
+    /// Takes the codon starts up to `to`: the first of them, and their residues.
+    fn take(&mut self, to: usize) -> (usize, XClassResidues<'a>) {
+        let from = std::mem::replace(&mut self.from, to);
+        let mut f = 0;
+        let taken = self.residues.each_mut().map(|(forward, reverse)| {
+            // The codon starts of class f before `x`.
+            let before = |x: usize| (x + 2 - f) / 3;
+            let count = before(to) - before(from);
+            f += 1;
+            // Those of the forward frame are its next residues, those of the reverse frame its last.
+            let (head, rest) = std::mem::take(forward).split_at_mut(count);
+            *forward = rest;
+            let all = std::mem::take(reverse);
+            let at = all.len() - count;
+            let (rest, tail) = all.split_at_mut(at);
+            *reverse = rest;
+            (head, tail)
+        });
+        (from, taken)
+    }
+}
 
 /// `x_generate_frames_in_windows` with windows that can run on any thread in any order: window
 /// w translates the codon starts q in `[w * window, min((w + 1) * window, len - 2))` (reading the
@@ -411,70 +441,41 @@ pub(crate) fn x_frames_on_pool(
         .filter(|i| i + 3 <= len)
         .map(|i| frame_of(-(i as i8 + 1), i))
         .collect();
-    // The codon starts are 0..starts; the windows split them.
+    // The codon starts are 0..starts; the windows split them. A record allocates nothing for it.
     let starts = len.saturating_sub(2);
-    let windows = starts.div_ceil(window);
     {
-        let mut slices: Vec<XWindowResidues<'_>> =
-            (0..windows).map(|_| Default::default()).collect();
-        // Reverse frame (len - 3 - f) % 3 holds the codon starts of class f: frame f exists
-        // (f + 3 <= len) exactly when that reverse frame does, with as many residues.
-        let mut reverse_slices: Vec<Option<&mut [u8]>> = reverse
-            .iter_mut()
-            .map(|frame| Some(&mut frame.aa_seq[1..1 + frame.aa_len]))
-            .collect();
+        let mut residues = XClassResidues::default();
         for (f, frame) in forward.iter_mut().enumerate() {
-            let mut forward_rest = &mut frame.aa_seq[1..1 + frame.aa_len];
-            let mut reverse_rest = reverse_slices[(len - 3 - f) % 3]
-                .take()
-                .expect("one class of codon starts per reverse frame");
-            // The first codon start of class f at or after `x`; `first(x) / 3` is its index.
-            let first = |x: usize| x + (f + 3 - x % 3) % 3;
-            for (w, residues) in slices.iter_mut().enumerate() {
-                let from = w * window;
-                let to = (from + window).min(starts);
-                let count = first(to) / 3 - first(from) / 3;
-                let (head, rest) = std::mem::take(&mut forward_rest).split_at_mut(count);
-                forward_rest = rest;
-                let rest = std::mem::take(&mut reverse_rest);
-                let at = rest.len() - count;
-                let (rest, tail) = rest.split_at_mut(at);
-                reverse_rest = rest;
-                residues[f] = (head, tail);
-            }
-            debug_assert!(forward_rest.is_empty() && reverse_rest.is_empty());
+            residues[f].0 = &mut frame.aa_seq[1..1 + frame.aa_len];
         }
-        let slices: Vec<std::sync::Mutex<XWindowResidues<'_>>> =
-            slices.into_iter().map(std::sync::Mutex::new).collect();
-        let residues_of_code = x_codon_residues(table);
-        let residues: &[u8; 4096] = &residues_of_code;
+        // Reverse frame r holds the codon starts of class (len - 3 - r) % 3, as many as that
+        // forward frame, which exists when frame r does.
+        for (r, frame) in reverse.iter_mut().enumerate() {
+            residues[(len - 3 - r) % 3].1 = &mut frame.aa_seq[1..1 + frame.aa_len];
+        }
+        let left = std::sync::Mutex::new(XCodonsLeft { from: 0, residues });
+        let of_code = x_codon_residues(table);
+        let of_code: &[u8; 4096] = &of_code;
         let masks = x_letter_masks();
-        let run = |w: usize| {
-            let mut out = slices[w].lock().unwrap_or_else(|e| e.into_inner());
-            let from = w * window;
-            let to = (from + window).min(starts);
+        // Every item takes the next window, whatever its own number.
+        let run = |_: usize| {
+            let (from, to, mut out) = {
+                let mut left = left.lock().unwrap_or_else(|e| e.into_inner());
+                let to = (left.from + window).min(starts);
+                let (from, out) = left.take(to);
+                (from, to, out)
+            };
             X_WINDOW_LETTERS.with(|kept| {
                 let mut letters = kept.take();
                 letters.clear();
                 letters.resize(to + 2 - from, 0);
                 fill(from, &mut letters);
-                for (f, (fw, rv)) in out.iter_mut().enumerate() {
-                    // Codon starts q0, q0 + 3, ... of class f: forward frame f ascending, the
-                    // reverse frame descending (as in `x_frames_in_windows`).
+                for (f, (forward, reverse)) in out.iter_mut().enumerate() {
+                    // The codon starts q0, q0 + 3, ... of class f.
                     let q0 = from + (f + 3 - from % 3) % 3;
-                    let codons = letters[q0 - from..].chunks_exact(3);
-                    debug_assert_eq!(codons.len(), fw.len());
-                    for ((codon, out_f), out_r) in
-                        codons.zip(fw.iter_mut()).zip(rv.iter_mut().rev())
-                    {
-                        let (b0, b1, b2) =
-                            (codon[0] as usize, codon[1] as usize, codon[2] as usize);
-                        *out_f = residues[usize::from(masks.forward[b0]) << 8
-                            | usize::from(masks.forward[b1]) << 4
-                            | usize::from(masks.forward[b2])];
-                        *out_r = residues[usize::from(masks.reverse[b2]) << 8
-                            | usize::from(masks.reverse[b1]) << 4
-                            | usize::from(masks.reverse[b0])];
+                    if !forward.is_empty() {
+                        let codons = &letters[q0 - from..];
+                        x_translate_codons(codons, forward, reverse, of_code, masks);
                     }
                 }
                 kept.set(letters);
@@ -485,10 +486,38 @@ pub(crate) fn x_frames_on_pool(
         } else {
             CALLER_SETS.fetch_add(1, Ordering::Relaxed);
         }
-        x_each_on_pool(pool, windows, &run);
+        x_each_on_pool(pool, starts.div_ceil(window), &run);
     }
     forward.append(&mut reverse);
     forward
+}
+
+// No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) the codons of one class in one
+// window stay a call of their own, for the reason at `core::blast_encoding::pack_groups`: V8
+// changes a function to its optimized code only at a later call, and the loops of the code before
+// that write one counter for all threads.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1299-1308
+/// Translates the codons `letters[0..3]`, `letters[3..6]`, ... into `forward`, ascending, and
+/// their reverse complements into `reverse`, descending (as `x_frames_in_windows` does).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn x_translate_codons(
+    letters: &[u8],
+    forward: &mut [u8],
+    reverse: &mut [u8],
+    residues: &[u8; 4096],
+    masks: &XLetterMasks,
+) {
+    let codons = letters.chunks_exact(3);
+    debug_assert_eq!(codons.len(), forward.len());
+    for ((codon, out_f), out_r) in codons.zip(forward.iter_mut()).zip(reverse.iter_mut().rev()) {
+        let (b0, b1, b2) = (codon[0] as usize, codon[1] as usize, codon[2] as usize);
+        *out_f = residues[usize::from(masks.forward[b0]) << 8
+            | usize::from(masks.forward[b1]) << 4
+            | usize::from(masks.forward[b2])];
+        *out_r = residues[usize::from(masks.reverse[b2]) << 8
+            | usize::from(masks.reverse[b1]) << 4
+            | usize::from(masks.reverse[b0])];
+    }
 }
 
 // No NCBI counterpart: counters for LOSAT_X_STATS that tell how a subject's frames were made

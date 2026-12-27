@@ -14,12 +14,12 @@
   (3). It built the PSSM of another domain (other E-values and hits), refused the domain, or stopped with a database
   error and exit status 2. A search that finds a left-out domain with an ordinary id, where NCBI BLAST+ crashes, is
   refused with exit status 1.
-- `rpstblastn` over several database volumes with `-max_target_seqs`: a profile past that limit no longer stops the search
-  because its id is one whose database lookup fails (such as `gnl|PIG|abc`) or, with `-parse_deflines`, is the id of a
-  query. LOSAT now writes NCBI BLAST+ 2.17.0's report of the profiles within the limit and its warning `Error
-  pre-fetching sequence data` where NCBI BLAST+ writes it; it refused these searches with exit status 1. `-outfmt 18`,
-  which reads the profiles past the limit too, is now written where such a profile's id is not that of a query, and
-  still refused with exit status 1 where it is.
+- `rpstblastn` over several database volumes with `-max_target_seqs` and no `SEQIDLIST`: a profile past that limit no
+  longer stops the search because its id is one whose database lookup fails (such as `gnl|PIG|abc`) or, with
+  `-parse_deflines`, is the id of a query. LOSAT now writes NCBI BLAST+ 2.17.0's report of the profiles within the limit
+  and its warning `Error pre-fetching sequence data` where NCBI BLAST+ writes it; it refused these searches with exit
+  status 1. `-outfmt 18`, which reads the profiles past the limit too, is now written where such a profile's id is not
+  that of a query, and still refused with exit status 1 where it is.
 - `blastx` and `tblastn` with `-db` and `-parse_deflines`: a sequence whose database lookup fails on the id itself (such
   as `gnl|PIG|x001`) no longer causes the warning `Error pre-fetching sequence data` where a query of the same query
   batch has that id, as in NCBI BLAST+ 2.17.0 (`-outfmt 18`, or `-outfmt 6` with fields that read nothing of the

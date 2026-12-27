@@ -3679,9 +3679,10 @@ Rebuilding less:
   of `run` that fails keeps in its writers what was written before the error: where the joined search fails at a
   later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
-  `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
-  searches that writes one is refused, as before (`api::run`, `pssm_file_option`); after outfmt 18 at rounds such a
-  call is one search, whose PSSM file is the report's, and the archive's run alone writes none.
+  `run_collect` returns no report on either side. A call that writes a PSSM file is refused where its formats take two
+  searches (`api::run`, `pssm_file_option`: with `=0`, and where the rule refuses the archive); where the archive
+  joins, and after outfmt 18 at rounds, it is one search, whose PSSM files are the first format's, and the archive's
+  run alone writes none.
   Gain at the pull request that added the switch (one round only then): a call at one round that asks the archive
   after format 0, 6 or 7 runs one search instead of two: about half the instructions and wall time; the calls that did
   not join (more rounds, no archive) took dev's instructions:u (within 0.005 %) and wall time (within 1 %); the

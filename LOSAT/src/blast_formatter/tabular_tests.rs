@@ -402,6 +402,57 @@ fn a_local_number_and_its_string_are_two_handles_of_the_memos() {
     );
 }
 
+/// Cells `k_48_min` and `class_k48_a` of review round 10 of line RG-F3 item WKF-L3 (NCBI BLAST+
+/// 2.17.0 rc 0, stderr empty, each twice): a row's query id that no query Bioseq holds finds the
+/// `-subject` Bioseq that holds it, one row's query for each, and one that nothing holds is refused.
+#[test]
+fn a_rows_query_id_finds_a_subject_bioseq_after_the_queries() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seqs = ["q", "s", "t"].map(|id| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol aa, length 3, \
+             seq-data ncbieaa \"MKV\" }} }}"
+        )
+    });
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let [query, subjects @ ..] = [0, 1, 2].map(|at| {
+        let entry = set.field(member::bioseq_set::SEQ_SET).item(at).unwrap();
+        Bioseq::of(entry.choice().1)
+    });
+    let queries = [QueryEntry::new(query, true)];
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: true,
+        format: super::super::refusals::TABULAR_FORMATS,
+    };
+    let scope = ScopeBioseqs::new(&queries, &subjects, &loaders, false);
+    let mut lookups = QueryLookups::new();
+    let mut found = |id: &str| {
+        let id = ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+        scope.row_query(&id, None, &mut lookups, &inputs, &mut Subjects::default())
+    };
+    let rows = ["t", "q", "s", "t"].map(|id| found(id).unwrap());
+    let refusal = found("u").unwrap_err().to_string();
+    assert_eq!(rows, [1, 0, 2, 1]);
+    assert!(
+        refusal.contains("a query id that names none of the request's queries"),
+        "unexpected error: {refusal}"
+    );
+    for (row, subject) in [(1, subjects[1]), (2, subjects[0])] {
+        let bioseq = lookups.entry(&queries, row).bioseq().unwrap();
+        assert_eq!(bioseq.place(), subject.place());
+    }
+}
+
 #[test]
 fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
     let format = super::super::refusals::TABULAR_FORMATS;

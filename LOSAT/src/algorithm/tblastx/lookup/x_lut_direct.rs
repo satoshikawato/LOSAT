@@ -38,6 +38,8 @@
 //! and frees every temporary with the build.
 
 use super::*;
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_try_zeroed;
+use crate::utils::x_regions::XZeroed;
 use std::cell::RefCell;
 
 // EXPERIMENT (PAIRLUT): the per-group tables of the TBLASTX unit
@@ -49,6 +51,12 @@ use std::cell::RefCell;
 // it is used only when one of its switches is set.
 #[path = "x_pair_lut.rs"]
 pub(crate) mod x_pair_lut;
+
+// The BLASTX tables' pool (LOSAT_X_BXPOOLN1): a child module so that it uses the vectors and the
+// build's temporaries below unchanged. No NCBI counterpart (buffer reuse only).
+#[path = "x_bx_pool.rs"]
+pub(crate) mod x_bx_pool;
+use x_bx_pool::{XBxUnit, XSharedLists};
 
 /// Neighbour lists of one (matrix, threshold, word length, alphabet) setting, by source cell.
 struct XNeighborMemo {
@@ -79,56 +87,11 @@ fn x_with_tbx_memo<R>(f: impl FnOnce(&mut Option<XNeighborMemo>) -> R) -> R {
     result
 }
 
-// No NCBI counterpart (buffer reuse and one memo for all threads; the table is the one
-// `x_build_direct` builds): the BLASTX lookup table build that was `LOSAT_X_BXLUTPOOL` (graduated
-// 2026-10-27, no variable). NCBI builds a BLASTX table with calloc'd vectors and frees them with the
-// search (blast_aalookup.c BlastAaLookupTableNew / BlastAaLookupFinalize, cited above). LOSAT builds
-// one per query batch or chunk searched side by side; a thread's glibc arena keeps what the thread
-// allocated after it is freed, so every building thread kept a table's worth (3-6 MiB with the
-// build's counts, exact backbone and its own neighbour memo). Pooled builds read one set of
-// neighbour lists shared by all threads (`XSharedMemo`, filled as the per-thread memo is), take the
-// table's vectors from the tables dropped before (`x_give_back_pooled`) and the build's counts and
-// exact backbone from the builds before (`XBuildTemps`), each cleared and zero-filled to the sizes
-// of the new table as calloc gives them; the pool holds as many sets as builds and tables were alive
-// at once. The values written are those of `x_build_direct`, which still builds the tables of a
-// search on one thread (`x_bx_pooled_for`) and, in diagnostics mode, is replaced by the reference
-// builder.
-/// Whether a BLASTX table is built pooled, so that its vectors go back to the pool when it is
-/// dropped: the in-place builder runs (diagnostics mode runs the reference builder, whose tables
-/// are freed as before).
-pub(crate) fn x_bx_pooled_builds() -> bool {
-    !diagnostics_enabled()
-}
-
-// No NCBI counterpart (buffer reuse only): LOSAT_X_BXPOOLN1, in the strict set (on unless `=0`).
-// The pool moves a table's vectors and its build's temporaries from the thread that drops them to
-// the thread that builds next, so that no thread's glibc arena keeps a table's worth after the
-// table is freed (the pooled build). A search on one thread has no other thread: with the switch
-// its tables are built by `x_build_direct` (its own neighbour memo, `vec!` vectors) and freed with
-// the search's lookup (`blastx/seed.rs` `Lookup`), as NCBI builds and frees them. Kept, the pool
-// held a table and its build's temporaries through each query batch's end (the
-// composition-based statistics and the traceback), which then took its memory on top: a 660 kb
-// genome (AP027131) against 543 proteins (AP027133) at one thread had a peak `RssAnon` of
-// 26.0 MiB, 22.6 without the pool. Searches of two threads or more build pooled as before.
-/// Whether a BLASTX search of `threads` threads builds its tables pooled: the builds are pooled
-/// ([`x_bx_pooled_builds`]) and, with `LOSAT_X_BXPOOLN1`, the search has two threads or more.
-pub(crate) fn x_bx_pooled_for(threads: usize) -> bool {
-    static N1: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !x_bx_pooled_builds() {
-        return false;
-    }
-    if !*N1.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXPOOLN1")) {
-        return true;
-    }
-    let own = threads <= 1;
-    crate::utils::xreach::x_reach!("LOSAT_X_BXPOOLN1", own);
-    !own
-}
-
 /// No NCBI counterpart (memoised neighbour lists shared by threads, `XNeighborMemo` otherwise).
 struct XSharedMemo {
     key: (ScoringMatrix, i32, usize, usize),
-    lists: Box<[std::sync::OnceLock<Box<[u16]>>]>,
+    lists: XSharedLists,
+    cells: usize,
 }
 
 // No NCBI counterpart: the shared neighbour lists of the last key built pooled.
@@ -143,15 +106,14 @@ fn x_shared_memo(
     let mut kept = x_pool_lock(&X_SHARED_MEMO);
     if let Some(memo) = kept
         .as_ref()
-        .filter(|m| m.key == key && m.lists.len() == backbone_size)
+        .filter(|m| m.key == key && m.cells == backbone_size)
     {
         return std::sync::Arc::clone(memo);
     }
     let memo = std::sync::Arc::new(XSharedMemo {
         key,
-        lists: (0..backbone_size)
-            .map(|_| std::sync::OnceLock::new())
-            .collect(),
+        lists: XSharedLists::new(backbone_size),
+        cells: backbone_size,
     });
     *kept = Some(std::sync::Arc::clone(&memo));
     memo
@@ -160,15 +122,16 @@ fn x_shared_memo(
 /// No NCBI counterpart: the neighbour lists a build reads, its thread's or the shared ones.
 enum XLists<'a> {
     Own(&'a mut Vec<Option<Box<[u16]>>>),
-    Shared(&'a [std::sync::OnceLock<Box<[u16]>>]),
+    Shared(&'a XSharedLists),
 }
 
 impl XLists<'_> {
     // No NCBI counterpart: the memo's lookup (the lists are those s_AddWordHitsCore would produce).
-    fn get_or_make(&mut self, idx: usize, make: impl FnOnce() -> Box<[u16]>) -> &[u16] {
+    // `make` appends the list to the vector it is given.
+    fn get_or_make(&mut self, idx: usize, make: impl FnOnce(Vec<u16>) -> Box<[u16]>) -> &[u16] {
         match self {
-            Self::Own(lists) => lists[idx].get_or_insert_with(make),
-            Self::Shared(lists) => lists[idx].get_or_init(make),
+            Self::Own(lists) => lists[idx].get_or_insert_with(|| make(Vec::new())),
+            Self::Shared(lists) => lists.get_or_make(idx, make),
         }
     }
 
@@ -176,7 +139,7 @@ impl XLists<'_> {
     fn get(&self, idx: usize) -> &[u16] {
         match self {
             Self::Own(lists) => lists[idx].as_deref(),
-            Self::Shared(lists) => lists[idx].get().map(|list| &list[..]),
+            Self::Shared(lists) => lists.get(idx),
         }
         .expect("listed in the count pass")
     }
@@ -221,10 +184,6 @@ struct XBuildTemps {
 // temporaries are moved between threads under the pool's lock, never shared.
 unsafe impl Send for XBuildTemps {}
 
-// No NCBI counterpart: the kept build temporaries and table vectors (buffer reuse only).
-static X_BX_TEMPS: std::sync::Mutex<Vec<XBuildTemps>> = std::sync::Mutex::new(Vec::new());
-static X_BX_TABLES: std::sync::Mutex<Vec<XAaVectors>> = std::sync::Mutex::new(Vec::new());
-
 // No NCBI counterpart: a lock held only around a move (a poisoned lock's value is still valid).
 fn x_pool_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -243,10 +202,32 @@ fn x_pool_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 // allocate them, and an arena keeps up to that much of free memory at its top: at 64 threads,
 // 800 cDNAs x 2 yeast proteins `-subject` freed 1.9-3.0 MiB overflow vectors, and the threads'
 // arenas held 47 MiB at the peak, 23 MiB of it free.
-fn x_zeroed<T: Default + Clone>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
+//
+// A new vector (nothing kept) is calloc'd at `n` entries: glibc gives a mapped one as zero pages,
+// touched only where the build writes them.
+fn x_zeroed<T: XZeroed + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
+    if vector.capacity() == 0 {
+        return x_new_zeroed(n, slack);
+    }
     vector.clear();
     x_fit(&mut vector, n, slack);
     vector.resize(n, T::default());
+    vector
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:321-336 (the callocs of a
+// table's backbone and overflow)
+// No NCBI counterpart for the room (`x_fit`).
+/// A new vector of `n` zero entries, calloc'd.
+fn x_new_zeroed<T: XZeroed>(n: usize, slack: bool) -> Vec<T> {
+    let room = crate::utils::x_mapped::x_mapped_capacity(n, std::mem::size_of::<T>());
+    let mut vector = x_try_zeroed(room).unwrap_or_else(|_| {
+        std::alloc::handle_alloc_error(
+            std::alloc::Layout::array::<T>(room).expect("a table's vector fits the address space"),
+        )
+    });
+    vector.truncate(n);
+    x_fit(&mut vector, n, slack);
     vector
 }
 
@@ -315,7 +296,8 @@ fn x_fitting_overflow<C: XVec>(kept: &mut [XAaVectors], own: &mut Vec<C::Hit>, n
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:461-467 (see
 // `x_build_direct_in`)
-/// [`x_build_direct_in`] with the shared neighbour lists and kept vectors (the pooled build); with
+/// [`x_build_direct_in`] with the shared neighbour lists and the vectors kept by the pool of `unit`
+/// (the pooled build, `x_bx_pool.rs`); with
 /// `parts` above 1, its passes on that many tasks of the pool it runs on (`LOSAT_X_BXBUILDPAR`,
 /// [`x_partitioned_passes`]). With `narrow_cutoff` ([`XWidth::Choose`]) the table takes 16-bit
 /// hits where it fits and pays.
@@ -326,6 +308,7 @@ pub(super) fn x_build_direct_pooled(
     word_length: usize,
     parts: usize,
     narrow_cutoff: Option<u64>,
+    unit: &XBxUnit,
 ) -> std::result::Result<XBxTable, PreparedLookupQuery> {
     let mut unused = None;
     x_build_direct_sel(
@@ -335,7 +318,7 @@ pub(super) fn x_build_direct_pooled(
         word_length,
         &mut unused,
         None,
-        true,
+        Some(unit),
         parts,
         false,
         narrow_cutoff.map_or(XWidth::Wide, XWidth::Choose),
@@ -343,47 +326,8 @@ pub(super) fn x_build_direct_pooled(
     .map(|table| table.expect("pooled vectors grow to any table"))
 }
 
-// No NCBI counterpart: buffer reuse (the pooled build); NCBI frees the vectors.
-/// Keeps `table`'s backbone, overflow and pv vectors for the next pooled build (the table is left
-/// empty).
-pub(crate) fn x_give_back_pooled(table: &mut BlastAaLookupTable) {
-    let vectors = XAaVectors {
-        backbone: std::mem::take(&mut table.backbone).into_vec(),
-        overflow: std::mem::take(&mut table.overflow).into_vec(),
-        pv: std::mem::take(&mut table.pv),
-        grow: false,
-        ..XAaVectors::default()
-    };
-    if !vectors.is_empty() {
-        x_pool_lock(&X_BX_TABLES).push(vectors);
-    }
-}
-
-// No NCBI counterpart: buffer reuse (the pooled build); NCBI frees the vectors.
-/// [`x_give_back_pooled`] for a table of 16-bit hits (its padding goes with its vectors).
-pub(crate) fn x_give_back_pooled16(table: &mut BlastAaLookupTable<BackboneCell16>) {
-    let vectors = XAaVectors {
-        backbone16: std::mem::take(&mut table.backbone).into_vec(),
-        overflow16: std::mem::take(&mut table.overflow).into_vec(),
-        pv: std::mem::take(&mut table.pv),
-        grow: false,
-        ..XAaVectors::default()
-    };
-    if !vectors.is_empty() {
-        x_pool_lock(&X_BX_TABLES).push(vectors);
-    }
-}
-
-// No NCBI counterpart (buffer reuse only): the kept set a pooled build of width `C` takes, the
-// last one given back by a table of that width, or an empty one. A set holds the vectors of one
-// width (`x_give_back_pooled`, `x_give_back_pooled16`), and the build leaves the sets of the other
-// width in the pool: a free of one of their mapped vectors would raise glibc's mmap threshold
-// (`x_zeroed`).
-fn x_take_kept<C: XVec>() -> XAaVectors {
-    x_take_kept_from::<C>(&mut x_pool_lock(&X_BX_TABLES))
-}
-
-// No NCBI counterpart (buffer reuse only): [`x_take_kept`] from `pool`.
+// No NCBI counterpart (buffer reuse only): the kept set of `pool` a pooled build of width `C` takes,
+// the last one given back by a table of that width, or an empty one (`XBxUnit::x_take_vectors`).
 fn x_take_kept_from<C: XVec>(pool: &mut Vec<XAaVectors>) -> XAaVectors {
     match pool
         .iter_mut()
@@ -419,7 +363,7 @@ pub(crate) struct XAaVectors {
 // changes no value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPLK16): a cell width the in-place builder ([`x_build_direct_in`]) builds
 /// tables of, and the vectors of [`XAaVectors`] it builds on.
-trait XVec: XCell {
+trait XVec: XCell<Hit: XZeroed> + XZeroed {
     /// The width a build of this cell type is asked for ([`XWidth::Wide`], or `Narrow`).
     const WIDTH: XWidth;
 
@@ -681,8 +625,6 @@ impl XAaSpares {
                 word_length,
                 &mut memo.borrow_mut(),
                 Some(&mut room),
-                false,
-                1,
                 crate::seqdb::x_bp_db_keep(),
             )
         });
@@ -881,8 +823,6 @@ impl XAaSpares {
             word_length,
             &mut memo,
             Some(&mut room),
-            false,
-            1,
             crate::seqdb::x_bp_db_keep(),
         );
         *x_locked(&self.memo) = memo;
@@ -922,8 +862,6 @@ impl XAaSpares {
                 word_length,
                 &mut memo,
                 Some(&mut room),
-                false,
-                1,
                 crate::seqdb::x_bp_db_keep(),
             )
             .map(|table| table.map(XBpLookup::Narrow))
@@ -935,8 +873,6 @@ impl XAaSpares {
                 word_length,
                 &mut memo,
                 Some(&mut room),
-                false,
-                1,
                 crate::seqdb::x_bp_db_keep(),
             )
             .map(|table| table.map(XBpLookup::Wide))
@@ -1146,7 +1082,8 @@ fn x_word_index(word: &[u8], wordsize: usize, charsize: usize) -> u16 {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:490-496,504-509,539-543
 // T(s) for the word at `query_word`: the exact cell when s_AddWordHits adds the exact offsets,
-// then the neighbour cells in recursion order (none when threshold == 0, lines 518-519).
+// then the neighbour cells in recursion order (none when threshold == 0, lines 518-519), appended
+// to `out`.
 #[allow(clippy::too_many_arguments)]
 fn x_target_list(
     query_word: &[u8],
@@ -1156,8 +1093,8 @@ fn x_target_list(
     row_max: &[i32],
     threshold: i32,
     matrix: ScoringMatrix,
+    mut out: Vec<u16>,
 ) -> Box<[u16]> {
-    let mut out = Vec::new();
     let mut self_score =
         lookup_matrix_score(matrix, query_word[0] as usize, query_word[0] as usize);
     for residue in query_word.iter().take(wordsize).skip(1) {
@@ -1304,34 +1241,6 @@ pub(super) fn x_build_direct(
             &mut memo.borrow_mut(),
             None,
             false,
-            1,
-            false,
-        )
-        .map(|table| table.expect("fresh vectors have the room for any table"))
-    })
-}
-
-/// [`x_build_direct_in`] for BLASTX's standard table: with `narrow_cutoff`, the table takes 16-bit
-/// hits where it fits and pays (`XWidth::Choose`); 32-bit hits otherwise.
-pub(super) fn x_bx_build_direct(
-    prepared: PreparedLookupQuery,
-    threshold: i32,
-    matrix: ScoringMatrix,
-    word_length: usize,
-    narrow_cutoff: Option<u64>,
-) -> std::result::Result<XBxTable, PreparedLookupQuery> {
-    X_MEMO.with(|memo| {
-        x_build_direct_sel(
-            prepared,
-            threshold,
-            matrix,
-            word_length,
-            &mut memo.borrow_mut(),
-            None,
-            false,
-            1,
-            false,
-            narrow_cutoff.map_or(XWidth::Wide, XWidth::Choose),
         )
         .map(|table| table.expect("fresh vectors have the room for any table"))
     })
@@ -1354,8 +1263,6 @@ fn x_bp_build_direct(
             word_length,
             &mut memo.borrow_mut(),
             None,
-            false,
-            1,
             crate::seqdb::x_bp_db_keep(),
         )
         .map(|table| table.expect("fresh vectors have the room for any table"))
@@ -1365,8 +1272,7 @@ fn x_bp_build_direct(
 /// The direct build (module comment) with the neighbour lists of `memo` (the calling thread's, or
 /// those an `XAaSpares` keeps), and, with `room` (LOSAT_X_BPLKPAHEAD), the table's backbone,
 /// overflow and pv vectors taken from `room` instead of allocated: `Ok(None)` (nothing taken)
-/// where one of them lacks the capacity. A pooled build with `parts` above 1 runs its passes on
-/// that many tasks of the pool it runs on ([`x_partitioned_passes`]).
+/// where one of them lacks the capacity.
 ///
 /// EXPERIMENT (LOSAT_X_BPLK16): the table has the cells of width `C`: `BackboneCell` (the table of
 /// every program before the switch) or `BackboneCell16`, whose caller has checked that the lookup
@@ -1381,8 +1287,6 @@ fn x_build_direct_in<C: XVec>(
     word_length: usize,
     memo: &mut Option<XNeighborMemo>,
     room: Option<&mut XAaVectors>,
-    pooled: bool,
-    parts: usize,
     x_unthresholded: bool,
 ) -> std::result::Result<Option<BlastAaLookupTable<C>>, PreparedLookupQuery> {
     x_build_direct_sel(
@@ -1392,8 +1296,8 @@ fn x_build_direct_in<C: XVec>(
         word_length,
         memo,
         room,
-        pooled,
-        parts,
+        None,
+        1,
         x_unthresholded,
         C::WIDTH,
     )
@@ -1483,7 +1387,7 @@ fn x_build_direct_sel(
     word_length: usize,
     memo: &mut Option<XNeighborMemo>,
     room: Option<&mut XAaVectors>,
-    pooled: bool,
+    unit: Option<&XBxUnit>,
     #[cfg_attr(
         not(all(
             feature = "parallel",
@@ -1538,11 +1442,7 @@ fn x_build_direct_sel(
         threshold,
         row_max,
     };
-    let mut temps = if pooled {
-        x_pool_lock(&X_BX_TEMPS).pop().unwrap_or_default()
-    } else {
-        XBuildTemps::default()
-    };
+    let mut temps = unit.map(XBxUnit::x_take_temps).unwrap_or_default();
     let key = (matrix, threshold, word_length, alphabet_size);
     // Dispatch point (LOSAT_X_BXBUILDPAR, in the strict set): a pooled build (the shared lists)
     // with parts asked for runs its passes by source ranges on the pool, on the exact backbone's
@@ -1551,7 +1451,7 @@ fn x_build_direct_sel(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if pooled && parts > 1 && room.is_none() {
+    if let Some(unit) = unit.filter(|_| parts > 1 && room.is_none()) {
         let parts = parts.min(X_MOST_PARTS);
         x_counted_sources(
             &concat_query,
@@ -1567,7 +1467,7 @@ fn x_build_direct_sel(
             parts,
             (backbone_size, pv_size),
             &shared.lists,
-            &|first: usize| {
+            &|first: usize, list: Vec<u16>| {
                 x_target_list(
                     &concat_query[first..],
                     alphabet_size,
@@ -1576,12 +1476,14 @@ fn x_build_direct_sel(
                     &meta.row_max,
                     threshold,
                     matrix,
+                    list,
                 )
             },
             &mut temps,
             (width, query_length),
+            unit,
         );
-        x_pool_lock(&X_BX_TEMPS).push(temps);
+        unit.x_give_temps(temps);
         return Ok(Some(meta.built(built)));
     }
     // The reference exact backbone (blast_aalookup.c:448-456).
@@ -1606,7 +1508,7 @@ fn x_build_direct_sel(
         &mut skipped_invalid_residue,
     );
 
-    let shared = pooled.then(|| x_shared_memo(key, backbone_size));
+    let shared = unit.map(|_| x_shared_memo(key, backbone_size));
     if shared.is_none()
         && memo
             .as_ref()
@@ -1625,17 +1527,13 @@ fn x_build_direct_sel(
     };
 
     // Count pass: count[w] = number of appends the reference makes to cell w.
-    let mut counts: Vec<u32> = if pooled {
-        x_zeroed(std::mem::take(&mut temps.counts), backbone_size, false)
-    } else {
-        vec![0; backbone_size]
-    };
+    let mut counts = x_zeroed(std::mem::take(&mut temps.counts), backbone_size, false);
     for idx in 0..backbone_size {
         let Some(offset_list) = exact_backbone[idx].as_deref() else {
             continue;
         };
         let k = lookup_chain_num_used(offset_list) as u32;
-        let list = lists.get_or_make(idx, || {
+        let list = lists.get_or_make(idx, |list| {
             // blast_aalookup.c:490: query word starting at the first stored offset (`offset_list[2]`).
             let first = usize::try_from(offset_list[2]).expect("NCBI BLAST query offset must fit");
             x_target_list(
@@ -1646,6 +1544,7 @@ fn x_build_direct_sel(
                 &meta.row_max,
                 threshold,
                 matrix,
+                list,
             )
         });
         for &w in list.iter() {
@@ -1671,10 +1570,10 @@ fn x_build_direct_sel(
     }
     let sizes = (backbone_size, pv_size, overflow_size, longest_chain);
     let built = if x_is_narrow(width, query_length, hits, used) {
-        x_laid_out::<BackboneCell16>(room, pooled, temps, exact_backbone, lists, counts, sizes)
+        x_laid_out::<BackboneCell16>(room, unit, temps, exact_backbone, lists, counts, sizes)
             .map(XBuilt::Narrow)
     } else {
-        x_laid_out::<BackboneCell>(room, pooled, temps, exact_backbone, lists, counts, sizes)
+        x_laid_out::<BackboneCell>(room, unit, temps, exact_backbone, lists, counts, sizes)
             .map(XBuilt::Wide)
     };
     Ok(built.map(|built| meta.built(built)))
@@ -1685,45 +1584,37 @@ fn x_build_direct_sel(
 #[allow(clippy::too_many_arguments)]
 fn x_laid_out<C: XVec>(
     room: Option<&mut XAaVectors>,
-    pooled: bool,
+    unit: Option<&XBxUnit>,
     mut temps: XBuildTemps,
     exact_backbone: LookupBackboneChains,
     lists: XLists<'_>,
     counts: Vec<u32>,
     (backbone_size, pv_size, overflow_size, longest_chain): (usize, usize, usize, i32),
 ) -> Option<XVectors<C>> {
-    let (mut backbone, mut pv, mut overflow): (Vec<C>, Vec<u32>, Vec<C::Hit>) = match room {
-        None if pooled => {
-            let mut kept = x_take_kept::<C>();
+    let (mut backbone, mut pv, mut overflow): (Vec<C>, Vec<u32>, Vec<C::Hit>) = match (room, unit) {
+        (None, Some(unit)) => {
+            let mut kept = unit.x_take_vectors::<C>();
             let (kept_backbone, kept_overflow) = C::vectors(&mut kept);
             let (kept_backbone, mut kept_overflow) =
                 (std::mem::take(kept_backbone), std::mem::take(kept_overflow));
-            x_fitting_overflow::<C>(
-                &mut x_pool_lock(&X_BX_TABLES),
-                &mut kept_overflow,
-                overflow_size + C::PAD_HITS,
-            );
+            unit.x_fitting_overflow::<C>(&mut kept_overflow, overflow_size + C::PAD_HITS);
             (
                 x_zeroed(kept_backbone, backbone_size + C::PAD_CELLS, false),
                 x_zeroed(kept.pv, pv_size, false),
                 x_zeroed(kept_overflow, overflow_size + C::PAD_HITS, true),
             )
         }
-        None => (
+        (None, None) => (
             vec![C::default(); backbone_size + C::PAD_CELLS],
             vec![0u32; pv_size],
             vec![C::Hit::default(); overflow_size + C::PAD_HITS],
         ),
-        Some(room) => room.x_take_zeroed::<C>(backbone_size, pv_size, overflow_size)?,
+        (Some(room), _) => room.x_take_zeroed::<C>(backbone_size, pv_size, overflow_size)?,
     };
     x_layout_pass(&counts, &mut backbone, &mut pv);
 
     // Fill pass: the reference's appends, in the reference's order.
-    let mut fill: Vec<u32> = if pooled {
-        x_zeroed(std::mem::take(&mut temps.fill), backbone_size, false)
-    } else {
-        vec![0; backbone_size]
-    };
+    let mut fill = x_zeroed(std::mem::take(&mut temps.fill), backbone_size, false);
     x_fill_pass(
         &exact_backbone,
         &lists,
@@ -1733,11 +1624,11 @@ fn x_laid_out<C: XVec>(
         &mut fill,
     );
 
-    if pooled {
+    if let Some(unit) = unit {
         temps.counts = counts;
         temps.fill = fill;
         temps.chains = Some(exact_backbone);
-        x_pool_lock(&X_BX_TEMPS).push(temps);
+        unit.x_give_temps(temps);
     }
     Some(XVectors {
         backbone,
@@ -2193,7 +2084,10 @@ fn x_claimed<T: Send, R: Send>(parts: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Ve
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn x_sized<T: Default + Clone>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
+fn x_sized<T: XZeroed + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
+    if vector.capacity() == 0 {
+        return x_new_zeroed(n, slack);
+    }
     vector.truncate(n);
     // Grown or shrunk in its own allocation, as `x_zeroed` (no vector of the pool is freed).
     x_fit(&mut vector, n, slack);
@@ -2449,10 +2343,11 @@ fn x_counted_sources(
 fn x_partitioned_passes(
     parts: usize,
     (backbone_size, pv_size): (usize, usize),
-    lists: &[std::sync::OnceLock<Box<[u16]>>],
-    target_list: &(dyn Fn(usize) -> Box<[u16]> + Sync),
+    lists: &XSharedLists,
+    target_list: &(dyn Fn(usize, Vec<u16>) -> Box<[u16]> + Sync),
     temps: &mut XBuildTemps,
     (width, query_length): (XWidth, i32),
+    unit: &XBxUnit,
 ) -> XBuilt {
     let parts = parts.clamp(1, X_MOST_PARTS);
     // The present source cells (`x_counted_sources`) and the appends' weights.
@@ -2462,9 +2357,7 @@ fn x_partitioned_passes(
         std::mem::take(&mut temps.offsets),
     );
     let weight = |idx: usize, k: usize| {
-        (k * lists[idx]
-            .get()
-            .map_or(X_UNLISTED_LENGTH, |list| list.len())) as u64
+        (k * lists.get(idx).map_or(X_UNLISTED_LENGTH, |list| list.len())) as u64
     };
     let total: u64 = (0..cells.len())
         .map(|i| weight(cells[i] as usize, (starts[i + 1] - starts[i]) as usize))
@@ -2499,15 +2392,16 @@ fn x_partitioned_passes(
             for i in range {
                 let k = source(i).len() as u32;
                 // blast_aalookup.c:490: query word starting at the first stored offset (`offset_list[2]`).
-                let list =
-                    lists[cells[i] as usize].get_or_init(|| target_list(source(i)[0] as usize));
+                let list = lists.get_or_make(cells[i] as usize, |list| {
+                    target_list(source(i)[0] as usize, list)
+                });
                 for &w in list.iter() {
                     counts[w as usize] += k;
                 }
             }
         },
     );
-    let list = |i: usize| -> &[u16] { lists[cells[i] as usize].get().expect("made in (a)") };
+    let list = |i: usize| -> &[u16] { lists.get(cells[i] as usize).expect("made in (a)") };
     // (b) The stripes' counts: their overflow sizes, longest counts, hits and used cells.
     let stripe = backbone_size.div_ceil(parts).next_multiple_of(32);
     let columns = x_stripe_columns(&mut per_range, backbone_size, stripe, parts);
@@ -2543,6 +2437,7 @@ fn x_partitioned_passes(
             ranges,
             &source,
             &list,
+            unit,
         ))
     } else {
         XBuilt::Wide(x_partitioned_fill::<BackboneCell, _, _>(
@@ -2552,6 +2447,7 @@ fn x_partitioned_passes(
             ranges,
             &source,
             &list,
+            unit,
         ))
     };
     temps.ranges = per_range;
@@ -2610,13 +2506,14 @@ fn x_partitioned_fill<'a, C: XVec, S, L>(
     bounds: &[usize],
     source: &S,
     list: &L,
+    unit: &XBxUnit,
 ) -> XVectors<C>
 where
     S: Fn(usize) -> &'a [i32] + Sync,
     L: Fn(usize) -> &'a [u16] + Sync,
 {
     use crate::algorithm::tblastx::lookup::PV_ARRAY_MASK;
-    let mut kept = x_take_kept::<C>();
+    let mut kept = unit.x_take_vectors::<C>();
     let (kept_backbone, kept_overflow) = C::vectors(&mut kept);
     let (kept_backbone, kept_overflow) =
         (std::mem::take(kept_backbone), std::mem::take(kept_overflow));
@@ -2669,11 +2566,7 @@ where
     });
     // (d) The appends.
     let mut overflow = kept_overflow;
-    x_fitting_overflow::<C>(
-        &mut x_pool_lock(&X_BX_TABLES),
-        &mut overflow,
-        overflow_size + C::PAD_HITS,
-    );
+    unit.x_fitting_overflow::<C>(&mut overflow, overflow_size + C::PAD_HITS);
     let mut overflow = x_sized(overflow, overflow_size + C::PAD_HITS, true);
     overflow[overflow_size..].fill(C::Hit::default());
     let out = XDisjointOut::<C> {
@@ -2773,8 +2666,6 @@ pub(super) fn x_bp_build_lookup_as(
                 word_length,
                 &mut memo.borrow_mut(),
                 None,
-                false,
-                1,
                 crate::seqdb::x_bp_db_keep(),
             )
             .map(|table| table.expect("fresh vectors have the room for any table"))
@@ -2909,8 +2800,6 @@ fn x_tbx_build_direct(
             word_length,
             memo,
             None,
-            false,
-            1,
             false,
         )
         .map(|table| table.expect("fresh vectors have the room for any table"))

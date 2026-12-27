@@ -215,11 +215,11 @@ pub(crate) use backbone::{XAaSpares, XBpLookup};
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 pub(crate) use backbone::{x_assert_same_table_as, x_same_table};
-// The BLASTX table's vectors given back for the next build (LOSAT_X_BXPOOLN1:
-// by searches of two threads or more; x_lut_direct.rs), and the table of either width a BLASTX
-// build returns.
+// The BLASTX tables' pool (LOSAT_X_BXPOOLN1, x_bx_pool.rs), and the table of either width a BLASTX
+// build returns (x_lut_direct.rs).
 pub(crate) use backbone::{
-    x_bx_pooled_for, x_give_back_pooled, x_give_back_pooled16, x_hits_per_cell_hundredths, XBxTable,
+    x_bx_pool_print_summary, x_bx_unit, x_give_back_pooled, x_give_back_pooled16,
+    x_hits_per_cell_hundredths, XBxTable, XBxUnit,
 };
 // The mapped backbone and overflow of a dropped table of 4-letter words, kept for the next build
 // of those tables (BLASTX and BLASTP; x_pair_lut_wide.rs).

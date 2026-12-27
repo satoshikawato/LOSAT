@@ -777,10 +777,9 @@ fn the_table_of_four_letters_is_the_reference_table() {
     }
 }
 
-// No NCBI counterpart (memory only): a search of two threads or more builds its tables of 2 and 3
-// letters pooled and gives their vectors back when they are dropped; a table of 4 letters (the
-// joint builder, which takes no kept vectors, item SC9) is not marked pooled, so that the pool
-// does not keep every dropped table of the search.
+// No NCBI counterpart (memory only): a table of 2 or 3 letters is built pooled, with a unit of the
+// pool that ends with the table; a table of 4 letters (the joint builder, which takes no kept
+// vectors, item SC9) has no unit, so that the pool does not keep a set for it.
 #[test]
 fn a_table_of_four_letters_gives_no_vectors_back() {
     let (query, _, mean) = other_matrix_inputs();
@@ -797,8 +796,7 @@ fn a_table_of_four_letters_gives_no_vectors_back() {
             panic!("{matrix} {word}: the standard table of Int4 hits");
         };
         assert_eq!(table.word_length.to_string(), word);
-        let pooled = crate::algorithm::tblastx::lookup::x_bx_pooled_for(8);
-        assert_eq!(kept.pooled, pooled && word != "4", "{matrix} {word}");
+        assert_eq!(kept.unit.is_some(), word != "4", "{matrix} {word}");
     }
 }
 

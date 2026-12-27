@@ -17,6 +17,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
 use crate::algorithm::tblastx::lookup::compressed::x_compressed_scaled_threshold;
 use crate::algorithm::tblastx::lookup::{
     build_ncbi_lookup_from_prepared, BackboneCell16, BlastAaLookupTable, QueryContext, XBxTable,
+    XBxUnit,
 };
 use crate::config::ScoringMatrix;
 use anyhow::{ensure, Result};
@@ -387,20 +388,22 @@ pub(crate) enum Lookup {
     Compressed(XBxCompressedLookup),
 }
 
-// No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_lut_direct.rs): a
-// dropped table's vectors are kept for the next build instead of freed, where the table was built
-// pooled (not in diagnostics mode, whose reference builder makes the tables, nor with
-// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds. A table not built pooled (the
+// No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_bx_pool.rs): the unit
+// of a dropped table ends with the table's vectors, which the pool keeps while another unit alive
+// can take them and frees otherwise (LOSAT_X_BXPOOLN1), where the table was built pooled (not in
+// diagnostics mode, whose reference builder makes the tables) and no panic unwinds (the unit ends
+// without them). A table not built pooled (the
 // table of 4-letter words, `x_pair_lut_wide.rs`) gives its mapped backbone and overflow to the
 // next build of 4-letter words (`x_wide_give_back`).
 impl Drop for Lookup {
     fn drop(&mut self) {
         match self {
             Self::Standard(table, kept) => {
-                if kept.pooled && !std::thread::panicking() {
-                    crate::algorithm::tblastx::lookup::x_give_back_pooled(table);
-                } else {
-                    crate::algorithm::tblastx::lookup::x_wide_give_back(table);
+                match kept.unit.take().filter(|_| !std::thread::panicking()) {
+                    Some(unit) => {
+                        crate::algorithm::tblastx::lookup::x_give_back_pooled(table, unit);
+                    }
+                    None => crate::algorithm::tblastx::lookup::x_wide_give_back(table),
                 }
             }
             Self::Compressed(table) => x_give_back_compressed(table),
@@ -426,7 +429,7 @@ pub(crate) enum BxLookup {
 }
 
 /// The standard lookup table with 16-bit hits and its companion (`XKeptPresence`: the build
-/// number, the context table, whether the table goes back to the pool); see `BxLookup`.
+/// number, the context table, the table's unit of the pool); see `BxLookup`.
 pub struct NarrowLookup {
     pub(crate) table: BlastAaLookupTable<BackboneCell16>,
     pub(crate) kept: x_seed_scan::XKeptPresence,
@@ -454,8 +457,8 @@ impl BxLookup {
 // 16-bit hits go back to the pool when the table was built pooled and no panic unwinds.
 impl Drop for NarrowLookup {
     fn drop(&mut self) {
-        if self.kept.pooled && !std::thread::panicking() {
-            crate::algorithm::tblastx::lookup::x_give_back_pooled16(&mut self.table);
+        if let Some(unit) = self.kept.unit.take().filter(|_| !std::thread::panicking()) {
+            crate::algorithm::tblastx::lookup::x_give_back_pooled16(&mut self.table, unit);
         }
     }
 }
@@ -691,13 +694,13 @@ impl Lookup {
             options,
             query,
             true,
-            |query, segments, contexts, threshold, pooled| {
+            |query, segments, contexts, threshold, unit| {
                 build_ncbi_lookup_from_prepared(
                     query,
                     segments,
                     contexts,
                     threshold,
-                    pooled,
+                    unit,
                     parts,
                     narrow_cutoff,
                 )
@@ -706,8 +709,8 @@ impl Lookup {
     }
 
     /// The standard table of [`Lookup::x_new_as`] and [`Lookup::x_new_of`], with `build` the
-    /// matrix's builder (its query, lookup segments, contexts, threshold and whether it takes the
-    /// pool). `poolable`: whether the pooled build covers the table's backbone index (16 bits:
+    /// matrix's builder (its query, lookup segments, contexts, threshold and the table's unit of
+    /// the pool). `poolable`: whether the pooled build covers the table's backbone index (16 bits:
     /// words of 2 and 3 letters). A table of 4 letters (the joint builder, item SC9 of line NP)
     /// takes no kept vectors, so it gives none back: no build of the search would take them.
     #[inline(always)]
@@ -717,16 +720,22 @@ impl Lookup {
         options: &ResolvedOptions,
         query: Vec<u8>,
         poolable: bool,
-        build: impl FnOnce(Vec<u8>, Vec<(i32, i32)>, Vec<QueryContext>, i32, bool) -> XBxTable,
+        build: impl FnOnce(
+            Vec<u8>,
+            Vec<(i32, i32)>,
+            Vec<QueryContext>,
+            i32,
+            Option<&XBxUnit>,
+        ) -> XBxTable,
     ) -> Result<BxLookup> {
         let contexts = lookup_contexts(batch, parameters, &query);
-        // Dispatch point (LOSAT_X_BXPOOLN1, in the strict set): a search on one thread builds its
-        // tables without the pool (tblastx/lookup/x_lut_direct.rs). No NCBI counterpart.
-        let pooled = poolable
-            && crate::algorithm::tblastx::lookup::x_bx_pooled_for(
-                usize::try_from(options.num_threads).unwrap_or(1),
-            );
-        let kept = x_seed_scan::XKeptPresence::x_built(pooled);
+        // The table's unit is counted from before its build (LOSAT_X_BXPOOLN1, in the strict set;
+        // tblastx/lookup/x_bx_pool.rs). No NCBI counterpart.
+        let kept = x_seed_scan::XKeptPresence::x_built(
+            poolable
+                .then(crate::algorithm::tblastx::lookup::x_bx_unit)
+                .flatten(),
+        );
         Ok(
             match build(
                 query,
@@ -735,7 +744,7 @@ impl Lookup {
                 // `lookup->threshold` is `opt->threshold` cast to `Int4` (blast_aalookup.c:241), converted as
                 // the x86-64 build does (`INT_MIN` past `Int4`).
                 crate::core::blast_util::ncbi_int4_from_double(options.threshold),
-                pooled,
+                kept.unit.as_ref(),
             ) {
                 XBxTable::Wide(table) => BxLookup::Wide(Self::Standard(table, kept)),
                 XBxTable::Narrow(table) => BxLookup::Narrow(NarrowLookup { table, kept }),
@@ -787,7 +796,7 @@ impl Lookup {
             options,
             query,
             crate::algorithm::tblastx::lookup::x_pair_lut::x_direct_covers(word),
-            |query, segments, contexts, threshold, pooled| {
+            |query, segments, contexts, threshold, unit| {
                 crate::algorithm::tblastx::lookup::build_ncbi_lookup_from_prepared_of(
                     matrix,
                     word,
@@ -795,7 +804,7 @@ impl Lookup {
                     segments,
                     contexts,
                     threshold,
-                    pooled,
+                    unit,
                     parts,
                     narrow_cutoff,
                 )

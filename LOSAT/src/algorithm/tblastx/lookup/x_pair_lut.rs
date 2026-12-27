@@ -359,6 +359,7 @@ impl XPairLutQuery {
                         row_max,
                         threshold,
                         matrix,
+                        Vec::new(),
                     )
                 });
                 for &w in list.iter() {

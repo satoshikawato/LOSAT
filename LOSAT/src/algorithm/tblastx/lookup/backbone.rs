@@ -42,11 +42,12 @@ pub(crate) use x_lut_direct::x_bp_build_wide_lookup;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 pub(crate) use x_lut_direct::{x_assert_same_table_as, x_same_table};
-// The BLASTX table's vectors given back for the next build (LOSAT_X_BXPOOLN1:
-// by searches of two threads or more).
-pub(crate) use x_lut_direct::{
-    x_bx_pooled_for, x_give_back_pooled, x_give_back_pooled16, x_hits_per_cell_hundredths, XBxTable,
+// The BLASTX tables' pool (LOSAT_X_BXPOOLN1, x_bx_pool.rs) and the table of either width a BLASTX
+// build returns.
+pub(crate) use x_lut_direct::x_bx_pool::{
+    x_bx_pool_print_summary, x_bx_unit, x_give_back_pooled, x_give_back_pooled16, XBxUnit,
 };
+pub(crate) use x_lut_direct::{x_hits_per_cell_hundredths, XBxTable};
 // EXPERIMENT (PAIRLUT): the direct builder of the TBLASTX unit
 // path's group tables (x_pair_lut.rs, a child module of x_lut_direct.rs), used by
 // tblastx/x_pair_par.rs.
@@ -603,6 +604,9 @@ pub struct BackboneCell16 {
 }
 
 const _: () = assert!(std::mem::size_of::<BackboneCell16>() == 8);
+
+// SAFETY: a cell is `#[repr(C)]` integers; zero bytes are the empty cell (`Default`).
+unsafe impl crate::utils::x_regions::XZeroed for BackboneCell16 {}
 
 impl XCell for BackboneCell16 {
     type Hit = u16;
@@ -2116,8 +2120,9 @@ pub(crate) fn build_ncbi_lookup_for_profile(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-469
-/// BLASTX's lookup table of a prepared query; `parts` above 1: a pooled build's passes on that many tasks of the pool it runs on
-/// (`LOSAT_X_BXBUILDPAR`, `x_lut_direct.rs` `x_partitioned_passes`); the table is the same.
+/// BLASTX's lookup table of a prepared query, built pooled for `unit` (`x_bx_pool.rs`; none in
+/// diagnostics mode and for words of 4 letters); `parts` above 1: a pooled build's passes on that
+/// many tasks of the pool it runs on (`LOSAT_X_BXBUILDPAR`, `x_lut_direct.rs` `x_partitioned_passes`); the table is the same.
 ///
 /// With `narrow_cutoff` (`Some` where the fused loop scans the table, `blastx/x_seed_diag.rs`
 /// `x_narrow_cutoff`) the in-place builder stores the hits in 16 bits (`BackboneCell16`) for a table
@@ -2128,7 +2133,7 @@ pub(crate) fn build_ncbi_lookup_from_prepared(
     lookup_locations: Vec<(i32, i32)>,
     contexts: Vec<QueryContext>,
     threshold: i32,
-    pooled: bool,
+    unit: Option<&XBxUnit>,
     parts: usize,
     narrow_cutoff: Option<u64>,
 ) -> XBxTable {
@@ -2139,7 +2144,7 @@ pub(crate) fn build_ncbi_lookup_from_prepared(
         lookup_locations,
         contexts,
         threshold,
-        pooled,
+        unit,
         parts,
         narrow_cutoff,
     )
@@ -2162,7 +2167,7 @@ pub(crate) fn build_ncbi_lookup_from_prepared_of(
     lookup_locations: Vec<(i32, i32)>,
     contexts: Vec<QueryContext>,
     threshold: i32,
-    pooled: bool,
+    unit: Option<&XBxUnit>,
     parts: usize,
     narrow_cutoff: Option<u64>,
 ) -> XBxTable {
@@ -2174,7 +2179,7 @@ pub(crate) fn build_ncbi_lookup_from_prepared_of(
         lookup_locations,
         contexts,
         threshold,
-        pooled,
+        unit,
         parts,
         narrow_cutoff,
     )
@@ -2191,7 +2196,7 @@ fn build_ncbi_lookup_with(
     lookup_locations: Vec<(i32, i32)>,
     contexts: Vec<QueryContext>,
     threshold: i32,
-    pooled: bool,
+    unit: Option<&XBxUnit>,
     parts: usize,
     narrow_cutoff: Option<u64>,
 ) -> XBxTable {
@@ -2207,21 +2212,21 @@ fn build_ncbi_lookup_with(
     // BLASTX: the table is filled in place from the per-cell counts, in the same append order as
     // this loop and BlastAaLookupFinalize (x_lut_direct.rs); where that declines, a backbone index
     // wider than 16 bits takes the joint builder below and diagnostics mode the reference builder
-    // below. With `pooled`
-    // (the pooled build, chosen by the caller for its search, LOSAT_X_BXPOOLN1) the build takes
-    // kept vectors; the caller gives them back (`x_give_back_pooled`, `x_give_back_pooled16`) when
-    // it drops the table, or the pool goes without them (a missed reuse only).
-    let built = if pooled {
-        x_lut_direct::x_build_direct_pooled(
+    // below. `unit` (none for the tables those two make) counts the table's unit from before the
+    // build (LOSAT_X_BXPOOLN1, x_bx_pool.rs): the build takes the vectors its pool kept, and the
+    // caller ends the unit with the table's (`x_give_back_pooled`, `x_give_back_pooled16`) when it
+    // drops the table.
+    let built = match unit {
+        Some(unit) => x_lut_direct::x_build_direct_pooled(
             prepared,
             threshold,
             matrix,
             word_length,
             parts,
             narrow_cutoff,
-        )
-    } else {
-        x_lut_direct::x_bx_build_direct(prepared, threshold, matrix, word_length, narrow_cutoff)
+            unit,
+        ),
+        None => Err(prepared),
     };
     let prepared = match built {
         Ok(table) => return table,

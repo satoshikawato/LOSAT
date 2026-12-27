@@ -96,6 +96,7 @@ use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;
 use crate::algorithm::blastp::extension::BlastpTwoHitUngappedResult;
 use crate::algorithm::blastp::x_seed_fused::XHitBf;
+use crate::algorithm::tblastx::lookup::XBxUnit;
 use crate::algorithm::tblastx::x_aascan_bf::{x_scan_one_range_bf, X_SCAN_BF_SLACK};
 use crate::algorithm::tblastx::x_scan_byte::{
     x_kept_presence, x_mode, x_scan_one_range_byte, x_table_presence, XPresence, XScanByte,
@@ -131,16 +132,16 @@ pub(crate) fn x_bxscan_byte() -> XScanByte {
 /// with the table on presence bytes; `None` inside for a table they do not fit. It also carries the
 /// table's build number (`build`), which names the table for the choice of the loop
 /// (LOSAT_X_BXDIAGMIN, `x_seed_diag.rs`): a table built from pooled vectors
-/// can sit at the address of the one dropped before it, with the same backbone vector; and whether
-/// the table was built pooled (`pooled`), so that its vectors go back to the pool when it is
-/// dropped (LOSAT_X_BXPOOLN1 builds a one-thread search's tables without the pool).
+/// can sit at the address of the one dropped before it, with the same backbone vector; and the
+/// table's unit of the pool (`unit`, LOSAT_X_BXPOOLN1, `tblastx/lookup/x_bx_pool.rs`; none where
+/// the table was not built pooled), which ends when the table is dropped.
 pub struct XKeptPresence {
     presence: OnceLock<Option<(XPresence, bool)>>,
     /// EXPERIMENT (LOSAT_X_BXCTXONCE): the context table of the query batch the table was built
     /// from (`x_seed_diag.rs` `x_with_context_table`), made by the first thread that needs it.
     pub(super) contexts: OnceLock<crate::algorithm::blastp::x_seed_fused::XContextTable>,
     pub(crate) build: u64,
-    pub(crate) pooled: bool,
+    pub(crate) unit: Option<XBxUnit>,
 }
 
 // No NCBI counterpart: numbers LOSAT's tables (speed only).
@@ -151,17 +152,17 @@ impl XKeptPresence {
     // No NCBI counterpart (see the struct).
     /// The companion of a table built now: no presence bytes yet and a new build number.
     pub fn new() -> Self {
-        Self::x_built(false)
+        Self::x_built(None)
     }
 
     // No NCBI counterpart (see the struct).
-    /// [`Self::new`] for a table built pooled or not (`pooled`).
-    pub(crate) fn x_built(pooled: bool) -> Self {
+    /// [`Self::new`] for the table of `unit` (pooled), or one not built pooled.
+    pub(crate) fn x_built(unit: Option<XBxUnit>) -> Self {
         Self {
             presence: OnceLock::new(),
             contexts: OnceLock::new(),
             build: X_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            pooled,
+            unit,
         }
     }
 }

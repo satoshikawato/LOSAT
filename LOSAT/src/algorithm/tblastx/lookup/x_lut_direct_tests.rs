@@ -1,3 +1,4 @@
+use super::x_bx_pool::XBxPool;
 use super::*;
 
 pub(super) fn frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>, frame: i8) -> QueryFrame {
@@ -44,6 +45,11 @@ fn prepared(queries: &[Vec<QueryFrame>], matrix: ScoringMatrix) -> PreparedLooku
     )
 }
 
+/// A pool of the test's own, never freed (a unit holds it for the process).
+fn own_pool(keeps_all: fn() -> bool) -> &'static XBxPool {
+    Box::leak(Box::new(XBxPool::new(keeps_all)))
+}
+
 /// [`x_build_direct_pooled`] asked for `Int4` hits (no cutoff): the table of every program
 /// before 16-bit hits.
 fn pooled_wide(
@@ -51,11 +57,14 @@ fn pooled_wide(
     threshold: i32,
     matrix: ScoringMatrix,
     parts: usize,
+    unit: &XBxUnit,
 ) -> std::result::Result<BlastAaLookupTable, PreparedLookupQuery> {
-    x_build_direct_pooled(prepared, threshold, matrix, 3, parts, None).map(|table| match table {
-        XBxTable::Wide(table) => table,
-        XBxTable::Narrow(_) => panic!("a build without a cutoff takes Int4 hits"),
-    })
+    x_build_direct_pooled(prepared, threshold, matrix, 3, parts, None, unit).map(
+        |table| match table {
+            XBxTable::Wide(table) => table,
+            XBxTable::Narrow(_) => panic!("a build without a cutoff takes Int4 hits"),
+        },
+    )
 }
 
 fn same(queries: &[Vec<QueryFrame>], threshold: i32, matrix: ScoringMatrix) -> usize {
@@ -313,7 +322,7 @@ fn tblastx_and_tblastn_tables_of_other_matrices_and_word_lengths_equal_the_chain
 // The pooled build: a table built on vectors another table and another build left (cleared
 // and zero-filled as calloc gives them) and with the neighbour lists shared by all threads is
 // the reference table: after a smaller and a larger table, with two tables alive at once, and
-// after the shared lists change key.
+// after the shared lists change key. Two other units are alive, so that the pool keeps sets.
 #[test]
 fn pooled_tables_equal_the_reference_on_kept_vectors() {
     let mut seed = 23u64;
@@ -332,32 +341,37 @@ fn pooled_tables_equal_the_reference_on_kept_vectors() {
         vec![frame(residues(&mut seed, 1_800), vec![], 2)],
         vec![frame(invalid, vec![], 3)],
     ];
+    let pool = own_pool(|| false);
+    let _others = [pool.x_unit(), pool.x_unit()];
     let pooled = |queries: &[Vec<QueryFrame>], threshold: i32, matrix: ScoringMatrix| {
+        let unit = pool.x_unit();
         let reference =
             build_lookup_from_prepared(prepared(queries, matrix), threshold, matrix, 3).0;
-        let table = match pooled_wide(prepared(queries, matrix), threshold, matrix, 1) {
+        let table = match pooled_wide(prepared(queries, matrix), threshold, matrix, 1, &unit) {
             Ok(table) => table,
             Err(_) => panic!("in-place builder declined"),
         };
         x_assert_same_table(&table, &reference);
-        table
+        (table, unit)
     };
     for (queries, threshold) in [(&small, 12), (&large, 11), (&small, 13), (&large, 12)] {
-        let mut table = pooled(queries, threshold, ScoringMatrix::Blosum62);
-        x_give_back_pooled(&mut table);
+        let (mut table, unit) = pooled(queries, threshold, ScoringMatrix::Blosum62);
+        x_give_back_pooled(&mut table, unit);
         assert!(table.backbone.is_empty() && table.overflow.is_empty() && table.pv.is_empty());
     }
-    let mut first = pooled(&large, 12, ScoringMatrix::Blosum62);
-    let mut second = pooled(&small, 12, ScoringMatrix::Blosum62);
-    x_give_back_pooled(&mut first);
-    x_give_back_pooled(&mut second);
+    let (mut first, first_unit) = pooled(&large, 12, ScoringMatrix::Blosum62);
+    let (mut second, second_unit) = pooled(&small, 12, ScoringMatrix::Blosum62);
+    x_give_back_pooled(&mut first, first_unit);
+    x_give_back_pooled(&mut second, second_unit);
+    // Taken by the builds after them, and never more than the other units alive.
+    assert_eq!(XBxUnit::x_state(pool), (2, 2, 2));
     for (queries, threshold, matrix) in [
         (&small, 12, ScoringMatrix::Blosum45),
         (&large, 11, ScoringMatrix::Pam30),
         (&large, 12, ScoringMatrix::Blosum62),
     ] {
-        let mut table = pooled(queries, threshold, matrix);
-        x_give_back_pooled(&mut table);
+        let (mut table, unit) = pooled(queries, threshold, matrix);
+        x_give_back_pooled(&mut table, unit);
     }
 }
 
@@ -448,6 +462,8 @@ fn partitioned_tables_equal_the_reference() {
         .num_threads(4)
         .build()
         .unwrap();
+    let sets = own_pool(|| false);
+    let _other = sets.x_unit();
     pool.install(|| {
         for (queries, threshold, matrix) in [
             (&large, 11, ScoringMatrix::Blosum62),
@@ -463,13 +479,13 @@ fn partitioned_tables_equal_the_reference() {
             let edge = std::ptr::eq(queries, &tiny) || std::ptr::eq(queries, &masked);
             assert!(edge || threshold == 0 || !reference.overflow.is_empty());
             for parts in [2, 3, 4, 7, 8, 1_000] {
-                let mut table =
-                    match pooled_wide(prepared(queries, matrix), threshold, matrix, parts) {
-                        Ok(table) => table,
-                        Err(_) => panic!("in-place builder declined"),
-                    };
+                let unit = sets.x_unit();
+                let built = pooled_wide(prepared(queries, matrix), threshold, matrix, parts, &unit);
+                let Ok(mut table) = built else {
+                    panic!("in-place builder declined");
+                };
                 x_assert_same_table(&table, &reference);
-                x_give_back_pooled(&mut table);
+                x_give_back_pooled(&mut table, unit);
             }
         }
     });
@@ -1420,12 +1436,7 @@ fn spares_serve_the_builds_of_both_widths() {
     x_assert_same_table(&table, &wide);
 }
 
-// The tests below give narrow tables back to the pool, which is shared by the tests of this
-// module: they run one at a time, so that a test finds the narrow sets it left there (no other
-// test builds a narrow table).
-static NARROW_POOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// The parts of the partitioned build the tests try (0: not pooled; 1: pooled, serial).
+/// The parts of the partitioned build the tests try (0: serial with no other unit alive; 1: serial).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1473,11 +1484,11 @@ fn assert_bx_table(what: &str, table: &XBxTable, reference: &BlastAaLookupTable)
     }
 }
 
-/// Gives `table`'s vectors back to the pool.
-fn give_back(table: &mut XBxTable) {
+/// Ends `unit` with the vectors of its `table`.
+fn give_back(table: &mut XBxTable, unit: XBxUnit) {
     match table {
-        XBxTable::Wide(table) => x_give_back_pooled(table),
-        XBxTable::Narrow(table) => x_give_back_pooled16(table),
+        XBxTable::Wide(table) => x_give_back_pooled(table, unit),
+        XBxTable::Narrow(table) => x_give_back_pooled16(table, unit),
     }
 }
 
@@ -1489,8 +1500,8 @@ fn hundredths(table: &BlastAaLookupTable) -> u64 {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:283-358 (cited at
 // `x_build_direct`)
-// BLASTX's table with 16-bit hits: the serial build (not pooled, and pooled) and the partitioned
-// build (2-8 parts, and more parts than cells) give, cell by cell, the table of the reference
+// BLASTX's table with 16-bit hits: the serial build (alone, as in a search on one thread, and with
+// another unit alive, whose pool keeps sets) and the partitioned build (2-8 parts, and more parts than cells) give, cell by cell, the table of the reference
 // builder (count, hit list in order, pv, `longest_chain`, the zero padding after the cells and
 // the overflow), for tables with cells in the overflow array (its cursor over two entries) and
 // several thresholds; the width is chosen from the table's hits per used cell, on both sides of
@@ -1498,7 +1509,6 @@ fn hundredths(table: &BlastAaLookupTable) -> u64 {
 // the lookup query's length, at 65,535 letters (16 bits) and 65,536 (32 bits).
 #[test]
 fn bx_tables_of_u16_hits_equal_the_reference_tables() {
-    let _one_at_a_time = NARROW_POOL.lock().unwrap_or_else(|e| e.into_inner());
     let mut seed = 18u64;
     let mut low_complexity = vec![1u8; 400];
     low_complexity.extend(residues(&mut seed, 60));
@@ -1512,25 +1522,25 @@ fn bx_tables_of_u16_hits_equal_the_reference_tables() {
     ];
     let tiny = vec![vec![frame(residues(&mut seed, 6), vec![], 1)]];
     let masked = vec![vec![frame(residues(&mut seed, 50), vec![(0, 49)], 1)]];
+    let (alone, shared) = (own_pool(|| false), own_pool(|| false));
+    let _other = shared.x_unit();
     let build_with = |queries: &[Vec<QueryFrame>],
                       threshold: i32,
                       parts: usize,
                       cutoff,
                       matrix: ScoringMatrix| {
-        let built = if parts == 0 {
-            x_bx_build_direct(prepared(queries, matrix), threshold, matrix, 3, cutoff)
-        } else {
-            x_build_direct_pooled(
-                prepared(queries, matrix),
-                threshold,
-                matrix,
-                3,
-                parts,
-                cutoff,
-            )
-        };
+        let unit = if parts == 0 { alone } else { shared }.x_unit();
+        let built = x_build_direct_pooled(
+            prepared(queries, matrix),
+            threshold,
+            matrix,
+            3,
+            parts.max(1),
+            cutoff,
+            &unit,
+        );
         match built {
-            Ok(table) => table,
+            Ok(table) => (table, unit),
             Err(_) => panic!("in-place builder declined"),
         }
     };
@@ -1556,7 +1566,7 @@ fn bx_tables_of_u16_hits_equal_the_reference_tables() {
                 let reference = reference(queries, threshold, matrix);
                 overflow_seen |= !reference.overflow.is_empty();
                 let ratio = hundredths(&reference);
-                // `parts` 0: not pooled; 1: pooled, serial; above: partitioned.
+                // `parts` 0: serial, no other unit; 1: serial; above: partitioned.
                 for &parts in PARTS {
                     // A cutoff of 0 chooses 16 bits wherever the query fits; none, 32 bits.
                     for (cutoff, narrow) in [
@@ -1565,7 +1575,8 @@ fn bx_tables_of_u16_hits_equal_the_reference_tables() {
                         (Some(ratio + 1), false),
                         (None, false),
                     ] {
-                        let mut table = build_with(queries, threshold, parts, cutoff, matrix);
+                        let (mut table, unit) =
+                            build_with(queries, threshold, parts, cutoff, matrix);
                         let what = format!(
                             "{matrix:?} threshold {threshold} parts {parts} cutoff {cutoff:?}:"
                         );
@@ -1576,9 +1587,8 @@ fn bx_tables_of_u16_hits_equal_the_reference_tables() {
                         );
                         narrow_built += usize::from(narrow);
                         assert_bx_table(&what, &table, &reference);
-                        if parts > 0 {
-                            give_back(&mut table);
-                        }
+                        give_back(&mut table, unit);
+                        assert_eq!(XBxUnit::x_state(alone), (0, 0, 0), "{what}");
                     }
                 }
             }
@@ -1597,13 +1607,11 @@ fn bx_tables_of_u16_hits_equal_the_reference_tables() {
         assert_eq!(reference.query_length, if narrow { 65_535 } else { 65_536 });
         in_pool(|| {
             for parts in [0, 1, 3] {
-                let mut table = build_with(&block, 13, parts, Some(0), matrix);
+                let (mut table, unit) = build_with(&block, 13, parts, Some(0), matrix);
                 let what = format!("{length} letters, parts {parts}:");
                 assert_eq!(matches!(table, XBxTable::Narrow(_)), narrow, "{what}");
                 assert_bx_table(&what, &table, &reference);
-                if parts > 0 {
-                    give_back(&mut table);
-                }
+                give_back(&mut table, unit);
             }
         });
     }
@@ -1639,43 +1647,153 @@ fn kept_sets_are_taken_by_width() {
 
 // No NCBI counterpart (buffer reuse only): the pool serves builds of both widths in turn: a
 // table of 16-bit hits given back, builds of 32-bit hits, then a build of 16 bits on the kept
-// vectors, each table the reference's. The pool is the process's, which other tests' searches
-// may use at the same time, so the sets it holds are not counted here
-// (`kept_sets_are_taken_by_width` takes sets by width from a pool of its own).
+// vectors, each table the reference's. Three other units are alive, so that both widths are kept.
 #[test]
 fn pools_serve_the_builds_of_both_widths() {
-    let _one_at_a_time = NARROW_POOL.lock().unwrap_or_else(|e| e.into_inner());
     let mut seed = 19u64;
     let queries = vec![vec![frame(residues(&mut seed, 1_500), vec![], 1)]];
     let matrix = ScoringMatrix::Blosum62;
     let reference = reference(&queries, 11, matrix);
-    let build = |cutoff| match x_build_direct_pooled(
-        prepared(&queries, matrix),
-        11,
-        matrix,
-        3,
-        1,
-        cutoff,
-    ) {
-        Ok(table) => table,
-        Err(_) => panic!("in-place builder declined"),
+    let pool = own_pool(|| false);
+    let _others = [pool.x_unit(), pool.x_unit(), pool.x_unit()];
+    let build = |what: &str, cutoff: Option<u64>| {
+        let unit = pool.x_unit();
+        let query = prepared(&queries, matrix);
+        let Ok(mut table) = x_build_direct_pooled(query, 11, matrix, 3, 1, cutoff, &unit) else {
+            panic!("in-place builder declined");
+        };
+        assert_eq!(matches!(table, XBxTable::Narrow(_)), cutoff.is_some());
+        assert_bx_table(what, &table, &reference);
+        give_back(&mut table, unit);
+        XBxUnit::x_state(pool)
     };
-    let XBxTable::Narrow(mut first) = build(Some(0)) else {
-        panic!("a small query takes 16-bit hits");
-    };
-    x_assert_narrow_same_as_wide("first:", &first, &reference);
-    x_give_back_pooled16(&mut first);
-    // Builds of 32-bit hits, which give theirs back too.
+    assert_eq!(build("first:", Some(0)), (3, 1, 1));
+    // The first build of 32-bit hits leaves the narrow set in the pool; the next ones take its own.
     for _ in 0..3 {
-        let mut wide = build(None);
-        assert_bx_table("wide:", &wide, &reference);
-        give_back(&mut wide);
+        assert_eq!(build("wide:", None), (3, 1, 2));
     }
-    // A build of 16 bits on a kept set (the one given back above, unless another test's
-    // search took it).
-    let XBxTable::Narrow(mut second) = build(Some(0)) else {
-        panic!("a small query takes 16-bit hits");
+    // A build of 16 bits on the kept set given back first.
+    assert_eq!(build("second:", Some(0)), (3, 1, 2));
+}
+
+// No NCBI counterpart (buffer reuse only): LOSAT_X_BXPOOLN1's one rule: the pool keeps at most as
+// many sets of table vectors, and of build temporaries, as other units are alive, for tables of
+// both widths; it keeps nothing after the last unit, also when units ended out of order, or
+// without giving their vectors back, and `=0` keeps every set.
+#[test]
+fn the_pool_keeps_no_more_sets_than_other_units_alive() {
+    let mut seed = 29u64;
+    let queries = vec![vec![frame(residues(&mut seed, 400), vec![], 1)]];
+    let matrix = ScoringMatrix::Blosum62;
+    let reference = reference(&queries, 11, matrix);
+    let build = |unit: &XBxUnit, cutoff: Option<u64>| {
+        let query = prepared(&queries, matrix);
+        let Ok(table) = x_build_direct_pooled(query, 11, matrix, 3, 1, cutoff, unit) else {
+            panic!("in-place builder declined");
+        };
+        assert_bx_table("pooled:", &table, &reference);
+        table
     };
-    x_assert_narrow_same_as_wide("second:", &second, &reference);
-    x_give_back_pooled16(&mut second);
+    for cutoff in [None, Some(0)] {
+        for others in [0usize, 1, 3] {
+            let pool = own_pool(|| false);
+            let mut alive: Vec<(XBxTable, XBxUnit)> = (0..others)
+                .map(|_| {
+                    let unit = pool.x_unit();
+                    (build(&unit, cutoff), unit)
+                })
+                .collect();
+            // Units one after the other beside the others: each hands its sets on.
+            for _ in 0..4 {
+                let unit = pool.x_unit();
+                let mut table = build(&unit, cutoff);
+                let (units, temps, tables) = XBxUnit::x_state(pool);
+                assert_eq!(units, others + 1);
+                assert!(temps <= others && tables <= others, "{temps} {tables}");
+                give_back(&mut table, unit);
+                let kept = usize::from(others > 0);
+                assert_eq!(XBxUnit::x_state(pool), (others, kept, kept));
+            }
+            // The others end: the sets go as their number falls.
+            while !alive.is_empty() {
+                let (mut table, unit) = alive.remove(alive.len() / 2);
+                give_back(&mut table, unit);
+                let (units, temps, tables) = XBxUnit::x_state(pool);
+                assert_eq!(units, alive.len());
+                assert!(temps <= units && tables <= units, "{temps} {tables}");
+            }
+            assert_eq!(XBxUnit::x_state(pool), (0, 0, 0));
+            let all = own_pool(|| true);
+            let units: Vec<XBxUnit> = (0..=others).map(|_| all.x_unit()).collect();
+            let tables: Vec<XBxTable> = units.iter().map(|unit| build(unit, cutoff)).collect();
+            for (mut table, unit) in tables.into_iter().zip(units) {
+                give_back(&mut table, unit);
+            }
+            // The builds ran one after the other, so they shared one set of temporaries.
+            assert_eq!(XBxUnit::x_state(all), (0, 1, others + 1));
+        }
+    }
+}
+
+// No NCBI counterpart (buffer reuse only): a unit whose build or search panics ends with the
+// unwinding: the units alive are counted right after it, and nothing stays kept for it.
+#[test]
+fn a_panic_ends_its_unit() {
+    let mut seed = 37u64;
+    let queries = vec![vec![frame(residues(&mut seed, 400), vec![], 1)]];
+    let matrix = ScoringMatrix::Blosum62;
+    let pool = own_pool(|| false);
+    let other = pool.x_unit();
+    let ended = std::panic::catch_unwind(|| {
+        let unit = pool.x_unit();
+        let query = prepared(&queries, matrix);
+        let built = x_build_direct_pooled(query, 11, matrix, 3, 1, None, &unit);
+        assert!(built.is_ok());
+        assert_eq!(XBxUnit::x_state(pool), (2, 1, 0));
+        panic!("a search that panics");
+    });
+    assert!(ended.is_err());
+    assert_eq!(XBxUnit::x_state(pool), (1, 1, 0));
+    drop(other);
+    assert_eq!(XBxUnit::x_state(pool), (0, 0, 0));
+}
+
+// No NCBI counterpart (memoised neighbour lists): the shared lists give back what was made, an
+// empty list too, make each once on one thread, and keep one list a cell for threads that make it
+// at the same time.
+#[test]
+fn shared_lists_keep_one_list_a_cell() {
+    let lists = XSharedLists::new(40);
+    let made = std::sync::atomic::AtomicUsize::new(0);
+    let entries = |idx: usize| {
+        (0..idx as u16 * 3)
+            .map(|at| at ^ 0x5a5a)
+            .collect::<Vec<u16>>()
+    };
+    let make = |idx: usize| {
+        lists.get_or_make(idx, |mut list| {
+            made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            list.extend(entries(idx));
+            list.into_boxed_slice()
+        })
+    };
+    assert!((0..40).all(|idx| lists.get(idx).is_none()));
+    for _ in 0..2 {
+        assert_eq!(make(0), &[] as &[u16]);
+        assert_eq!(make(7), &entries(7)[..]);
+    }
+    assert_eq!(made.load(std::sync::atomic::Ordering::Relaxed), 2);
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for idx in 0..39 {
+                    assert_eq!(make(idx), &entries(idx)[..]);
+                }
+            });
+        }
+    });
+    let at = |idx: usize| lists.get(idx).map(<[u16]>::as_ptr);
+    assert!((0..39).all(|idx| at(idx) == Some(make(idx).as_ptr())));
+    assert!(lists.get(39).is_none());
 }

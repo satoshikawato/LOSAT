@@ -7617,8 +7617,11 @@ fn source_shown(
             // Blast-def-lines (`ParsedSubject::heading_of_bioseq`): `>Subject_1 s1 subject one`
             // for a `-subject` Bioseq of `lcl|Subject_1`, where one without them has
             // `> s1 subject one`.
-            if source.builds_deflines(SubjectRead::Extracts(scope)) {
-                Arc::make_mut(&mut subject).set_binary_lines(true);
+            // One whose set holds no line is written as one without them, and the lines that the
+            // report reads (`OwnLines`) say which title the heading shows.
+            if let Ok(own) = records.own_lines.binary_search_by_key(&at, |own| own.at) {
+                let own_title = records.own_lines[own].own_title;
+                Arc::make_mut(&mut subject).set_binary_lines(own_title);
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273

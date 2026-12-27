@@ -3664,7 +3664,9 @@ fn a_record_that_holds_binary_definition_lines_has_their_heading() {
                 Err(UnknownEncoding),
                 Err(UnknownEncoding),
             ));
-        subject.set_binary_lines(binary);
+        if binary {
+            subject.set_binary_lines(true);
+        }
         subject
     };
     let heading = |subject: &ParsedSubject| subject.heading(false, false, None).unwrap();

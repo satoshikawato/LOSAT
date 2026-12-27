@@ -1938,6 +1938,113 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
     assert_eq!(heading(1), (true, "> s2 subject one\n".to_owned()));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2273,2368-2463
+/// The heading that LOSAT writes of a `-subject` Bioseq `lcl|Subject_1` with one definition line of
+/// its own (`source_shown`) is the one that NCBI writes of the line wherever `OwnLines::heading`
+/// lets the report write it: the id in the lines' branch and the line's title, which is the
+/// Bioseq's title descriptor as it is, or the title that NCBI generates (two spaces are one there)
+/// for a line without a title and for one that has just that title. A line of another title is
+/// refused, and a set without a line leaves the branch of a Bioseq without lines.
+#[test]
+fn the_heading_of_own_lines_is_that_of_the_line_where_it_is_written() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    const DESCRIPTOR: &str = "s1  subject one";
+    // A Blast-def-line-set with the line of `lcl|Subject_1` titled `title` (indefinite lengths).
+    let octets = |line: Option<Option<&str>>| {
+        let mut ber = vec![0x30, 0x80];
+        if let Some(title) = line {
+            ber.extend([0x30, 0x80]);
+            if let Some(title) = title {
+                ber.extend([0xA0, 0x80, 0x1A, u8::try_from(title.len()).unwrap()]);
+                ber.extend(title.as_bytes());
+                ber.extend([0, 0]);
+            }
+            ber.extend([0xA1, 0x80, 0x30, 0x80, 0xA0, 0x80, 0xA1, 0x80, 0x1A, 9]);
+            ber.extend(b"Subject_1");
+            ber.extend([0; 8]);
+            ber.extend([0xA2, 0x80, 2, 1, 0, 0, 0, 0, 0]);
+        }
+        ber.extend([0, 0]);
+        ber.iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>()
+    };
+    // The heading with the branch it takes, and whether the report may write it (`None`: no line).
+    let heading = |line: Option<Option<&str>>| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_1\" }}, descr {{ user {{ type str \
+             \"ASN1_BlastDefLine\", data {{ {{ label str \"ASN1_BlastDefLine\", num 1, data oss \
+             {{ '{}'H }} }} }} }}, title \"{DESCRIPTOR}\" }}, inst {{ repr raw, mol na, length 4, \
+             seq-data iupacna \"ACGT\" }} }}",
+            octets(line)
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.expect("a Bioseq");
+        let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
+        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let mut sources = [SubjectSource::Bioseq(0)];
+        let lines = LinesRead {
+            heading: true,
+            ..LinesRead::default()
+        };
+        let read = TitlesRead::Shown {
+            shown: &[true],
+            reads_lines: true,
+            lines: &|_| lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        };
+        let mut records = BioseqRecords::of(
+            &sources,
+            &scope,
+            false,
+            false,
+            false,
+            PAIRWISE_FORMATS,
+            read,
+        )
+        .expect("records");
+        let no_list: [&[u8]; 0] = [];
+        let written = records.own_lines.first().map(|own| {
+            let bytes = own.heading(&no_list).expect("no string throws");
+            bytes.unlisted
+        });
+        let shown = source_shown(
+            &mut sources[0],
+            0,
+            None,
+            &mut records,
+            &scope,
+            None,
+            false,
+            false,
+            false,
+        )
+        .expect("a shown subject");
+        let subject = shown.parsed.expect("a record subject");
+        let lines = subject.heading(false, false, None).unwrap().unwrap();
+        let bioseq = subject.heading_of_bioseq();
+        (String::from_utf8(lines).unwrap(), bioseq, written)
+    };
+    let generated = ">Subject_1 s1 subject one\n".to_owned();
+    for (title, expected) in [
+        (Some(DESCRIPTOR), format!(">Subject_1 {DESCRIPTOR}\n")),
+        (None, generated.clone()),
+        (Some(""), generated.clone()),
+        (Some("s1 subject one"), generated),
+    ] {
+        let of_line = heading(Some(title));
+        assert_eq!(of_line, (expected, false, Some(true)), "{title:?}");
+    }
+    assert_eq!(heading(Some(Some("s1 subject two"))).2, Some(false));
+    assert_eq!(heading(None), ("> s1 subject one\n".to_owned(), true, None));
+}
+
 /// The pre-pass (`other_query_rows`) keeps a query row of the other molecule than the section's
 /// rows even where no subject is of the other molecule than that row: in a BLASTP section
 /// (`rows_protein`) whose only subject is a nucleotide query's record (`SubjectSource::Query`), the
@@ -3452,7 +3559,7 @@ fn own_lines_of_two(at: usize) -> OwnLines {
         links: None,
         show_gis: false,
     };
-    OwnLines::new(at, set, line("A00001"), &titles, true, shown)
+    OwnLines::new(at, set, line("A00001"), (b"a", &titles), true, shown)
 }
 
 /// `plan_hit_lists` of a Bioseq with definition lines of its own (`A00001.1` and `A00002.1`; the

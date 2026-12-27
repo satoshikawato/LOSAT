@@ -1841,7 +1841,9 @@ fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_
     let title = &b"s1 subject one"[..];
     let heading = |binary_lines: bool| {
         let mut record = crate::report::db_subject::ParsedSubject::of_record(&believed, title);
-        record.set_binary_lines(binary_lines);
+        if binary_lines {
+            record.set_binary_lines(true);
+        }
         assert!(record.shown_as_record());
         let mut out = Vec::new();
         write_blastx_pairwise_report(

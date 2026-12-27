@@ -3049,7 +3049,7 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     );
     let own = |lines: &[BlastDefline], of: &[&str], shown| {
         let (set, bioseq) = (DeflineSet::from(lines.to_vec()), titled(None, line(of)));
-        OwnLines::new(0, set, bioseq, &titles, true, shown)
+        OwnLines::new(0, set, bioseq, (b"subject one", &titles), true, shown)
     };
     let no_list: [&[u8]; 0] = [];
     let describes = |lines: &[BlastDefline], aln_id: &str, of: &[&str], shown| {
@@ -3109,17 +3109,18 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     ));
     assert!(!heads(&[line(&s1), line(&s1)], &s1, text));
     assert!(!heads(&[line(&s2)], &s1, text));
-    // The two branches' ids: a `lcl|Subject_` id is shown, a bare `>` has no space after it, a
-    // line without a GI has an anchor with the id's version.
+    // LOSAT writes the Bioseq in the lines' branch too, with its bytes of a `lcl|Subject_` id
+    // (shown), of a `gnl|BL_ORD_ID` id (a bare `>` without a space after it) and of the anchor
+    // (with the id's version).
     let subject = ["lcl|Subject_1"];
-    assert!(!heads(&[line(&subject)], &subject, text));
-    assert!(!heads(&[line(&subject)], &subject, html));
+    assert!(heads(&[line(&subject)], &subject, text));
+    assert!(heads(&[line(&subject)], &subject, html));
     assert!(describes(&[line(&subject)], subject[0], &subject, text));
     let ordinal = ["gnl|BL_ORD_ID|1"];
-    assert!(!heads(&[line(&ordinal)], &ordinal, text));
+    assert!(heads(&[line(&ordinal)], &ordinal, text));
     assert!(heads(&[line(&ordinal)], &ordinal, html));
     assert!(heads(&ref_line, &with_gi[1..], text));
-    assert!(!heads(&ref_line, &with_gi[1..], html));
+    assert!(heads(&ref_line, &with_gi[1..], html));
     assert!(heads(&gi_line, &with_gi, html));
     assert!(heads(&ref_line, &with_gi, text));
     assert!(!heads(&ref_line, &with_gi, gis));
@@ -3153,7 +3154,7 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
 }
 
 /// `heads_as_the_bioseq` answers for a line of the Bioseq's own Seq-ids without writing both ids
-/// (`-html`: without the links): always as the comparison of what the two branches write does
+/// (`-html`: without the links): always as the comparison of what the heading writes of both does
 /// (`writes_the_same_id`), over ids of every kind, taxids, `-show_gis` and the registries, one that
 /// throws among them.
 #[test]
@@ -3215,7 +3216,7 @@ fn a_heading_of_the_bioseqs_ids_is_known_without_its_links() {
             {
                 for taxid in [None, Some(0), Some(9606)] {
                     let (line, bioseq) = (line(of_line, taxid), line(of_bioseq, None));
-                    let same = heads_as_the_bioseq(&line, &bioseq, &titles, shown);
+                    let same = heads_as_the_bioseq(&line, &bioseq, (&titles, false), shown);
                     assert_eq!(
                         same,
                         writes_the_same_id(&line, &bioseq, shown),
@@ -3227,9 +3228,11 @@ fn a_heading_of_the_bioseqs_ids_is_known_without_its_links() {
         }
     }
     assert!(known[0] > 0 && known[1] > 0, "{known:?}");
-    // Other bytes in the two branches, which a registry that throws never writes.
+    // The Bioseq is written in the branch of the lines, where a `lcl|Subject_` id is shown; a
+    // registry that throws ends the heading of both.
     let subject = line(&["lcl|Subject_1"], None);
-    for (links, same) in [
+    let other = line(&["lcl|Subject_2"], None);
+    for (links, others) in [
         (None, false),
         (Some(&registries[0]), false),
         (throwing, true),
@@ -3238,10 +3241,9 @@ fn a_heading_of_the_bioseqs_ids_is_known_without_its_links() {
             links,
             show_gis: false,
         };
-        assert_eq!(
-            heads_as_the_bioseq(&subject, &subject, &titles, shown),
-            same
-        );
+        let titles = (&titles, false);
+        assert!(heads_as_the_bioseq(&subject, &subject, titles, shown));
+        assert_eq!(heads_as_the_bioseq(&subject, &other, titles, shown), others);
     }
 }
 
@@ -3271,7 +3273,7 @@ fn own_lines_under_lists_are_the_bioseqs_or_refused() {
             links: None,
             show_gis,
         };
-        OwnLines::new(0, set, line(of), &titles, true, shown)
+        OwnLines::new(0, set, line(of), (b"subject one", &titles), true, shown)
     };
     let bytes = |bytes: Option<LineBytes>| bytes.map(|bytes| (bytes.unlisted, bytes.listed));
     let heading = |own: OwnLines, list: &[&str]| bytes(own.heading(list));

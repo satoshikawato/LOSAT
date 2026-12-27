@@ -151,10 +151,22 @@ struct RequestRecord {
     /// Whether the reports show it as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).
     local: bool,
-    /// Whether its Bioseq holds binary definition lines (`set_binary_lines`), which
-    /// `CSeqDB::ExtractBlastDefline` returns for its handle: its heading is that of a Bioseq with
-    /// Blast-def-lines (`heading_of_bioseq`).
-    binary_lines: bool,
+    /// How its heading is written.
+    heading: RecordHeading,
+}
+
+/// How the heading of a `-subject` record is written, by the binary definition lines that its
+/// Bioseq holds ([`ParsedSubject::set_binary_lines`]), which `CSeqDB::ExtractBlastDefline` returns
+/// for its handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordHeading {
+    /// As a Bioseq without Blast-def-lines, which it is (`heading_of_bioseq`).
+    Bioseq,
+    /// As a Bioseq with Blast-def-lines, with its generated title: that of a line without a title,
+    /// and of one whose title is the generated one.
+    Lines,
+    /// As a Bioseq with Blast-def-lines, with its own title, which is that of each line.
+    LinesOwnTitle,
 }
 
 /// Whose "use this seqid" list a subject has, and which parts of a pairwise report read it.
@@ -5666,7 +5678,7 @@ impl ParsedSubject {
             source: SourceTaxname::Unnamed,
             record: Some(RequestRecord {
                 local: ids.subject_local(),
-                binary_lines: false,
+                heading: RecordHeading::Bioseq,
             }),
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
@@ -5741,11 +5753,17 @@ impl ParsedSubject {
         self.record.is_some_and(|record| record.local)
     }
 
-    /// Marks whether this record's Bioseq holds binary definition lines (`holds`;
-    /// `Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`).
-    pub fn set_binary_lines(&mut self, holds: bool) {
+    /// Marks this record as one whose Bioseq holds binary definition lines
+    /// (`Bioseq::binary_deflines`), which decides its heading (`heading_of_bioseq`). `own_title`:
+    /// whether the title of every line is this record's own; else its heading generates the title
+    /// (`heading_generates`), and the caller writes only lines that show it.
+    pub fn set_binary_lines(&mut self, own_title: bool) {
         if let Some(record) = &mut self.record {
-            record.binary_lines = holds;
+            record.heading = if own_title {
+                RecordHeading::LinesOwnTitle
+            } else {
+                RecordHeading::Lines
+            };
         }
     }
 
@@ -5756,9 +5774,11 @@ impl ParsedSubject {
     /// binary definition lines (`set_binary_lines`). `CSeqDB::ExtractBlastDefline` returns those
     /// that a request Bioseq holds, so the heading of one that holds them takes the branch of the
     /// Blast-def-lines, as a database sequence's does (`heading`). LOSAT's line of such a record
-    /// is still the Bioseq's own ids and title, not those of its binary lines.
+    /// is still the Bioseq's own ids and title, not those of its binary lines
+    /// (blast_formatter's `OwnLines` refuses the lines whose bytes are others).
     pub fn heading_of_bioseq(&self) -> bool {
-        self.record.is_some_and(|record| !record.binary_lines)
+        self.record
+            .is_some_and(|record| record.heading == RecordHeading::Bioseq)
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
@@ -7874,9 +7894,13 @@ impl ParsedSubject {
     /// Whether the heading shows the generated title for a definition line with the title
     /// `title` (`x_FillAlnDispParams`: an empty one; every line of a Bioseq without
     /// Blast-def-lines, `heading_of_bioseq`, whose title is the record's own, as
-    /// `heading_skipped_id` has it).
+    /// `heading_skipped_id` has it; that of a record with binary definition lines whose titles are
+    /// not all the record's own, `set_binary_lines`).
     fn heading_generates(&self, title: &[u8]) -> bool {
-        title.is_empty() || self.heading_of_bioseq()
+        title.is_empty()
+            || self
+                .record
+                .is_some_and(|record| record.heading != RecordHeading::LinesOwnTitle)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981

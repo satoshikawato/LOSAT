@@ -4661,56 +4661,39 @@ pub(super) struct ShownIds<'a> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2221,2250-2273
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2308-2361,2413-2463
-/// Whether outfmt 0's heading writes the bytes of the Bioseq `bioseq` (a line of its Seq-ids
-/// alone, titled `titles`) of its definition line `line` alone: the title is the Bioseq's (as an
-/// unset or empty one is) and the id has the same bytes in NCBI's two branches. The lines' branch
-/// shows a `lcl|Subject_` id that the Bioseq's leaves out (`defline_set::alignment_line_id`),
-/// writes the space before the title without `-html` only after an id or a GI, and under `-html`
-/// links with the line's taxid and anchors with the id's version (`HtmlHeading::line_id`).
+/// Whether outfmt 0's heading writes of the definition line `line` alone the bytes that LOSAT
+/// writes of the Bioseq `bioseq` (a line of its Seq-ids alone, titled `titles`), which it writes in
+/// the lines' branch too (`ParsedSubject::set_binary_lines`): the id has the same bytes, and the
+/// title is the Bioseq's own title descriptor where each of its lines has that title
+/// (`own_title`), else its generated title (as an unset or empty one is).
 fn heads_as_the_bioseq(
     line: &crate::seqid::BlastDefline,
     bioseq: &crate::seqid::BlastDefline,
-    titles: &BioseqTitles,
+    (titles, own_title): (&BioseqTitles, bool),
     shown: ShownIds<'_>,
 ) -> bool {
-    use crate::report::html_ids::anchor;
     let titled = match line.title.as_deref() {
         None | Some([]) => true,
-        Some(title) => titles.title(false).is_ok_and(|made| made.text == title),
+        Some(title) => {
+            own_title
+                || titles
+                    .title(false)
+                    .is_ok_and(|generated| generated.text == title)
+        }
     };
     if !titled {
         return false;
     }
-    if line.ids == bioseq.ids {
-        // The id, the GI and the ids of the link are the same: the id's text differs only by the
-        // branch, the link by the taxid and the anchor by the version.
-        let mut text = Vec::new();
-        let same_text =
-            crate::seqid::defline_set::line_id_is_a_records(line, shown.show_gis, &mut text);
-        if shown.links.is_none() {
-            return same_text && !text.is_empty();
-        }
-        let anchored = |id: &ParsedSeqId, with_version: bool| {
-            let mut out = Vec::new();
-            anchor(line.gi(), id, with_version, &mut out);
-            out
-        };
-        // The links are made only where one of them can differ. A registry that throws ends both.
-        if same_text
-            && line.taxid.unwrap_or(0) == bioseq.taxid.unwrap_or(0)
-            && line
-                .display_id()
-                .is_some_and(|id| anchored(id, true) == anchored(id, false))
-        {
-            return true;
-        }
+    // Equal Seq-ids give the same id, GI and anchor, and a link that only the taxid can change.
+    let same_taxid = || line.taxid.unwrap_or(0) == bioseq.taxid.unwrap_or(0);
+    if line.ids == bioseq.ids && !line.ids.is_empty() && (shown.links.is_none() || same_taxid()) {
+        return true;
     }
     writes_the_same_id(line, bioseq, shown)
 }
 
-/// Whether outfmt 0's heading writes the same bytes, up to the title, of the definition line
-/// `line` in the lines' branch and of the Bioseq `bioseq` in the Bioseq's
-/// (`heads_as_the_bioseq`): the ids written by both and compared.
+/// Whether outfmt 0's heading writes the same bytes, up to the title, of the definition lines
+/// `line` and `bioseq` (`heads_as_the_bioseq`): the ids written of both and compared.
 fn writes_the_same_id(
     line: &crate::seqid::BlastDefline,
     bioseq: &crate::seqid::BlastDefline,
@@ -4724,8 +4707,8 @@ fn writes_the_same_id(
     let Some(links) = links else {
         let (mut of_line, mut of_bioseq) = (Vec::new(), Vec::new());
         alignment_line_id(line, show_gis, false, &mut of_line);
-        alignment_line_id(bioseq, show_gis, true, &mut of_bioseq);
-        return !of_line.is_empty() && of_line == of_bioseq;
+        alignment_line_id(bioseq, show_gis, false, &mut of_bioseq);
+        return of_line == of_bioseq;
     };
     let report = HtmlReport::new(links, std::iter::empty());
     let posts = std::cell::RefCell::default();
@@ -4736,16 +4719,16 @@ fn writes_the_same_id(
         posts: &posts,
     };
     // `None` where the registry throws: the heading is not written then.
-    let written = |of: &crate::seqid::BlastDefline, display: &ParsedSeqId, record: bool| {
+    let written = |of: &crate::seqid::BlastDefline, display: &ParsedSeqId| {
         let mut out = Vec::new();
         let taxid = of.taxid.unwrap_or(0);
-        let id = |out: &mut Vec<u8>| alignment_line_id(of, show_gis, record, out);
+        let id = |out: &mut Vec<u8>| alignment_line_id(of, show_gis, false, out);
         heading
-            .line_id(&of.ids, display, of.gi(), taxid, !record, id, &mut out)
+            .line_id(&of.ids, display, of.gi(), taxid, true, id, &mut out)
             .ok()
             .map(|_| out)
     };
-    written(line, line_id, false) == written(bioseq, bioseq_id, true)
+    written(line, line_id) == written(bioseq, bioseq_id)
 }
 
 /// The own definition lines of a subject Bioseq of which an outfmt 0 to 4 report writes
@@ -4759,6 +4742,10 @@ pub(super) struct OwnLines {
     set: crate::seqid::defline_set::DeflineSet,
     /// The Bioseq's Seq-ids, as a line of them alone.
     bioseq: crate::seqid::BlastDefline,
+    /// Whether the title of every line is the Bioseq's own title descriptor, not empty: the
+    /// heading writes it as it is, else the title that NCBI generates of the Bioseq
+    /// (`ParsedSubject::set_binary_lines`).
+    pub(super) own_title: bool,
     /// Whether each line alone gives the heading's bytes (`heads_as_the_bioseq`; none where no
     /// heading reads the lines).
     heads: Vec<bool>,
@@ -4803,12 +4790,13 @@ impl LineBytes {
 impl OwnLines {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:484-494
     /// The lines `set` (at least one) of the Bioseq of subject index `at`, whose Seq-ids are
-    /// those of `bioseq` and whose titles `titles`; `heading`: whether a heading reads them.
+    /// those of `bioseq`, whose title descriptor is `title` (empty: none) and whose generated
+    /// titles are `titles`; `heading`: whether a heading reads them.
     pub(super) fn new(
         at: usize,
         set: crate::seqid::defline_set::DeflineSet,
         bioseq: crate::seqid::BlastDefline,
-        titles: &BioseqTitles,
+        (title, titles): (&[u8], &BioseqTitles),
         heading: bool,
         shown: ShownIds<'_>,
     ) -> Self {
@@ -4819,9 +4807,12 @@ impl OwnLines {
                 links.description_link_takes_taxid(&bioseq.ids, display, taxid.unwrap_or(0))
             })
         });
-        let heads = |line| heads_as_the_bioseq(line, &bioseq, titles, shown);
+        let own_title = !title.is_empty()
+            && (set.deflines.iter()).all(|line| line.title.as_deref() == Some(title));
+        let heads = |line| heads_as_the_bioseq(line, &bioseq, (titles, own_title), shown);
         Self {
             at,
+            own_title,
             heads: if heading {
                 set.deflines.iter().map(heads).collect()
             } else {
@@ -5262,7 +5253,8 @@ impl BioseqRecords {
                             ..Default::default()
                         };
                         let heading = read.heading;
-                        let own = OwnLines::new(index, set, own, titles, heading, as_shown);
+                        let own =
+                            OwnLines::new(index, set, own, (title, titles), heading, as_shown);
                         records.own_lines.push(own);
                     }
                     None

@@ -36,12 +36,12 @@
 //! error (the diagnostics, its first format's posts), the format's receiver
 //! (`ReportOutputs::later_warnings`, which LOSAT Web adds to stream 3 after the diagnostics), goes
 //! to `<out>.<n>.posts` where it is not empty, and the lines of it that the diagnostics hold too
-//! (`LaterPosts::copies`) to `<out>.<n>.copied`, likewise. Where the caller has the format's whole standard
-//! error in place of it (`LaterPosts::alone`: the format ended in its run alone, the archive's in
-//! `rerun_archives`, or the call's first format did), it goes to `<out>.<n>.rerun` and, of it, what
-//! its reports write to `<out>.<n>.rerun_posts`, each also where it is empty. A
-//! failed call has its error also in `<out>.error`, and `<out>.silent` where the run ended without a post
-//! (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
+//! (`LaterPosts::copies`) to `<out>.<n>.copied`, likewise. Where the caller has the format's
+//! whole standard error in place of it (`LaterPosts::alone`: the format ended in its run alone, the
+//! archive's in `rerun_archives`, or the call's first format did), it goes to `<out>.<n>.rerun`
+//! and, of it, what its reports write to `<out>.<n>.rerun_posts`, each also where it is empty. A
+//! failed call has its error also in `<out>.error`, and `<out>.silent` where the run ended without
+//! a post (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
 //! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
 //! check of the records for the formats (`run`'s) comes before the call, as the adapter makes none
 //! of the library's.

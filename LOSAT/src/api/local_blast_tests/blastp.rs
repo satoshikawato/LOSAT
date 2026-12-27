@@ -1809,17 +1809,11 @@ fn write_protein_database(path: &Path, mut fasta: &[u8]) {
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
-// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
-// that line ends and the formats of the other lines are written whole, the later queries too: the
-// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
-// in the call's first line before 8. The third database's one record, whose title is punctuation
-// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
-// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
-// line RG-XT X7-2h unit U1b).
-#[test]
-fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
-    let directory = temp_path("round_two_title");
+/// A directory of its own, `name`, with the database `z` of one record, whose title is punctuation
+/// only (LOSAT refuses it in outfmt 0), and the database list `xpP vpP z`: round 2 of the query of
+/// `pq_1.faa` finds the record, round 1 does not.
+fn round_two_title_database(name: &str) -> (PathBuf, String) {
+    let directory = temp_path(name);
     std::fs::create_dir_all(&directory).unwrap();
     let third = directory.join("z");
     write_protein_database(
@@ -1832,6 +1826,20 @@ fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
         multidb_volumes(&["xpP", "vpP"]),
         third.to_str().unwrap()
     );
+    (directory, database)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
+// that line ends and the formats of the other lines are written whole, the later queries too: the
+// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
+// in the call's first line before 8. The third database's one record, whose title is punctuation
+// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
+// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
+// line RG-XT X7-2h unit U1b).
+#[test]
+fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
+    let (directory, database) = round_two_title_database("round_two_title");
     // Two queries.
     let argv = [
         "losat",
@@ -1856,6 +1864,48 @@ fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
         for formats in [[(whole, false), ("0", true)], [("0", true), (whole, false)]] {
             assert_formats_as_alone(&argv, &formats);
             assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+// The formats' receivers in such a call, whose first line goes on with a format that stands after
+// one of a line apart: outfmt 0 fails alone in round 2, outfmt 8 is searched apart from there, and
+// outfmt 6 or 7 writes the first line. Its warnings of round 2 go to the call's diagnostics, and its
+// receiver notes them as copies (`LaterPosts::copied`), so the lines of each format's run alone are
+// the diagnostics without the copies and the format's receiver, also those of outfmt 8, which the
+// call wrote whole before it (LOSAT Web's stream 3 holds each line as often as the format whose run
+// writes it most).
+#[test]
+fn the_first_lines_format_after_one_of_a_line_apart_has_its_lines_once() {
+    let (directory, database) = round_two_title_database("round_two_receivers");
+    for query in ["pq_1.faa", "pq_11.faa"] {
+        let query = format!("tests/db_search/multidb/{query}");
+        let mut argv = vec!["losat", "psiblast", "-query", &query, "-db", &database];
+        argv.extend(["-num_iterations", "2", "-evalue", "1e-30"]);
+        for formats in [
+            &["0", "8", "6"][..],
+            &["0", "8", "7"],
+            &["0", "9", "6", "7"],
+            &["0", "6", "8"],
+        ] {
+            let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+            let (refused, _) = assert_marked_receivers_as_alone(&argv, &marked);
+            let stops: Vec<bool> = refused.iter().map(Option::is_some).collect();
+            assert!(stops[0], "{formats:?}: outfmt 0 fails alone");
+            assert!(!stops[1..].contains(&true), "{formats:?}: {refused:?}");
+            let mut later = vec![Vec::new(); formats.len()];
+            let called = search_called(&argv, &marked, false, Some(&mut later), None);
+            let writer = formats
+                .iter()
+                .position(|outfmt| ["6", "7"].contains(outfmt));
+            let copies = called.received[writer.unwrap()].copies();
+            let copies = String::from_utf8(copies.collect::<Vec<_>>().concat()).unwrap();
+            assert!(
+                copies.contains("resetting to default value"),
+                "{query} {formats:?}: the diagnostics {:?} hold the copies {copies:?}",
+                String::from_utf8_lossy(&called.posts)
+            );
         }
     }
     std::fs::remove_dir_all(&directory).unwrap();

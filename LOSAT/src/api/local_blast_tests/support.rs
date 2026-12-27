@@ -485,9 +485,9 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
 /// The library call of `argv` with `formats` (the first one the argv's, each later one failing
 /// alone, as LOSAT Web's calls are), whose receivers take each format's lines
 /// (`ReportOutputs::later_warnings`): the call's diagnostics hold the lines that a receiver notes
-/// as copies (`LaterPosts::copies`); those without them are the lines that the run of every format writes, and those
-/// with a format's receiver are the lines of that format's run alone (multisets of lines), which
-/// ends as the call ends that format. Gives each format's refusal and receiver.
+/// as copies (`LaterPosts::copies`); those without them are the lines that the run of every format
+/// writes, and those with a format's receiver are the lines of that format's run alone (multisets
+/// of lines), which ends as the call ends that format. Gives each format's refusal and receiver.
 pub(super) fn assert_receivers_as_alone(
     argv: &[&str],
     formats: &[&str],

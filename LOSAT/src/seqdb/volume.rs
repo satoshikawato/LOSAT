@@ -2,6 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::column::{self, Column, MASK_DATA_TITLE};
@@ -46,7 +47,18 @@ pub struct Volume {
     /// The failure of NCBI's OID list that a search meets at its first read of a sequence
     /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
+    /// Whether a read of a header of the volume failed, and no failed RPS batch took it yet
+    /// (`Volume::failed_header_read`, `Volume::take_header_read_failed`): NCBI built its OID list
+    /// before it.
+    header_read_failed: AtomicBool,
 }
+
+// Every read of a sequence or header indexes the volumes, one multiplication by this size:
+// a field that takes the size past it costs each of them another instruction. Asserted on Linux
+// alone: `PathBuf` (Windows) and `Mutex` (macOS) have other sizes elsewhere. The unit tests' build
+// has fields of its own.
+#[cfg(all(target_os = "linux", target_pointer_width = "64", not(test)))]
+const _: () = assert!(std::mem::size_of::<Volume>() == 568);
 
 /// The most files that the opening of a database keeps open for one volume: its index file
 /// (`.nin` or `.pin`), from which the offset arrays are read by position (`IndexFile::open`); the
@@ -240,6 +252,7 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
+            header_read_failed: AtomicBool::new(false),
         }
     }
 
@@ -1530,26 +1543,34 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2316
     /// The encoded `Blast-def-line-set` of the sequence `oid` (volume-relative;
-    /// `with_header_record`'s).
+    /// `read_header_record`'s: a read again for a post, after NCBI's own).
     pub fn header_bytes(&self, oid: u32) -> Result<Vec<u8>, SeqDbError> {
-        self.with_header_record(oid, |record, _| Ok(record.to_vec()))
+        self.read_header_record(oid, &self.hdr, |record, _| Ok(record.to_vec()))
     }
 
     /// `read` of the encoded `Blast-def-line-set` of the sequence `oid` (volume-relative) and the
     /// path of the header file, which the messages of its decode name: the open file's own, not a
     /// name built again for each record. The record is lent from the thread's buffer of the reads
     /// of a range (`DbFile::with_range`): a read of one header per sequence allocates no record.
+    /// The reads that stand for NCBI's own `GetHdr` and `GetSeqIDs` (`header`, `defline_set`,
+    /// `header_set_in`, `line_read`) come here, and only here a failure marks the volume
+    /// (`failed_header_read`): `read` holds the whole of such a read, its filter of the lines too.
     fn with_header_record<T>(
         &self,
         oid: u32,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
         self.read_header_record(oid, &self.hdr, read)
+            .map_err(|error| self.failed_header_read(error))
     }
 
-    /// `with_header_record`'s read of the record from the header file of `slot`, opened there at
-    /// its first read: the volume's own (`hdr`), which stays open as NCBI's does, or that of a
-    /// check that closes it again (`stored_deflines`).
+    /// `with_header_record`'s read of the record without the mark, from the header file of `slot`,
+    /// opened there at its first read: the volume's own (`hdr`), which stays open as NCBI's does,
+    /// or that of a check that closes it again (`stored_deflines`). LOSAT's own reads that NCBI
+    /// does not make come here, such as those of the titles and the taxids (`deflines`,
+    /// `defline_taxids` and the visits), with which LOSAT looks through a database before its
+    /// search. `deflines`, `defline_taxids` and their two visits answer an error for every record
+    /// with parsed Seq-ids.
     fn read_header_record<T>(
         &self,
         oid: u32,
@@ -1602,7 +1623,7 @@ impl Volume {
 
     /// The `taxid` of each definition line of the sequence `oid` (volume-relative), 0 for none.
     pub fn defline_taxids(&self, oid: u32) -> Result<Vec<i32>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, &self.hdr, |record, path| {
             self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
         })
     }
@@ -1692,6 +1713,34 @@ impl Volume {
             lists,
             volume_start,
         });
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // NCBI's readers of a header (`GetHdr`, `GetSeqIDs`, `GetBioseq`) build the OID list
+    // (`x_GetOidList`) before `x_GetFilteredHeader` filters its lines, which may throw (an id
+    // list's test of a Seq-id, `filter::line_mask`): the lines of the alias files' id lists come
+    // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
+    // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
+    /// The `error` of a read that stands for NCBI's of a header (one that cannot be read or
+    /// decoded, or whose lines the volume cannot filter), after the mark that NCBI built the OID
+    /// list before it, which the database asks its volumes for (`SeqDb::take_cerr`). Called by
+    /// `with_header_record` alone, on its cold path: a read that succeeds tests nothing for the
+    /// mark, and LOSAT's own reads (`read_header_record`) set none.
+    #[cold]
+    #[inline(never)]
+    fn failed_header_read(&self, error: SeqDbError) -> SeqDbError {
+        self.header_read_failed.store(true, Ordering::Relaxed);
+        error
+    }
+
+    /// Whether a read of a header of the volume failed since the last `take_header_read_failed`.
+    pub(super) fn header_read_failed(&self) -> bool {
+        self.header_read_failed.load(Ordering::Relaxed)
+    }
+
+    /// `header_read_failed`, cleared.
+    pub(super) fn take_header_read_failed(&self) -> bool {
+        self.header_read_failed.swap(false, Ordering::Relaxed)
     }
 
     /// Whether the alias files attached id lists to this volume (`m_VolumeGiLists` not empty).
@@ -1932,13 +1981,15 @@ impl Volume {
             let kept = self.with_header_record(oid, holds_a_seqid)?;
             return Ok((kept, false));
         }
-        let set = self.with_header_record(oid, decode_full)?;
-        let kept = self.filtered_mask(oid, &set)?.is_some_and(|mask| {
-            mask.iter()
-                .zip(&set.deflines)
-                .any(|(&keep, defline)| keep && !defline.ids.is_empty())
-        });
-        Ok((kept, set.utf8))
+        self.with_header_record(oid, |record, path| {
+            let set = decode_full(record, path)?;
+            let kept = self.filtered_mask(oid, &set)?.is_some_and(|mask| {
+                mask.iter()
+                    .zip(&set.deflines)
+                    .any(|(&keep, defline)| keep && !defline.ids.is_empty())
+            });
+            Ok((kept, set.utf8))
+        })
     }
 
     /// `decoded`, the definition lines of `record` (one sequence's header), without those
@@ -1981,7 +2032,7 @@ impl Volume {
     /// no list's rule and no erasure of model lines, as NCBI reads the volume searched bare
     /// (`SeqDb::read_stored_header_of_oid`).
     pub fn stored_header(&self, oid: u32) -> Result<VolumeHeader, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, &self.hdr, |record, path| {
             match decode_deflines_as(record, path, oid, true) {
                 Err(error) if error.is_parsed_seqids() => {
                     decode_full(record, path).map(VolumeHeader::Parsed)
@@ -2001,7 +2052,8 @@ impl Volume {
         if !self.filters_lines() {
             return Ok(false);
         }
-        let set = self.with_header_record(oid, decode_full)?;
+        // Not NCBI's read through the alias files, so its failure marks nothing.
+        let set = self.read_header_record(oid, &self.hdr, decode_full)?;
         let memb_kept = self.memb_mask(&set)?;
         let Some(mask) = self.list_mask(oid, &set, memb_kept.as_deref())? else {
             return Ok(true);
@@ -2081,7 +2133,7 @@ impl Volume {
     /// taxids of the same decode). The reads of the stored titles (`deflines`, `visit_deflines_as`)
     /// decode the taxid; only `stored_deflines` skips it.
     pub fn deflines_as(&self, oid: u32, want_taxid: bool) -> Result<Vec<Defline>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, &self.hdr, |record, path| {
             self.kept_lines(
                 oid,
                 record,
@@ -2587,7 +2639,11 @@ impl Volume {
             first,
             end,
             piece_bytes,
-            &|oid| self.defline_set(oid).map(taxids),
+            &|oid| {
+                self.read_header_record(oid, &self.hdr, |record, path| {
+                    self.decode_kept_set(oid, record, path).map(taxids)
+                })
+            },
             &|oid, record, path| self.decode_kept_set(oid, record, path).map(taxids),
             visit,
         )

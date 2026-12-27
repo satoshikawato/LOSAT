@@ -1149,3 +1149,34 @@ fn soft_scan_letters_reach_the_furthest_range() {
         (subject, 0)
     );
 }
+
+// The set-up's checks of a `-db` whose sequences cannot be read, in NCBI's order (NCBI 2.17.0,
+// probe `tx.nqh` of line DBID dlz-alias-sl: `NSEQ 100`, `LENGTH 72` over a volume without its
+// `.nsq`): an average length of 0 fails with the length error before the search's read; a
+// positive one with the read's error; without totals the setup's read of OID 0's length fails.
+#[test]
+fn unreadable_subjects_meet_the_average_length_check_first() {
+    let numbers = |total: i64, count: i64| SubjectSetNumbers {
+        total,
+        count,
+        link_total: total,
+        average: None,
+        dbsize: None,
+        searchsp: None,
+        statistics: None,
+        program: "tblastx",
+    };
+    let short = subject_setup_checks(Subjects::Unreadable, &numbers(72, 100), "TBLASTX")
+        .expect_err("an average length of 0 fails the set-up");
+    assert!(!short.is::<SubjectsUnreadable>());
+    let failure = short
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the length error comes after the reports of the batches before");
+    assert!(format!("{:#}", failure.error).contains(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT));
+    let read = subject_setup_checks(Subjects::Unreadable, &numbers(72, 1), "TBLASTX")
+        .expect_err("the search's read fails");
+    assert!(read.is::<SubjectsUnreadable>());
+    let oid0 = subject_setup_checks(Subjects::Unreadable, &numbers(0, 0), "TBLASTX")
+        .expect_err("the read of OID 0's length fails");
+    assert!(oid0.is::<SubjectsUnreadable>());
+}

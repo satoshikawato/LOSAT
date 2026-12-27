@@ -500,7 +500,9 @@ impl SubjectPasses<'_> {
     /// searched before), else the HSPs of every subject, in the order of their ordinal ids, into the
     /// preliminary hit lists of `prelim_hitlist_size` subjects per query. With `-culling_limit` NCBI's
     /// culling writer takes the place of the HSP collector, with `-best_hit_*` its best hit writer. A database's read error is returned as it is
-    /// (the caller reports it with `database_search_error`).
+    /// (the caller reports it with `database_search_error`). With a valid context it first makes the
+    /// search's first request of OIDs (`request_search_oids`), also for a split batch, whose chunks
+    /// made it.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1674-1679 (the preliminary search
     /// of a batch in `Blast_RunPreliminarySearchWithInterrupt`, into the batch's HSP stream)
@@ -513,6 +515,9 @@ impl SubjectPasses<'_> {
         split_prelim_lists: Option<PrelimHitLists>,
         lookup_tables: &LookupTables,
     ) -> Result<PrelimHitLists> {
+        if self.any_valid_context {
+            super::request_search_oids(self.subjects);
+        }
         if let Some(lists) = split_prelim_lists {
             return Ok(lists);
         }

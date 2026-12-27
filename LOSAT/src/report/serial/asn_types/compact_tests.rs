@@ -1,19 +1,32 @@
 //! Unit tests of the compact form of a value (`super::compact`): every kind of node expands to the
-//! value it was made of, Seq-ids shared, at any depth; a Seq-align of a BLAST hit takes a few
-//! hundred bytes.
+//! value it was made of, Seq-ids of every alternative included, at any depth; a Seq-align of a
+//! BLAST hit takes a few hundred bytes. The values of the fixture archives:
+//! `blast_formatter::archive`'s tests.
 
-use super::compact::CompactValue;
+use super::compact::CompactValues;
 use super::read::read_document;
 use super::table::named;
 use super::{Encoding, TextRun, Value};
 use crate::report::serial::asn_input::Names;
-use crate::seqid::model::{ObjectId, ParsedSeqId};
+use crate::seqid::model::{
+    Date, DateStd, Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId,
+    PdbSeqId, TextseqId, SEQ_ID_ALTERNATIVES,
+};
 use std::sync::Arc;
 
 fn value(root: u16, text: &str) -> Value {
     let (value, posts) = read_document(text.as_bytes(), root, Names::TEST);
     assert!(posts.is_empty(), "{posts:?}");
     value.unwrap_or_else(|error| panic!("{text}: {error:?}"))
+}
+
+/// `value` kept and expanded again.
+fn round_trip(value: &Value) -> Value {
+    let (ty, expanded) = CompactValues::of([(named::BIOSEQ, value)])
+        .get(0)
+        .expect("the value kept");
+    assert_eq!(ty, named::BIOSEQ);
+    expanded
 }
 
 /// The number of nodes of `value` (each one `size_of::<Value>()` bytes in the tree, plus the
@@ -76,7 +89,7 @@ fn every_kind_of_node_expands_to_itself() {
         ),
         (19, Value::Sequence(Vec::new())),
     ]);
-    let expanded = CompactValue::compact(&value).expand();
+    let expanded = round_trip(&value);
     // NaN is unequal to itself: compare its bits, then the rest.
     let (Value::Sequence(a), Value::Sequence(b)) = (&value, &expanded) else {
         panic!("{expanded:?}")
@@ -89,14 +102,153 @@ fn every_kind_of_node_expands_to_itself() {
             _ => assert_eq!(x, y),
         }
     }
-    let Value::SeqId(shared) = &b[17].1 else {
-        panic!()
-    };
-    assert!(Arc::ptr_eq(shared, &id));
 }
 
-/// A Seq-align of a BLAST hit (scores, a Dense-seg of 3 segments) expands to itself with the same
-/// Seq-ids and is kept in at most 320 bytes, against a tree of more than 40 nodes of
+/// A Seq-id of each alternative, its optional members set and not set, expands to itself.
+#[test]
+fn every_seq_id_expands_to_itself() {
+    let text = |text: &str| text.as_bytes().to_vec();
+    let some = |s: &str| Some(text(s));
+    let mut ids = vec![
+        ParsedSeqId::Local(ObjectId::Id(i32::MIN)),
+        ParsedSeqId::Local(ObjectId::Str(text(""))),
+        ParsedSeqId::Gibbsq(i32::MAX),
+        ParsedSeqId::Gibbmt(-1),
+        ParsedSeqId::General(Dbtag {
+            db: text("db"),
+            tag: ObjectId::Id(7),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: text(""),
+            tag: ObjectId::Str(vec![0, 255]),
+        }),
+        ParsedSeqId::Gi(i64::MIN),
+        ParsedSeqId::Gi(i64::MAX),
+    ];
+    for (db, release) in [(None, some("r")), (some(""), None)] {
+        ids.push(ParsedSeqId::Giim(GiimportId { id: 3, db, release }));
+    }
+    for (id, doc_type) in [
+        (PatentNumber::Number(text("1")), None),
+        (PatentNumber::AppNumber(text("1")), some("A1")),
+    ] {
+        let country = text("US");
+        ids.push(ParsedSeqId::Patent(PatentSeqId {
+            seqid: 5,
+            cit: IdPat {
+                country,
+                id,
+                doc_type,
+            },
+        }));
+    }
+    let std = |month, day, season, hour, minute, second| {
+        Date::Std(DateStd {
+            year: 1999,
+            month,
+            day,
+            season,
+            hour,
+            minute,
+            second,
+        })
+    };
+    for (chain, rel, chain_id) in [
+        (None, None, None),
+        (Some(65), Some(Date::Str(text("May"))), some("A")),
+        (
+            None,
+            Some(std(None, None, None, None, None, None)),
+            some(""),
+        ),
+        (
+            Some(32),
+            Some(std(
+                Some(1),
+                Some(2),
+                some("fall"),
+                Some(3),
+                Some(4),
+                Some(5),
+            )),
+            None,
+        ),
+    ] {
+        let mol = text("1ABC");
+        ids.push(ParsedSeqId::Pdb(PdbSeqId {
+            mol,
+            chain,
+            rel,
+            chain_id,
+        }));
+    }
+    let textseqs = [
+        ParsedSeqId::Genbank,
+        ParsedSeqId::Embl,
+        ParsedSeqId::Pir,
+        ParsedSeqId::Swissprot,
+        ParsedSeqId::Other,
+        ParsedSeqId::Ddbj,
+        ParsedSeqId::Prf,
+        ParsedSeqId::Tpg,
+        ParsedSeqId::Tpe,
+        ParsedSeqId::Tpd,
+        ParsedSeqId::Gpipe,
+        ParsedSeqId::NamedAnnotTrack,
+    ];
+    for textseq in textseqs {
+        // Each of the 16 sets of members that are set.
+        ids.extend((0..16).map(|set: u8| {
+            textseq(TextseqId {
+                name: (set & 1 != 0).then(|| text("n")),
+                accession: (set & 2 != 0).then(|| text("AB000001")),
+                release: (set & 4 != 0).then(|| text("r")),
+                version: (set & 8 != 0).then_some(1),
+            })
+        }));
+    }
+    let alternatives: std::collections::BTreeSet<_> =
+        ids.iter().map(ParsedSeqId::alternative).collect();
+    assert_eq!(alternatives.len(), SEQ_ID_ALTERNATIVES.len());
+    let value = Value::List(
+        ids.into_iter()
+            .map(|id| Value::SeqId(Arc::new(id)))
+            .collect(),
+    );
+    assert_eq!(round_trip(&value), value);
+}
+
+/// A Seq-id that the reader shares among a Seq-align's segments is written once and shared again
+/// in the expanded value; an equal one of its own is its own.
+#[test]
+fn a_shared_seq_id_is_written_once_and_shared_again() {
+    let name = "a_long_query_name".repeat(8);
+    let id = || Arc::new(ParsedSeqId::Local(ObjectId::Str(name.clone().into())));
+    let (query, subject) = (id(), Arc::new(ParsedSeqId::Gi(1)));
+    let mut segments = Vec::new();
+    for _ in 0..50 {
+        segments.push(Value::SeqId(Arc::clone(&query)));
+        segments.push(Value::SeqId(Arc::clone(&subject)));
+    }
+    segments.push(Value::SeqId(id()));
+    let value = Value::List(segments);
+    let compact = CompactValues::of([(0, &value)]);
+    assert!(compact.heap_bytes() < 3 * name.len() + 100 * 2);
+    let (_, expanded) = compact.get(0).expect("the value kept");
+    assert_eq!(expanded, value);
+    let Value::List(segments) = &expanded else {
+        panic!("{expanded:?}")
+    };
+    let shared = |a: usize, b: usize| match (&segments[a], &segments[b]) {
+        (Value::SeqId(a), Value::SeqId(b)) => Arc::ptr_eq(a, b),
+        _ => panic!(),
+    };
+    assert!((2..100).all(|at| shared(at, at % 2)));
+    assert!(!shared(0, 1) && !shared(0, 100));
+}
+
+/// A Seq-align of a BLAST hit (scores, a Dense-seg of 3 segments) expands to itself and
+/// is kept in at most 320 bytes, against a tree of more than 40 nodes of
 /// `size_of::<Value>()` bytes each (plus their blocks; the reader holds `starts`, `lens` and each
 /// Seq-id in one node).
 #[test]
@@ -114,9 +266,8 @@ fn a_hits_seq_align_is_kept_in_a_few_hundred_bytes() {
          starts { 0, 0, 5, 6, 9, 10 }, lens { 5, 3, 2 }, \
          strands { plus, minus, plus, minus, plus, minus } } }",
     );
-    let compact = CompactValue::compact(&align);
-    let expanded = compact.expand();
-    assert_eq!(expanded, align);
+    let compact = CompactValues::of([(named::SEQ_ALIGN, &align)]);
+    assert_eq!(compact.get(0), Some((named::SEQ_ALIGN, align.clone())));
     assert!(compact.heap_bytes() <= 320, "{}", compact.heap_bytes());
     assert!(nodes(&align) > 40, "{}", nodes(&align));
     assert!(compact.heap_bytes() * 4 < nodes(&align) * std::mem::size_of::<Value>());
@@ -137,7 +288,7 @@ fn a_deep_value_is_kept_and_expanded_without_recursion() {
                     Value::Sequence(vec![(0, Value::Null), (2, value)])
                 };
             }
-            let expanded = CompactValue::compact(&value).expand();
+            let expanded = round_trip(&value);
             assert!(expanded == value);
         })
         .expect("a thread")

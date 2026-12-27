@@ -122,7 +122,7 @@ fn check_stats(stderr: &str, what: &str) -> (u64, u64) {
 // The default search: the report is NCBI's and the subject's two linking calls each sort their
 // output order once. Every thread count runs the unit path (the `[X_STATS] PAIRPAR` line shows it).
 // The counters also count the index sorts of the seed stage's merge: with `LOSAT_X_TBXKMERGE=0`
-// the counts do not depend on the threads; with that switch on (the default) no run makes more
+// the counts do not depend on the threads; with that switch on (the default) every run makes fewer
 // than a run without it.
 #[test]
 fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() {
@@ -142,8 +142,8 @@ fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() 
         if let Some((full_sorts, full_indices)) = full_sorts {
             assert!(
                 seen.iter()
-                    .all(|&(sorts, indices)| sorts <= full_sorts && indices <= full_indices),
-                "the merge adds no sort to {full_sorts} of {full_indices} indices: {seen:?}"
+                    .all(|&(sorts, indices)| sorts < full_sorts && indices < full_indices),
+                "the merge saves some of {full_sorts} sorts of {full_indices} indices: {seen:?}"
             );
         } else {
             assert!(

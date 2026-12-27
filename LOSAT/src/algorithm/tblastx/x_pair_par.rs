@@ -1523,10 +1523,10 @@ thread_local! {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1064
 // Each search thread of NCBI allocates its offset pairs once and scans every subject with them. A
-// scratch lives for one subject's units on one thread; without this each made and filled the array
-// (33 KB at least) again, more time than the scan of a subject of a few hundred bases takes. A
-// scan's result is the array's first entries, written by that scan, so what an earlier one left
-// is never read.
+// scratch lives for one subject's units on one thread; without this each made the array again and
+// wrote its 33 KB or more for nothing. A scan's result is the array's first entries, written by
+// that scan; what an earlier one left is read at most for the address of a prefetch. The array has
+// the length of the longest chain the thread has met and goes when the thread ends.
 /// The offset pairs of a unit scratch: made from the array the thread's last scratch left, and
 /// left for the next one when the scratch is dropped.
 struct XKeptPairs(Vec<OffsetPair>);

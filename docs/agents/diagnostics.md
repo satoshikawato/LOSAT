@@ -3208,7 +3208,7 @@ Rebuilding less:
   sorted order, which stays on one thread. In a search of 200 short subjects no list reached 32,768 HSPs
   and no sort went to the pool.
 - `LOSAT_X_TBXKMERGE=1` (TBLASTX, speed; in the strict set since 2026-10-18, on by default; acts where
-  the PAIRPAR unit path runs the units, class `always` with #<PR>: in every unit-path batch, not recorded by
+  the PAIRPAR unit path runs the units, class `always` with #2451: in every unit-path batch, not recorded by
   `LOSAT_X_REACH`; `=0` runs the old path) the merge of a subject's unit lists (`XPairPar::merge_subject`,
   `tblastx/x_kmerge.rs`, exactness argument in its header) without its full sorts: each unit sorts its own
   list in its task on the pool (a compact list between the copy it returns and the task's scratch
@@ -3238,7 +3238,7 @@ Rebuilding less:
   instructions than dev (`perf stat`, one thread).
   The unit test `compact_check` in `x_pair_par.rs` compares the k-merge with the plain merge (both are the unit
   path); unit path against frame loop is checked by `tests/tblastx_unit_gate.rs` and through the frozen NCBI bytes of
-  the fast fixtures (with #<PR> the units run at every thread count, and the frame loop only for the batches
+  the fast fixtures (with #2451 the units run at every thread count, and the frame loop only for the batches
   of a gate or the guard).
 - `LOSAT_X_TBXPIPE=1` (TBLASTX, speed; in the strict set since 2026-10-19, on by default; acts only with
   two or more threads in a native build and two or more query batches, and
@@ -4058,7 +4058,7 @@ Rebuilding less:
   `x_pair_par.rs` compares the unit path's `combined_ungapped_hits`, made from the compact lists, with
   the one made from the full lists (both are the unit path), and the per-unit hits with
   `masked_reference`; unit path against frame loop is checked by `tests/tblastx_unit_gate.rs` and
-  through the frozen NCBI bytes at 1 and 4 threads. With #<PR> the class is `always`: it acts in every
+  through the frozen NCBI bytes at 1 and 4 threads. With #2451 the class is `always`: it acts in every
   unit-path batch, `LOSAT_X_REACH` does not record it, and `=0` runs the old path. `LOSAT_X_STATS=1` prints, whenever the
   switch is on, `[X_STATS] SEEDCOMPACT subjects= units= records= bytes_saved=` (subjects and units merged
   from compact lists, records expanded, and records x (size of `InitHSP` - 28): the bytes the unit
@@ -7445,7 +7445,7 @@ Scheduling (each value computed by one thread with the original function; order 
   cycles 30.3 G -> 25.6 G) and 0.87 at 8 (2.29 -> 2.00 s, NCBI 2.48 s); 10 fruit fly transcripts
   (18.8 kb) against the zebrafish cDNA database 0.85 at one thread (59.95 -> 50.81 s) and at 8
   (7.83 -> 6.68 s, NCBI 5.88 s). When these 10 transcripts ran in the
-  reference frame loop (the cost rule, removed with #<PR>; they now take the unit path), which scans each
+  reference frame loop (the cost rule, removed with #2451; they now take the unit path), which scans each
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
@@ -7492,7 +7492,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `br_misp_retired.all_branches`) and about 11 % of its cycles. The table gives the binary search's index for every
   offset (no rule; an offset outside the table takes the binary search, and with `=0` the table
   covers no offset, so every hit takes it: the path before). It acts where the unit path runs
-  (`LOSAT_X_PAIRPAR`'s batches), in every unit-path batch (class `always` with #<PR>, not recorded
+  (`LOSAT_X_PAIRPAR`'s batches), in every unit-path batch (class `always` with #2451, not recorded
   by `LOSAT_X_REACH`; `LOSAT_X_STATS=1` counts the batches that took the table as `ctx_tables=` on
   the `[X_STATS] PAIRPAR` line); the reference frame loop keeps the binary search. Memory: one table
   per batch, a coarse table of at most 64 KiB (42 KiB for a 42 kb query) and a copy of the frame
@@ -7780,7 +7780,7 @@ Scheduling (each value computed by one thread with the original function; order 
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
   reaches 2^29 (only with `-window_size` near 2^29) or, without `LOSAT_X_TBXBAND` (`=0`), no query
   context and no subject chunk is at most `slack` long. Otherwise the units run, at every thread
-  count and query length (until #<PR> a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
+  count and query length (until #2451 a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
   also sent short batches to the reference loop; both are removed).
   `LOSAT_X_STATS=1` counts `fallback_guard` / `fallback_gate` and `units` in
   `[X_STATS] PAIRPAR`, which is how the tests tell the frame loop from the units; `LOSAT_TIMING`
@@ -7831,7 +7831,7 @@ Scheduling (each value computed by one thread with the original function; order 
   cells, P the smallest power of two of at least its query group's extent plus the window, and finds
   a hit's cell as (q - s - lo) & (P - 1), instead of a table with a cell for every raw diagonal of its
   group and subject chunk: where the unmasked one has at least four times P cells and P is at most
-  the switch's KiB at eight threads or more, at most 8,192 cells below (until #<PR> 4,096 at two to
+  the switch's KiB at eight threads or more, at most 8,192 cells below (until #2451 4,096 at two to
   seven), and, in a batch whose first guard fails
   (`LOSAT_X_TBXBAND`), wherever the subject chunk is longer than the reference table has cells, so
   that `LOSAT_X_TBXBAND`'s memory rule (`x_band_fits`) no longer keeps such batches on the reference
@@ -7891,7 +7891,7 @@ Scheduling (each value computed by one thread with the original function; order 
   Measured: 3 kb of the option-sweep query against the sweep subjects at `-threshold +inf` with the
   reference loop (then run with `LOSAT_X_PAIRPAR=0`, a variable that no longer exists), one thread: max RSS 1,069 -> 475 MB, 8.20 -> 7.00 s (NCBI
   589 MB, 9.19 s); the whole sweep input 14.2 -> 3.31 GB (NCBI 5.86 GB). On the batches the cost rule of the
-  unit path sent back (measured before #<PR> removed that rule) it took x0.95-1.00 of the chain
+  unit path sent back (measured before #2451 removed that rule) it took x0.95-1.00 of the chain
   builder's time; max RSS 23 -> 19 MiB on 40 kb x 3,000 cDNAs, 15 -> 17 MiB on 5 kb x 3,000 cDNAs
   at 8 threads (the default before both: 21 and 19 MiB).
 - TBXUNGAP (graduated 2026-10-26, in the set since 2026-10-18; no variable; always on, every target, the

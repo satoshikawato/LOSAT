@@ -3,7 +3,8 @@
 //! lookup threshold, the matrix and the subjects, except those of a gate or a guard. The gates
 //! keep the reference frame loop for the diagnostics, for `-window_size 0`, for `-lcase_masking`
 //! with a lower-case subject, for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`), for the two
-//! scan-chunk variables and for threaded Wasm with a subject of more than one chunk.
+//! scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads) and for threaded
+//! Wasm with a subject of more than one chunk.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-505
 //! Both paths give NCBI's list of each subject (module doc of x_pair_par.rs), so a report may not
@@ -255,8 +256,8 @@ fn the_gates_keep_the_reference_loop() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443
 // A database whose alias file says LENGTH 0 has the word cutoffs of each subject. The rows
-// db.cnt.l0txr.tx and .tx.e1 of the database manifest hold NCBI's reports, which the units give now;
-// the two-hit word finder of the frame loop reads the same cutoffs.
+// db.cnt.l0txr.tx and .tx.e1 of the database manifest hold NCBI's reports, which the units give
+// now; the two-hit word finder of the frame loop reads the same cutoffs.
 #[test]
 fn the_frame_loop_reads_each_subjects_cutoffs() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");

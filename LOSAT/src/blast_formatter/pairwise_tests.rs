@@ -1444,7 +1444,7 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
     for (ids, sort, table, display) in [
         ([&x1, &x, &y], hsps, vec![1, 2], vec![1, 0]),
         ([&x1, &x, &y], None, vec![0, 2], vec![0, 1]),
-        ([&x1, &x1, &y], hsps, vec![1, 2], vec![0]),
+        ([&x1, &x1, &y], hsps, vec![1, 2], vec![1, 0]),
         ([&x1, &x1, &y], None, vec![], vec![]),
         ([&gi, &x, &y], sort_of(Some(3), None), vec![1, 2], vec![1]),
         ([&gi, &x, &y], None, vec![], vec![]),
@@ -1468,7 +1468,7 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
         };
         let expected = (!table.is_empty()).then(|| LookupOrder {
             table: table.iter().map(|&i| (i, id(i))).collect(),
-            display: display.iter().map(|&i| id(i)).collect(),
+            display: display.iter().map(|&i| (i, id(i))).collect(),
         });
         assert_eq!(order, expected, "{ids:?} {sort:?}");
     }

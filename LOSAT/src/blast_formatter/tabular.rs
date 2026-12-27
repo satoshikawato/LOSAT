@@ -3495,6 +3495,13 @@ impl<'db> Subjects<'db> {
         Ok(())
     }
 
+    /// Whether the read that gave the subject `index` can be one of an id whose lookup in the
+    /// database throws: the throw, or the sequence that a load registered the id for
+    /// (`index_registered`).
+    pub(super) fn read_of_throw(&self, index: usize) -> bool {
+        self.sources[index].load_throws().is_some() || self.by_loads.contains(&index)
+    }
+
     /// Whether a query before the current one, or the prefetch, loaded the database sequence
     /// `ordinal`: not where they found it for hits that no report read (`index_unread`).
     fn loaded_before_query(&self, ordinal: u32) -> bool {
@@ -4205,7 +4212,7 @@ impl LoaderGives {
 
 /// The refusal of a database sequence whose load by an id of an archive NCBI's places may answer
 /// with another sequence, or with none.
-const SCOPE_ELSEWHERE: &str =
+pub(super) const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
 
 /// The refusal of a description line whose second lookup, by the display id, finds a Bioseq that

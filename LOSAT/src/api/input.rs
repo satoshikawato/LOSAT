@@ -966,8 +966,8 @@ impl<'a> Inputs<'a> {
     /// The query records against the BLAST database `name`: the command line's `-db name`, one
     /// or more space-separated names, resolved as there (the `BLASTDB` search path). The search
     /// opens the database.
-    /// A name may be a path (`/data/db/swissprot`), and a path with a space needs double quotes
-    /// inside the string (`"\"/data/my db/swissprot\""`).
+    /// A name may be a path (`/data/db/swissprot`). The names are separated by spaces, so a path
+    /// with a space needs double quotes inside the string (`"\"/data/my db/swissprot\""`).
     pub fn database(query: &'a [FastaRecord], name: &'a str) -> Self {
         Self {
             query,

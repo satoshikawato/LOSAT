@@ -154,7 +154,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                             (pairs, *r)
                         })
                         .collect();
-                    let mut check = |form: &str, scan: &mut ScanCall<'_>| {
+                    let check = |form: &str, scan: &mut ScanCall<'_>| {
                         assert_eq!(
                             calls(wl, ranges, array_size, scan),
                             moved,

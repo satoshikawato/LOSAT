@@ -1,43 +1,66 @@
 #!/bin/sh
-# Runs `cargo fuzz <arguments>` on this crate with what its build needs (README.md):
-# the compiler of the product (rust-toolchain.toml) with its unstable flags open, which the
-# sanitizer needs, and `cfg(losat_fuzz)`, which compiles `losat::fuzz_entry`.
-# `./fuzz.sh seeds` writes the seed inputs of every built target to corpus/<target>.
-# `./fuzz.sh unpack <target> <input> <dir>` writes the files that an input stands for to <dir>.
+# Builds and runs the fuzz targets (README.md). They are one program, `readers`, whose variable
+# LOSAT_FUZZ_TARGET names the target.
 set -eu
 fuzz=$(cd "$(dirname "$0")" && pwd)
 cd "$fuzz"
 # LOSAT/.cargo/config.toml would put this crate's build in LOSAT/target.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$fuzz/target}"
-bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release"
-case "${1:-}" in
-seeds)
-    for source in fuzz_targets/*.rs; do
-        target=$(basename "$source" .rs)
-        LOSAT_FUZZ_SEEDS="$fuzz/corpus/$target" "$bin/$target"
-    done
-    ;;
-unpack)
-    [ $# -eq 4 ] || { echo "usage: $0 unpack <target> <input> <dir>" >&2; exit 2; }
-    LOSAT_FUZZ_UNPACK="$4" "$bin/$2" "$3"
-    ;;
-'')
-    echo "usage: $0 <cargo fuzz arguments> | seeds | unpack <target> <input> <dir>" >&2
+bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/readers"
+targets="seqdb_volume seqdb_lookup seqdb_tax seqdb_lists"
+# A hang, or an allocation that a damaged count sizes, is a finding.
+limits="-timeout=25 -rss_limit_mb=2048 -malloc_limit_mb=512"
+
+usage() {
+    cat >&2 <<EOF
+usage: $0 build                             build the program
+       $0 seeds                             write the seed inputs of every target to corpus/<target>
+       $0 run <target> [libFuzzer options]  search from corpus/<target>; findings go to artifacts/<target>
+       $0 one <target> <input>...           run inputs once each
+       $0 tmin <target> <input> <output>    minimise a crashing input
+       $0 cmin <target> <new directory>     copy the inputs of corpus/<target> that add coverage
+       $0 unpack <target> <input> <dir>     write the files that an input stands for
+targets: $targets
+EOF
     exit 2
-    ;;
-*)
-    command=$1
-    shift
+}
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+case "$command" in
+build)
+    # The compiler of the product (rust-toolchain.toml) with its unstable flags open, which the
+    # sanitizer needs. The prebuilt cargo-fuzz is a musl program and would build for its own target.
+    # Without --strip-dead-code cargo-fuzz has rustc generate code for every function of LOSAT.
     export RUSTC_BOOTSTRAP=1
-    # The search code that no target reaches is dead code in this build.
-    export RUSTFLAGS="--cfg losat_fuzz -Adead_code -Aunused_imports ${RUSTFLAGS:-}"
-    case "$command" in
-    # The prebuilt cargo-fuzz is a musl program and would build for its own target. Without
-    # --strip-dead-code cargo-fuzz has rustc generate code for every function of LOSAT.
-    build | check | run | tmin | cmin | coverage)
-        set -- --target x86_64-unknown-linux-gnu --codegen-units 16 --strip-dead-code "$@"
-        ;;
-    esac
-    exec cargo fuzz "$command" --fuzz-dir "$fuzz" "$@"
+    exec cargo fuzz build --fuzz-dir "$fuzz" --target x86_64-unknown-linux-gnu --codegen-units 16 \
+        --strip-dead-code "$@"
     ;;
+seeds)
+    for target in $targets; do
+        LOSAT_FUZZ_TARGET="$target" LOSAT_FUZZ_SEEDS="$fuzz/corpus/$target" "$bin"
+    done
+    exit 0
+    ;;
+esac
+
+[ $# -ge 1 ] || usage
+export LOSAT_FUZZ_TARGET="$1" RUST_BACKTRACE="${RUST_BACKTRACE:-1}"
+shift
+case " $targets " in
+*" $LOSAT_FUZZ_TARGET "*) ;;
+*) usage ;;
+esac
+corpus="corpus/$LOSAT_FUZZ_TARGET"
+artifacts="artifacts/$LOSAT_FUZZ_TARGET"
+mkdir -p "$corpus" "$artifacts"
+case "$command:$#" in
+run:*) exec "$bin" "$corpus" $limits "-artifact_prefix=$artifacts/" "$@" ;;
+one:0) usage ;;
+one:*) exec "$bin" $limits "-artifact_prefix=$artifacts/" "$@" ;;
+tmin:2) exec "$bin" $limits -minimize_crash=1 -max_total_time=60 "-exact_artifact_path=$2" "$1" ;;
+cmin:1) mkdir -p "$1" && exec "$bin" $limits -merge=1 "$1" "$corpus" ;;
+unpack:2) LOSAT_FUZZ_UNPACK="$2" exec "$bin" "$1" ;;
+*) usage ;;
 esac

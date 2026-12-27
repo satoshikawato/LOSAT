@@ -1,6 +1,10 @@
-//! What the fuzz targets of `LOSAT/fuzz` call: [`start`] once, then [`run`] for every input.
-//! Compiled only under `cfg(losat_fuzz)`, which `LOSAT/fuzz`'s build passes to rustc: no build of the
+//! The fuzz targets of `LOSAT/fuzz`: libFuzzer calls [`start`] once, then [`run`] for every input.
+//! Compiled only under `cfg(losat_fuzz)`, which `LOSAT/fuzz/build.rs` sets: no build of the
 //! product and no user's fuzzing of a crate that depends on `losat` holds this module.
+//!
+//! The targets are one program, whose crate root is `lib.rs`: for a library rustc generates the code
+//! of every trait implementation and of what it calls, so of every search; for a program, that of
+//! what its `main` reaches, here the readers. `LOSAT_FUZZ_TARGET` names the target.
 //!
 //! No NCBI counterpart: test plumbing. The readings are those of the damaged-input tests
 //! (`seqdb/exercise_tests.rs`).
@@ -12,7 +16,7 @@
 //! without a chunk is the fixture's own. So one input can damage two files that must agree. An
 //! input of `seqdb_lists` is the bytes of one id list file.
 //!
-//! Two environment variables turn a target into a tool instead (`LOSAT/fuzz/README.md`):
+//! Two more environment variables turn a target into a tool instead (`LOSAT/fuzz/README.md`):
 //! `LOSAT_FUZZ_SEEDS=<dir>` writes the target's seed inputs to `<dir>` and ends the process;
 //! `LOSAT_FUZZ_UNPACK=<dir>` writes the files of each input run to `<dir>` and does not read them.
 
@@ -393,7 +397,7 @@ static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 
 /// Prepares the target `name`: copies its fixtures and reads them once, so that what a process
 /// computes once is computed from intact files.
-pub fn start(name: &str) {
+fn start(name: &str) {
     let work = work_dir();
     let target = match name {
         "seqdb_volume" => Target::Files(volume_fixtures(&work)),
@@ -414,7 +418,7 @@ pub fn start(name: &str) {
 
 /// Reads one input. Every error is an answer; a panic, a hang, an allocation past the fuzzer's
 /// limit or a sanitizer's report is a finding.
-pub fn run(data: &[u8]) {
+fn run(data: &[u8]) {
     let mut state = STATE.get().expect("start comes first").lock().unwrap();
     let State { target, unpack } = &mut *state;
     match target {
@@ -466,3 +470,8 @@ fn write_seeds(target: &Target, dir: &Path) {
         }
     }
 }
+
+libfuzzer_sys::fuzz_target!(
+    init: start(&std::env::var("LOSAT_FUZZ_TARGET").expect("LOSAT_FUZZ_TARGET names the target")),
+    |data: &[u8]| run(data)
+);

@@ -152,8 +152,15 @@ fn branching_sqlite() -> Vec<u8> {
         b[base + h..base + ps].fill(0);
         let page = &mut b[base..base + ps];
         if pg == 7 {
+            // One row: a page below the root without cells is corrupt by itself. Its columns are
+            // NULL, only `rootpage` is 2: a row without a root page is corrupt too.
+            let row = [7, 1, 6, 0, 0, 0, 1, 0, 2];
+            let content = ps - row.len();
             page[h] = 0x0d;
-            page[h + 5..h + 7].copy_from_slice(&(ps as u16).to_be_bytes());
+            page[h + 3..h + 5].copy_from_slice(&1u16.to_be_bytes());
+            page[h + 5..h + 7].copy_from_slice(&(content as u16).to_be_bytes());
+            page[h + 8..h + 10].copy_from_slice(&(content as u16).to_be_bytes());
+            page[content..].copy_from_slice(&row);
             continue;
         }
         page[h] = 0x05;
@@ -183,7 +190,10 @@ fn sqlite_header_page_count_past_the_file_is_an_error() {
         .err()
         .expect("must not open")
         .to_string();
-    assert!(error.contains("malformed"), "{error}");
+    assert!(
+        error.contains("the header gives more pages than the file holds"),
+        "{error}"
+    );
     // The header's count alone, as SQLite 3.51.1 reads it: 248 pages on a file of 247 pages is
     // malformed; on 247 pages and 100 bytes (248 pages rounded up) the file opens.
     let mut file = std::fs::read(taxsqlite_dir().join("p512.sqlite3")).unwrap();

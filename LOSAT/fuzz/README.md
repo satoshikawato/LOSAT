@@ -2,7 +2,9 @@
 
 [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets that give damaged files to LOSAT's
 readers. No NCBI counterpart: tests of LOSAT's own code. The crate is not published, and the product
-depends on nothing here.
+depends on nothing here. It compiles LOSAT's sources itself, as one program `readers` with every
+target (`src/fuzz_entry.rs` says why), so `Cargo.toml` names LOSAT's Linux dependencies again: a
+dependency that LOSAT gets or changes is changed here too, and in the lock file.
 
 | target | files |
 | --- | --- |
@@ -21,17 +23,19 @@ The targets and the damaged-input tests of `cargo test` call the same functions
 Install cargo-fuzz (0.13.2), then in this directory:
 
 ```sh
-./fuzz.sh build                 # the compiler of rust-toolchain.toml; no nightly
-./fuzz.sh seeds                 # corpus/<target>, from the fixtures under LOSAT/tests
-./fuzz.sh run seqdb_volume -- -max_total_time=600 -timeout=25 -rss_limit_mb=2048 -malloc_limit_mb=512
+./fuzz.sh build    # the compiler of rust-toolchain.toml; no nightly
+./fuzz.sh seeds    # corpus/<target>, from the fixtures under LOSAT/tests
+./fuzz.sh run seqdb_volume -max_total_time=600 -fork=4
 ```
 
-The files of a run are in `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended
-processes. `corpus/`, `artifacts/` and `target/` are not committed.
+`run` sets the limits of time and memory that make a hang or an oversized allocation a finding, and
+takes libFuzzer's options; without `-fork` it is one process. The files of a run are in
+`/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
+`artifacts/` and `target/` are not committed.
 
 ## A finding
 
-1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-...`.
+1. Minimise it: `./fuzz.sh tmin seqdb_volume artifacts/seqdb_volume/crash-... <output>`.
 2. Write the files it stands for: `./fuzz.sh unpack seqdb_volume <input> <dir>`, and run the release
    binary and NCBI BLAST+ 2.17.0 on them.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader

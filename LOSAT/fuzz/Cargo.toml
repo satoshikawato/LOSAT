@@ -6,40 +6,44 @@ version = "0.0.0"
 edition = "2021"
 license = "MIT"
 publish = false
+build = "build.rs"
+autobins = false
 
 [package.metadata]
 cargo-fuzz = true
 
 [workspace]
 
+# LOSAT's own dependencies on Linux (../Cargo.toml), at the versions of its lock file: this package
+# compiles LOSAT's sources itself.
 [dependencies]
+anyhow = "1.0"
+bzip2 = "0.6"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+indicatif = "0.18"
+jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
+jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] }
+libc = { version = "0.2.186", default-features = false }
 libfuzzer-sys = "0.4.10"
-losat = { path = ".." }
+rayon = "1.11"
+rustc-hash = "2.1"
+rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "process", "stdio", "termios", "try_close"] }
+ruzstd = "0.9"
 
-[[bin]]
-name = "seqdb_volume"
-path = "fuzz_targets/seqdb_volume.rs"
-test = false
-doc = false
-bench = false
+[lints.rust]
+# Most of LOSAT is dead code in this program, and LOSAT's other features do not exist here.
+dead_code = "allow"
+unexpected_cfgs = "allow"
+unused_imports = "allow"
 
-[[bin]]
-name = "seqdb_lookup"
-path = "fuzz_targets/seqdb_lookup.rs"
-test = false
-doc = false
-bench = false
+[features]
+default = ["parallel"]
+parallel = []
 
+# The crate root of LOSAT as a program, not LOSAT as a dependency: ../src/fuzz_entry.rs says why.
 [[bin]]
-name = "seqdb_tax"
-path = "fuzz_targets/seqdb_tax.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "seqdb_lists"
-path = "fuzz_targets/seqdb_lists.rs"
+name = "readers"
+path = "../src/lib.rs"
 test = false
 doc = false
 bench = false

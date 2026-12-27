@@ -5,7 +5,7 @@
 // takes its place (a control, or the input's card or a note); the next Tab goes on from there. Each is reached by keys
 // and pressed with Enter and with Space.
 import { expect, type Locator, type Page } from '@playwright/test';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { reachByKeys, tabBack, tabForward } from './support/keyboard';
 import { ringed } from './support/live';
 import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -224,9 +224,8 @@ test.describe('ParameterField', () => {
   });
 });
 
-test.describe('SourceCard', () => {
+test.describe('SourceCard', fakeEngineOnly("the FakeEngine's check refuses the record"), () => {
   // Only the FakeEngine refuses a record of the query (search.spec.ts's REFUSED_RECORD); the engine accepts it.
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's check refuses the record");
 
   test('"Exclude record #n" gives its focus to the card', async ({ page }) => {
     await openSearch(page);

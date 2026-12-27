@@ -4370,7 +4370,8 @@ struct BlastpSections<'a> {
 /// its rows' strands and query frame of (`seqalign::protein_row_segments`,
 /// `nucleotide_row_segments`, `translated_row_segments`); the subjects shown in one hit (copies of
 /// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope, but for
-/// `-subject` records, each its own (`db_subject::joins_in_hit`); `is_query`
+/// `-subject` records and blast_formatter's subjects, each its own
+/// (`db_subject::rank_is_own_bioseq`); `is_query`
 /// tells the subject that is the query's own Bioseq. A subject whose Bioseq NCBI's scope does not
 /// get (`parsed`, by subject index: `ParsedSubject::scope_finds_none`) is left out, and counted
 /// among the first `num_alignments`. A subject whose load gives the Bioseq that another subject
@@ -4470,15 +4471,21 @@ fn section_hsps_of(
                 }
                 query => query,
             };
-            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
-            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
+            // A `-subject` record shown in another record's hit, and in blast_formatter a
+            // database sequence or a request's Bioseq shown in another's, is its own Bioseq for
+            // NCBI's scope (`db_subject::rank_is_own_bioseq`): its own row, which can be the
+            // query's own Bioseq too (NCBI BLAST+ 2.17.0 on archives whose hit names a database
+            // sequence, then the query by a matching id). Whether a subject is one is its
             // own record's (`parsed`): a found query's record in a database subject's place
             // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
             // id gives, and a holder's is a database sequence's.
             let own = hit.hit.s_idx;
             let row = if own != s_idx
-                && crate::report::db_subject::rank_is_record(parsed, own as usize)
+                && crate::report::db_subject::rank_is_own_bioseq(parsed, own as usize)
             {
+                if is_query(own) {
+                    hsps.set_query_bioseq(own);
+                }
                 own
             } else {
                 row

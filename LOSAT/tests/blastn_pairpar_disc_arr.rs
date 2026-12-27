@@ -14,8 +14,9 @@
 //! `0`, and the stage took the search's chunks (`LOSAT_X_REACH`). That those bytes equal NCBI's is
 //! the business of the dc-megablast fixtures (`tests/blastn_regression_fixtures.py`, `dc.*`).
 //!
-//! The inputs are one subject (the stage takes a search of one subject by the owner of a pool
-//! of two threads or more, or with `LOSAT_X_BNDCONE` by a search on one thread) and queries cut
+//! The inputs are one subject (the stage takes it on the pool of two threads or more that
+//! its owner has to itself, or with `LOSAT_X_BNDCONE` on one thread; subjects that are tasks of the
+//! pool: `blastn_dc_latest.rs`) and queries cut
 //! from LC738874 into files of this test: one query of 3900 bases (7801 letters with both
 //! strands and the sentinel), and two queries of 1900 bases (four contexts in one array).
 

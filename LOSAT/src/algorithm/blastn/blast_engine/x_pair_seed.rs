@@ -403,6 +403,14 @@ fn pool_threads() -> Option<usize> {
     None
 }
 
+/// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
+/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
+/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter.
+fn timing_env() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
+}
+
 /// No NCBI counterpart (scheduling only): the part of the scope of `run` (`disc`: of
 /// `disc::in_scope`) that does not depend on the chunk: the diagonal hash, one hit for a
 /// contiguous table and two hits for a discontiguous one, `scan_range == 0`, no small-query word
@@ -490,8 +498,9 @@ pub(super) fn wants(
 /// a discontiguous table, or for a discontiguous
 /// table with the diagonal array the scope of `disc::in_scope_array` with LOSAT_X_PAIRPARDISCARR
 /// on. LOSAT_X_BNFEWSUBJ (`x_few_subj.rs`) reads it before it gives a search the shape of a
-/// one-subject search. (A chunk without a pool is not asked here: for a discontiguous table
-/// LOSAT_X_BNDCONE decides in `disc::run` and `disc::run_array`.)
+/// one-subject search. (A chunk without a pool of its own, on one thread or a task of the pool, is not
+/// asked here: for a discontiguous table LOSAT_X_BNDCONE decides in `disc::run` and
+/// `disc::run_array`.)
 pub(super) fn takes_owner_chunks(
     two_stage: Option<&TwoStageLookup>,
     use_array_indexing: bool,

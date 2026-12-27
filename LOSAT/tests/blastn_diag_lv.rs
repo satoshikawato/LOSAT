@@ -21,8 +21,9 @@
 //! whose table has none); at four threads with one subject the strips folds (PAIRPAR, which has no
 //! variable, for megablast and blastn; `LOSAT_X_PAIRPARDISC` for dc-megablast when it is set), and
 //! with many subjects the reference fold on every worker, whose hash offset moves on from subject
-//! to subject. The searches that set `LOSAT_X_BNDCONE` take the dc-megablast strips stage at one
-//! thread too.
+//! to subject (these searches run with `LOSAT_X_BNDCONE` `0` unless they set it; with it the
+//! workers run the dc-megablast strips stage). The searches that set it take that stage at one
+//! thread.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

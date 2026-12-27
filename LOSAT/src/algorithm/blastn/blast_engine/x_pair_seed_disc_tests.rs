@@ -903,7 +903,8 @@ fn scope_is_the_two_hit_discontiguous_stage() {
         diagnostics: true,
         ..inputs(&c, &disc, 40, 40)
     }));
-    assert!(!in_scope(&Inputs {
+    // a task of the pool: its chunks take the stage on one thread (LOSAT_X_BNDCONE)
+    assert!(in_scope(&Inputs {
         one_subject_owner: false,
         ..inputs(&c, &disc, 40, 40)
     }));
@@ -948,7 +949,7 @@ fn scope_is_the_two_hit_discontiguous_stage() {
         diagnostics: true,
         ..inputs(&c, &disc, 40, 40)
     })));
-    assert!(!in_scope_array(&array(Inputs {
+    assert!(in_scope_array(&array(Inputs {
         one_subject_owner: false,
         ..inputs(&c, &disc, 40, 40)
     })));
@@ -1732,6 +1733,219 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
         }
     }
     assert!(to_chains > 0 && to_maps > 0);
+}
+
+/// The scan ranges of a chunk and whether the subject is masked (`Inputs::subject_seq_ranges`,
+/// `subject_masked`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+type ChunkRanges = (Vec<(i32, i32)>, bool);
+
+/// The hits of the chunks `chunks` of `c` (all of `c`'s letters, each with its ranges), one after
+/// another on one table, by the reference: every pair of the scan wrapper folded in one go on
+/// NCBI's chains (`fold_serial`) or, with `array`, on the diagonal array, the offset moved after
+/// each chunk as NCBI moves it. This is what one thread of the reference loop has met when it
+/// comes to each chunk. A chunk whose number is not in `keep` is left out of the table (its hits
+/// are empty), its offset step stays.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn reference_chunks(
+    c: &mut Case,
+    lookup: &TwoStageLookup,
+    chunks: &[ChunkRanges],
+    w: usize,
+    array: bool,
+    keep: impl Fn(usize) -> bool,
+) -> Vec<Vec<(u32, u32, u32, u64, u64)>> {
+    let length = array_length(c, w);
+    let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
+    let mut offset = w as i32;
+    let mut hash = plain_table(w, w as i32);
+    let mut all = Vec::new();
+    for (k, (ranges, masked)) in chunks.iter().enumerate() {
+        (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
+        let mut hits = Vec::new();
+        let x = Inputs {
+            use_array_indexing: array,
+            ..inputs(
+                c,
+                lookup,
+                if array { offset } else { hash.offset } as isize,
+                w,
+            )
+        };
+        if keep(k) {
+            let seeds = all_seeds(c, lookup, &x);
+            let counts = &mut FoldCounts::default();
+            if array {
+                let arr = &mut diag_array(&mut levels, &mut lens);
+                fold_two_hit_array::<false>(&x, &seeds, arr, &mut hits, None, &mut 0, counts);
+            } else {
+                fold_serial(false, &x, &seeds, &mut hash, &mut hits, &mut 0, counts);
+            }
+        }
+        all.push(hit_keys(&hits));
+        super::super::super::advance_diag_table_offset(
+            &mut offset,
+            w as i32,
+            c.s_len,
+            array,
+            &mut levels,
+            &mut lens,
+            &mut hash,
+        );
+    }
+    all
+}
+
+/// The length of the diagonal array of `c`'s query block at the window `w`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn array_length(c: &Case, w: usize) -> usize {
+    (c.concat.len() + w).next_power_of_two()
+}
+
+/// `levels` and `lens` as the chunk's diagonal array.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn diag_array<'t>(levels: &'t mut Vec<DiagStruct>, lens: &'t mut Vec<u8>) -> DiagArray<'t> {
+    let length = levels.len();
+    DiagArray {
+        levels,
+        lens,
+        length: length as isize,
+        mask: length as isize - 1,
+        size: length,
+    }
+}
+
+/// The hits of the chunks `chunks` of `c` by the parent's `run` as a task of the pool this thread
+/// runs in has them (`one_subject_owner` false), one after another on one scratch, and the number
+/// of steps the owner's map of the scratch did in each chunk (0: the chunk was not folded on it; a
+/// partitioned stage folds on the partitions' maps). `None` where `run` leaves a chunk to the
+/// general loop.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[allow(clippy::type_complexity)]
+fn task_chunks(
+    c: &mut Case,
+    lookup: &TwoStageLookup,
+    chunks: &[ChunkRanges],
+    w: usize,
+    array: bool,
+) -> Option<Vec<(Vec<(u32, u32, u32, u64, u64)>, usize)>> {
+    let length = array_length(c, w);
+    let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
+    let mut offset = w as i32;
+    let mut hash = DiagHashTable::new(w as i32);
+    let mut scratch = PartScratch::default();
+    let mut all = Vec::new();
+    for (ranges, masked) in chunks {
+        (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
+        let x = Inputs {
+            use_array_indexing: array,
+            one_subject_owner: false,
+            ..inputs(
+                c,
+                lookup,
+                if array { offset } else { hash.offset } as isize,
+                w,
+            )
+        };
+        scratch.latest.trace = Some(Vec::new());
+        let mut hits = Vec::new();
+        let arr = diag_array(&mut levels, &mut lens);
+        if !run(&x, &mut hash, arr, &mut hits, &mut scratch) {
+            return None;
+        }
+        let steps = scratch.latest.trace.take().map_or(0, |trace| trace.len());
+        all.push((hit_keys(&hits), steps));
+        super::super::super::advance_diag_table_offset(
+            &mut offset,
+            w as i32,
+            c.s_len,
+            array,
+            &mut levels,
+            &mut lens,
+            &mut hash,
+        );
+    }
+    Some(all)
+}
+
+// LOSAT_X_BNDCONE in a task of the pool (`one_subject_owner` false: a subject or a chunk that is one
+// of many): `run` in pools of 2 and 4 threads on chunk after chunk of one scratch, as a worker meets
+// them (unmasked and masked in turn), for the diagonal hash and the diagonal array, one template and
+// two. Each chunk's hits are those of the reference (every pair of the scan wrapper folded on the
+// one-thread table that met the same chunks), and the owner's map did the fold of every chunk of
+// the hash (LOSAT_X_DCLATEST), which it does only on one thread: a stage on the pool folds on the
+// partitions' maps. For the array also chunks whose scan ranges step back: a slot of the array
+// holds the last insert of its diagonals whatever the order, so those need no other fold.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_task_of_the_pool_gives_the_hits_of_the_reference() {
+    let mut rng = Lcg(0x7A5C_0FAA);
+    for (case_no, (word_size, word_type, template_length)) in [
+        (11usize, DiscWordType::Coding, 18usize),
+        (12, DiscWordType::Optimal, 16),
+        (11, DiscWordType::TwoTemplates, 21),
+        (12, DiscWordType::TwoTemplates, 18),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for array in [false, true] {
+            let q_len = if array { 3_500 } else { 5_000 };
+            let plain = make_case_with(&mut rng, 20_000, q_len);
+            let whole: ChunkRanges = (vec![(0, plain.s_len as i32)], false);
+            let mut c = mask_case(&mut rng, plain);
+            let masked: ChunkRanges = (c.seq_ranges.clone(), true);
+            let reversed: ChunkRanges = (c.seq_ranges.iter().rev().copied().collect(), true);
+            let mut chunks = vec![whole.clone(), masked.clone(), whole.clone(), masked];
+            if array {
+                chunks.push(reversed);
+            }
+            chunks.push(whole);
+            let lookup = build_disc_mb_lookup(
+                &ctx_refs(&c),
+                &c.offsets,
+                word_size,
+                template_length,
+                word_type,
+                &c.masks,
+                c.concat.len(),
+            );
+            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array, |_| true);
+            assert!(expected.iter().all(|hits| hits.len() > 5));
+            for threads in [2usize, 4] {
+                let at = format!("case {case_no} array {array} threads {threads}");
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let got = pool.install(|| task_chunks(&mut c, &lookup, &chunks, 40, array));
+                let stage_on = one_thread_on() && if array { arr_on() } else { on() };
+                assert_eq!(got.is_some(), stage_on, "{at}: the stage");
+                for (k, (hits, steps)) in got.into_iter().flatten().enumerate() {
+                    assert_eq!(hits, expected[k], "{at} chunk {k}");
+                    assert_eq!(steps > 0, !array && latest_on(), "{at} chunk {k}: the map");
+                }
+            }
+        }
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_DCFOLDREG): what one fold call on a map did: its trace (`latest::Event`:

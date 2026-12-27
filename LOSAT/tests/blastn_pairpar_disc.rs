@@ -12,8 +12,9 @@
 //! (`LOSAT_X_REACH`). That those bytes equal NCBI's is the business of the dc-megablast
 //! fixtures (`tests/blastn_regression_fixtures.py`, `dc.*`).
 //!
-//! The input is one subject (the stage takes a search of one subject by the owner of a pool of
-//! two threads or more, or with `LOSAT_X_BNDCONE` by a search on one thread) and one query of
+//! The input is one subject (the stage takes it on the pool of two threads or more that its
+//! owner has to itself, or with `LOSAT_X_BNDCONE` on one thread; subjects that are tasks of the
+//! pool: `blastn_dc_latest.rs`) and one query of
 //! 287 kb, whose query block is longer than 8000 letters (the stage takes the diagonal hash only).
 
 use std::path::{Path, PathBuf};

@@ -1,6 +1,6 @@
 //! EXPERIMENT (LOSAT_X_DCLATEST, a strict-set switch since 2026-11-23): the two-hit fold of
-//! dc-megablast's strips stage (`x_pair_seed_disc.rs` `fold_two_hit_t`: the owner's fold without a
-//! pool or partitions, and each partition's fold of `LOSAT_X_PAIRPARFOLD`) keeps per diagonal only
+//! dc-megablast's strips stage (`x_pair_seed_disc.rs` `fold_two_hit_t`: the owner's fold without
+//! partitions, on one thread or in a task of the pool, and each partition's fold of `LOSAT_X_PAIRPARFOLD`) keeps per diagonal only
 //! its latest insert, in a map of its own (`DiagLatest`), instead of NCBI's diagonal hash, 512
 //! buckets of chains of cells whose stale cells later inserts of the bucket take over. No NCBI
 //! counterpart (the layout of the table only).
@@ -99,6 +99,9 @@
 //!   above the new offset and would reject seeds), because the map and `diag_hash` share one
 //!   `SubjectScratch` and are made together: the clear that empties `diag_hash` is the one that
 //!   leaves the map's levels above the new offset, and no other event moves the offset back.
+//!   Nothing here asks which subjects the scratch met before: a task of the pool (LOSAT_X_BNDCONE)
+//!   folds on its worker's scratch, whose subjects are others than one thread's, and starts from
+//!   dead entries as well.
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home
@@ -114,6 +117,7 @@
 //! table double too, `DiagHashTable::insert_inl`), the same code for every input; it chooses no
 //! path.
 
+use super::timing_env;
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -920,16 +924,20 @@ impl Drop for Hot<'_> {
 
 /// No NCBI counterpart: counts a chunk of the strips stage that has the level bounds
 /// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when its scan ranges `ascend`, else
-/// sent to the chains (`latest_ranges_ascend`).
+/// sent to the chains (`latest_ranges_ascend`). Nothing without LOSAT_TIMING.
 pub(super) fn count_stage(ascend: bool) {
-    let counter = if ascend { &STAGES } else { &BACK };
-    counter.fetch_add(1, Ordering::Relaxed);
+    if timing_env() {
+        let counter = if ascend { &STAGES } else { &BACK };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// No NCBI counterpart: counts a call of the fold with the map in registers
-/// (`x_dc_fold_reg.rs`, LOSAT_X_DCFOLDREG).
+/// (`x_dc_fold_reg.rs`, LOSAT_X_DCFOLDREG). Nothing without LOSAT_TIMING.
 pub(super) fn count_reg_call() {
-    REG_CALLS.fetch_add(1, Ordering::Relaxed);
+    if timing_env() {
+        REG_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's

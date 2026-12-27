@@ -10,8 +10,10 @@
 //! Without the switch, a search of two subjects or more at two threads or more searches each
 //! subject as one task of the pool (`use_parallel`, `search_subjects`), and a subject of two
 //! chunks or more (`MAX_DBSEQ_LEN`) searches the chunks of each batch as tasks of the pool
-//! (`reuse_prelim_hits` false). The strips of the seed stage run only for a chunk that one
-//! subject's owner searches by itself (`one_subject_owner`), so neither shape has them: the Sakai
+//! (`reuse_prelim_hits` false). The strips of the seed stage go to the pool's threads only for a
+//! chunk that one subject's owner searches by itself (`one_subject_owner`), so neither shape shares
+//! a chunk's scan: a dc-megablast task runs the strips stage on its own thread (LOSAT_X_BNDCONE),
+//! the other tasks the general loop. Before that stage ran in tasks, the Sakai
 //! genome against MG1655 and its 92 kb plasmid used two of 16 threads for MG1655's scan
 //! (dc-megablast 2.22 s against 0.53 s with MG1655 alone), and against EDL933 (5.53 Mb, two
 //! chunks) two threads too (line G `PROBE_1.md` #4).
@@ -47,6 +49,8 @@
 //! threads not above p, floored to tenths (workstation, node 1, 2026-10-20: Sakai against MG1655 +
 //! pO157, EDL933, MG1655 + EDL933, and MG1655 in 3 and in 10 parts; dc-megablast 1.75 / 2.56 /
 //! 3.24 / 3.40 with EDL933, blastn 1.74 / 2.94 / 4.18 / 4.75, megablast 1.51 / 2.06 / 2.55 / 2.74).
+//! (On that date dc-megablast's searches on one thread and its tasks ran the general loop; both run
+//! the strips stage on their thread now, LOSAT_X_BNDCONE.)
 //! Every cell of the probe that the rule changes was faster in the new shape; MG1655 in 10 parts,
 //! where the subject tasks fill the pool (x1.01-1.48 slower in the new shape), and 2,000 16S genes
 //! (x5.2 slower) keep theirs.

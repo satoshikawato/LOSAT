@@ -29,10 +29,12 @@
 //! Scope (anything else returns `false`, and the reference code runs): a discontiguous
 //! megablast table (one or two templates), `window_size > 0` (two hits), the diagonal hash
 //! (query block longer than 8000), `scan_range == 0`, no small-query word extension, no debug,
-//! trace or window diagnostics, a subject searched by the owner of a pool of two threads or
-//! more by itself (one subject, or several one at a time under LOSAT_X_BNFEWSUBJ), or with
-//! LOSAT_X_BNDCONE by a search on one thread (no pool: the strips are scanned and folded in
-//! order on that thread). A masked subject is scanned in its `seq_ranges` as the reference
+//! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
+//! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
+//! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
+//! alone, which scans and folds the strips in order: a search on one thread, or a subject or
+//! chunk that is itself a task of the pool, one of many (`Inputs::one_subject_owner` false; its
+//! stage starts no task and waits for none). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
 //! two-hit mode stays with the reference (the parent module takes one-hit contiguous tables
 //! only).
@@ -51,8 +53,8 @@ use super::super::{
 };
 use super::latest::{self, DiagLatest, Found};
 use super::{
-    part, plan_strips, pool_threads, run_strips, seed_of_pair, Cut, DiagArray, FoldCounts, Inputs,
-    PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
+    part, plan_strips, pool_threads, run_strips, seed_of_pair, timing_env, Cut, DiagArray,
+    FoldCounts, Inputs, PartScratch, Resume, Seed, SeedOut, StageStats, StripJob,
 };
 use crate::algorithm::blastn::disc_lookup::{
     choose_disc_scan_subject, disc_word_scan_subject_until,
@@ -106,7 +108,8 @@ fn seed_lean_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_BNDCONE once (a strict-set switch since 2026-10-24: on unless
 /// it is `0`). With it a chunk in the scope of either stage (`in_scope`, `in_scope_array`) that
-/// has no pool (a search on one thread) runs the stage on this thread: its strips are scanned and
+/// has no pool of its own (a search on one thread, or a subject or chunk that is a task of the
+/// pool) runs the stage on this thread: its strips are scanned and
 /// folded in order. The owner folds the pairs in
 /// the reference order with the reference statements whatever the number of threads (module
 /// comment), so it does not change any value NCBI computes.
@@ -209,14 +212,6 @@ fn latest_ranges_ascend(x: &Inputs<'_>, template_length: usize) -> bool {
         },
     );
     ascend
-}
-
-/// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The stages time themselves when
-/// it is; a chunk without a pool, one of many on one thread with LOSAT_X_BNDCONE, does not read the
-/// environment again.
-fn timing_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
 }
 
 /// No NCBI counterpart: LOSAT_X_REACH for LOSAT_X_FOLDLEAN, which acts in the strips folds only:
@@ -444,7 +439,7 @@ fn scan_strip_disc_csr<O: SeedOut, const PIECE: bool>(
     hoist: bool,
 ) -> Option<Resume> {
     debug_assert!(!disc.two_templates);
-    if hoist {
+    if hoist && timing_env() {
         EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);
     }
     let two_stage = x.two_stage;
@@ -2080,7 +2075,7 @@ pub(super) fn run(
     }
     let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage runs without a pool
+        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, or a task of the pool)
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1
@@ -2159,13 +2154,16 @@ pub(super) fn run(
         timing.scan_ns.fetch_add(scan_ns, Ordering::Relaxed);
         timing.scan_calls.fetch_add(1, Ordering::Relaxed);
     }
-    X_CHUNKS.fetch_add(1, Ordering::Relaxed);
-    X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
-    X_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
-    X_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
-    X_FOLD_NS.fetch_add(stats.fold_ns, Ordering::Relaxed);
-    X_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
-    X_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
+    // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
+    if timed {
+        X_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
+        X_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
+        X_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
+        X_FOLD_NS.fetch_add(stats.fold_ns, Ordering::Relaxed);
+        X_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
+        X_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
+    }
     true
 }
 
@@ -2563,7 +2561,7 @@ fn run_array(
     }
     let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage runs without a pool
+        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, or a task of the pool)
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1
@@ -2596,13 +2594,16 @@ fn run_array(
         timing.scan_ns.fetch_add(scan_ns, Ordering::Relaxed);
         timing.scan_calls.fetch_add(1, Ordering::Relaxed);
     }
-    ARR_CHUNKS.fetch_add(1, Ordering::Relaxed);
-    ARR_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
-    ARR_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
-    ARR_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
-    ARR_FOLD_NS.fetch_add(stats.fold_ns, Ordering::Relaxed);
-    ARR_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
-    ARR_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
+    // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
+    if timed {
+        ARR_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        ARR_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
+        ARR_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
+        ARR_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
+        ARR_FOLD_NS.fetch_add(stats.fold_ns, Ordering::Relaxed);
+        ARR_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
+        ARR_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
+    }
     true
 }
 

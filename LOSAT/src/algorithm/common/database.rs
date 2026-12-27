@@ -5800,8 +5800,34 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     if !shown.resolves_subject() {
         return Ok(());
     }
+    refuse_ids_of_reported(
+        |ordinal| match titles.get(&ordinal) {
+            Some(ReportedHeader::Parsed(subject)) => Some(subject.as_ref()),
+            _ => None,
+        },
+        reported,
+        oids,
+        queries,
+        seen,
+        run,
+        program,
+    )
+}
+
+/// [`refuse_reported_ids_of_queries`] of the reported sequences `reported` whose parsed Seq-ids
+/// `parsed` gives by ordinal id, where the reports resolve them (BLASTX's titles of a batch,
+/// `blastx::database::BatchTitles`, are not kept by [`ReportedHeader`]).
+pub(crate) fn refuse_ids_of_reported<'s, R: Fn() -> Vec<std::ops::Range<usize>>>(
+    parsed: impl Fn(u32) -> Option<&'s crate::report::db_subject::ParsedSubject>,
+    reported: impl IntoIterator<Item = (usize, u32, R, bool)>,
+    oids: crate::seqdb::OidMap<'_>,
+    queries: &crate::blastinput::query_batch::BatchQueries<'_>,
+    seen: &mut crate::report::query_bioseq::FoundShown,
+    run: &crate::report::query_bioseq::SeenRun<'_, '_>,
+    program: &str,
+) -> Result<()> {
     for (query, ordinal, ranges, minus) in reported {
-        if let Some(ReportedHeader::Parsed(subject)) = titles.get(&ordinal) {
+        if let Some(subject) = parsed(ordinal) {
             crate::report::query_bioseq::check(
                 seen,
                 subject,
@@ -6657,14 +6683,9 @@ impl<'d> ShownHolders<'d> {
     /// id (`finds.every`, `ScopeFinds`): NCBI's scope then gives that query's Bioseq before its
     /// data loader is asked, so the writers write the query's record or LOSAT refuses it as for
     /// any subject
-    /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
-    /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes none: it notes its
-    /// scopes' queries after its holders (`blastx::database::ReportedSubjects::refuse_ids_of_queries`),
-    /// its writers then write the query's record for each query whose scope finds the subject
-    /// (`ReportedSubjects::seen_of`), as NCBI's BLASTX does too (review 2 of phase B, L1: `slen`
-    /// the nucleotide query's length, `stitle` `N/A`), and LOSAT also checks the holder, which can
-    /// refuse a subject though NCBI never reads it; a generated id refuses every BLASTX table
-    /// (`report::query_bioseq::FoundWriters::generated_effect`). LOSAT's
+    /// (`report::query_bioseq`; every program's, probe L-a of line DBID hr-2a, by a
+    /// `-parse_deflines` id or a generated id; review 2 of phase B, L1, BLASTX's `slen` the
+    /// nucleotide query's length, `stitle` `N/A`). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose texts of NCBI's load of the holder can differ
     /// from those of LOSAT's prefetch load of the subject (`PrefetchLookups::load_differs`, the

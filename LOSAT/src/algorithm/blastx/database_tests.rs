@@ -259,7 +259,10 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::seqid::relation::QueryIndex::default,
+            (
+                &crate::seqid::relation::QueryIndex::default,
+                Default::default(),
+            ),
         )
         .unwrap();
         let scope = crate::seqid::relation::QueryIndex::default;
@@ -347,7 +350,10 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::seqid::relation::QueryIndex::default,
+            (
+                &crate::seqid::relation::QueryIndex::default,
+                Default::default(),
+            ),
         )
         .unwrap();
         for hsp in batches

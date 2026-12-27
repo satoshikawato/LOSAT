@@ -433,7 +433,8 @@ impl ArchiveBatch<'_> {
             search_subjects,
             options,
             subjects,
-            query_scopes,
+            // The archive resolves no sequence's Seq-align id, so no query is asked.
+            query_scopes: _,
         } = self;
         // The BLAST archive (outfmt 11): one document per query batch, written from the
         // data of outfmt 8's Seq-aligns, in the reports' order (`report::sort_lists`).
@@ -480,22 +481,13 @@ impl ArchiveBatch<'_> {
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
-                            &crate::seqid::relation::QueryIndex::default,
+                            (
+                                &crate::seqid::relation::QueryIndex::default,
+                                Default::default(),
+                            ),
                         )
                         .map_err(reported_error)?,
                     };
-                    if let Some(scopes) = query_scopes.borrow().as_ref() {
-                        reported.refuse_ids_of_queries(
-                            results,
-                            options.gapped,
-                            (
-                                queries_before,
-                                &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
-                            ),
-                            &crate::report::query_bioseq::SeenRun::refused(),
-                            options.app.name(),
-                        )?;
-                    }
                     (
                         seqalign::SeqalignSubjects::database(&reported, &pairwise.definition),
                         reported.records(),

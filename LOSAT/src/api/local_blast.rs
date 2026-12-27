@@ -791,11 +791,6 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Refused(_))
     }
 
-    /// Whether an error diverged the format in a call's shared search (`Diverged`).
-    pub(crate) fn diverged(&self) -> bool {
-        matches!(self, FormatRefusal::Diverged(_))
-    }
-
     /// Whether the format ends in its run alone after a call's shared search whose run ends with
     /// `result` (`api::alone`): an error diverged it (`Diverged`), or the run's error is the shared
     /// search's own, which diverges it (`Diverges`, `Diverging::diverged_by`). The shared search

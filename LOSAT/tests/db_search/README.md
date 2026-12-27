@@ -4374,3 +4374,12 @@ refuses) and `db.sh1ids.blastp.refgb.b1` (NCBI writes the holder for the second 
 `tests/db_search_manifest/blastp.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
 
     for d in l m n; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+
+`o` holds two proteins of one family, `sp|P01001.1| versioned` and `sp|P01001| unversioned`, and two others; `q5.fna`
+is the BLASTX query `sp|P01001| query`, a part of the family's gene. NCBI's scope finds the query for the database's
+`sp|P01001|`, whose HSPs a sort shows in the hit of `sp|P01001.1|`: in a query-anchored section they are a row of their
+own, whose letters NCBI cannot translate, so that it writes no section after the description table (exit 0). Rows
+`db.sh1ids.blastx.found.*` of `tests/db_search_manifest/blastx.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0 from
+`LOSAT/tests/db_search/sh1_ids`:
+
+    makeblastdb -in o.faa -dbtype prot -parse_seqids -title o -out o

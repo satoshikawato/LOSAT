@@ -3025,11 +3025,13 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         })
         .unwrap();
     let parsed = vec![None; 7];
+    let none = FoundRecords::default();
     let loads =
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, &parsed, s_idx, Some((&loads, 0)));
+    let row =
+        |s_idx| anchored_section_row(&group, aligned, (&parsed, none), s_idx, Some((&loads, 0)));
     assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
@@ -3037,14 +3039,14 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         [6, 3, 0].map(|s_idx| anchored_section_row(
             &group,
             aligned,
-            &parsed,
+            (&parsed, none),
             s_idx,
             Some((&loads, 0))
         )),
         [Some(0), Some(0), None]
     );
     assert_eq!(
-        anchored_section_row(&group, aligned, &parsed, 6, None),
+        anchored_section_row(&group, aligned, (&parsed, none), 6, None),
         None
     );
 }
@@ -3071,6 +3073,7 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
         })
         .unwrap();
     let parsed = vec![None; 7];
+    let none = FoundRecords::default();
     let loads = crate::report::db_subject::HitLoads::with_copies_joined_after(
         1,
         2,
@@ -3079,7 +3082,13 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
     let aligned = group.aligned(5);
     let rows = |report| {
         [6, 3, 0].map(|s_idx| {
-            anchored_section_row(&group, aligned, &parsed, s_idx, Some((&loads, report)))
+            anchored_section_row(
+                &group,
+                aligned,
+                (&parsed, none),
+                s_idx,
+                Some((&loads, report)),
+            )
         })
     };
     assert_eq!(rows(1), [Some(0), Some(0), None]);
@@ -3858,6 +3867,55 @@ fn subjects_found_as_one_query_share_its_row() {
             );
         }
     }
+}
+
+// Line WQA item D63-sh1 (probe `wqa117/I-S4/pr.py` row blastx.3.db.s43 of #2271, frozen as
+// db.sh1ids.blastx.found.*): the scope of the query `sp|P01001|` finds it in the place of the
+// database's `sp|P01001|`, which a sort shows in the hit of `sp|P01001.1|`, and BLASTX's `parsed`
+// holds the record of `sp|P01001.1|` for both. The two are two Bioseqs (NCBI BLAST+ 2.17.0 reads
+// the letters of the query's row and drops the section); in the scope of a query that finds
+// neither they are the copies that `parsed` says, as where one query is found for both.
+#[test]
+fn a_subject_found_as_a_query_is_another_bioseq_than_its_hit_s_subject() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let holder = Arc::new(
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![ParsedSeqId::Swissprot(TextseqId {
+                    accession: Some(b"P01001".to_vec()),
+                    version: Some(1),
+                    ..TextseqId::default()
+                })],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap(),
+    );
+    let parsed = vec![Some(Arc::clone(&holder)), Some(holder)];
+    let query_record = |id: &str| {
+        let ids = BelievedIds::new(generated_ids(id), SeqLocStrand::Unknown);
+        Arc::new(ParsedSubject::of_record(&ids, b"q"))
+    };
+    let (q1, q2) = (query_record("Query_1"), query_record("Query_2"));
+    let shown = |found: &[FoundRecord], q_idx| {
+        [(0, 0), (0, 1), (1, 0)].map(|(shown, own)| {
+            section_bioseq_in_hit(&parsed, FoundRecords::new(found), q_idx, shown, own)
+        })
+    };
+    let (own, one) = ([0, 1, 0], [0, 0, 1]);
+    assert_eq!(shown(&[], 0), one);
+    let of_one = [((0, 1), Arc::clone(&q1))];
+    assert_eq!(shown(&of_one, 0), own);
+    assert_eq!(shown(&of_one, 1), one);
+    let of_both = |other| [((0, 0), Arc::clone(&q1)), ((0, 1), other)];
+    assert_eq!(shown(&of_both(Arc::clone(&q1)), 0), one);
+    assert_eq!(shown(&of_both(q2), 0), own);
 }
 
 // Line RG-KB item X7-3 PR-D review D7 LOW-A: the search's check before the report's first byte

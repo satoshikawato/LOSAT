@@ -257,11 +257,19 @@ pub(super) fn subject_of_seed(seed: u64, query: &[u8], minus: &[u8], len: usize)
 }
 
 /// A seed piece's list with room for `room` seeds.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 struct Room {
     seeds: Vec<Seed>,
     room: usize,
 }
 
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 impl SeedOut for Room {
     fn push(&mut self, seed: Seed) {
         self.room -= 1;
@@ -279,6 +287,10 @@ impl SeedOut for Room {
 /// `seeds`, the seeds of `seed_of_pair` over the reference scan's pairs, in that order: strip by
 /// strip, and in pieces of any room, each from where the one before stopped. Returns how many words
 /// of the scan have more than `X_HIT_AHEAD` pairs.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> usize {
     let two_stage = x.two_stage;
     let mut both = (Vec::new(), Vec::new());

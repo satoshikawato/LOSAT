@@ -4637,11 +4637,10 @@ pub(crate) enum DroppedHit {
     /// for it: the domain database's of deltablast's `-show_domain_hits`, whose loader the scope
     /// asks before `-db`'s (`ScopeDatabase::sequence_length`; rows `db.fqb.o3.dl.doms.it1.15`
     /// and `.16`), else `-db`'s (the sequence's own, or that of the sequence that the database's
-    /// lookup of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`):
+    /// lookup of the id gives where its Bioseq's build throws or whose Bioseq the scope does not
+    /// get for the id, `ParsedSubject::given_length`):
     /// the scope no longer holds the query's Bioseq for the id, or the load of the id throws
-    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`). The
-    /// same length is that of a `Hit` whose handle is empty (`ParsedSubject::empty_handle`), which
-    /// is no dropped query's.
+    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`).
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may

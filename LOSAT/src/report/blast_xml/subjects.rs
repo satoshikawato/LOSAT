@@ -884,8 +884,8 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     /// The cache whose names of a `Hit` that NCBI's `catch` writes with the length that
     /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws
     /// or gives an empty handle, `HitNames::of`, and one that a dropped query's report ties to the
-    /// query, `make_dropped`) carry the length of `domain`'s domain database where its lookup gives a sequence for the
-    /// Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
+    /// query, `make_dropped`) carry the length of `domain`'s domain database where its
+    /// lookup gives a sequence for the Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
     /// XML2 and JSON documents alone, whose `catch` reads the length; outfmt 5's writes `Hit_len`
     /// 0).
     pub(crate) fn with_caught_domain(self, domain: Option<CaughtDomain<'s>>) -> Self {

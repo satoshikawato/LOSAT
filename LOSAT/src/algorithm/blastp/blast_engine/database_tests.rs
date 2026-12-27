@@ -2561,7 +2561,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::SeqAligns, false),
             None,
             None,
-            &|_| true,
+            &|_, _| true,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2577,7 +2577,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::SeqAligns, false),
             None,
             None,
-            &|_| true,
+            &|_, _| true,
         )
         .unwrap()
         .is_empty());
@@ -2602,7 +2602,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::Prefetched, false),
             None,
             None,
-            &|_| true,
+            &|_, _| true,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2615,7 +2615,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::Prefetched, false),
             None,
             None,
-            &|_| true,
+            &|_, _| true,
         )
         .unwrap()
         .is_empty());
@@ -3729,7 +3729,7 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
                 (shared::TitleReads::Prefetched, false),
                 None,
                 None,
-                &|_| true,
+                &|_, _| true,
             )
             .unwrap();
         assert!(posts.is_empty());
@@ -3787,7 +3787,7 @@ fn check_seq_aligns(
                 (shared::TitleReads::Prefetched, false),
                 None,
                 None,
-                &|_| true,
+                &|_, _| true,
             )
             .unwrap();
         assert!(posts.is_empty());
@@ -3802,7 +3802,7 @@ fn check_seq_aligns(
             prefetched,
             None,
             None,
-            &|_| true,
+            &|_, _| true,
         );
         assert!(posts.unwrap().is_empty());
         for (batch, reads) in batches.iter().zip(reads) {

@@ -3995,11 +3995,11 @@ fn call_title_reads<'f>(
 /// batch: the batch's prefetch (`batches`), a report of `format_plans` or the PSSM of one of the
 /// queries, which reads the subjects it includes alone (`PssmReads::loaded`). The Seq-annots, the
 /// archive and a table of fields that read nothing of a subject load none.
-fn loads_subject<'a>(
-    prep: &'a ReportPrep<'_, '_>,
+fn loads_subject<'a, 'p, 'q>(
+    prep: &'a ReportPrep<'p, 'q>,
     format_plans: &[BlastpReport],
     batches: &'a BatchPrefetch,
-) -> impl Fn(Range<usize>, usize) -> bool + 'a {
+) -> impl Fn(Range<usize>, usize) -> bool + use<'a, 'p, 'q> {
     let reports = format_plans.iter().any(|plan| plan.reads_subjects());
     let pssm = std::cell::OnceCell::new();
     move |queries, rank| {

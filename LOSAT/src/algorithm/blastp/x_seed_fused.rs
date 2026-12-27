@@ -37,7 +37,9 @@
 //!   storing the batch before the calls changes nothing the closure reads, and a call's write is
 //!   never overwritten by the batch.
 //! - The values are the bit-field's (31-bit `last_hit`, sign-extended on read, truncated on
-//!   write) and the i32 arithmetic of `x_test_hit`, which wraps (see there).
+//!   write) and the i32 arithmetic of `x_test_hit`, which wraps (see there); LOSAT_X_BPDEFER's
+//!   batches compare once for both kinds of entry, which is the same below 2^30, and a subject
+//!   that reaches it takes the per-hit loop (`XDiagMode::in_range`).
 //!
 //! `LOSAT_X_BPDIAG` is a switch of the strict set: on unless it is `0`.
 //! Without AVX2
@@ -566,7 +568,7 @@ pub(crate) enum XDiagMode {
     #[cfg(target_arch = "x86_64")]
     Avx2,
     /// LOSAT_X_BPDIAG with AVX2 and LOSAT_X_BPDEFER (and blastx's fused loop, [`x_cell_test`], with
-    /// a value of LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW and LOSAT_X_BXCROSS off or no POPCNT): the
+    /// a value of LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW and LOSAT_X_BXCROSS off): the
     /// candidates of a cell called after its last batch ([`x_cell_avx2_overlap`]).
     #[cfg(target_arch = "x86_64")]
     Avx2Defer,
@@ -596,6 +598,23 @@ impl XDiagMode {
             ))]
             XDiagMode::W128 => "w128",
         }
+    }
+
+    // No NCBI counterpart: the range in which the AVX2 batch gives the reference's outcomes; it
+    // does not change any value NCBI computes.
+    /// The mode for a subject of `length` letters scanned at `diag_offset`: the per-hit loop in
+    /// place of [`XDiagMode::Avx2Defer`] where a subject offset plus `diag_offset` may reach 2^30,
+    /// the end of the entry's 31-bit `last_hit` ([`x_batch_avx2_at`]'s difference may wrap there).
+    fn in_range(self, diag_offset: i32, length: usize) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if self == XDiagMode::Avx2Defer
+            && !(diag_offset >= 0
+                && i64::try_from(length).is_ok_and(|n| i64::from(diag_offset) + n < 1 << 30))
+        {
+            return XDiagMode::PerHit;
+        }
+        let _ = (diag_offset, length);
+        self
     }
 }
 
@@ -643,19 +662,13 @@ impl XCellTest {
     }
 }
 
-// No NCBI counterpart: whether the CPU has AVX2; it does not change any value NCBI computes.
+// No NCBI counterpart: whether the CPU has what the AVX2 batches are compiled for; it does not
+// change any value NCBI computes.
+/// AVX2, and POPCNT for the count of a batch's candidates (without it a build for x86-64 counts
+/// them with a multiply sequence).
 #[cfg(target_arch = "x86_64")]
 fn x_avx2_available() -> bool {
-    std::arch::is_x86_feature_detected!("avx2")
-}
-
-// No NCBI counterpart: whether the CPU has what LOSAT_X_BXCROSS's functions are compiled for; it
-// does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BXCROSS): AVX2 and POPCNT (the cross functions count a batch's candidates
-/// with `popcnt` instead of the multiply sequence of a build for x86-64 without it).
-#[cfg(target_arch = "x86_64")]
-fn x_cross_available() -> bool {
-    x_avx2_available() && std::arch::is_x86_feature_detected!("popcnt")
+    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("popcnt")
 }
 
 // No NCBI counterpart: whether the CPU has what LOSAT_X_BXCROSS128's (and LOSAT_X_BPCELL128's)
@@ -731,7 +744,7 @@ fn x_diag_mode() -> XDiagMode {
 /// (`blastx/x_seed_diag.rs`): `"per-hit"` or `"scalar"` when asked by name (diagnostics), otherwise
 /// the AVX2 batch where the CPU has AVX2, else the per-hit loop, as LOSAT_X_BPDIAG chooses for
 /// blastp (the scalar batch was slower than the per-hit loop; module header). The AVX2 batch is
-/// `XCellTest::Cross` with `cross` (LOSAT_X_BXCROSS) where the CPU also has POPCNT (its calls
+/// `XCellTest::Cross` with `cross` (LOSAT_X_BXCROSS; its calls
 /// deferred with `defer`, LOSAT_X_BXCROSSDEFER), otherwise `XDiagMode::Avx2Defer`.
 ///
 /// EXPERIMENT (LOSAT_X_BXCROSS128): with `cross` and `cross128` 1 (the switch's value), where
@@ -750,10 +763,9 @@ pub(crate) fn x_cell_test(requested: &str, cross: bool, defer: bool, cross128: u
 /// for any CPU can be tested on any machine.
 #[derive(Clone, Copy, Debug)]
 struct XCellCpu {
-    /// AVX2 (`XDiagMode::Avx2Defer`; x86-64 only).
+    /// `x_avx2_available`: LOSAT_X_BXCROSS's AVX2 kernel and `XDiagMode::Avx2Defer` (x86-64
+    /// only).
     avx2: bool,
-    /// AVX2 and POPCNT (`x_cross_available`: LOSAT_X_BXCROSS's AVX2 kernel; x86-64 only).
-    cross: bool,
     /// `x_cross128_available`: LOSAT_X_BXCROSS128's kernel (x86-64 SSSE3, SSE4.1 and POPCNT;
     /// wasm32 simd128).
     cross128: bool,
@@ -766,7 +778,6 @@ impl XCellCpu {
         {
             XCellCpu {
                 avx2: x_avx2_available(),
-                cross: x_cross_available(),
                 cross128: x_cross128_available(),
             }
         }
@@ -774,7 +785,6 @@ impl XCellCpu {
         {
             XCellCpu {
                 avx2: false,
-                cross: false,
                 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 cross128: x_cross128_available(),
                 #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
@@ -807,7 +817,7 @@ fn x_cell_test_on(
                 return XCellTest::Cross128;
             }
             #[cfg(target_arch = "x86_64")]
-            if cross && cpu.cross {
+            if cross && cpu.avx2 {
                 return XCellTest::Cross { defer };
             }
             #[cfg(any(
@@ -822,7 +832,7 @@ fn x_cell_test_on(
                 return XCellTest::Diag(XDiagMode::Avx2Defer);
             }
             #[cfg(not(target_arch = "x86_64"))]
-            let _ = (defer, cpu.avx2, cpu.cross);
+            let _ = (defer, cpu.avx2);
             #[cfg(not(any(
                 target_arch = "x86_64",
                 all(target_arch = "wasm32", target_feature = "simd128")
@@ -1064,7 +1074,7 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
     // EXPERIMENT (LOSAT_X_BPMASKEDMIN): LOSAT_X_BPCELL128's 128-bit batches only on tables with
     // enough hits per cell; chosen before the per-hit loop's test, which the tables it gives the
     // per-hit loop take too.
-    let mode = x_bp_table_mode(x_diag_mode(), lookup);
+    let mode = x_bp_table_mode(x_diag_mode(), lookup).in_range(diag_offset, subject_length);
     // EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop with the branch-free two-hit test, where it
     // gives the reference's outcomes (module header).
     if let Some(bf) = x_hit_bf_for(
@@ -1218,7 +1228,7 @@ where
         )
     )]
     let mode = match mode {
-        XCellTest::Diag(mode) => mode,
+        XCellTest::Diag(mode) => mode.in_range(diag_offset, subject_length),
         #[cfg(target_arch = "x86_64")]
         XCellTest::Cross { defer } => {
             let counts = x_scan_cells_cross::<X_CROSS_CHUNK, K, F>(
@@ -1317,8 +1327,8 @@ where
         }
         #[cfg(target_arch = "x86_64")]
         XDiagMode::Avx2 => {
-            assert!(x_avx2_available(), "the AVX2 batch needs AVX2");
-            // SAFETY: the CPU has AVX2 (asserted above).
+            assert!(x_avx2_available(), "the AVX2 batch needs AVX2 and POPCNT");
+            // SAFETY: the CPU has AVX2 and POPCNT (asserted above).
             unsafe {
                 x_scan_cells_avx2::<BRANCH_FREE, K, F>(
                     lookup,
@@ -1333,8 +1343,11 @@ where
         }
         #[cfg(target_arch = "x86_64")]
         XDiagMode::Avx2Defer => {
-            assert!(x_avx2_available(), "the deferred AVX2 batch needs AVX2");
-            // SAFETY: the CPU has AVX2 (asserted above).
+            assert!(
+                x_avx2_available(),
+                "the deferred AVX2 batch needs AVX2 and POPCNT"
+            );
+            // SAFETY: the CPU has AVX2 and POPCNT (asserted above).
             unsafe {
                 x_scan_cells_avx2_overlap::<BRANCH_FREE, K, F>(
                     lookup,
@@ -1408,7 +1421,7 @@ where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
     assert!(
-        x_cross_available(),
+        x_avx2_available(),
         "the cross-cell AVX2 batch needs AVX2 and POPCNT"
     );
     x_cross_check_bounds(lookup.query_length, table.mask);
@@ -1542,9 +1555,9 @@ where
 /// inlined into the scan.
 ///
 /// # Safety
-/// The CPU must have AVX2.
+/// The CPU must have AVX2 and POPCNT.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 unsafe fn x_scan_cells_avx2<const BRANCH_FREE: bool, K: XCell, F>(
     lookup: &BlastAaLookupTable<K>,
     subject: &[u8],
@@ -1557,7 +1570,7 @@ unsafe fn x_scan_cells_avx2<const BRANCH_FREE: bool, K: XCell, F>(
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
     x_scan_cells_with::<BRANCH_FREE, _, _>(lookup, subject, subject_length, |s, hits| {
-        // SAFETY: the CPU has AVX2 (this function's contract).
+        // SAFETY: the CPU has AVX2 and POPCNT (this function's contract).
         let candidates = unsafe { x_cell_avx2(hits, s, table, test, candidate) };
         counts.add_cell(hits.len(), candidates);
     });
@@ -1572,9 +1585,9 @@ thread_local! {
 /// stays apart from the other modes' loops.
 ///
 /// # Safety
-/// The CPU must have AVX2.
+/// The CPU must have AVX2 and POPCNT.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline(never)]
 unsafe fn x_scan_cells_avx2_overlap<const BRANCH_FREE: bool, K: XCell, F>(
     lookup: &BlastAaLookupTable<K>,
@@ -1589,7 +1602,7 @@ unsafe fn x_scan_cells_avx2_overlap<const BRANCH_FREE: bool, K: XCell, F>(
 {
     let mut buffer = X_DEFER_BUFFER.take();
     x_scan_cells_with::<BRANCH_FREE, _, _>(lookup, subject, subject_length, |s, hits| {
-        // SAFETY: the CPU has AVX2 (this function's contract); `hits` are a cell of the table.
+        // SAFETY: the CPU has AVX2 and POPCNT (this function's contract); `hits` are a cell of the table.
         let candidates =
             unsafe { x_cell_avx2_overlap(hits, s, table, test, candidate, &mut buffer) };
         counts.add_cell(hits.len(), candidates);
@@ -2214,9 +2227,9 @@ where
 /// on 2026-10-14 (local, human block 1 x Species4, one thread).
 ///
 /// # Safety
-/// The CPU must have AVX2.
+/// The CPU must have AVX2 and POPCNT.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_test_batch_avx2<H: XHit, F>(
     hits: &[H],
@@ -2237,9 +2250,9 @@ where
 /// hits' register and the candidate lanes (bit `i` = hit `i`).
 ///
 /// # Safety
-/// The CPU must have AVX2.
+/// The CPU must have AVX2 and POPCNT.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_batch_avx2<H: XHit>(
     hits: &[H],
@@ -2324,13 +2337,14 @@ const X_PACK_LANES: [[u8; X_DIAG_LANES]; 256] = {
 /// whose entry coordinates the caller computed: reads the eight entries, stores their new values
 /// and returns the candidate lanes (bit `i` = lane `i`). Every load comes before every store, so
 /// lanes with the same coordinate (the masked batch of [`x_cell_avx2_overlap`]) read the same
-/// value and store the same new one.
+/// value and store the same new one. The outcomes are the reference's where
+/// `0 <= s + diag_offset < 2^30` ([`XDiagMode::in_range`]).
 ///
 /// # Safety
-/// The CPU must have AVX2, and every coordinate must be at most `table.mask`.
+/// The CPU must have AVX2 and POPCNT, and every coordinate must be at most `table.mask`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_batch_avx2_at(
     lane_coords: [u32; X_DIAG_LANES],
@@ -2349,18 +2363,17 @@ unsafe fn x_batch_avx2_at(
             .raw_bits() as i32
     };
     let old = _mm256_setr_epi32(e(0), e(1), e(2), e(3), e(4), e(5), e(6), e(7));
-    // From here to the stores: x_batch_avx2's test.
     let flag = _mm256_srai_epi32::<31>(old);
     let last = _mm256_srai_epi32::<1>(_mm256_slli_epi32::<1>(old));
-    let diff = _mm256_sub_epi32(
-        _mm256_set1_epi32(s),
-        _mm256_sub_epi32(last, _mm256_set1_epi32(test.diag_offset)),
+    let diff = _mm256_sub_epi32(_mm256_set1_epi32(subject_plus_offset), last);
+    // One comparison for both kinds of entry: `diff < window`, or `diff < 0` (the sum is below
+    // `last`) where the flag is set; in range `diff` does not wrap.
+    let keep = _mm256_cmpgt_epi32(
+        _mm256_andnot_si256(flag, _mm256_set1_epi32(test.window)),
+        diff,
     );
-    let sum_below_last = _mm256_cmpgt_epi32(last, _mm256_set1_epi32(subject_plus_offset));
-    let in_window = _mm256_cmpgt_epi32(_mm256_set1_epi32(test.window), diff);
-    let keep = _mm256_blendv_epi8(in_window, sum_below_last, flag);
     let below_word = _mm256_cmpgt_epi32(_mm256_set1_epi32(test.word_size), diff);
-    let candidates = _mm256_andnot_si256(_mm256_or_si256(flag, below_word), in_window);
+    let candidates = _mm256_andnot_si256(_mm256_or_si256(flag, below_word), keep);
     let new = _mm256_blendv_epi8(_mm256_set1_epi32(written as i32), old, keep);
     let mut lane_new = [0u32; X_DIAG_LANES];
     _mm256_storeu_si256(lane_new.as_mut_ptr().cast(), new);
@@ -2381,8 +2394,8 @@ unsafe fn x_batch_avx2_at(
 ///
 /// Why the overlap changes nothing: the calls come after every batch, so a hit tested a second time
 /// meets the entry its first test left. Where that test wrote, the entry holds `s + diag_offset`
-/// without the flag, so the second test finds `diff` 0 (or `i32::MIN`, where the sum does not fit
-/// the 31-bit field), below the window, and writes nothing; where it did not, the entry is
+/// without the flag, so the second test finds `diff` 0, below the window, and writes nothing;
+/// where it did not, the entry is
 /// unchanged and the second test does what the first did. The candidate bits of the lanes tested
 /// before are dropped.
 ///
@@ -2391,12 +2404,12 @@ unsafe fn x_batch_avx2_at(
 /// two.
 ///
 /// # Safety
-/// The CPU must have AVX2, and for `u16` hits eight values must be readable from `hits.as_ptr()`
+/// The CPU must have AVX2 and POPCNT, and for `u16` hits eight values must be readable from `hits.as_ptr()`
 /// (the table's padding: `XCell::PAD_CELLS`, `XCell::PAD_HITS`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`):
 // a hit that passes the test reaches the context check with `last_hit` and `diff`.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_cell_avx2_overlap<H: XHit, F>(
     hits: &[H],
@@ -2510,11 +2523,11 @@ where
 /// are written), and returns their number.
 ///
 /// # Safety
-/// The CPU must have AVX2, `p` must point to eight hits of one cell and `out` to room for eight
+/// The CPU must have AVX2 and POPCNT, `p` must point to eight hits of one cell and `out` to room for eight
 /// values.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_pack_batch_avx2<H: XHit>(
     p: *const H,
@@ -4251,9 +4264,9 @@ where
 /// No entry is read ahead (see [`x_cell_scalar`]).
 ///
 /// # Safety
-/// The CPU must have AVX2.
+/// The CPU must have AVX2 and POPCNT.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[inline]
 unsafe fn x_cell_avx2<H: XHit, F>(
     hits: &[H],

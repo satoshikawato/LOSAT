@@ -42,7 +42,7 @@ fn cell_modes() -> Vec<XCellTest> {
     #[allow(unused_mut)]
     let mut modes: Vec<XCellTest> = modes.into_iter().map(XCellTest::Diag).collect();
     #[cfg(target_arch = "x86_64")]
-    if x_cross_available() {
+    if x_avx2_available() {
         modes.push(XCellTest::Cross { defer: false });
         modes.push(XCellTest::Cross { defer: true });
     }
@@ -207,7 +207,7 @@ where
     match mode {
         #[cfg(target_arch = "x86_64")]
         XCellTest::Cross { defer } => {
-            assert!(x_cross_available());
+            assert!(x_avx2_available());
             if defer {
                 run_cells_cross_in::<XCrossAvx2, true, F>(chunk, table, test, cells, candidate)
             } else {
@@ -283,6 +283,16 @@ fn run_cells(
     test: XDiagTest,
     cells: &[(i32, Vec<i32>)],
 ) -> Vec<Call> {
+    // As the scan chooses it for a subject that ends after the last cell (`extend` stores 5 past).
+    let length = cells.iter().map(|&(s, _)| s).max().unwrap_or(0) as usize + 6;
+    let mode = match mode {
+        XCellTest::Diag(mode) => XCellTest::Diag(mode.in_range(test.diag_offset, length)),
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))]
+        cross => cross,
+    };
     let mut calls = Vec::new();
     let mut counted = 0u32;
     #[cfg(target_arch = "x86_64")]
@@ -406,9 +416,11 @@ fn distinct_offsets(seed: &mut u64, size: usize, n: usize, base: i32) -> Vec<i32
 
 /// Diagonal offsets with sums past 2^30 (the 31-bit field truncates) and past 2^31 - 1 (the
 /// i32 sum wraps) for subject offsets up to a few thousand.
-const DIAG_OFFSETS: [i32; 6] = [
+const DIAG_OFFSETS: [i32; 7] = [
     40,
     1_000,
+    // The sums of subject offsets below 5,000 end just below 2^30.
+    (1 << 30) - 5_000,
     (1 << 30) - 600,
     (1 << 30) + 77,
     i32::MAX / 4,
@@ -596,6 +608,10 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
                     .iter()
                     .map(|&step| (s0 + step, distinct_offsets(&mut seed, size, n, 0)))
                     .collect();
+                // Past the range the scan takes the per-hit loop (`XDiagMode::in_range`).
+                if XDiagMode::Avx2Defer.in_range(diag_offset, 5_000) != XDiagMode::Avx2Defer {
+                    continue;
+                }
                 let mut want_table = entries.clone();
                 let want = run_cells(PER_HIT, 0, &mut want_table, mask, test, &cells);
                 let mut table32 = entries.clone();
@@ -615,6 +631,27 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
         }
     }
     assert!(calls > 1000, "the tables must give candidates: {calls}");
+}
+
+// No NCBI counterpart: the bound of LOSAT's choice of the cell test.
+/// The AVX2 batch runs where every subject offset plus the diagonal offset is below 2^30.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_overlapped_batches_run_below_two_to_the_thirtieth() {
+    let limit = 1i32 << 30;
+    for (diag_offset, length, runs) in [
+        (0, 0, true),
+        (40, (limit - 41) as usize, true),
+        (40, (limit - 40) as usize, false),
+        (limit - 1, 0, true),
+        (limit, 0, false),
+        (-1, 10, false),
+        (i32::MAX, usize::MAX, false),
+    ] {
+        let mode = XDiagMode::Avx2Defer.in_range(diag_offset, length);
+        assert_eq!(mode == XDiagMode::Avx2Defer, runs, "{diag_offset} {length}");
+        assert!(runs || mode == XDiagMode::PerHit);
+    }
 }
 
 // ---- EXPERIMENT (LOSAT_X_BPHITBF): the branch-free test against the per-hit test ----
@@ -1061,13 +1098,30 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
     }
     let mask = (size - 1) as i32;
     let mut calls = 0;
-    for start in [window, (1 << 30) - 2_000, i32::MAX - 3_000] {
+    // The diagonal offset after the last subject, less the start.
+    let span: usize = subjects.iter().map(|s| s.len() + window as usize).sum();
+    // The second start is the last from which every subject is below 2^30.
+    for start in [
+        window,
+        (1 << 30) - 1 - span as i32,
+        (1 << 30) - 2_000,
+        i32::MAX - 3_000,
+    ] {
         for prefetch in [16, 0, 5] {
             let mut results = Vec::new();
             // Branch-free scan (LOSAT_X_BXSCANBF, graduated 2026-10-26 for blastx): every cell test also with the branch-free scan
             // (LOSAT_X_BXCROSS's with each chunk).
             let runs = cell_runs()
                 .into_iter()
+                // The choice of the mode leaves the others to the per-hit loop.
+                .filter(|(mode, _)| match mode {
+                    XCellTest::Diag(mode) => mode.in_range(start, span) == *mode,
+                    #[cfg(any(
+                        target_arch = "x86_64",
+                        all(target_arch = "wasm32", target_feature = "simd128")
+                    ))]
+                    _ => true,
+                })
                 .flat_map(|(mode, chunk)| [(mode, chunk, false), (mode, chunk, true)]);
             for (mode, chunk, branch_free) in runs {
                 let mut entries = vec![DiagStruct::clear(window); size];
@@ -1457,7 +1511,7 @@ fn the_cross_cell_test_on_u16_hits_equals_the_cell_tests_on_i32_hits() {
     }
     #[cfg(target_arch = "x86_64")]
     assert!(
-        crossed > 0 || !x_cross_available(),
+        crossed > 0 || !x_avx2_available(),
         "the cross cell test must run where the CPU has it"
     );
     assert!(
@@ -1975,7 +2029,7 @@ fn scan_cross_with_bounds(w128: bool, query_length: i32, entries: usize, mask: i
 #[test]
 #[should_panic(expected = "needs every query offset at most the diagonal mask")]
 fn cross_scan_asserts_that_the_lookup_fits_the_table() {
-    if !x_cross_available() {
+    if !x_avx2_available() {
         // The scan would panic on the CPU check with another message: fail as expected.
         panic!("needs every query offset at most the diagonal mask (no AVX2 and POPCNT: skipped)");
     }
@@ -2007,7 +2061,7 @@ fn cross128_scan_asserts_that_the_lookup_fits_the_table() {
 #[test]
 #[should_panic(expected = "needs a diagonal mask of the form 2^k - 1")]
 fn cross_scan_asserts_that_the_mask_is_a_power_of_two_less_one() {
-    if !x_cross_available() {
+    if !x_avx2_available() {
         panic!("needs a diagonal mask of the form 2^k - 1 (no AVX2 and POPCNT: skipped)");
     }
     scan_cross_with_bounds(false, 5, 21, 20);
@@ -2042,7 +2096,7 @@ fn cross128_scan_asserts_that_the_mask_is_a_power_of_two_less_one() {
 #[test]
 fn deferred_calls_meet_their_marker_and_a_stored_marker_is_a_value() {
     // Only the AVX2 kernel defers its calls (LOSAT_X_BXCROSS128's does not).
-    if !x_cross_available() {
+    if !x_avx2_available() {
         eprintln!("no AVX2 and POPCNT on this CPU: the deferred calls are not compared");
         return;
     }
@@ -2138,7 +2192,7 @@ fn the_conflict_test_and_the_parts_follow_the_equal_lanes() {
     let conflict = |coords: [i32; X_DIAG_LANES]| {
         let mut answers = Vec::new();
         #[cfg(target_arch = "x86_64")]
-        if x_cross_available() {
+        if x_avx2_available() {
             // SAFETY: the CPU has AVX2 and POPCNT; the load reads the eight lanes of `coords`.
             answers.push(unsafe { XCrossAvx2::conflict(XCrossAvx2::load8(coords.as_ptr())) });
         }
@@ -2193,14 +2247,13 @@ fn the_conflict_test_and_the_parts_follow_the_equal_lanes() {
 // EXPERIMENT (LOSAT_X_BXDIAG, LOSAT_X_BXCROSS, LOSAT_X_BXCROSS128): the cell test of blastx's
 // fused loop for each class of CPU and each value of the switches, on whatever machine runs the
 // test (the integration tests see only the class of the machine they run on): x86-64 with AVX2
-// and POPCNT, with AVX2 but no POPCNT, with SSSE3, SSE4.1 and POPCNT but no AVX2, with none of
+// and POPCNT, with SSSE3, SSE4.1 and POPCNT but no AVX2, with none of
 // them, and wasm32 simd128; a cell test asked for by name on each.
 #[test]
 fn the_cell_test_follows_the_cpu_and_the_switches() {
     let per_hit = XCellTest::Diag(XDiagMode::PerHit);
     let none = XCellCpu {
         avx2: false,
-        cross: false,
         cross128: false,
     };
     // (CPU, LOSAT_X_BXCROSS on, LOSAT_X_BXCROSSDEFER on, LOSAT_X_BXCROSS128's value, the test)
@@ -2214,18 +2267,10 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
         let deferred = XCellTest::Diag(XDiagMode::Avx2Defer);
         let avx2 = XCellCpu {
             avx2: true,
-            cross: true,
             cross128: true,
-        };
-        // POPCNT is needed by both kernels.
-        let avx2_no_popcnt = XCellCpu {
-            avx2: true,
-            cross: false,
-            cross128: false,
         };
         let sse41 = XCellCpu {
             avx2: false,
-            cross: false,
             cross128: true,
         };
         table.extend([
@@ -2236,8 +2281,6 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
             (avx2, true, false, 2, XCellTest::Cross128),
             (avx2, false, true, 1, deferred),
             (avx2, false, true, 2, deferred),
-            (avx2_no_popcnt, true, true, 1, deferred),
-            (avx2_no_popcnt, true, true, 2, deferred),
             (sse41, true, true, 1, XCellTest::Cross128),
             (sse41, true, false, 1, XCellTest::Cross128),
             (sse41, true, true, 2, XCellTest::Cross128),
@@ -2250,11 +2293,10 @@ fn the_cell_test_follows_the_cpu_and_the_switches() {
     {
         let simd128 = XCellCpu {
             avx2: false,
-            cross: false,
             cross128: true,
         };
         let this = XCellCpu::this();
-        assert!(!this.avx2 && !this.cross && this.cross128, "{this:?}");
+        assert!(!this.avx2 && this.cross128, "{this:?}");
         table.extend([
             (simd128, true, true, 1, XCellTest::Cross128),
             (simd128, true, false, 1, XCellTest::Cross128),

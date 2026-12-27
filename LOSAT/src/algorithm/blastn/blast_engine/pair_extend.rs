@@ -196,8 +196,8 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
 /// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
-/// of one form's loop put values of the other's on the stack (callgrind, `-task blastn-short`: +3
-/// instructions a pair); the call is one per batch.
+/// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
+/// of the loop from a change of the trace's block alone); the call is one per batch.
 #[inline(never)]
 fn extend_pairs_in<const EXT_FIRST: bool, N>(
     scan: &ScanBatch<'_>,

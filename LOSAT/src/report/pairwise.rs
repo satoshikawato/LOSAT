@@ -1345,7 +1345,8 @@ pub fn write_subject_header<W: Write>(
 /// database sequence's, `write_database_subject_heading`). Each HSP shown tries the heading
 /// of its own subject until one is made (`x_pairwise_par::heading_state`, the one owner of the
 /// hit's headings): in a hit of subjects whose ids `Match` (`QuerySections::joins`), the HSPs of
-/// another subject after a heading that throws try that subject's heading, which may be made. A
+/// another subject after a heading that throws try that subject's heading, which may be made; after
+/// one is made, an HSP of another subject whose load throws is NCBI's line without a heading. A
 /// later part starts where the parts before it leave the hit (`heading_state` of `part.start`).
 /// An HSP skipped before the display (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N
 /// `QueryLeftOfRecord`, TBLASTN `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate`
@@ -1380,7 +1381,21 @@ fn write_subject_alignments_part<'h, W: Write>(
     let mut state = super::x_pairwise_par::heading_state(hits, part.start, |s_idx| {
         heading_of(s_idx).starts(protein, html_throws)
     });
+    // The subject that the display loaded last (the hit's first at the start of its alignments,
+    // `x_pairwise_par::alignment_start`), and the Seq-id text of its line where its load throws
+    // under a heading made before it (not asked of the first: such a throw makes no heading).
+    let before = hits.get(part.start.saturating_sub(1));
+    let mut loaded = before.map(|hit| hit.hit.s_idx);
+    let thrown_id = |s_idx: u32| match heading_of(s_idx) {
+        SubjectHeading::Database(DatabaseHeading::Skipped(id)) => Some(id),
+        _ => None,
+    };
+    let mut thrown = match state {
+        HeadingState::Made(_) => loaded.and_then(thrown_id),
+        HeadingState::Tried(..) => None,
+    };
     for (&hit, &hsp_index) in hits[part.clone()].iter().zip(&hsp_indices[part]) {
+        let s_idx = hit.hit.s_idx;
         if hit.skips_pairwise_hsp() {
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
@@ -1394,8 +1409,19 @@ fn write_subject_alignments_part<'h, W: Write>(
             continue;
         }
         let mut skipped = None;
+        // Another subject of the hit loads at its own alignment; where that load throws after the
+        // hit's heading is made, NCBI's `catch` writes its line in place of the alignment too.
+        if loaded.replace(s_idx) != Some(s_idx) {
+            place.load(s_idx, writer)?;
+            thrown = match state {
+                HeadingState::Made(_) => thrown_id(s_idx),
+                HeadingState::Tried(..) => None,
+            };
+        }
+        if let (HeadingState::Made(_), Some(id)) = (state, thrown) {
+            skipped = Some(id.to_vec());
+        }
         if let HeadingState::Tried(started, last) = state {
-            let s_idx = hit.hit.s_idx;
             let heading = heading_of(s_idx);
             let marked = last != Some(s_idx);
             if let Some(probe) = probe.as_mut().filter(|_| marked) {

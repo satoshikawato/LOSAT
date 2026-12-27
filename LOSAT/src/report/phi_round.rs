@@ -280,8 +280,12 @@ pub(crate) fn write_phi_round_report(
                     &mut place,
                 );
                 if let Err(error) = started {
-                    // The load that throws ends the run there (`alignment_end`).
-                    if end.is_some_and(|(at, _)| at == position) {
+                    // The load that throws ends the run there (`alignment_end`,
+                    // `joined_loads`).
+                    if end.is_some_and(|(at, _)| at == position)
+                        || crate::report::x_pairwise_par::joined_throw(&sections, group, key)
+                            .is_some()
+                    {
                         if let Some(warnings) = warnings.as_deref_mut() {
                             warnings.end_run();
                         }

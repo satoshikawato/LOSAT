@@ -1557,6 +1557,8 @@ fn unconverted_end<W: ReportWrite>(
 /// makes the Dense-segs of the HSPs of the aligned subjects that `html_links_densegs` does not
 /// pass over, for its links (`x_PreProcessSeqAlign`, `QuerySections::subject_densegs`), which
 /// can throw, before any alignment. One order for both writers (line RG T4b review a B1, N3).
+/// A query-anchored section (outfmt 1 to 4) then loads the hit's other subjects (`joined_loads`),
+/// the pairwise report at their own alignments (`pairwise::write_subject_alignments_part`).
 pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,
@@ -1569,20 +1571,81 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     let s_idx = group.subject(key);
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        return place.load(s_idx, writer);
+        place.load(s_idx, writer)?;
+        return joined_loads(sections, group, key, writer, place);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
     if sections.alignment_id_is_local(s_idx) {
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place.load(s_idx, writer)
+        place.load(s_idx, writer)?;
     } else {
         end_here(end, position)?;
         place.load(s_idx, writer)?;
         place.at(ncbirc, writer)?;
-        html_links_densegs(sections, group, writer)
+        html_links_densegs(sections, group, writer)?;
     }
+    joined_loads(sections, group, key, writer, place)
+}
+
+/// The subjects of the HSPs of hit `key` of `group`, in their order, where the subject changes: in
+/// a hit that shows several (`QuerySections::joins`, `rejoins`) those after its first, up to the
+/// HSP that ends the run (`unconverted_at`).
+fn joined_subjects<'g, 'h, S: QuerySections>(
+    sections: &S,
+    group: &'g QueryGroup<'h>,
+    key: HitKey,
+) -> impl Iterator<Item = u32> + use<'g, 'h, S> {
+    let unconverted = sections
+        .unconverted()
+        .and_then(|_| unconverted_at(group, key));
+    let mut loaded = group.subject(key);
+    group.subject_hits[&key]
+        .iter()
+        .take(unconverted.map_or(usize::MAX, |at| at + 1))
+        .map(|hit| hit.hit.s_idx)
+        .filter(move |&s_idx| std::mem::replace(&mut loaded, s_idx) != s_idx)
+}
+
+/// The exception that ends the run at a later subject of the aligned hit `key` in a
+/// query-anchored section (`joined_loads`), where the hit's first subject loads.
+pub(crate) fn joined_throw<'s, S: QuerySections>(
+    sections: &'s S,
+    group: &QueryGroup<'_>,
+    key: HitKey,
+) -> Option<&'s crate::ncbi_exception::NcbiException> {
+    if !sections.merges_alignments() {
+        return None;
+    }
+    joined_subjects(sections, group, key)
+        .find_map(|s_idx| sections.thrown(group, s_idx))
+        .map(|(exception, _)| exception)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
+/// The loads of the subjects of aligned hit `key` after its first in a query-anchored section
+/// (outfmt 1 to 4), before its first byte: NCBI's merge asks the scope for each Seq-align's own
+/// subject id, in order, outside any `catch`, so the first that throws ends the run, as a hit's
+/// first subject does (`alignment_end`). The model of the loads parts the hit alike
+/// (`report::db_subject::PairwiseReads::leads`).
+fn joined_loads<S: QuerySections, W: ReportWrite>(
+    sections: &S,
+    group: &QueryGroup<'_>,
+    key: HitKey,
+    writer: &mut W,
+    place: ReportHook<'_, '_, W>,
+) -> io::Result<()> {
+    if !sections.merges_alignments() {
+        return Ok(());
+    }
+    for s_idx in joined_subjects(sections, group, key) {
+        if let Some((exception, _)) = sections.thrown(group, s_idx) {
+            return Err(exception.clone().into_io_error());
+        }
+        place.load(s_idx, writer)?;
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610

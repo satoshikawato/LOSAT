@@ -1228,6 +1228,13 @@ LOSAT refuses the report. psiblast and deltablast with outfmt 16 on the so pair 
 held reports joins two sequences by their own records, not by the record that NCBI finds for each: LOSAT refuses the
 pair by name, where NCBI writes one `Hit`. psiblast's outfmt 5 holds no report and writes NCBI's one `Hit` (row
 `db.sortjoin.psiblast.so.5`).
+The other order (line WPUB S47; rows `db.sortjoin.<program>.hq.*`): `ids/psort_qs.faa`, the first 105 residues of the
+query, finds the three as first, second, third. The third matches the one before it, not the first, so NCBI's outfmt 0
+shows one hit (LOSAT refuses it, `.hq.0.reject`), and its outfmt 5 and 16 and `qcovs` two, as LOSAT writes them.
+Three `-subject` records with `-parse_deflines` (rows `db.sortjoin.<program>.pdb1.*`, `.pdb2.*`; `ids/psort_pdb1.faa`,
+`ids/psort_pdb2.faa`, the letters of the same three): `pdb|1ABC|` matches `pdb|1ABC|AA` and `pdb|1ABC|BB`, which do not
+match each other. Where the id without a chain is found first (pdb1), outfmt 5 shows all three in one `Hit`; where chain
+AA is (pdb2), chain BB has its own.
 
 Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
 `runend/q_ej*` of `runend/make_runend.py`): LOSAT does not refuse two such records of a query that the run never

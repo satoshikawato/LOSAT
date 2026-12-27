@@ -4247,7 +4247,7 @@ these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
   first. With `-inclusion_ethresh 1e-60` query 1 reports it without including it, so the first format's prefetch loads it
   and no PSSM reads it; the next PSSM of query 2 reads `gb|SSS00001.1|`, as the prefetched sequence there and as its own in
   a run of `-outfmt 11`, which prefetches nothing.
-- `x0 x1` with `x_q.faa` (three queries): eight sequences whose second ids are ids of others; three rounds.
+- `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
 - `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
 
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)

@@ -6877,8 +6877,8 @@ fn resolve_for_formats(
     }
     first.num_descriptions = shared.num_descriptions;
     first.num_alignments = shared.num_alignments;
-    // How the archives share the search of the call's first format at rounds, which the round
-    // driver checks or stops whatever their refusal (`BlastpArgs::archive_share`).
+    // How the archives share the search of the call's first format where it makes a PSSM of its
+    // subjects: checked at each round's boundary or stopped before the search, whatever their refusal (`BlastpArgs::archive_share`).
     first.archive_share = args.archive_share(&numbers);
     Ok(first)
 }

@@ -1454,8 +1454,8 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. An error ends the call: a search that would come after it does not run
-/// (`Failed::reports`). What was written before an error stays in the writers;
+/// never ends the process. An error ends the call before its later searches, but for those of a
+/// format that stands before the failing one in the call (`run_collect`). What was written before an error stays in the writers;
 /// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
 pub fn run(
     search: &Search,
@@ -1504,8 +1504,8 @@ pub fn run(
             // The formats of the other searches, of which the programs that decide them so decide
             // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
-            // The archives that share the search of the formats before them, at rounds: the
-            // writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
+            // The archives that share the search of the formats before them, where it makes a
+            // PSSM of its subjects: the writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
             let joined = alone::joined_archives(start.command_ref(), &formats, group);
             let mut counted: Vec<(usize, alone::CountingWriter<_>)> = joined
                 .iter()
@@ -2025,7 +2025,7 @@ pub struct Failed {
     /// comes with a failure). A format whose search did not start has no bytes, and psiblast's
     /// archive (outfmt 11) that shared another format's search and left it between rounds to end in
     /// a search of its own has the first bytes of its report where the error came before that
-    /// search, also an error that comes after the other reports (a PSSM file that cannot be
+    /// search, also an error that comes after the other reports (an ASCII PSSM file that cannot be
     /// written).
     /// [`run_batches_written`](super::run_batches_written) gives no report: the batches write
     /// none.

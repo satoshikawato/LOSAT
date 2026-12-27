@@ -21,7 +21,9 @@
 //! raised by the round driver, `blast_engine::psi_round::run_queries`). What it wrote until then is
 //! the archive's own run's (the boundary's verdict is made before the next round's archive, whose
 //! messages carry the boundary's reads), so the caller runs the archive alone and drops the bytes
-//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`).
+//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`). Where
+//! the rule refuses an archive after the organism report (`ArchiveShare::Alone`), at rounds or at one
+//! round that saves its PSSM, the engine stops it before the search, with nothing written.
 //!
 //! The rerun is the archive's call alone, a call of `-outfmt 11` with the call's options, as the
 //! command line runs each format in a run of its own:
@@ -36,7 +38,7 @@
 //! apart, a run alone of a format whose error is its own takes one only for such a format (BLASTP's
 //! search keeps the call's arguments for it), and the library's rerun of an archive takes the
 //! call's command only where an archive stopped (`api::run` keeps it). LOSAT Web's search takes its
-//! command, so the adapter keeps a copy for the rerun where the archive joins a search of rounds.
+//! command, so the adapter keeps a copy for the rerun where the archive joins another's search.
 //!
 //! No NCBI counterpart: NCBI's applications write one format per run.
 
@@ -787,7 +789,7 @@ impl ReportOutputs<'_> {
 
 // The rerun of a joined archive.
 
-/// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`
+/// The error of a joined archive that the engine stopped (`FormatRefusal::FailsAlone`
 /// stores it as the format's refusal; for one that fails the call, `FailsCall`, it is the call's
 /// error): the archive's own run may differ from the shared search, so the caller runs the
 /// archive alone (`archive_end`).
@@ -881,7 +883,7 @@ impl<W: Write> Write for SkippingWriter<W> {
 pub enum ArchiveEnd {
     /// The archive is whole: the shared search wrote all of it.
     Whole,
-    /// The round driver stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
+    /// The engine stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
     /// alone into a `SkippingWriter` of that many bytes.
     Diverged {
         /// The bytes the joined search wrote to the archive's writer.
@@ -969,8 +971,8 @@ pub fn joined_archives_of(
 }
 
 /// The positions in `formats` of the archives that share the search of `group` (a group of
-/// `api::run::search_groups`) with the formats before them, where the search has rounds
-/// (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
+/// `api::run::search_groups`) with the formats before them, where the search makes a PSSM
+/// of its subjects (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
 /// search has an archive). None where a format's value does not parse (the search fails).
 pub(super) fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;

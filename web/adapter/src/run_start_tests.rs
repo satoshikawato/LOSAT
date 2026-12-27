@@ -3177,6 +3177,19 @@ fn with_outfmt<'w>(words: &[&'w str], number: &'w str) -> Vec<&'w str> {
 /// the standard error (stream 3) as that run does, whose archive, first in its search, shares none
 /// of theirs.
 fn joined_archive_is_the_cli_s(words: &[&str], query: &str) {
+    let (streams, cli) = joined_archive_and_reports_are_the_cli_s(words, query);
+    // The archive's run alone adds to stream 3 only what the CLI's run of its `-outfmt 11` posts
+    // (D-M2097-3).
+    assert_eq!(
+        streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        cli.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        "{words:?}: stream 3"
+    );
+}
+
+/// `joined_archive_is_the_cli_s` without stream 3, which holds the posts of the argv's own format;
+/// returns both runs' streams.
+fn joined_archive_and_reports_are_the_cli_s(words: &[&str], query: &str) -> Pair {
     let (result, streams) = database_run(words, query);
     result.unwrap();
     let (result, cli) = database_run(&with_outfmt(words, "11"), query);
@@ -3197,13 +3210,7 @@ fn joined_archive_is_the_cli_s(words: &[&str], query: &str) {
             text(&streams[&stream])
         );
     }
-    // The archive's run alone adds to stream 3 only what the CLI's run of its `-outfmt 11` posts
-    // (D-M2097-3).
-    assert_eq!(
-        streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
-        cli.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
-        "{words:?}: stream 3"
-    );
+    (streams, cli)
 }
 
 // Line WUX's merge of #2097 (line PSIR, D-M2097-2): the Web's archive (stream 13) that shares a
@@ -3211,9 +3218,11 @@ fn joined_archive_is_the_cli_s(words: &[&str], query: &str) {
 // library's joined archive does (`archive_end`): whole where its reads are those of its own run
 // (the database and query of `psiblast_archive_join.rs`'s joined case N1a); where the round driver
 // stops it (`ArchiveDiverged`: the PSSM of round 2 reads OID 6 through the first format's prefetch,
-// `WEAK` there), and where the rule refuses it the search (`ArchiveShare::Alone`: the organism
-// report with `-out_pssm`, stopped before round 1), its run alone writes the rest; each is the
-// CLI's `-outfmt 11` of the argv, and 0, 6 and 7 are as without the archive in their search.
+// `WEAK` there; after 0, 6 and 7, and after the organism report with `-out_pssm`), and where the
+// rule refuses it the search (`ArchiveShare::Alone`: the organism report at one round that saves
+// its PSSM, whose reads of `APART`'s databases there post what the archive's own do not; stopped
+// before the search), its run alone writes the rest; each is the CLI's `-outfmt 11` of the argv, and
+// 0, 6 and 7 are as without the archive in their search.
 #[test]
 fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
     let whole = [
@@ -3243,14 +3252,36 @@ fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
     ];
     let query = "tests/db_search/ids/pweak_r_q3.faa";
     joined_archive_is_the_cli_s(&weak, query);
-    let alone = [&weak[..], &["-out_pssm", "r.pssm", "-outfmt", "18"]].concat();
-    joined_archive_is_the_cli_s(&alone, query);
+    let organisms = [&weak[..], &["-out_pssm", "r.pssm", "-outfmt", "18"]].concat();
+    joined_archive_is_the_cli_s(&organisms, query);
+    let databases = ["w0", "w1"].map(|name| {
+        let path = losat_dir().join("tests/db_search/psiblast_line_apart");
+        path.join(name).to_string_lossy().into_owned()
+    });
+    let alone = [
+        "psiblast",
+        "-db",
+        &databases.join(" "),
+        "-query",
+        "q",
+        "-num_iterations",
+        "1",
+        "-inclusion_ethresh",
+        "1e-60",
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        "r.pssm",
+        "-outfmt",
+        "18",
+    ];
+    let query = "tests/db_search/psiblast_line_apart/w_q.faa";
+    joined_archive_and_reports_are_the_cli_s(&alone, query);
 }
 
 // Line WUX's merge of #2097 (D-M2097-2, D-42-1): the Web's archive that shares the psiblast search
 // of `-subject` at rounds fails alone at round 2 (`ArchiveEnd::Failed`, row
 // `db.ps15b.subj.tk.it2.11`): discarded, with the CLI's `-outfmt 11` error of the argv on stream 3,
-// and 0, 6 and 7 as in the run whose archive has a search of its own (`-out_pssm`).
+// and 0, 6 and 7 as the library's run of each format alone.
 #[test]
 fn psiblast_joined_archive_of_a_subject_fails_alone_at_round_2() {
     let query = read("tests/fasta/psiblast/tk.faa");
@@ -3269,15 +3300,26 @@ fn psiblast_joined_archive_of_a_subject_fails_alone_at_round_2() {
     assert_eq!(signals(&streams), [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)]);
     let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
     assert!(on_3.ends_with(&error), "{on_3}\n{error}");
-    let apart = [&words[..], &["-out_pssm", "r.pssm"]].concat();
-    let (result, own) = run_on(&apart, &query, &subject);
-    result.unwrap();
-    for stream in [0, 6, 7] {
-        assert!(streams.contains_key(&stream), "stream {stream}");
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, &["-num_iterations", "2"]).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, &query).unwrap();
+    let subjects = read_fasta(Program::Psiblast, Role::Subject, &subject).unwrap();
+    let inputs = Inputs::new(&queries, &subjects).named("q", "s");
+    for format in ["0", "6", "7"] {
+        let mut own = Vec::new();
+        losat::api::run(
+            &search,
+            inputs,
+            &mut [(format, &mut own)],
+            &mut std::io::sink(),
+        )
+        .unwrap();
+        assert!(!own.is_empty(), "outfmt {format}");
+        let stream: u32 = format.parse().unwrap();
         assert!(
-            streams.get(&stream) == own.get(&stream),
+            streams.get(&stream) == Some(&own),
             "stream {stream}\n{}",
-            text(&streams[&stream])
+            text(streams.get(&stream).map_or(&[][..], Vec::as_slice))
         );
     }
 }

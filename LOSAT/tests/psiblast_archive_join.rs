@@ -253,7 +253,7 @@ const HELD_PRF: Rounds = Rounds {
     ..HELD_ID
 };
 
-/// Two databases of which each holds an id of the other's sequences (`gb|SSS00001.1|`), and three
+/// Two databases, the second of which holds an id of the first's (`gb|SSS00001.1|`), and three
 /// queries (`tests/db_search/psiblast_line_apart`): the prefetch of the first format reads the
 /// first query's subject, over the inclusion threshold, that holds the id which the second query's
 /// next PSSM reads; the archive's own run prefetches nothing and reads that id's own sequence.
@@ -1827,9 +1827,9 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
     }
 }
 
-// A call whose shared search fails runs no later search (`Failed::reports`): the archive that left
-// it at a round's boundary keeps the first bytes of its own run, also where the error comes after
-// the other reports, which are whole (an ASCII PSSM file that cannot be written). The same call
+// A PSSM file that cannot be written ends the call before its later searches: the archive that left
+// the shared search at a round's boundary keeps the first bytes of its own run, though the error of
+// an ASCII PSSM file comes after the other reports, which are whole. The same call
 // with a file that can be written has the whole archive (`files_apart_6_11`).
 #[cfg(target_os = "linux")]
 #[test]

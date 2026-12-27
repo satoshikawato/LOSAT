@@ -40,7 +40,7 @@ pub enum ArchiveShare {
     /// boundary, `blast_engine::archive_reads`) and stop at the first where they may differ.
     Checked,
     /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
-    /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
+    /// the archive's does): the archives stop before the search, writing nothing, and the caller runs
     /// them alone (`api::alone`).
     Alone,
 }
@@ -791,7 +791,8 @@ pub struct ResolvedBlastpArgs {
     /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format where
     /// it makes a PSSM (`BlastpArgs::archive_share` of the call's formats, set by the engine):
     /// the round driver checks their reads at each round boundary (`ArchiveShare::Checked`,
-    /// `blast_engine::archive_reads`) or stops them before round 1 (`ArchiveShare::Alone`).
+    /// `blast_engine::archive_reads`), or the engine stops them before the search
+    /// (`ArchiveShare::Alone`).
     pub archive_share: Option<ArchiveShare>,
     /// The run's search strategy export (`BlastpArgs::strategy`), shared as the archive is.
     pub strategy: Option<crate::report::archive::strategy::StrategyExport>,
@@ -1193,8 +1194,8 @@ impl BlastpArgs {
     /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
     /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
     /// engine, whose round driver checks at each round boundary whether the archive's own run
-    /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
-    /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
+    /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or which stops the
+    /// archives before the search, of one round too (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
     /// follows where they stop (`FailsAlone`: the archive stops alone; `FailsCall`: the call
     /// fails). The search is the organism report's (outfmt 18) or one that cuts a copy of the
     /// lists after the round's PSSM (`BlastpApp::search_cuts`, which groups the archive with

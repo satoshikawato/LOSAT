@@ -978,7 +978,7 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
+// psiblast's archive that shares a search that makes a PSSM with other formats, through the one owner of a
 // format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
 // LOSAT Web's archive as `api::run` does for a joined archive.

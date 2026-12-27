@@ -2914,7 +2914,8 @@ fn run_queries(
                             io.scope_letters = scope_first
                                 .filter(|_| cdd_query.is_none())
                                 .map(|first| first.seq().to_vec());
-                            // A line apart holds no archive (`archives_at_boundary`).
+                            // A line apart holds no archive where the switch is on
+                            // (`archives_at_boundary`).
                             io.archive_keys = archive_reads.is_some() && branch.is_none();
                             // The result before is the query's round before, but round 1 of the
                             // batch's last query before deltablast's round 2 in a batch of several,
@@ -3331,7 +3332,8 @@ fn run_queries(
 /// that made its PSSM (its rounds, the query as that round searched it, round 1's data, the
 /// call's counts `calls`, `formatted` and `result_sets`, and the held reports of the XML2 and JSON
 /// documents, `LineEnd::held_of`). An archive that shares the search has no line apart: it stops
-/// where the PSSM is made (`archives_at_boundary`).
+/// where the PSSM is made (`archives_at_boundary`; with `LOSAT_X_PSIARCH=0`, whose archive after
+/// outfmt 18 is not checked, it goes on in the line).
 struct RoundLine {
     formats: Vec<usize>,
     state: IterationState,

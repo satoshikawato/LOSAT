@@ -673,7 +673,7 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
         (&[5, 11, 6], &[Before, Uncut, After]),
         (&[5, 6, 11], &[Before, After, After]),
         // The organism report keeps the lists as the archive does: the two stay one search,
-        // before or after it (the round driver stops the archive after it where the rule refuses,
+        // before or after it (the engine stops the archive after it where the rule refuses,
         // `BlastpArgs::archive_share`).
         (&[6, 11, 18], &[After, Uncut, Uncut]),
         (&[6, 18, 11], &[After, Uncut, Uncut]),

@@ -2111,10 +2111,10 @@ fn search(
     set_id_scope(&mut command, id_scope);
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
-    // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
-    // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
+    // The archive that the argv does not ask for, where it shares a psiblast search that makes a
+    // PSSM of its subjects with the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
-    // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
+    // from the shared search (`ArchiveDiverged`, or before the search where the rule refuses), and its
     // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
     // command of that run (the search takes the call's).
     let joined = match &command {

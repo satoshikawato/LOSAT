@@ -12,6 +12,7 @@ import { NO_HSP_TEXT } from './no-hsp-text';
 import { placeParts } from './message-place-text';
 import OptionName from './OptionName.vue';
 import PlaceWords from './PlaceWords.vue';
+import { useHeldHeight } from './keep-in-place';
 import { vScrollFocus } from './scroll-focus';
 import { holdFocus, useKeepFocus } from './useKeepFocus';
 
@@ -133,6 +134,12 @@ useKeepFocus(
     if (was === 'made' && madeNotice.value?.isConnected === true) holdFocus(madeNotice.value);
     else emit('focus-lost');
   },
+);
+// While the reader is at a plot or a table, the notice does not become shorter as its words or its Cancel go: the page at
+// its top could not keep the row under the pointer.
+useHeldHeight(
+  () => madeNotice.value,
+  () => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}`,
 );
 </script>
 

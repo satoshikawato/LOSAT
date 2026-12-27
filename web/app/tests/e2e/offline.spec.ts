@@ -22,7 +22,7 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
-import { navigate, reload } from './support/navigate';
+import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
@@ -382,9 +382,8 @@ test('the footer shows the whole release id and opens the licenses, also without
   await fits(page);
   for (const { label, path } of LICENSE_LINKS) {
     const [file] = await Promise.all([context.waitForEvent('page'), footer.getByRole('link', { name: label, exact: true }).click()]);
-    // WebKit can hand over the popup before its navigation commits, when its address is still empty.
-    await expect(file).toHaveURL((url) => url.pathname === path);
-    await file.waitForLoadState();
+    // The tab's address is empty until the file's response comes, which in WebKit it now and then never does.
+    await arrives(file, new URL(path, page.url()).href);
     expect((await file.locator('body').innerText()).length, path).toBeGreaterThan(100);
     await file.close();
   }

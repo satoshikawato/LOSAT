@@ -2949,8 +2949,7 @@ fn search(
         // The query Bioseqs that NCBI's scope finds for reported sequences
         // (`report::query_bioseq`), noted at each batch's refusal of a sequence with the id of a
         // query of its scope (below).
-        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default()
-            .with_hit_records(outputs.hits.is_some());
+        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::of_run(outputs);
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST
         // XML report data of the first result NCBI formats: the matrix of its formatting table,
         // found by the name as typed)

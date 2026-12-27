@@ -354,7 +354,7 @@ pub struct FoundShown {
     /// ([`JoinedQueries`]); empty in a run without them.
     joined: JoinedQueries,
     /// Whether the caller collects the hit records, which have a found query's length whatever the
-    /// reports show ([`FoundShown::with_hit_records`]).
+    /// reports show ([`FoundShown::of_run`]).
     hit_records: bool,
 }
 
@@ -882,9 +882,13 @@ impl FoundShown {
         self.notes.describes_any()
     }
 
-    /// With `collected`, where the caller of the library collects the hit records
+    /// The notes of a run of the outputs `outputs`, whose caller may collect the hit records
     /// (`FormatObserver::found_subjects`).
-    pub(crate) fn with_hit_records(mut self, collected: bool) -> Self {
+    pub(crate) fn of_run(outputs: &crate::api::local_blast::ReportOutputs<'_>) -> Self {
+        Self::default().with_hit_records(outputs.hits.is_some())
+    }
+
+    fn with_hit_records(mut self, collected: bool) -> Self {
         self.hit_records = collected;
         self
     }

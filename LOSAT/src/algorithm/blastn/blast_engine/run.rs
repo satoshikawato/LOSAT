@@ -10589,8 +10589,7 @@ fn run_in_pool(
     let mut query_scopes = blastn_query_scopes(&args, &queries, source, &output_formats);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
-    let mut query_bioseqs =
-        crate::report::query_bioseq::FoundShown::default().with_hit_records(outputs.hits.is_some());
+    let mut query_bioseqs = crate::report::query_bioseq::FoundShown::of_run(outputs);
     // The run's subjects as each report takes them (`ReportSubjects`), with the queries found
     // (`SubjectFindRun::archive_found`; none for a call that writes no batch).
     macro_rules! report_subjects {

@@ -3829,7 +3829,7 @@ fn run_in_pool(
         queries_written: std::cell::Cell::new(0),
         writes: std::cell::Cell::default(),
         reads: std::cell::RefCell::default(),
-        seen: std::cell::RefCell::default(),
+        seen: std::cell::RefCell::new(crate::report::query_bioseq::FoundShown::of_run(outputs)),
         query_scopes: std::cell::RefCell::default(),
         repeat_views: std::cell::RefCell::default(),
         prefetch_limit: crate::algorithm::common::database::prefetch_seqs_limit(),
@@ -4412,7 +4412,8 @@ fn resolve_subject_finds(
 /// Bioseq that the reports write (`BatchReports::seen`); then a report that translates the rows
 /// (a table that reads them, XML or JSON) refuses a plus-strand HSP that NCBI cannot translate
 /// past that Bioseq's length (`refuse_rows_past_found_query_len`), each format as its command
-/// line alone (`query_bioseq::per_format`, line RG item X7-2h, review RV2H-1 F2).
+/// line alone (`query_bioseq::per_format`, line RG item X7-2h, review RV2H-1 F2). The records that
+/// the batch's reports show are noted for the finds of the later batches.
 fn check_found_records(
     outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
@@ -4658,7 +4659,7 @@ fn add_batch_to_scopes(
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
-    subjects: Option<&[FastaRecord]>,
+    subjects: &ShownSubjects<'_>,
     outputs: &ReportOutputs<'_>,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
 ) -> Option<QueryScopes> {
@@ -4667,6 +4668,10 @@ fn tblastx_query_scopes(
     };
     let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
     let xml = args.parse_deflines && outfmts_have_xml(outfmts());
+    let subjects = match subjects {
+        ShownSubjects::Fasta { records, .. } => Some(*records),
+        ShownSubjects::Database { .. } => None,
+    };
     let subject_records = subjects.is_some();
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
     QueryScopes::of_search(args.parse_deflines, subject_records, xml, "TBLASTX").map(|scopes| {
@@ -4946,17 +4951,11 @@ fn run_batch_loop(
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop reads the batches; a batch's refusal comes after the reports of the batches before.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`).
-    let subject_records = match &subjects.shown {
-        ShownSubjects::Fasta { records, .. } => Some(*records),
-        ShownSubjects::Database { .. } => None,
-    };
-    let seen = reports.seen.take();
-    (reports.seen).replace(seen.with_hit_records(outputs.hits.is_some()));
     let query_scopes = &reports.query_scopes;
     *query_scopes.borrow_mut() = tblastx_query_scopes(
         args,
         query_runs,
-        subject_records,
+        &subjects.shown,
         outputs,
         reports.xml_matrix_failure(outputs),
     );
@@ -5455,9 +5454,7 @@ fn run_batch_loop(
         }
         // `-subject`: the batch's reported records that the run's scope finds as a query (line
         // RG-XT item X7-6), checked as a database's reported sequences are (below), after the
-        // reports of the batches before (`refused!`); none in an ordinary run. Once a read found one
-        // (`IdScope::differs`), the records that each batch's reports show are noted for the
-        // finds of the later batches.
+        // reports of the batches before (`refused!`); none in an ordinary run (`IdScope::differs`).
         if (args.id_scope.as_deref()).is_some_and(|scope| scope.differs()) {
             refused!(check_found_records(
                 &mut outputs.formats,

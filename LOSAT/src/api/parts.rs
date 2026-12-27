@@ -262,7 +262,12 @@ impl Parts {
                 record.round = part.round;
             }
             lengths.push(records.len());
-            hsps.append(&mut records);
+            // The first part's records are taken as they are: most searches have no other.
+            if hsps.is_empty() {
+                hsps = records;
+            } else {
+                hsps.append(&mut records);
+            }
         }
         let queries = inputs.query_count();
         let mut query_stats = vec![None; queries];

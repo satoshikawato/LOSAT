@@ -1,6 +1,7 @@
 //! Caps the length of LOSAT's longest functions. Every function of `LOSAT/src` outside test code is
 //! measured from the line of its `fn` keyword to the line of its closing brace; none may be longer
-//! than `LIMIT` lines but those listed in `CAPS`, and those may not grow past their caps.
+//! than `LIMIT` lines but those listed in `CAPS`, and those may not grow past their caps. A pull
+//! request into dev has less room (`MARGIN`): `check_function_size.py` runs the ignored test of it.
 //!
 //! The source is read as text. Comments, string literals (plain, byte, C, raw) and character and
 //! byte literals are blanked first, newlines kept, so their braces do not count; a lifetime or a
@@ -26,13 +27,14 @@ use std::path::Path;
 /// The functions over 1,000 lines, capped as the Owner decided on 2026-11-17 (answer a to line
 /// SW's question Q12; row 2026-11-17 of docs/decisions/OWNER_DECISIONS.md): these functions may
 /// not grow past their caps, and no other function may pass 1,000 lines. A row is (path below
-/// `LOSAT/src`, function name, cap in lines), the cap being the function's length when its cap was
-/// last set; line SW's pull requests lower a cap when they shorten its function. When the test
-/// fails, move the new code into a function of its own (the preferred way), or, when the growth is
-/// intended, raise that function's number here in the same pull request. A new function over 1,000
-/// lines is split, or gets a row here with a comment that gives the reason. A cap holds only the
-/// longest function of that name in that file; any other function of the same name is held at the
-/// limit.
+/// `LOSAT/src`, function name, cap in lines). Until 2026-12-26 a cap was the function's length when
+/// it was last set; a number set since then, lower or higher, is `MARGIN` above that length, which
+/// leaves the function no room in a pull request and dev the margin. Line SW's pull requests lower a
+/// cap when they shorten its function. When the test fails, move the new code into a function of its
+/// own (the preferred way), or, when the growth is intended, raise that function's number here in
+/// the same pull request. A new function over 1,000 lines is split, or gets a row here with a
+/// comment that gives the reason. A cap holds only the longest function of that name in that file;
+/// any other function of the same name is held at the limit.
 #[rustfmt::skip]
 const CAPS: &[(&str, &str, usize)] = &[
     ("algorithm/blastn/blast_engine/run.rs", "run_in_pool", 1499),
@@ -43,6 +45,18 @@ const CAPS: &[(&str, &str, usize)] = &[
 /// The most lines a function without a row in `CAPS` may have.
 const LIMIT: usize = 1000;
 
+/// A pull request into dev may not lengthen a function that is then less than this many lines below
+/// its bound (`LIMIT`, or its cap), nor add one there. Pull requests are not tested together before
+/// they merge: from 2026-12-24 to 12-26, three times two of them that each kept the bounds made a
+/// function one line too long on dev, and the pull requests that ran the test failed until a repair
+/// was merged (#2311, #2351, #2378; Owner, 2026-12-26). A function that is already in the margin may
+/// stay as long as it is, also under another name or in another file (`without_margin`); one that
+/// takes the name of a shorter function that goes away in its file is compared with that one. Two
+/// pull requests that add up to 20 lines each to one function no longer clash; larger ones or more
+/// of them still can, and so can one that lowers a cap to less than `MARGIN` above the function's
+/// length.
+const MARGIN: usize = 20;
+
 #[test]
 fn functions_stay_within_their_caps() {
     let src = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
@@ -51,33 +65,107 @@ fn functions_stay_within_their_caps() {
         offenders.is_empty(),
         "functions longer than allowed:\n{}\nTo fix: move the new code into a function of its own \
          (preferred), or, when the growth is intended, raise the function's cap in CAPS of \
-         LOSAT/tests/function_size_limit.rs in the same pull request (a new function over the \
-         limit: split it, or add a row with a reason; a renamed or moved function: change its row)",
+         LOSAT/tests/function_size_limit.rs in the same pull request, to {MARGIN} lines above its \
+         length (a new function over the limit: split it, or add a row with a reason; a renamed or \
+         moved function: change its row)",
         offenders.join("\n")
     );
 }
 
-/// Each function outside test code that is longer than its cap, or than `LIMIT` without one. A cap
-/// holds the longest function of its name in its file (the last of equal ones).
+/// Run by `check_function_size.py`, which unpacks the source of dev as the pull request meets it.
+#[test]
+#[ignore = "compares with the source of a base commit; run by LOSAT/tests/check_function_size.py"]
+fn lengthened_functions_keep_the_margin() {
+    let base = std::env::var_os("LOSAT_FUNCTION_SIZE_BASE")
+        .expect("LOSAT_FUNCTION_SIZE_BASE names the LOSAT/src directory of the base commit");
+    let base = scan_tree(Path::new(&base));
+    assert!(!base.is_empty(), "no function in LOSAT_FUNCTION_SIZE_BASE");
+    let src = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+    let found = without_margin(&scan_tree(src), &base, CAPS);
+    assert!(
+        found.is_empty(),
+        "functions lengthened to less than {MARGIN} lines below their bound:\n{}\nTo fix: move code \
+         into a function of its own, so that the function is no longer than at the base or has the \
+         margin again (preferred), or, when the growth past a cap is intended, set the cap in CAPS \
+         of LOSAT/tests/function_size_limit.rs to at least {MARGIN} lines above its length. Other \
+         open pull requests may lengthen it too, and they are not tested together before they merge",
+        found.join("\n")
+    );
+}
+
+/// Each function outside test code that is longer than its cap, or than `LIMIT` without one.
 fn offenders(functions: &[Function], caps: &[(&str, &str, usize)]) -> Vec<String> {
-    let counted: Vec<&Function> = functions.iter().filter(|f| !f.test).collect();
     let mut found = Vec::new();
-    for f in &counted {
-        let same = |g: &Function| g.file == f.file && g.name == f.name;
-        let longest = || {
-            !counted
-                .iter()
-                .any(|g| same(g) && (g.lines, g.line) > (f.lines, f.line))
-        };
-        let (most, bound) = match caps.iter().find(|c| c.0 == f.file && c.1 == f.name) {
-            Some(&(_, _, cap)) if longest() => (cap, format!("cap {cap}")),
-            _ => (LIMIT, format!("limit {LIMIT}")),
-        };
+    for f in functions.iter().filter(|f| !f.test) {
+        let (most, bound) = bound(f, functions, caps);
         if f.lines > most {
             let (file, line, name, lines) = (&f.file, f.line, &f.name, f.lines);
             let row = format!("LOSAT/src/{file}:{line} {name} {lines} lines ({bound})");
             found.push(row);
         }
+    }
+    found
+}
+
+/// The most lines a function outside test code may have, and that bound in words. A cap holds the
+/// longest function of its name in its file (the last of equal ones).
+fn bound(f: &Function, functions: &[Function], caps: &[(&str, &str, usize)]) -> (usize, String) {
+    let same = |g: &Function| !g.test && g.file == f.file && g.name == f.name;
+    let longest = || {
+        !functions
+            .iter()
+            .any(|g| same(g) && (g.lines, g.line) > (f.lines, f.line))
+    };
+    match caps.iter().find(|c| c.0 == f.file && c.1 == f.name) {
+        Some(&(_, _, cap)) if longest() => (cap, format!("cap {cap}")),
+        _ => (LIMIT, format!("limit {LIMIT}")),
+    }
+}
+
+/// Each function of `head` outside test code that is less than `MARGIN` lines below its bound and
+/// longer than at `base`. The functions of one name in one file are compared by their order in
+/// length. Where a file has more of a name than at `base`, one of them is new there (added, moved
+/// or renamed); such a function passes when the source has no more functions of its length or
+/// longer in the margin than at `base`. One that its cap leaves the margin does not count, on
+/// either side: both sides are counted with `caps`, those of the pull request. So a capped function
+/// that gets shorter while its cap is lowered or removed can make room for one new function.
+fn without_margin(
+    head: &[Function],
+    base: &[Function],
+    caps: &[(&str, &str, usize)],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for f in head.iter().filter(|f| !f.test) {
+        let (most, words) = bound(f, head, caps);
+        if f.lines + MARGIN <= most {
+            continue;
+        }
+        let of_name = |functions: &[Function]| {
+            let same = |g: &&Function| !g.test && g.file == f.file && g.name == f.name;
+            let same = functions.iter().filter(same);
+            let mut places: Vec<_> = same.map(|g| (g.lines, g.line)).collect();
+            places.sort_unstable_by(|a, b| b.cmp(a));
+            places
+        };
+        let (now, before) = (of_name(head), of_name(base));
+        let rank = now.iter().position(|&g| g == (f.lines, f.line));
+        let was = rank.and_then(|rank| before.get(rank)).map(|g| g.0);
+        let as_long = |functions: &[Function]| {
+            let long = |g: &&Function| {
+                !g.test && g.lines >= f.lines && g.lines + MARGIN > bound(g, functions, caps).0
+            };
+            functions.iter().filter(long).count()
+        };
+        let moved = now.len() > before.len() && as_long(head) <= as_long(base);
+        if moved || was.is_some_and(|was| was >= f.lines) {
+            continue;
+        }
+        let (file, line, name, lines) = (&f.file, f.line, &f.name, f.lines);
+        let was = was.map_or("new".to_string(), |was| format!("{was} at the base"));
+        let room = most.saturating_sub(MARGIN);
+        found.push(format!(
+            "LOSAT/src/{file}:{line} {name} {lines} lines, {was} ({words}; in a pull request {room})"
+        ));
     }
     found
 }
@@ -733,4 +821,189 @@ fn offenders_name_their_cap_or_the_limit() {
         ("a.rs", "twice", 1002),
     ];
     assert_eq!(offenders(&functions, &caps), expected[2..]);
+}
+
+/// A file with one function of each given name and length (of at least two lines).
+fn file(path: &str, functions: &[(&str, usize)]) -> (String, Vec<u8>) {
+    let text =
+        |&(name, lines): &(&str, usize)| format!("fn {name}() {{{}}}\n", "\n".repeat(lines - 1));
+    let text: String = functions.iter().map(text).collect();
+    (path.to_string(), text.into_bytes())
+}
+
+#[test]
+fn a_lengthened_function_keeps_the_margin() {
+    let caps = [("a.rs", "capped", 1200)];
+    let margin = |base: &[(String, Vec<u8>)], head: &[(String, Vec<u8>)]| {
+        without_margin(&scan_sources(head), &scan_sources(base), &caps)
+    };
+    let base = [file(
+        "a.rs",
+        &[
+            ("grows", 970),
+            ("near", 990),
+            ("capped", 1170),
+            ("two", 990),
+            ("two", 500),
+        ],
+    )];
+    // Up to the margin, unchanged in it, and shorter in it.
+    let head = [file(
+        "a.rs",
+        &[
+            ("grows", 980),
+            ("near", 990),
+            ("capped", 1180),
+            ("two", 989),
+            ("two", 980),
+        ],
+    )];
+    assert_eq!(margin(&base, &head), [""; 0]);
+    // One line more, each; the second `two` is compared with the second of the base.
+    let head = [file(
+        "a.rs",
+        &[
+            ("grows", 981),
+            ("near", 991),
+            ("capped", 1181),
+            ("two", 990),
+            ("two", 981),
+            ("fresh", 981),
+        ],
+    )];
+    let expected = [
+        "LOSAT/src/a.rs:1 grows 981 lines, 970 at the base (limit 1000; in a pull request 980)",
+        "LOSAT/src/a.rs:982 near 991 lines, 990 at the base (limit 1000; in a pull request 980)",
+        "LOSAT/src/a.rs:1973 capped 1181 lines, 1170 at the base (cap 1200; in a pull request 1180)",
+        "LOSAT/src/a.rs:4144 two 981 lines, 500 at the base (limit 1000; in a pull request 980)",
+        "LOSAT/src/a.rs:5125 fresh 981 lines, new (limit 1000; in a pull request 980)",
+    ];
+    assert_eq!(margin(&base, &head), expected);
+}
+
+/// A file's path, and the name and length of each of its functions.
+type Lengths<'a> = (&'a str, &'a [(&'a str, usize)]);
+
+/// The rows of `without_margin` for files of functions.
+fn margin_of(base: &[Lengths], head: &[Lengths], caps: &[(&str, &str, usize)]) -> Vec<String> {
+    let scan = |files: &[Lengths]| {
+        let files: Vec<_> = files.iter().map(|(path, of)| file(path, of)).collect();
+        scan_sources(&files)
+    };
+    without_margin(&scan(head), &scan(base), caps)
+}
+
+/// `margin_of` with a cap of 1,500 for `a.rs` `big`.
+fn margin(base: &[Lengths], head: &[Lengths]) -> Vec<String> {
+    margin_of(base, head, &[("a.rs", "big", 1500)])
+}
+
+#[test]
+fn a_moved_or_renamed_function_may_stay_as_long_as_it_is() {
+    let row = |place: &str, lines: usize, was: &str| {
+        format!("LOSAT/src/{place} {lines} lines, {was} (limit 1000; in a pull request 980)")
+    };
+    let new = |place: &str, lines: usize| row(place, lines, "new");
+    // Moved, renamed, and both; then with one line more.
+    for (file, name) in [("b.rs", "run"), ("a.rs", "go"), ("b.rs", "go")] {
+        let base = [("a.rs", &[("run", 990)][..])];
+        assert_eq!(margin(&base, &[(file, &[(name, 990)])]), [""; 0]);
+        let expected = new(&format!("{file}:1 {name}"), 991);
+        assert_eq!(margin(&base, &[(file, &[(name, 991)])]), [expected]);
+    }
+    // A short function keeps the old name and calls the long one.
+    let base = [("a.rs", &[("run", 990)][..])];
+    for file in ["a.rs", "b.rs"] {
+        let head = [("a.rs", &[("run", 3)][..]), (file, &[("go", 990)])];
+        assert_eq!(margin(&base, &head), [""; 0], "{file}");
+    }
+    // The old one stays, or there are two in its place.
+    let head = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 985)])];
+    assert_eq!(margin(&base, &head), [new("b.rs:1 run", 985)]);
+    let head = [("b.rs", &[("run", 990)][..]), ("c.rs", &[("run", 990)])];
+    let both = [new("b.rs:1 run", 990), new("c.rs:1 run", 990)];
+    assert_eq!(margin(&base, &head), both);
+    // The file keeps another function of the name, or already had one.
+    let base = [("a.rs", &[("run", 990), ("run", 985), ("run", 300)][..])];
+    let head = [
+        ("a.rs", &[("run", 985), ("run", 310)][..]),
+        ("b.rs", &[("run", 990)]),
+    ];
+    assert_eq!(margin(&base, &head), [""; 0]);
+    let base = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 10)])];
+    assert_eq!(
+        margin(&base, &[("b.rs", &[("run", 10), ("run", 990)])]),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_longer_or_an_added_function_gets_no_room_from_another_one() {
+    let row = |place: &str, was: &str| {
+        format!("LOSAT/src/{place} 990 lines, {was} (limit 1000; in a pull request 980)")
+    };
+    // One that is gone, and one of the name in another file that is shorter now.
+    let base = [
+        ("a.rs", &[("run", 985), ("old", 999)][..]),
+        ("b.rs", &[("run", 999)]),
+    ];
+    let head = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 3)])];
+    assert_eq!(margin(&base, &head), [row("a.rs:1 run", "985 at the base")]);
+    // A capped function outside its margin, unchanged, longer or shorter, and another of its name.
+    for big in [1400, 1450, 1390] {
+        let base = [("a.rs", &[("big", 1400), ("big", 975)][..])];
+        let head = [
+            ("a.rs", &[("big", big), ("big", 975)][..]),
+            ("b.rs", &[("go", 990)]),
+        ];
+        assert_eq!(margin(&base, &head), [row("b.rs:1 go", "new")]);
+        let head = [("a.rs", &[("big", big)][..]), ("b.rs", &[("go", 990)])];
+        assert_eq!(margin(&base, &head), [row("b.rs:1 go", "new")]);
+        let expected = row(&format!("a.rs:{} big", big + 1), "975 at the base");
+        assert_eq!(
+            margin(&base, &[("a.rs", &[("big", big), ("big", 990)])]),
+            [expected]
+        );
+    }
+}
+
+#[test]
+fn a_function_that_its_cap_leaves_the_margin_takes_no_place_of_a_moved_one() {
+    let caps = [
+        ("a.rs", "big", 1500),
+        ("a.rs", "new", 1453),
+        ("a.rs", "long", 1120),
+    ];
+    let rows = |base: &[(&str, usize)], head: &[(&str, usize)]| {
+        margin_of(&[("a.rs", base)], &[("a.rs", head)], &caps).len()
+    };
+    // `old` is renamed while another function grows past its length: as its cap allows, with a cap
+    // of its own from now on, and as an added one with a cap. With one line more, that function is
+    // in the margin too, and both fail.
+    let base = [("old", 1452), ("big", 1446)];
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1456)]), 0);
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1480)]), 0);
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1481)]), 2);
+    for base in [&[("old", 990), ("long", 970)][..], &[("old", 990)]] {
+        assert_eq!(rows(base, &[("go", 990), ("long", 1100)]), 0);
+        assert_eq!(rows(base, &[("go", 990), ("long", 1101)]), 2);
+    }
+}
+
+#[test]
+fn a_cap_set_the_margin_above_the_length_passes() {
+    let (base, head) = (
+        file("a.rs", &[("run", 1499)]),
+        file("a.rs", &[("run", 1505)]),
+    );
+    let margin = |cap: usize| {
+        let caps = [("a.rs", "run", cap)];
+        without_margin(
+            &scan_sources(std::slice::from_ref(&head)),
+            &scan_sources(std::slice::from_ref(&base)),
+            &caps,
+        )
+    };
+    assert_eq!(margin(1525), [""; 0]);
+    assert_eq!(margin(1524).len(), 1);
 }

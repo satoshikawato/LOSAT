@@ -7,7 +7,7 @@
 //! (section 3: the holder's subject of `tests/db_search/hr2dl` in every program and beside a
 //! format that does not prefetch, LOSAT Web's psiblast run W1, the parsed title of
 //! `tests/db_search/tchar` in every program, the joined hits of `njoined` and `pfound_v5`, the
-//! subject ids of `kb12i` that one format refuses alone), and one test per error of the run that
+//! subject id of `psr_gimn` that one format refuses alone), and one test per error of the run that
 //! no format's check gives (K10's archive bail, K12's `PRE_FETCH_SEQS_LIMIT` reading, TX17's
 //! outfmt 17 of TBLASTX). Each failed on dev, whose calls refused or failed where each format
 //! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
@@ -546,20 +546,21 @@ fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1):
-// `tests/db_search/kb12i/pn4` reports pdb|1ABC| after pdb|1ABC|AB, whose subject id LOSAT refuses
-// where a tabular format prints it (line RG-KB item 12i): outfmt "6 qseqid sseqid evalue" refuses
-// alone, "6 qseqid evalue" writes alone, and in one call each does as alone, in both orders (the
-// kept test of 497f096fa9, branch -2lk).
+// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1): the
+// formatters do not find the sequence gim|456 of `tests/db_search/ids/psr_gimn`, so LOSAT refuses
+// a table that prints its subject id (rows db.id.psr.gim.bnm6.reject and .bnm6q): outfmt
+// "6 qseqid sseqid evalue" refuses alone, "6 qseqid evalue" writes alone, and in one call each does
+// as alone, in both orders (the kept test of 497f096fa9, branch -2lk, whose pdb|1ABC| of
+// `tests/db_search/kb12i/pn4` LOSAT writes since #2239).
 #[test]
 fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
     let argv = [
         "losat",
         "blastn",
         "-db",
-        "tests/db_search/kb12i/pn4",
+        "tests/db_search/ids/psr_gimn",
         "-query",
-        "tests/db_search/kb12i/zq.fna",
+        "tests/db_search/ids/psr_qm.fna",
     ];
     let (reads, plain) = ("6 qseqid sseqid evalue", "6 qseqid evalue");
     let each = alone(&argv, &[reads, plain]);

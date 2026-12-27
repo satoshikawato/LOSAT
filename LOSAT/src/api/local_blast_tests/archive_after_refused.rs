@@ -164,3 +164,58 @@ fn a_call_refuses_the_report_and_the_archive_as_each_alone() {
     }
     assert!(unlike.is_empty(), "{}", unlike.join("\n"));
 }
+
+/// psiblast refuses outfmt 18 in its second round alone, at the subject reads of its PSSM: the
+/// archive of that call goes on, writes the bytes of outfmt 11 alone, and the PSSM file is its own
+/// (LOSAT Web's form, the archive the argv's own format, before and after outfmt 18).
+#[test]
+fn a_round_that_refuses_outfmt_18_leaves_the_archive_its_run() {
+    let file = super::support::temp_path("archive_round_refusal.asc");
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/psiblast_line_apart/r_q.faa",
+        "-db",
+        "tests/db_search/psiblast_line_apart/r0 tests/db_search/psiblast_line_apart/r1 tests/db_search/psiblast_line_apart/r2",
+        "-num_iterations",
+        "3",
+        "-evalue",
+        "1",
+        "-inclusion_ethresh",
+        "1e-30",
+        "-max_target_seqs",
+        "2",
+        "-save_pssm_after_last_round",
+        "-out_ascii_pssm",
+        file.to_str().expect("a UTF-8 path"),
+    ];
+    let take_file = || {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        bytes
+    };
+    let report = search_called_to(&argv, &[("18", false)], false, None, None, false);
+    take_file();
+    let refusal = report.result.expect_err("outfmt 18 alone writes");
+    assert!(refusal.contains("past the last row"), "{refusal}");
+    let alone = search_called_to(&argv, &[("11", false)], false, None, None, false);
+    assert_eq!(alone.result, Ok(()));
+    let pssm = take_file();
+    assert!(!pssm.is_empty());
+    for formats in [[("11", false), ("18", true)], [("18", true), ("11", false)]] {
+        let archive = usize::from(formats[0].0 == "18");
+        let called = search_owned(&argv, &formats, false, None, None);
+        assert_eq!(called.result, Ok(()), "{formats:?}");
+        assert_eq!(
+            called.refused[1 - archive].as_ref(),
+            Some(&refusal),
+            "{formats:?}"
+        );
+        assert!(
+            called.sinks[archive] == alone.sinks[0],
+            "{formats:?}: the archive"
+        );
+        assert!(take_file() == pssm, "{formats:?}: the PSSM file");
+    }
+}

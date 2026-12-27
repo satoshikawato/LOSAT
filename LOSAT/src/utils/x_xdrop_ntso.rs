@@ -114,7 +114,8 @@ pub(crate) fn x_count(ran: bool) {
 }
 
 /// The `[X_STATS] DPNTSO calls= declined=` line `main` prints at exit with `LOSAT_X_STATS`, once
-/// the kernel was asked for a call: the calls it ran and the calls it handed to `xdrop_align`.
+/// the kernel was asked for a call: the calls it ran and the calls it handed to `xdrop_align` after
+/// `holds` (which counts nothing: a search it refuses pays its test alone).
 // No NCBI counterpart: prints two counters; it changes no value NCBI computes.
 pub fn print_summary() {
     use std::sync::atomic::Ordering::Relaxed;
@@ -265,6 +266,21 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
     let c = _mm256_shuffle_epi8(p, kb15);
     _mm256_max_epu8(p, _mm256_permute2x128_si256::<0x08>(c, c))
 }
+/// No NCBI counterpart: whether the 8-bit lanes hold these gap costs and this X-drop: the
+/// value-range test of the shared 8-bit kernels (`fits_8bit` of `xdrop_simd.rs`:
+/// `max(x_drop, goe) + goe + 1 <= 127`, `goe` = `gap_open + gap_extend`; the room for the largest
+/// score is tested in `body`) and the bound of the prefix maximum (head of this file). The caller
+/// asks it first, so a search whose gap costs the lanes cannot hold pays these few instructions per
+/// call. `gap_open` at most 62 follows from the test and keeps the sum inside `i32`.
+#[inline(always)]
+pub(crate) fn holds(gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
+    if !(1..=8).contains(&gap_extend) || !(0..=62).contains(&gap_open) {
+        return false;
+    }
+    let goe = gap_open + gap_extend;
+    goe <= 63 && x_drop <= 126 - goe
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3074-3245
 /// The score-only extension of `s_BlastAlignPackedNucl`: rows are the `subject_len` bases of the
 /// packed subject (backward from its end when `reverse_sequence`, else forward from byte
@@ -272,7 +288,7 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
 /// backward). Returns `(b_offset, a_offset, best_score, cells)` as the scalar port does (`cells` is
 /// counted in tests and with the `xstats` feature only, else 0; the callers do not use it), or None
 /// when the 8-bit lanes cannot hold the call (the caller then runs `xdrop_align`).
-#[inline]
+#[inline(always)]
 pub(crate) fn align(
     rows: &mut NtSoRows,
     query: &[u8],
@@ -288,14 +304,8 @@ pub(crate) fn align(
     subject_byte_offset: isize,
     level: u8,
 ) -> Option<(usize, usize, i32, u64)> {
-    // The value-range test of the shared 8-bit kernels (`fits_8bit` of `xdrop_simd.rs`; the room for
-    // the largest score is tested in `body`), before the call so that a call the lanes cannot hold
-    // costs a few instructions, and the bound of the prefix maximum (head of this file).
-    let goe = gap_open.checked_add(gap_extend)?;
-    if !(1..=8).contains(&gap_extend) || gap_open < 0 {
-        return None;
-    }
-    if x_drop.max(goe) as i64 + goe as i64 + 1 > 127 {
+    // (one test with the caller's own `holds`, as this function is inlined into it)
+    if !holds(gap_open, gap_extend, x_drop) {
         return None;
     }
     // SAFETY: `level` is `level()` (or a test's choice not above it): the CPU has the features of
@@ -868,3 +878,7 @@ impl NtSoRows {
         self.e.len()
     }
 }
+
+#[cfg(test)]
+#[path = "x_xdrop_ntso_tests.rs"]
+mod tests;

@@ -5,8 +5,8 @@ use super::blast_get_start_for_gapped_alignment_nucl;
 // or in its sign.
 #[test]
 fn x_same_matrix_is_the_slice_comparison() {
-    use super::{x_same_matrix, x_same_matrix_fold, BlastnaMatrix};
-    let mut cached: BlastnaMatrix = [0; 256];
+    use super::{x_same_matrix, x_same_matrix_fold};
+    let mut cached = [0i32; 256];
     for (k, v) in cached.iter_mut().enumerate() {
         *v = (k as i32 % 7) - 3;
     }
@@ -29,6 +29,38 @@ fn x_same_matrix_is_the_slice_comparison() {
         let mut other = cached;
         other[cell] = other[cell].wrapping_neg().wrapping_sub(1);
         assert_eq!(x_same_matrix_fold(&cached, &other), cached[..] == other[..]);
+    }
+}
+
+// `x_prepare_matrix`: a scratch keeps its tables and bounds for a copy of its matrix and for one of
+// another making with the same scores, whose `id` it takes, and makes them again for other scores,
+// each time with the scores it is given; two makings never share an `id`.
+#[test]
+fn a_scratch_knows_its_matrix_by_id_and_by_scores() {
+    use super::{build_blastna_matrix, x_prepare_matrix, XMatrix};
+    let tables = |x: &XMatrix| x.tables.as_deref().map(std::ptr::from_ref);
+    let (first, again, other) = (
+        build_blastna_matrix(2, -3),
+        build_blastna_matrix(2, -3),
+        build_blastna_matrix(1, -2),
+    );
+    assert_ne!(first.id, again.id);
+    assert_eq!(*first, *again);
+    let mut slot = None;
+    let made = tables(x_prepare_matrix(&mut slot, &first));
+    assert_eq!(made.is_some(), crate::utils::xdrop_simd::KERNEL_COMPILED);
+    let _ = x_prepare_matrix(&mut slot, &first).bounds();
+    let copy = first;
+    for matrix in [&copy, &again, &again, &first] {
+        let x = x_prepare_matrix(&mut slot, matrix);
+        assert_eq!((x.matrix.id, tables(x)), (matrix.id, made));
+        assert!(x.bounds.is_some());
+    }
+    for matrix in [&other, &first, &other] {
+        let x = x_prepare_matrix(&mut slot, matrix);
+        assert_eq!((x.matrix.id, **x.matrix), (matrix.id, **matrix));
+        assert!(x.bounds.is_none());
+        assert_eq!(x.bounds().high, matrix[0]);
     }
 }
 
@@ -570,7 +602,7 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     }
 
     // a score below NCBI's `MININT` (the gap letter's is `MININT`)
-    let mut low = build_blastna_matrix(2, -3);
+    let mut low = *build_blastna_matrix(2, -3);
     assert!(low.iter().all(|&v| v >= GAP_MININT));
     low[1] = GAP_MININT;
     assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000, [&[], &[]]).is_some());

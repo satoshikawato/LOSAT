@@ -21,8 +21,24 @@ const BLASTNA_SIZE: usize = 16;
 const BLASTNA_TO_NCBI4NA: [u8; BLASTNA_SIZE] =
     [1, 2, 4, 8, 5, 10, 3, 12, 9, 6, 14, 13, 11, 7, 15, 0];
 
-/// A BLASTNA score matrix, row by row (`build_blastna_matrix`).
-pub(crate) type BlastnaMatrix = [i32; BLASTNA_SIZE * BLASTNA_SIZE];
+/// A BLASTNA score matrix, row by row, as `build_blastna_matrix` makes it (its only maker) and never
+/// changed after.
+/// No NCBI counterpart: `id`, the number of its making. Two matrices with one `id` are copies of
+/// one another, so a scratch recognises the matrix it last met without reading its cells
+/// (`x_prepare_matrix`).
+#[derive(Clone, Copy)]
+pub struct BlastnaMatrix {
+    cells: [i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    id: u64,
+}
+
+impl std::ops::Deref for BlastnaMatrix {
+    type Target = [i32; BLASTNA_SIZE * BLASTNA_SIZE];
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        &self.cells
+    }
+}
 
 /// Round to nearest integer (half away from zero).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/ncbi_math.c:437-441 (BLAST_Nint)
@@ -79,7 +95,11 @@ pub fn build_blastna_matrix(reward: i32, penalty: i32) -> BlastnaMatrix {
         matrix[index1 * BLASTNA_SIZE + (BLASTNA_SIZE - 1)] = i32::MIN / 2;
     }
 
-    matrix
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    BlastnaMatrix {
+        cells: matrix,
+        id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:56-62 (BlastGapDP)
@@ -487,7 +507,7 @@ struct MatrixBounds {
 }
 
 impl MatrixBounds {
-    fn of(matrix: &BlastnaMatrix) -> MatrixBounds {
+    fn of(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> MatrixBounds {
         let (low, high) = matrix.iter().fold((i32::MAX, i32::MIN), |(low, high), &v| {
             (low.min(v), high.max(v))
         });
@@ -780,11 +800,23 @@ impl XMatrix {
 fn x_prepare_matrix<'a>(slot: &'a mut Option<XMatrix>, matrix: &BlastnaMatrix) -> &'a mut XMatrix {
     if !slot
         .as_ref()
-        .is_some_and(|cached| x_same_matrix(&cached.matrix, matrix))
+        .is_some_and(|cached| cached.matrix.id == matrix.id)
     {
-        *slot = None;
+        x_meet_matrix(slot, matrix);
     }
     slot.get_or_insert_with(|| XMatrix::of(matrix))
+}
+
+/// No NCBI counterpart: `x_prepare_matrix` where the scratch last met a matrix of another making (or
+/// none): one with the same scores (each search makes its own) keeps the tables and takes the new
+/// `id`, any other empties `slot`.
+#[cold]
+#[inline(never)]
+fn x_meet_matrix(slot: &mut Option<XMatrix>, matrix: &BlastnaMatrix) {
+    match slot {
+        Some(cached) if x_same_matrix(&cached.matrix, matrix) => cached.matrix.id = matrix.id,
+        _ => *slot = None,
+    }
 }
 
 /// No NCBI counterpart: whether the cached matrix of `x_prepare_matrix` is `matrix`; it does not
@@ -792,10 +824,12 @@ fn x_prepare_matrix<'a>(slot: &'a mut Option<XMatrix>, matrix: &BlastnaMatrix) -
 ///
 /// `cached == matrix`. On x86-64 and aarch64 the slice comparison is the C library's vector `bcmp`,
 /// which is kept. In the WebAssembly build it is wasi-libc's `memcmp`, a loop of one
-/// byte at a time (`x_prepare_matrix` runs before each X-drop extension: 7 % of a 1-thread blastn
-/// search in Node, cDNAs x 3 Mb of the fly genome), so wasm32 uses `x_same_matrix_fold`.
+/// byte at a time, so wasm32 uses `x_same_matrix_fold`.
 #[inline]
-fn x_same_matrix(cached: &BlastnaMatrix, matrix: &BlastnaMatrix) -> bool {
+fn x_same_matrix(
+    cached: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         x_same_matrix_fold(cached, matrix)
@@ -811,7 +845,10 @@ fn x_same_matrix(cached: &BlastnaMatrix, matrix: &BlastnaMatrix) -> bool {
 /// all 256 cells without an early exit, which the compiler turns into simd128 code (16 bytes a step).
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
-fn x_same_matrix_fold(cached: &BlastnaMatrix, matrix: &BlastnaMatrix) -> bool {
+fn x_same_matrix_fold(
+    cached: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+) -> bool {
     cached
         .iter()
         .zip(matrix.iter())
@@ -1687,11 +1724,15 @@ fn blast_align_packed_nucl_with_scratch(
     // The xstats counters only count work.
     // No NCBI counterpart (LOSAT_X_DPNTSO): the score-only kernel of this loop alone
     // (`utils/x_xdrop_ntso.rs`): the blocks of the 8-bit kernel below without its per-call
-    // and per-row setup. A call it cannot hold (None) runs the dispatch below.
+    // and per-row setup. A call it cannot hold (`holds` is false, or None) runs the dispatch
+    // below. `holds` comes first: gap costs past the lanes refuse every call of a search.
     #[cfg(target_arch = "x86_64")]
+    if crate::utils::x_xdrop_ntso::holds(gap_open, gap_extend, x_drop)
+        && query_len != 0
+        && subject_len != 0
     {
         let level = crate::utils::x_xdrop_ntso::level();
-        if level != 0 && query_len != 0 && subject_len != 0 {
+        if level != 0 {
             let got = crate::utils::x_xdrop_ntso::align(
                 &mut gap_scratch.x_ntso,
                 query,

@@ -940,7 +940,8 @@ Same values, faster computation:
   file); a unit test compares it with the scalar NCBI loop on both instances (SSE4.1, AVX2), and
   `tests/blastn_dp_ntso.rs` compares whole reports with `=0`. `LOSAT_X_STATS=1` prints
   `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
-  because the 8-bit lanes cannot hold their X-drop, gap costs or largest score. `LOSAT_X_DPNO8=1` turns
+  because the 8-bit lanes cannot hold their largest score. A call whose X-drop or gap costs they cannot
+  hold is refused by a test of a few instructions and not counted. `LOSAT_X_DPNO8=1` turns
   it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
   `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`.
   Instructions against `=0` (same binary, one thread, reports equal): rmblastn of 800 queries against a

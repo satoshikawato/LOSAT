@@ -244,6 +244,13 @@ impl BlastxDatabase {
         )
     }
 
+    /// Whether NCBI's header caches of the run go on from batch to batch and the walk of a batch's
+    /// reports holds its loads: not RPSTBLASTN's, whose caches NCBI makes for each batch and volume
+    /// (`shared::TitleReads::of_outfmts`).
+    fn walk_holds_title_loads(&self) -> bool {
+        self.program != super::args::ProgramName::RPSTBLASTN.refusal
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(crate) fn loads_write_texts(&self) -> bool {
@@ -616,6 +623,10 @@ pub(crate) struct BatchTitles {
     /// The first read of a record with a UTF8String where a VisibleString is expected
     /// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there (`utf8_post`).
     pub(crate) utf8: Option<shared::Utf8Read>,
+    /// What `shared::StoredTitle::check_reported` asks of the titles that LOSAT refuses where a
+    /// load reads the subject (without the title), by ordinal id in the order of their first
+    /// reads: `for_batch` asks it, by the walk of the batch's reports.
+    held: Vec<(u32, shared::StoredTitle)>,
 }
 
 impl BatchTitles {
@@ -747,8 +758,10 @@ impl ReportedSubjects {
     /// batch (`ErrorAfterBatchReports`). A sequence with parsed Seq-ids is read with every Seq-id
     /// (`shared::read_header`). A title LOSAT does not show as NCBI is its refusal
     /// (`check_reported_title`, after the batch's reads, whose error comes first: NCBI's Seq-aligns
-    /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`). The rest
-    /// of the batch's reported sequences is `for_batch`.
+    /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`), here
+    /// where every subject is loaded or none; where the loads are the reports'
+    /// (`shared::TitleReads::Reports`) `for_batch` refuses it if a load reads the subject
+    /// (`BatchTitles::held`). The rest of the batch's reported sequences is `for_batch`.
     pub(crate) fn read_titles(
         database: &BlastxDatabase,
         batches: &[BatchResults],
@@ -769,6 +782,8 @@ impl ReportedSubjects {
         // `StoredTitle::check_shown_source`), held until the batch's header reads finish so an
         // earlier refusal does not get overtaken by a later one or overtake a later header error.
         let mut refused = None;
+        let holds = title_reads == shared::TitleReads::Reports && database.walk_holds_title_loads();
+        let mut held = Vec::new();
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
@@ -791,21 +806,32 @@ impl ReportedSubjects {
                         database.program,
                     )? {
                         shared::ReportedHeader::Stored(stored) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            let mut checked = shared::check_reported_title(
                                 &database.db,
                                 ordinal,
                                 stored.replaced_bytes,
                                 title_reads,
                                 database.program,
-                            ) {
-                                refused.get_or_insert(refusal);
-                            } else if pairwise {
-                                if let Err(refusal) = stored.check_shown_source(
+                            );
+                            if checked.is_ok() && pairwise {
+                                checked = stored.check_shown_source(
                                     || database.db.oid(ordinal),
                                     database.program,
-                                ) {
+                                );
+                            }
+                            match checked {
+                                Err(_) if holds => held.push((
+                                    ordinal,
+                                    shared::StoredTitle {
+                                        replaced_bytes: stored.replaced_bytes,
+                                        source: stored.source.clone(),
+                                        ..Default::default()
+                                    },
+                                )),
+                                Err(refusal) => {
                                     refused.get_or_insert(refusal);
                                 }
+                                Ok(()) => {}
                             }
                             if stored.source != crate::report::defline::SourceTaxname::Unnamed {
                                 sources.insert(list.oid, stored.source);
@@ -813,14 +839,24 @@ impl ReportedSubjects {
                             listed.insert(list.oid, Some(Arc::from(stored.title)));
                         }
                         shared::ReportedHeader::Parsed(subject) => {
-                            if let Err(refusal) = shared::check_reported_title(
+                            match shared::check_reported_title(
                                 &database.db,
                                 ordinal,
                                 subject.replaced_title_bytes(),
                                 title_reads,
                                 database.program,
                             ) {
-                                refused.get_or_insert(refusal);
+                                Err(_) if holds => held.push((
+                                    ordinal,
+                                    shared::StoredTitle {
+                                        replaced_bytes: true,
+                                        ..Default::default()
+                                    },
+                                )),
+                                Err(refusal) => {
+                                    refused.get_or_insert(refusal);
+                                }
+                                Ok(()) => {}
                             }
                             listed.insert(list.oid, Some(Arc::from(subject.first_title())));
                             parsed.insert(list.oid, subject);
@@ -838,6 +874,7 @@ impl ReportedSubjects {
             sources,
             subjects,
             utf8: headers.first_utf8(),
+            held,
         })
     }
 
@@ -914,6 +951,7 @@ impl ReportedSubjects {
             mut sources,
             subjects: _,
             utf8: _,
+            held,
         } = titles;
         // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
         // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
@@ -1078,10 +1116,21 @@ impl ReportedSubjects {
         let run_read =
             |oid: usize| shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid));
         let pairwise_shows = |oid: usize| reports && pairwise && run_read(oid).shows();
+        // The titles that LOSAT refuses where a load reads the subject (`read_titles`), as BLASTN
+        // and TBLASTN ask them: not of one that the batch's Seq-aligns alone read, whose posts
+        // `native::batch_titles` wrote.
+        let shown = shared::ParsedShown {
+            pairwise,
+            titles: shared::TitleReads::Reports,
+            ..Default::default()
+        };
+        for (ordinal, title) in &held {
+            let read = || run_read(*ordinal as usize);
+            title.check_reported(&database.db, *ordinal, (shown, read), database.program)?;
+        }
         // Before the next batch's Seq-aligns: the loads of this one, which `native::batch_titles`
-        // took before this walk. Not RPSTBLASTN's, whose caches NCBI makes for each batch and
-        // volume (`shared::TitleReads::of_outfmts`).
-        if database.program != super::args::ProgramName::RPSTBLASTN.refusal {
+        // took before this walk.
+        if database.walk_holds_title_loads() {
             shared::narrow_title_loads(
                 &database.db,
                 |ordinal| parsed.get(&(ordinal as usize)).map(Arc::as_ref),

@@ -2118,8 +2118,9 @@ impl StoredTitle {
     /// made from its source ([`StoredTitle::check_shown_source`]) only where a report that the run
     /// makes shows it: NCBI's application ends at a report's load that throws, and no report shows
     /// a subject that only its batch's Seq-aligns read (line RG-XT unit U10, U10G's KNOWN 1, and
-    /// item X7-2h-U12, its twins). The one check of the stored titles of TBLASTN's, TBLASTX's and
-    /// BLASTN's reported subjects (`program` names the program).
+    /// item X7-2h-U12, its twins). The one check of the stored titles of TBLASTN's, TBLASTX's,
+    /// BLASTN's and (where the loads are the reports') BLASTX's reported subjects (`program` names
+    /// the program).
     pub(crate) fn check_reported(
         &self,
         db: &SeqDb,

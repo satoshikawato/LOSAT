@@ -121,6 +121,7 @@ impl RpsTraceback<'_> {
             context_0_valid,
         } = statistics;
         let program = redo.program;
+        let x_drop_final = self.x_drop_final_of(q_idx);
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         // The heap of redone matches that the Smith-Waterman redo's first alignment asks
@@ -191,10 +192,7 @@ impl RpsTraceback<'_> {
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (
-                    redo.x_drop_final_bits,
-                    self.set_ups[q_idx as usize].x_drop_final,
-                ),
+                (redo.x_drop_final_bits, x_drop_final),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )
@@ -299,11 +297,7 @@ impl RpsTraceback<'_> {
         if let Some(hit_list) = hit_list.as_mut() {
             hit_list.sort_by_evalue();
         }
-        Ok(RpsTraced {
-            hit_list,
-            k_mark,
-            ..RpsTraced::default()
-        })
+        Ok(RpsTraced { hit_list, k_mark })
     }
 }
 

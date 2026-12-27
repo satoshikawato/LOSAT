@@ -11006,7 +11006,7 @@ struct DomainResults<'a> {
     lists: &'a [Option<BlastpHitList>],
     gapped_k: Option<&'a [f64]>,
     /// The effective lengths of the call's query where the domain search moved them
-    /// (`delta_hooks::CddDomains::moved_lengths`).
+    /// (`delta_hooks::DeltaRun::cdd_domains`).
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its

@@ -603,6 +603,8 @@ impl TranslatedRpsSearch {
             // queries' cutoffs, then the first error of its queries' searches in query order. The
             // batches before a failing one (without a valid frame) still set up the later
             // volumes, whose NCBI errors they meet first (review of PS12s, B1).
+            let moved_lengths = traced.moved_lengths();
+            let mut searched = 0;
             for (&batch, lists) in searching.iter().zip(traced.batches(&spans)) {
                 let lists = match lists {
                     Ok(lists) => lists,
@@ -613,11 +615,10 @@ impl TranslatedRpsSearch {
                 };
                 let k_marks: Vec<Option<u32>> = lists.iter().map(|traced| traced.k_mark).collect();
                 // The query with the effective lengths of the batch's traceback set-up at the moved
-                // Lambda (`RpsTraced::moved_lengths`).
-                let moved = lists
-                    .iter()
-                    .enumerate()
-                    .find_map(|(query, traced)| Some((query, traced.moved_lengths?)));
+                // Lambda (`RpsVolumeResults::moved_lengths`).
+                let queries = searched..searched + lists.len();
+                searched = queries.end;
+                let moved = (moved_lengths.iter()).find(|moved| queries.contains(&moved.query));
                 let mut lists: Vec<Option<BlastpHitList>> = lists
                     .into_iter()
                     .map(|traced| {
@@ -635,12 +636,13 @@ impl TranslatedRpsSearch {
                     std::mem::swap(&mut state.hit_lists, &mut lists);
                     // The reports print those of the first unit; `parameters` stay as the later
                     // units' searches read them.
-                    if let Some((query, moved)) = moved {
+                    if let Some(moved) = moved {
                         let mut reported = state
                             .parameters
                             .clone()
                             .expect("a searching batch has its score blocks");
-                        let context = &mut reported[query * NUM_FRAMES + moved.context];
+                        let context = &mut reported
+                            [(moved.query - queries.start) * NUM_FRAMES + moved.context];
                         context.search_space = moved.lengths.eff_searchsp;
                         context.length_adjustment = moved.lengths.length_adjustment;
                         state.reported = Some(reported);
@@ -794,7 +796,7 @@ struct WindowBatch {
     parameters: Option<Vec<ContextParameters>>,
     /// The first unit's (the merged result's statistics), kept where a later unit's effective
     /// lengths replace them in `parameters`, or with those that its traceback's set-up moved
-    /// (`RpsTraced::moved_lengths`).
+    /// (`RpsVolumeResults::moved_lengths`).
     reported: Option<Vec<ContextParameters>>,
     /// Whether a volume searched the batch.
     searched: bool,

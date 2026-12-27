@@ -1591,38 +1591,39 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         let after = run.lambda_after(at);
         (after, run.traceback_set_ups(after, at, costs, first))
     };
+    // Each query's X-drop in its batch's set-up at the moved Lambda; nothing is held where no
+    // Lambda moved.
     let raw = |last: f64, block: Option<&BlastGumbelBlk>, scale: i32| {
         let (after, set_ups) = set_ups(last, block, scale, (0, 0));
         assert!(set_ups
             .iter()
-            .all(|set_up| set_up.moved_lengths.is_none() && set_up.refused.is_none()));
-        let raw: Vec<i32> = set_ups
-            .iter()
-            .map(|set_up| set_up.x_drop_final / scale)
-            .collect();
+            .all(|set_up| set_up.lengths.is_none() && set_up.refused.is_none()));
+        let x_drop = |query| MovedSetUp::of(&set_ups, query).map(|own| own.x_drop_final / scale);
+        let raw: Vec<i32> = (0..4).filter_map(x_drop).collect();
+        assert_eq!(set_ups.len() * 2, raw.len());
         (after, raw)
     };
     let up = 0.267 / 531.0 * 531.0;
     assert!(up > 0.267);
-    assert_eq!(raw(25.0, Some(&gumbel), 100), (0.267, vec![64; 4]));
+    assert_eq!(raw(25.0, Some(&gumbel), 100), (0.267, vec![]));
     // 65 raw at 0.267, 64 at the moved Lambda, which is the smallest only where it is alone.
     let edge = 25.037_972_434_627_96;
-    assert_eq!(raw(edge, None, 531), (up, vec![65; 4]));
+    assert_eq!(raw(edge, None, 531), (up, vec![]));
     assert_eq!(raw(edge, Some(&gumbel), 531), (up, vec![64, 64, 65, 65]));
     // A Lambda that moves down is the smallest of any batch.
     let edge = 15.793_182_612_611_48;
     let down = 0.267 / 1033.0 * 1033.0;
     assert!(down < 0.267);
-    assert_eq!(raw(edge, None, 1033), (down, vec![40; 4]));
+    assert_eq!(raw(edge, None, 1033), (down, vec![]));
     assert_eq!(raw(edge, Some(&gumbel), 1033), (down, vec![41; 4]));
     // NCBI BLAST+ 2.17.0's values (rps_mini at the scales 100 and 531, `-dbsize`).
     let moved = |block: Option<&BlastGumbelBlk>, scale: i32| {
         let (_, set_ups) = set_ups(25.0, block, scale, (66_612_722_295_906, 3));
-        let lengths = |set_up: &TracebackSetUp| {
-            set_up.moved_lengths.map(|moved| {
+        let lengths = |set_up: &MovedSetUp| {
+            set_up.lengths.map(|moved| {
                 let lengths = moved.lengths;
                 (
-                    moved.context,
+                    (moved.query, moved.context),
                     lengths.length_adjustment,
                     lengths.eff_searchsp,
                 )
@@ -1630,15 +1631,15 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
         };
         set_ups.iter().map(lengths).collect::<Vec<_>>()
     };
-    let at_531 = Some((0, 210, 12_523_191_791_511_888));
-    assert_eq!(moved(Some(&gumbel), 531), [None, at_531, at_531, None]);
-    assert_eq!(moved(Some(&gumbel), 100), [None; 4]);
-    assert_eq!(moved(None, 531), [None; 4]);
+    let at_531 = |query| Some(((query, 0), 210, 12_523_191_791_511_888));
+    assert_eq!(moved(Some(&gumbel), 531), [at_531(1), at_531(2)]);
+    assert!(moved(Some(&gumbel), 100).is_empty());
+    assert!(moved(None, 531).is_empty());
 }
 
-// `RpsTraced::moved_lengths` reach the reports only from a batch in which a query's preliminary
-// list had an HSP (row `db.rpstbn.s531.dbsize.e101.0`: also where the e-values then drop every
-// one); so does the set-up's refusal (`TracebackSetUp::refused`), which only such a batch meets.
+// `RpsVolumeResults::moved_lengths` holds the lengths only of a batch in which a query's
+// preliminary list had an HSP (row `db.rpstbn.s531.dbsize.e101.0`: also where the e-values then
+// drop every one); only such a batch meets the set-up's refusal (`MovedSetUp::refused`).
 #[test]
 fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -1689,31 +1690,33 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
             prelim_evalue: evalue,
             ..base
         };
-        run.search_volume(
+        let results = run.search_volume(
             &files,
             &consensus,
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
-        )
-        .batches(run.batches)
-        .into_iter()
-        .map(|batch| match batch {
-            Ok(traced) => traced
-                .iter()
-                .map(|query| {
-                    let hits = if query.hit_list.is_some() {
-                        "hits"
-                    } else {
-                        "-"
-                    };
-                    let moved = query.moved_lengths.is_some();
-                    format!("{hits} {moved}")
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            Err(error) => error.to_string(),
-        })
-        .collect()
+        );
+        let moved_lengths = results.moved_lengths();
+        let mut query_of = 0..;
+        (results.batches(run.batches).into_iter())
+            .map(|batch| match batch {
+                Ok(traced) => traced
+                    .iter()
+                    .zip(&mut query_of)
+                    .map(|(query, number)| {
+                        let hits = if query.hit_list.is_some() {
+                            "hits"
+                        } else {
+                            "-"
+                        };
+                        let moved = moved_lengths.iter().any(|moved| moved.query == number);
+                        format!("{hits} {moved}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Err(error) => error.to_string(),
+            })
+            .collect()
     };
     // A Lambda that moves at rps_mini's scale of 100, and one that does not.
     let moves = 0.438_973_494_774_893_1;

@@ -259,7 +259,7 @@ pub(super) struct RpsSearched {
     /// The gapped K of each query's outfmt 0 footer.
     pub(super) gapped_k: Vec<f64>,
     /// The queries whose reports print the effective lengths that the first unit's traceback set-up
-    /// computed at the moved Lambda, with those (`RpsTraced::moved_lengths`).
+    /// computed at the moved Lambda, with those (`RpsVolumeResults::moved_lengths`).
     pub(super) moved_lengths: Vec<(usize, ContextEffLengths)>,
     /// The number of volumes searched.
     pub(super) volumes: usize,
@@ -621,6 +621,10 @@ pub(super) fn rps_search(
                 &workers,
             ),
         };
+        if position == 0 {
+            let moved = results.moved_lengths();
+            moved_lengths.extend(moved.iter().map(|moved| (moved.query, moved.lengths)));
+        }
         // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
         // traced lists, up to the first batch that fails.
         let mut traced = Vec::new();
@@ -651,10 +655,7 @@ pub(super) fn rps_search(
         let start = starts[index];
         let mut lists: Vec<Option<BlastpHitList>> = Vec::with_capacity(traced.len());
         let mut k_marks = Vec::with_capacity(traced.len());
-        for (query, traced) in traced.into_iter().enumerate() {
-            if let Some(moved) = traced.moved_lengths.filter(|_| position == 0) {
-                moved_lengths.push((query, moved.lengths));
-            }
+        for traced in traced {
             let mut list = traced.hit_list;
             if let Some(list) = list.as_mut() {
                 // (Each list holds exactly its `hsplist_count` lists already: the volume's search

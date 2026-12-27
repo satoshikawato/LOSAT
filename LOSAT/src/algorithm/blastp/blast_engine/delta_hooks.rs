@@ -233,7 +233,6 @@ pub(super) struct CddDomains {
     valid: bool,
     list: Option<BlastpHitList>,
     gapped_k: Option<f64>,
-    moved_lengths: Option<ContextEffLengths>,
 }
 
 impl CddDomains {
@@ -247,12 +246,6 @@ impl CddDomains {
     /// `CCmdLineBlastXMLReportData::GetKappa`).
     pub(super) fn gapped_k(&self) -> Option<&f64> {
         self.gapped_k.as_ref()
-    }
-
-    /// The query's effective lengths where the domain search's traceback set-up computed them at
-    /// the moved Lambda (`rps_hooks::RpsSearched::moved_lengths`).
-    pub(super) fn moved_lengths(&self) -> Option<ContextEffLengths> {
-        self.moved_lengths
     }
 }
 
@@ -596,7 +589,8 @@ impl DeltaRun {
     /// letters and final hit list, which its PSSM is made of (`cdd_pssm`). A query whose letters
     /// give no Karlin-Altschul parameters has no hit list (the RPS engine searches no invalid
     /// query, and the redo reads the batch's first valid query) and fails at its own place
-    /// (`cdd_pssm`).
+    /// (`cdd_pssm`). With them, the queries' moved effective lengths
+    /// (`rps_hooks::RpsSearched::moved_lengths`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cdd_domains(
@@ -607,7 +601,7 @@ impl DeltaRun {
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
         main_database: Option<&database::BlastpDatabase>,
-    ) -> Result<Vec<CddDomains>> {
+    ) -> Result<(Vec<CddDomains>, Vec<(usize, ContextEffLengths)>)> {
         let side = self.side(&mut *diagnostics, archive)?;
         // NCBI's process has one taxonomy database (`static CTaxDBFileInfo`): the domain
         // database's lookups use `-db`'s, so its texts of opening come once (review 1 of line DBID
@@ -643,20 +637,15 @@ impl DeltaRun {
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
-        for (query, (letters, valid)) in letters.into_iter().zip(valid).enumerate() {
+        for (letters, valid) in letters.into_iter().zip(valid) {
             let list = lists.next().flatten().filter(|_| valid);
             let gapped_k = gapped_ks.next().filter(|_| valid);
-            let moved_lengths = moved_lengths
-                .iter()
-                .find(|&&(moved, _)| moved == query)
-                .map(|&(_, lengths)| lengths);
             domains.push(CddDomains {
                 side: Arc::clone(&side),
                 letters,
                 valid,
                 list,
                 gapped_k,
-                moved_lengths,
             });
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
@@ -704,7 +693,7 @@ impl DeltaRun {
                 }
             }
         }
-        Ok(domains)
+        Ok((domains, moved_lengths))
     }
 
     /// The query's letters as the domain search's set-up leaves them in the query block that the
@@ -795,7 +784,6 @@ impl DeltaRun {
             valid,
             list: _,
             gapped_k: _,
-            moved_lengths: _,
         } = domains;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:95-97
         // A query whose letters give no Karlin-Altschul parameters has no Seq-align set in the

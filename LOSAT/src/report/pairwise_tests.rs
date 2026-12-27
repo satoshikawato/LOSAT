@@ -3608,6 +3608,43 @@ fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
         letters: &[],
         source: None,
     };
+    /// The sequences of a section that is not made: no sequence of it is a query's own Bioseq or
+    /// one like it.
+    struct Unread;
+    impl crate::report::query_anchored::ReportSequences for Unread {
+        fn subject_is_query(&self, _: usize, _: u32) -> bool {
+            unreachable!()
+        }
+        fn query_letters(&self, _: usize, _: u64, _: u64, _: &mut Vec<u8>) {
+            unreachable!()
+        }
+        fn subject_letters(&self, _: usize, _: u32, _: u64, _: u64, _: &mut Vec<u8>) {
+            unreachable!()
+        }
+        fn query_label(&self, _: usize, _: &mut Vec<u8>) {
+            unreachable!()
+        }
+        fn subject_label(&self, _: usize, _: u32, _: &mut Vec<u8>) {
+            unreachable!()
+        }
+        fn query_masks(&self, _: usize, _: &mut Vec<crate::report::query_anchored::Mask>) {
+            unreachable!()
+        }
+        fn subject_masks(
+            &self,
+            _: usize,
+            _: u32,
+            _: &mut Vec<crate::report::query_anchored::Mask>,
+        ) {
+            unreachable!()
+        }
+        fn query_seq_id(&self, _: usize) -> crate::report::seqid::SeqId<'_> {
+            unreachable!()
+        }
+        fn subject_seq_id(&self, _: u32) -> crate::report::seqid::SeqId<'_> {
+            unreachable!()
+        }
+    }
     let view = PairwiseView::QueryAnchored {
         identity: true,
         anchored: true,
@@ -3621,6 +3658,7 @@ fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
             true,
         )
         .refuse_aborts(
+            (&Unread, 60, false),
             view,
             sort,
             2,

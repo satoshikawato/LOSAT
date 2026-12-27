@@ -77,12 +77,6 @@ pub(super) fn reported(list: &super::results::HspList, gapped: bool) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904 (cited at
 // `report::tabular::TabularSpec::subject_fetch`)
-/// Whether an HSP of the hit list `list` that the reports show has a minus query frame
-/// (`query_bioseq::ReportedHsps::own_rows`).
-pub(super) fn shows_minus_frame(list: &super::results::HspList, gapped: bool) -> bool {
-    (list.hsps.iter()).any(|hsp| hsp.hsp.frame < 0 && has_seqalign(hsp, gapped))
-}
-
 /// Whether a report whose batch's prefetch is off reads the subject of the hit list `list`: one
 /// of the HSPs that it shows (`has_seqalign`) has a row that reads it (`rows`, by the engine's
 /// identities, the Seq-align's `num_ident`); for `SubjectFetch::Every`, `reported`.
@@ -1320,6 +1314,7 @@ fn write_pairwise(
     if let (Some(sequences), ShownSubjects::Database { reported, .. }) = (anchored.as_ref(), shown)
     {
         sequences.found.refuse_aborts(
+            (sequences, config.line_length, config.html.is_some()),
             view,
             options.report_sort(),
             options.num_alignments as usize,

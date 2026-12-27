@@ -1588,7 +1588,6 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: false,
-                            own_rows: &|| super::report::shows_minus_frame(list, options.gapped),
                         },
                         &batch_queries,
                         &run,

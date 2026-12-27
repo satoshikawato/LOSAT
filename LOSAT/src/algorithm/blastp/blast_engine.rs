@@ -13180,7 +13180,6 @@ fn check_subject_finds(
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: false,
-                            own_rows: &|| false,
                         },
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
                         run,

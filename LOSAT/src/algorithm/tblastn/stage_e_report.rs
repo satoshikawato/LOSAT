@@ -956,6 +956,7 @@ pub(super) fn render(
                 continue;
             }
             sequences.found.refuse_aborts(
+                (sequences, formatting.line_length(), tabular.html.is_some()),
                 view,
                 formatting.report_sort(),
                 report_counts.num_alignments,

@@ -2007,7 +2007,6 @@ impl SubjectFound {
                             num_ident: 1,
                             ranges: &Vec::<std::ops::Range<usize>>::new,
                             minus: list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0),
-                            own_rows: &|| hitlist.aligns_several(usize::MAX),
                         },
                         &batch_queries,
                         &run,
@@ -2071,8 +2070,8 @@ struct FoundCheck<'a> {
     /// What the reports of the run's formats show of the reported sequences, made once by the run
     /// at its `PRE_FETCH_SEQS_LIMIT` (`database::RunPrefetch`).
     prefetch: RunPrefetch,
-    /// `-query_loc`, and the subjects that a query-anchored section aligns (`-num_alignments`).
-    resolved: &'a ResolvedTblastnArgs,
+    /// `-query_loc`.
+    ranged: bool,
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
     /// Which of `input_records` the range skips (`seq_range::QueryInput::skipped`).
@@ -2101,7 +2100,6 @@ impl FoundCheck<'_> {
     ) -> Result<Option<anyhow::Error>> {
         let (range, batch_input, formats) = batch;
         let database = self.database;
-        let ranged = self.resolved.query_range.is_some();
         // Without `-parse_deflines` (or a PSSM query shown with its ids), only for a batch that
         // reports a sequence with parsed Seq-ids.
         if self.scopes.is_none()
@@ -2134,7 +2132,7 @@ impl FoundCheck<'_> {
         // The batch's input records that the range skips, in the scope of the span that starts
         // at the batch (`SeenRun::skipped`, as BLASTN's and BLASTP's).
         let skipped = |first: usize| {
-            if !ranged || self.pssm.is_some() {
+            if !self.ranged || self.pssm.is_some() {
                 return crate::report::query_bioseq::no_skipped(first);
             }
             let batch = (first == range.start).then(|| {
@@ -2181,7 +2179,7 @@ impl FoundCheck<'_> {
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                can_show: !ranged && !database.loads_write_texts(),
+                can_show: !self.ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &skipped,
@@ -2203,14 +2201,12 @@ impl FoundCheck<'_> {
                     .iter()
                     .enumerate()
                     .flat_map(|(index, hitlist)| {
-                        let several = hitlist.aligns_several(self.resolved.num_alignments);
                         hitlist.lists().iter().filter_map(move |list| {
-                            let minus = list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0);
                             Some((
                                 range.start + index,
                                 u32::try_from(list.oid).ok()?,
                                 Vec::<std::ops::Range<usize>>::new,
-                                (minus, several),
+                                list.hsps.hsps.iter().any(|linked| linked.hsp.frame < 0),
                             ))
                         })
                     }),
@@ -3321,7 +3317,7 @@ fn search(
                     database,
                     scopes: batches.query_scopes.as_ref(),
                     prefetch,
-                    resolved: &resolved,
+                    ranged: resolved.query_range.is_some(),
                     pssm: pssm.as_deref(),
                     input_records,
                     skipped: &query_input.skipped,

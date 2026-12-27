@@ -3062,6 +3062,11 @@ fn write_tblastx_outputs(
             .collect();
         for view in output_formats.iter().filter_map(anchored_view) {
             sequences.found.refuse_aborts(
+                (
+                    sequences,
+                    args.formatting.line_length(),
+                    args.html_links.is_some(),
+                ),
                 view,
                 args.formatting.report_sort(),
                 args.report_counts.num_alignments,
@@ -4407,7 +4412,7 @@ fn check_found_queries(
                     start + hsp.hit.q_idx as usize,
                     hsp.hit.s_idx,
                     move || vec![range.clone()],
-                    (hsp.subject_frame < 0, true),
+                    hsp.subject_frame < 0,
                 )
             }),
             database.oid_map(),
@@ -4618,7 +4623,6 @@ fn check_found_records(
                     num_ident: 1,
                     ranges: &|| vec![range.clone()],
                     minus: hsp.subject_frame < 0,
-                    own_rows: &|| true,
                 },
                 &queries,
                 &run,

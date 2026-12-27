@@ -80,12 +80,28 @@ struct JoinedQueries {
     /// Whether a report shows more of a found query's Seq-ids than its accession, which tells the
     /// queries of one accession apart.
     ids_shown: bool,
-    /// The query whose record the reporting query's own Seq-id finds, where the reports tell it from
-    /// the others: the rows of the query-anchored section are others where the sequence is found as
-    /// it ([`ReportedHsps::own_rows`]).
+    /// The query whose record the reporting query's own Seq-id finds, where a report has a
+    /// query-anchored section, whose rows may be others where the sequence is found as it
+    /// ([`Picked::own_unsure`]).
     own: Option<usize>,
     /// Whether a report shows a found query's title, letters or length.
     record_shown: bool,
+}
+
+/// The query that NCBI's scope finds for a reported id ([`FoundShown::span_holder`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Picked {
+    /// Its number in the run, or a skipped record's ([`SKIPPED_HOLDER`]).
+    holder: usize,
+    /// Whether the scope finds it weakly.
+    weak: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:167-203
+    /// Whether NCBI finds it or a query like it ([`FoundShown::joined_first`]), by the addresses
+    /// that its allocator gives, and one of them is the reporting query's own Bioseq: NCBI's merge
+    /// of a query-anchored section keys a row's sequence by its Bioseq, so that the section may
+    /// then have either of two texts (`pairwise::AnchoredFinds::refuse_aborts`).
+    own_unsure: bool,
 }
 
 impl<'r> QueryRecordRef<'r> {
@@ -454,6 +470,10 @@ pub(crate) struct ScopeNotes {
     /// ([`FoundShown::is_own_record`], [`FoundShown::of_with_own_in`]). Empty in a run without such
     /// a query, and where no report reads it.
     own_by_repeat: rustc_hash::FxHashMap<(usize, u32), bool>,
+    /// The pairs of `pairs` whose Bioseq is the query's own or a query's like it, by NCBI's
+    /// allocator ([`Picked::own_unsure`]), each with LOSAT's refusal of the find, for a
+    /// query-anchored section that has two texts for it. Empty in a run without two such queries.
+    own_unsure: rustc_hash::FxHashMap<(usize, u32), Arc<str>>,
 }
 
 /// The record that NCBI's scope finds for the own Seq-id of a searched query, where that is an
@@ -798,8 +818,8 @@ impl FoundShown {
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
     /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]); noted
     /// into the notes that `to` names ([`NoteTo`]). `earlier`: the record that the scope finds for
-    /// the query's own Seq-id where that is an earlier one ([`Self::is_own_record`]). The holder of
-    /// the noted Bioseq ([`Self::span_holder`]'s number).
+    /// the query's own Seq-id where that is an earlier one ([`Self::is_own_record`]). The query of
+    /// the noted Bioseq ([`Self::span_holder`]).
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
@@ -817,9 +837,9 @@ impl FoundShown {
         ),
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
-    ) -> Result<usize, NotNoted> {
+    ) -> Result<Picked, NotNoted> {
         let first = span.start;
-        let (holder, weak) = self.span_holder(
+        let picked = self.span_holder(
             span,
             known.clone(),
             (&record, skipped),
@@ -829,6 +849,7 @@ impl FoundShown {
                 (holders.found(keys), reported, beside)
             },
         )?;
+        let Picked { holder, weak, .. } = picked;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
@@ -838,7 +859,36 @@ impl FoundShown {
         self.note_in(to, made, |notes, made| {
             notes.add_pair_of((query, ordinal), made, own);
         });
-        Ok(holder)
+        Ok(picked)
+    }
+
+    /// Notes that the noted query of the database sequence `named` in the report of the searched
+    /// query `pair.0` is that query's own Bioseq or one like it ([`Picked::own_unsure`]), with
+    /// LOSAT's refusal of the find `found` of `subject`, the sequence's record.
+    #[cold]
+    fn note_own_unsure(
+        &mut self,
+        to: NoteTo,
+        pair: (usize, u32),
+        (subject, named, found): (&ParsedSubject, Named<'_>, crate::seqid::relation::Found),
+        program: &str,
+    ) {
+        let Named::Database(oid) = named else {
+            return;
+        };
+        let refused = crate::algorithm::common::database::refuse_id_of_a_query(
+            subject,
+            oid,
+            Some(found),
+            program,
+            None,
+        );
+        if let Err(refusal) = refused {
+            let refusal: Arc<str> = refusal.to_string().into();
+            self.note_in(to, refusal, |notes, refusal| {
+                notes.own_unsure.insert(pair, refusal);
+            });
+        }
     }
 
     /// Notes the query `holder` of the run for the database sequence `ordinal` with the Seq-id
@@ -929,9 +979,10 @@ impl FoundShown {
             return Err(NotNoted::NoHolder);
         }
         let first = span.start;
-        let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
+        let picked = self.span_holder(span, known, (&record, skipped), several, |holders| {
             (holders.display_found(keys), display, false)
         })?;
+        let holder = (picked.holder, picked.weak);
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
         self.note_in(to, made, |notes, made| {
@@ -968,12 +1019,12 @@ impl FoundShown {
     }
 
     /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
-    /// (`joined`) of a sequence that the searched query `query` reports with the HSPs `hsps`.
+    /// (`joined`) of a sequence that the searched query `query` reports.
     fn note_joined(
         &mut self,
         scopes: &crate::blastinput::query_batch::QueryScopes,
         writers: Option<&FoundWriters<'_>>,
-        (query, hsps): (usize, &ReportedHsps<'_>),
+        query: usize,
     ) {
         use crate::blastinput::query_batch::QueryScopes;
         let repeats = QueryScopes::repeats_in(Some(scopes), 0..usize::MAX);
@@ -987,10 +1038,8 @@ impl FoundShown {
             writers.is_none_or(|writers| writers.writers.iter().any(of))
         };
         self.joined.ids_shown = shown(|writer| writer.shows_found_ids());
-        let own_rows = !repeats.is_empty()
-            && writers.is_some_and(FoundWriters::reads_own_bioseq)
-            && (hsps.own_rows)();
-        self.joined.own = own_rows.then(|| {
+        let anchored = !repeats.is_empty() && writers.is_some_and(FoundWriters::reads_own_bioseq);
+        self.joined.own = anchored.then(|| {
             QueryScopes::repeat(Some(scopes), query).map_or(query, |repeat| repeat.first_input)
         });
         // BLASTN's table of the default fields takes its identities from the HSPs, the others' from
@@ -1004,13 +1053,14 @@ impl FoundShown {
 
     /// The earlier query of the queries of `holders` with an own key of the reported id `id`, where
     /// all others of them are read as it and the reports show nothing by which they differ
-    /// ([`JoinedQueries`]).
+    /// ([`JoinedQueries`]); with whether one of them is the reporting query's own record
+    /// ([`Picked::own_unsure`]).
     fn joined_first<'r>(
         joined: &JoinedQueries,
         holders: &SpanHolders,
         id: &crate::seqid::model::ParsedSeqId,
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> Option<usize> {
+    ) -> Option<(usize, bool)> {
         use crate::seqid::relation::OwnKeys;
         if joined.queries.is_empty() || joined.ids_shown {
             return None;
@@ -1035,14 +1085,13 @@ impl FoundShown {
                 && query.letters.eq_ignore_ascii_case(earlier.letters)
         };
         let mut first: Option<(usize, Vec<_>)> = None;
+        let mut own_unsure = false;
         for &holder in &holders.holders {
             let query = record(holder)?;
             if !query.scope_ids().iter().any(shares) {
                 continue;
             }
-            if joined.own == Some(holder) {
-                return None;
-            }
+            own_unsure |= joined.own == Some(holder);
             let Some((earlier, held)) = &first else {
                 first = Some((holder, accessions(query)));
                 continue;
@@ -1058,7 +1107,7 @@ impl FoundShown {
                 return None;
             }
         }
-        first.map(|(holder, _)| holder)
+        first.map(|(holder, _)| (holder, own_unsure))
     }
 
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
@@ -1066,8 +1115,8 @@ impl FoundShown {
     /// `QueryIndex::found_beside_weak`: the walk of the matching handles then takes one or none)
     /// ([`SpanHolders`], made at the span's first find and read on as a later batch's caller has
     /// more of them; a searched query by its number, a skipped record by [`SKIPPED_HOLDER`] and its
-    /// number), and whether weakly: `Err` where `known` does not hold the whole span, the scope
-    /// finds no single query, or the query it finds is a searched one past the skipped records that
+    /// number), and whether weakly ([`Picked`]): `Err` where `known` does not hold the whole span, the
+    /// scope finds no single query, or the query it finds is a searched one past the skipped records that
     /// the holders hold ([`SpanHolders::found_holder`]). A find of several records gives the first
     /// added under `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`]. A query
     /// that NCBI reads as an earlier one is none (`QueryRecordRef::own`).
@@ -1087,7 +1136,7 @@ impl FoundShown {
             &'i crate::seqid::model::ParsedSeqId,
             bool,
         ),
-    ) -> Result<(usize, bool), NotNoted> {
+    ) -> Result<Picked, NotNoted> {
         use crate::seqid::relation::Found;
         let joined = std::mem::take(&mut self.joined);
         let holders = self.span_holders(span, known, (record, skipped))?;
@@ -1118,11 +1167,19 @@ impl FoundShown {
         // whose record the caller holds in the earlier one's view: its find is not written.
         .and_then(|(holder, weak)| match record(holder) {
             Some(found) if found.reads_as_earlier() => Err(NotNoted::NoHolder),
-            _ => Ok((holder, weak)),
+            _ => Ok(Picked {
+                holder,
+                weak,
+                own_unsure: false,
+            }),
         });
         let picked = match (picked, found) {
             (Err(refused), Some(_)) if !weakly => Self::joined_first(&joined, holders, id, record)
-                .map(|holder| (holder, false))
+                .map(|(holder, own_unsure)| Picked {
+                    holder,
+                    weak: false,
+                    own_unsure,
+                })
                 .ok_or(refused),
             (picked, _) => picked,
         };
@@ -1398,6 +1455,7 @@ impl ScopeNotes {
     /// Bioseq where the query finds an earlier record (`own_by_repeat`).
     fn add_pair_of(&mut self, pair: (usize, u32), found: Arc<FoundBioseq>, own: Option<bool>) {
         self.add_pair(pair.0, pair.1, found);
+        self.own_unsure.remove(&pair);
         if let Some(own) = own {
             self.own_by_repeat.insert(pair, own);
         }
@@ -1772,6 +1830,14 @@ impl<'a> FoundFrom<'a> {
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
         let seen = self.seen?;
         seen.of_with_own_in(seen.notes_of(self.scope), self.first + query, ordinal)
+    }
+
+    /// LOSAT's refusal of the find of the database sequence `ordinal` in the report of the query
+    /// `query`, where NCBI finds that query's own Bioseq for it or one like it, by its allocator
+    /// ([`Picked::own_unsure`]): of a query-anchored section that has two texts for it.
+    pub(crate) fn own_unsure(&self, query: usize, ordinal: u32) -> Option<&'a str> {
+        let notes = self.seen?.notes_of(self.scope);
+        (notes.own_unsure.get(&(self.first + query, ordinal))).map(|refusal| &**refusal)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-447
@@ -3740,20 +3806,6 @@ pub(crate) struct ReportedHsps<'h> {
     /// Whether an HSP is on the subject's minus strand (TBLASTN's and TBLASTX's, whose frame
     /// there reads the found query's length; `false` in the programs without subject frames).
     pub minus: bool,
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:167-203
-    /// Whether the query-anchored rows of the sequence are others where it is the reporting query's
-    /// own Bioseq than where it is a like one, asked only where the scope joins queries
-    /// ([`JoinedQueries`]). NCBI's merge keys a row's sequence by its Bioseq: with one Bioseq on both
-    /// rows, the two are one sequence without `fPreserveRows` (TBLASTX's `fForceTranslation`; an HSP
-    /// of a minus query frame in BLASTX), and with it (`query_anchored::AddFlags`) the query's row
-    /// takes the width of the sequence's, 3 in TBLASTN, where a section of several sequences merges
-    /// them. Every other section is the same (NCBI BLAST+ 2.17.0, random letters with repeats: 60 of
-    /// 60 differ in tblastx, 32 of 32 in blastx with a minus frame, 0 of 28 with plus frames alone,
-    /// 89 of 89 in tblastn with several sequences, 0 of 280 in blastp and blastn). NCBI finds
-    /// either of `gi|77|gb|X.1|NMA` and `gi|77|gb|X.1|NMB` for the sequence `gb|X.1|`, by the
-    /// addresses that its allocator gives.
-    pub own_rows: &'h dyn Fn() -> bool,
 }
 
 impl SeenRun<'_, '_> {
@@ -4140,7 +4192,7 @@ pub(crate) fn check(
             };
         }
     };
-    seen.note_joined(scopes, run.writers, (query, hsps));
+    seen.note_joined(scopes, run.writers, query);
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
     let alone = run.writers.is_some_and(|writers| writers.alone);
@@ -4301,6 +4353,7 @@ pub(crate) fn check(
         && subject.lookup_throws().is_some();
     let notes =
         run.shows() && found_load_effect(run, subject).is_none() && !throws_in_read && !kept;
+    let mut own_unsure = false;
     let noted = notes.then(|| {
         let span = seen.several_span(
             (span, first),
@@ -4321,7 +4374,9 @@ pub(crate) fn check(
         )
         // A query that NCBI reads as an earlier one, also where the caller holds its own record
         // (as in `span_holder`), but where that has the earlier one's title and letters.
-        .and_then(|holder| {
+        .and_then(|picked| {
+            own_unsure = picked.own_unsure;
+            let holder = picked.holder;
             let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder);
             let alike = |first: usize| {
                 record(holder)
@@ -4347,6 +4402,9 @@ pub(crate) fn check(
         }
         _ => None,
     };
+    if own_unsure && matches!(noted, Some(Ok(_))) {
+        seen.note_own_unsure(to, (query, ordinal), (subject, named, found), program);
+    }
     let unfollowed = later_own_id || (later_handle && find.is_none());
     seen.finds_kept.extend(find);
     // The run's scope may take an earlier batch's query beside the reporting batch's own that the

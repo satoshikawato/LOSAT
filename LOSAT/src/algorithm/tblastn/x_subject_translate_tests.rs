@@ -916,7 +916,7 @@ fn c5_large_buffers_of_kept_plans_are_mapped() {
     let page = rustix::param::page_size();
     // Where another test of this process left a free chunk above the threshold's ceiling in the
     // arena, glibc takes that instead of a mapping: nothing to check (not with a process per test).
-    let room = crate::utils::x_mapped::x_unthresholded_capacity(0, 1);
+    let room = (32 << 20) + 4096; // not from `x_mapped`: a wrong constant there must not end the test
     if std::hint::black_box(Vec::<u8>::with_capacity(room))
         .as_ptr()
         .addr()

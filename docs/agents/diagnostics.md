@@ -1493,7 +1493,7 @@ Rebuilding less:
   A kept plan's other buffers of 128 KiB or more are mapped too (64-bit glibc; `x_kept_buffer`), so
   that their memory goes back to the system when their page is replaced: from the heap they left holes
   (2,400 proteins against 1,030 sequences, 31 of them of 700 kb, `-db`, 4 threads, peak anonymous
-  memory, medians of 8 runs of one build: 101 MB from the heap, 67 MB mapped; lib test
+  memory, medians of 8 runs of one build, no huge pages: 101 MiB from the heap, 67 MiB mapped; lib test
   `c5_large_buffers_of_kept_plans_are_mapped`).
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests

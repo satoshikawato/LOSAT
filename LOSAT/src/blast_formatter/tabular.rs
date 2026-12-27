@@ -1148,14 +1148,19 @@ fn finds_held(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum TiedSubjects {
     /// The first added: in the run's first object, whose addresses follow the order of the adds,
-    /// for `-outfmt 11`, and in the XML, XML2 and JSON reports.
+    /// and in the XML, XML2 and JSON reports.
     #[default]
     FirstAdded,
-    /// The one that the memory addresses decide: in objects 2..N of the other formats, whose
-    /// scope is made for each object (line RG-F3 item WKF-L3, decision D110-2: cells `na0_len`,
-    /// `na2_len` and `na3_len` at 17, NCBI BLAST+ 2.17.0 rc 0, whose output changes with the
-    /// allocator's settings).
+    /// The one that the memory addresses decide: in objects 2..N of the other formats but
+    /// `-outfmt 11`, whose scope is made for each object (line RG-F3 item WKF-L3, decision D110-2:
+    /// cells `na0_len`, `na2_len` and `na3_len` at 17, NCBI BLAST+ 2.17.0 rc 0, whose output
+    /// changes with the allocator's settings).
     ByAddress,
+    /// [`TiedSubjects::ByAddress`] at `-outfmt 11`, which writes the Bioseq whole, its annotations
+    /// too: no two that are not equal are written alike (review 9 M-3, decision D111-1: cells
+    /// `c11l` and `c11m`, NCBI BLAST+ 2.17.0 rc 0, whose output changes with the allocator's
+    /// settings).
+    ByAddressWhole,
 }
 
 impl TiedSubjects {
@@ -1165,6 +1170,14 @@ impl TiedSubjects {
             TiedSubjects::FirstAdded
         } else {
             TiedSubjects::ByAddress
+        }
+    }
+
+    /// Of the object begun last at `-outfmt 11`.
+    fn of_archive(loaders: &LoaderRun) -> Self {
+        match Self::of_object(loaders) {
+            TiedSubjects::ByAddress => TiedSubjects::ByAddressWhole,
+            tied => tied,
         }
     }
 }
@@ -1178,7 +1191,8 @@ impl TiedSubjects {
 /// the best. So the first added is found in the `-subject` Bioseqs' own scope, and in the
 /// formatter's scope where that was filled in the same order ([`TiedSubjects::FirstAdded`]).
 /// Where memory addresses gave the order ([`TiedSubjects::ByAddress`]), the first added stands
-/// for all only where no later lookup and no report tells them apart ([`same_shown`]); else
+/// for all only where no later lookup and no report tells them apart ([`same_shown`]; at
+/// `-outfmt 11`, [`TiedSubjects::ByAddressWhole`], never, as they are not equal); else
 /// `Finds::Several`, which the readers refuse.
 ///
 /// Where some of `others` that are not equal to `first` have no title descriptor,
@@ -1198,7 +1212,12 @@ fn first_added(
         if subjects[at].value().value == value {
             continue;
         }
-        if tied == TiedSubjects::ByAddress && !same_shown(subjects[first], subjects[at]) {
+        let alike = match tied {
+            TiedSubjects::FirstAdded => true,
+            TiedSubjects::ByAddress => same_shown(subjects[first], subjects[at]),
+            TiedSubjects::ByAddressWhole => false,
+        };
+        if !alike {
             return Ok(Some(Finds::Several));
         }
         if subjects[at].title().is_none() {
@@ -1220,7 +1239,8 @@ fn first_added(
 /// report shows it: a later lookup by an id that matches it finds that Bioseq before any other
 /// where the scope found it before, so its bytes follow the address too (cells `c3l` and `c3lb` of
 /// line RG-F3 item WKF-L3 review 9 M-2, NCBI BLAST+ 2.17.0 rc 0, whose output changes with the
-/// allocator's settings; decision D111-1). Their annotations may differ: no report shows them.
+/// allocator's settings; decision D111-1). Their annotations may differ: no report shows them but
+/// `-outfmt 11`'s archive ([`TiedSubjects::ByAddressWhole`]).
 fn same_shown<'r>(one: Bioseq<'r>, other: Bioseq<'r>) -> bool {
     let descriptors = |bioseq: Bioseq<'r>| {
         let descriptors = bioseq.value().get(member::bioseq::DESCR);
@@ -6487,8 +6507,10 @@ pub(super) fn located_queries<'r>(
 /// location takes that rule's Bioseq, and where the data source alone finds several, one that a
 /// location before took decides (line RG-F3 item WKF-L3, review 2 H-1 and review 2b L-a: cells
 /// `Lx_gp`, `LxU_pg`, `LxU_gp`, `La1` and `La2`, NCBI BLAST+ 2.17.0 rc 0, each twice); of two
-/// that are not equal and hold the Seq-id, found before or not, the first added (review 3 M-3:
-/// cells `La3` to `La6`). The subjects are looked up only where every location is found.
+/// that are not equal and hold the Seq-id, found before or not, the first added in the run's first
+/// object (review 3 M-3: cells `La3` to `La6`), and in a later one, whose scope takes one by the
+/// memory addresses, none: refused ([`TiedSubjects::ByAddressWhole`]). The subjects are looked up
+/// only where every location is found.
 pub(super) fn archive_located<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
@@ -6555,9 +6577,12 @@ fn located_in<'r>(
             },
         };
         let plan = if archive { None } else { aligns.as_ref() };
-        scope.tied = plan.map_or(TiedSubjects::FirstAdded, |plan| {
-            plan.tied_subjects(inputs.loaders)
-        });
+        scope.tied = match plan {
+            Some(plan) => plan.tied_subjects(inputs.loaders),
+            None if archive => TiedSubjects::of_archive(inputs.loaders),
+            // Object 1's locations looked up again (`structured`).
+            None => TiedSubjects::FirstAdded,
+        };
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
         // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
         if let Some(kept) = plan.and_then(|plan| plan.kept) {

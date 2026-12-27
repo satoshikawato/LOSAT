@@ -1687,14 +1687,27 @@ fn a_later_objects_tie_is_the_first_added_only_where_a_report_shows_the_same() {
         assert_eq!(finds(&[2, 2], tied), one());
         assert_eq!(finds(&[6, 8], tied), untitled());
     }
+    // `-outfmt 11` writes the annotations too: only equal Bioseqs are written alike (review 9 M-3,
+    // cells `c11l` and `c11m`).
+    for tie in [[0, 7], [7, 0], [0, 1], [0, 4], [6, 8]] {
+        assert_eq!(finds(&tie, TiedSubjects::ByAddressWhole), several);
+    }
+    assert_eq!(finds(&[2, 2], TiedSubjects::ByAddressWhole), one());
     // The run's first object, then the one after it.
     let loaders = LoaderRun::default();
     loaders.next_object();
-    let first = TiedSubjects::of_object(&loaders);
+    let tied = || {
+        [
+            TiedSubjects::of_object(&loaders),
+            TiedSubjects::of_archive(&loaders),
+        ]
+    };
+    assert_eq!(tied(), [TiedSubjects::FirstAdded; 2]);
     loaders.next_object();
-    let later = TiedSubjects::of_object(&loaders);
-    assert_eq!(first, TiedSubjects::FirstAdded);
-    assert_eq!(later, TiedSubjects::ByAddress);
+    assert_eq!(
+        tied(),
+        [TiedSubjects::ByAddress, TiedSubjects::ByAddressWhole]
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698

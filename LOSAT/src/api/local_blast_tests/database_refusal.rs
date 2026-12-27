@@ -635,7 +635,7 @@ fn a_seq_align_id_of_the_reporting_batchs_name_and_an_earlier_ones_accession() {
                         // query and refuse the sequence's `Hit` in their held report.
                         let (result, sinks, refused) = search_refusing(argv, &formats);
                         let earlier = |text: &String| text.contains("earlier query batch's query");
-                        if result.as_ref().is_err_and(|text| earlier(text)) {
+                        if result.as_ref().is_err_and(earlier) {
                             continue;
                         }
                         if !refused.iter().flatten().any(earlier) {

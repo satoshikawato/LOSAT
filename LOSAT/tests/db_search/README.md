@@ -4539,3 +4539,18 @@ once). Rows in `tests/db_search_manifest/<program>.sh1ids.tsv`. Made with NCBI B
 
     makeblastdb -in r.faa -dbtype prot -parse_seqids -title r -out r
     makeblastdb -in s.fna -dbtype nucl -parse_seqids -title s -out s
+
+`u` (protein) and `v` (nucleotide, the same three sequences back-translated) hold `gb|AAA00001.1| first` (90 residues),
+`gb|BBB00002.1| other` and `gb|AAA00001| second` (70 residues) of one family; `q8.faa` and `q8.fna` are their query.
+`-sorthits 3` puts the first and the third next to each other, and the reports show them as one hit. The lookup gives
+the first sequence for the id `gb|AAA00001|`. With the prefetch each id loads a Bioseq of its own, so a query-anchored
+section has a row for each, in the order of the hit, the shorter alignment first (rows
+`db.sh1ids.<program>.two.s3.f3`). Without it (`PRE_FETCH_SEQS_LIMIT=0`, `.two.np.s3.f3`) the second id finds the loaded
+Bioseq, and the rows are those of one sequence, the longer alignment first. `w` and `x` (proteins, searched as
+`-db "w x"` with `q8w.faa`) each hold a `gb|AAA00001|` of the family, `w` also `gb|AAA00001.1| holder`, and other
+sequences between them: one Seq-align id for two sequences, which loads one Bioseq, the holder's, whose row has its
+letters up to the end of the longer alignment (row `db.sh1ids.blastp.pair.s3.f3`). Made with NCBI BLAST+ 2.17.0 from
+`LOSAT/tests/db_search/sh1_ids`:
+
+    makeblastdb -in v.fna -dbtype nucl -parse_seqids -title v -out v
+    for d in u w x; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done

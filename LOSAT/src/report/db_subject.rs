@@ -8348,9 +8348,11 @@ pub fn rank_search_joins(
 /// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
 /// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), a
-/// database sequence (no `hit`) that is no copy of `shown`'s record (`joins_as_copy`), which only
-/// the reread after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's
-/// reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
+/// database sequence (no `hit`) of another Seq-align id or that is no copy of `shown`'s record
+/// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
+/// sequence, but each id loads by itself, and the section takes the row that the loads give,
+/// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
+/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
 /// subject of blast_formatter's hits ([`ParsedSubject::in_hit`]), which makes one subject of each
 /// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
 /// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of

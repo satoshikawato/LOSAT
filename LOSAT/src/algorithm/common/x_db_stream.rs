@@ -1017,7 +1017,11 @@ impl XSequence<'_> {
 
 impl Drop for XDbStream<'_> {
     /// The calling thread (the pool's first worker) outlives the run: its block goes with the
-    /// stream. The pool's other threads end with the pool.
+    /// stream. The pool's other threads end with the pool, and their blocks with them. A pool that
+    /// a library call holds for its batches (`api::run_batches`, `utils::threading::HeldPool`)
+    /// goes on after the stream of a batch: there each other thread of TBLASTX keeps the block that
+    /// it read last (`PLAN_BLOCK_BYTES` at most) until it reads for a later batch or ends
+    /// (TBLASTN's go with its chunks of subjects, `x_plan_chunk`).
     fn drop(&mut self) {
         let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
         if X_OPEN_STREAMS.fetch_sub(1, Ordering::Relaxed) == 1 {

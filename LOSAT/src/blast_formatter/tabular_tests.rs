@@ -3349,7 +3349,11 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
         seq_text(shared, "MKVL"),
         seq_text(&format!("local str \"one\", {shared}"), "MKVA"),
         seq_text("local str \"two\"", "MKVC"),
+        seq_text("genbank { accession \"AB000088\", version 1 }", "MKVD"),
+        seq_text("genbank { accession \"AB000088\", version 2 }", "MKVE"),
     ];
+    // Matches both of the last two weakly.
+    let bare = "genbank { accession \"AB000088\" }";
     let servers = "genbank { accession \"AB000077\", version 1 }";
     let (one, two) = ("local str \"one\"", "local str \"two\"");
     let nowhere = "local str \"nowhere\"";
@@ -3399,6 +3403,15 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
             let after = [nowhere, one, shared, servers];
             assert_eq!(threw(&after, true, subject), None);
             assert_eq!(threw(&[one, two, servers], true, subject), Some(true));
+            // Every Bioseq is loaded by then, but where the lookups come in pieces.
+            assert_eq!(threw(&[bare, servers], false, subject), Some(false));
+            let others: Vec<String> = (0..200).map(|n| format!("local str \"n{n}\"")).collect();
+            let mut many: Vec<&str> = others.iter().map(String::as_str).collect();
+            many.push(bare);
+            assert_eq!(threw(&many, false, subject), Some(false));
+            many.push(servers);
+            assert_eq!(threw(&many, false, subject), None);
+            assert_eq!(threw(&many[2..], false, subject), Some(false));
         });
     });
 }

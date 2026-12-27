@@ -2063,14 +2063,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(|blockers| self.subject_ids.found_weakly(id, blockers))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:919-938, 974-998
     /// Whether the order of the report's reads, which LOSAT does not model, can decide which
     /// `-subject` Bioseq NCBI's scope finds for one of the Seq-align subject ids `ids` where the
     /// prefetch keeps no answer: of the copies of the id another id can find a later one first
-    /// (`subject_finds` of a report without the prefetch, `OwnHandleFinds::at_reads`), or the id
-    /// matches another Bioseq weakly, which an earlier read can have loaded
-    /// (`Subjects::refuse_loaded_match`). Not for query locations, whose shared ids name several
-    /// (`OwnHandleFinds::locations`), nor for an id that a query Bioseq holds, found first.
-    fn reads_decide(&self, ids: &[&ParsedSeqId]) -> bool {
+    /// (`subject_finds` of a report without the prefetch, `OwnHandleFinds::at_reads`). The
+    /// prefetch has loaded the Bioseqs of all ids by then, so an id that matches another one
+    /// weakly finds its own as after a whole prefetch (rows `d75_ma_5`, `d75_me_5`), but where
+    /// NCBI looks the ids up `in_pieces`: a later piece's are not loaded, and an earlier read can
+    /// have loaded the other one (`Subjects::refuse_loaded_match`). Not for query locations, whose
+    /// shared ids name several (`OwnHandleFinds::locations`), nor for an id that a query Bioseq
+    /// holds, found first.
+    fn reads_decide(&self, ids: &[&ParsedSeqId], in_pieces: bool) -> bool {
         if self.own_finds.locations {
             return false;
         }
@@ -2089,11 +2093,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 subject_finds(index, subjects, &at_reads, &own, id, blockers)
             });
             match found {
-                Ok(Some(Finds::One(at))) => match self.subjects_matched_weakly(id) {
+                Ok(Some(Finds::One(at))) if in_pieces => match self.subjects_matched_weakly(id) {
                     None => false,
                     Some(Finds::One(other)) => other != at,
                     Some(Finds::Several) => true,
                 },
+                Ok(Some(Finds::One(_))) => false,
                 Ok(Some(Finds::Several)) => true,
                 // None holds it, or its lookup is refused in its own words.
                 Ok(None) | Err(_) => false,
@@ -7252,10 +7257,11 @@ pub(super) fn prefetches(
 /// (`ObjectInputs::formats`).
 ///
 /// Without a database an id that no Bioseq holds and that NCBI asks its servers for (not
-/// `asks_no_server`) ends NCBI's prefetch in its lookups, before the scope keeps an answer of
-/// them: the report then looks each subject up at its reads, in their order. Where that order can
-/// decide which Bioseq an id finds (`ScopeBioseqs::reads_decide`) and the report shows the subject
-/// (`shown`), the object is refused.
+/// `asks_no_server`) ends NCBI's prefetch in its lookups, after the loads of the Bioseqs of all
+/// ids (of a piece of them, `pass_pieces`) but before the scope keeps an answer of them: the report
+/// then looks each subject up at its reads, in their order. Where that order can decide which
+/// Bioseq an id finds (`ScopeBioseqs::reads_decide`) and the report shows the subject (`shown`),
+/// the object is refused.
 pub(super) fn prefetch_object<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
@@ -7296,7 +7302,12 @@ pub(super) fn prefetch_object<'db, 'r>(
                 !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true))
             };
             let asks_servers = asks_servers.get() || (!held && ids.iter().any(|&id| asks(id)));
-            if asks_servers && scope.reads_decide(&ids) {
+            // Read again, as `keep_held` drops ids: where LOSAT does not know the pieces, several.
+            let in_pieces = asks_servers
+                && prefetch_reads(sets, alignments, formats)?
+                    .and_then(|ids| pass_pieces(&ids))
+                    .is_none_or(|pieces| pieces.iter().any(|&piece| piece != 0));
+            if asks_servers && scope.reads_decide(&ids, in_pieces) {
                 return Err(refused_in(
                     formats,
                     "a subject id that finds several -subject Bioseqs, next to one that names none",

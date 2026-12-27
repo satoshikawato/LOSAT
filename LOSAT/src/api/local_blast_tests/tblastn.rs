@@ -817,7 +817,8 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // both.) The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
 // record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title (rows
 // db.x73.tn.disp.skip.ql.*), so no format refuses. The other formats of a call write as their
-// command lines alone (LOSAT Web's outfmt 0 beside the argv's 6).
+// command lines alone (LOSAT Web's outfmt 0 beside the argv's 6), in the engine's own call and in
+// the library's, which gives a format that ends or refuses its run alone.
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
     let own = [
@@ -835,6 +836,16 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         &own,
         &[("8", false), ("1", true), ("0", false), ("3", true)],
     );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+        ],
+    );
     let throws = [
         "losat",
         "tblastn",
@@ -847,6 +858,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-parse_deflines",
     ];
     assert_formats_as_alone(&throws, &[("8", false), ("0", true)]);
+    super::support::assert_owned_formats_as_alone(&throws, &[("8", false), ("0", true)]);
     let skipped = [
         "losat",
         "tblastn",

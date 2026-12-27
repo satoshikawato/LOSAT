@@ -210,8 +210,14 @@ type QueryPlaces<'a, 'b, 'r, 'db> = (
     &'a ScopeInputs<'db>,
 );
 
-/// The query of a Seq-align whose query id is `id` (`ScopeBioseqs::row_query`), of the queries of
-/// `QueryPlaces`.
+/// The query of a Seq-align whose query id is `id`, of the queries of `QueryPlaces`: the sequence
+/// that NCBI's scope gives for the row's query id (`ScopeBioseqs::row_query`), for a query
+/// Bioseq's result too (a Seq-align id that an earlier query Bioseq holds as well reads that one's
+/// letters: archive `l5_l2_na` of line RG-F3 item L2Q). A located row's query id Matches its
+/// block's location id (the split of the results): an id that NCBI asks no server for (local, or
+/// of the database SRA) only as itself, which finds the block's own query; another id that no
+/// place holds goes to NCBI's servers, which `row_query` refuses. So a row's query is a sequence
+/// that the scope gives.
 fn align_query<'db, 'r>(
     (scope, queries, inputs): QueryPlaces<'_, '_, 'r, 'db>,
     id: &ParsedSeqId,
@@ -226,77 +232,6 @@ fn align_query<'db, 'r>(
         ));
     }
     Ok(row)
-}
-
-/// The queries of one result set's Seq-aligns (`align_query`), looked up in the order of the
-/// report's reads: with the description table, or after it.
-struct RowQueries<'a> {
-    /// The Seq-id of the block's query where it is a location (`QueryEntry::location`).
-    location: Option<&'a ParsedSeqId>,
-    /// Each Seq-align's query id, and its row's query where it is read with the table.
-    rows: Vec<(&'a ParsedSeqId, Option<usize>)>,
-}
-
-impl<'a> RowQueries<'a> {
-    fn of(location: Option<&'a ParsedSeqId>) -> Self {
-        RowQueries {
-            location,
-            rows: Vec::new(),
-        }
-    }
-
-    /// Reads the query id `id` of the next Seq-align.
-    ///
-    /// The query is the sequence that NCBI's scope gives for the row's query id, for a query
-    /// Bioseq's result too (a Seq-align id that an earlier query Bioseq holds as well reads that
-    /// one's letters: archive `l5_l2_na` of line RG-F3 item L2Q). A located row's query id Matches
-    /// its block's location id (the split of the results): an id that NCBI asks no server for
-    /// (local, or of the database SRA) only as itself, which finds the block's own query; another
-    /// id that no place holds goes to NCBI's servers, which `row_query` refuses. So a row's query
-    /// is a sequence that the scope gives. The display reads a query id that is not the location's
-    /// own after the table, whose loads can change what it finds among `-subject` Bioseqs (archive
-    /// `nq3`): `finish` looks that one up.
-    fn read<'db, 'r>(
-        &mut self,
-        places: QueryPlaces<'_, '_, 'r, 'db>,
-        id: &'a ParsedSeqId,
-        lookups: &mut QueryLookups<'r>,
-        subjects: &mut Subjects<'db>,
-    ) -> Result<()> {
-        let (scope, ..) = places;
-        let after_table = self.location.is_some_and(|location| location != id);
-        if after_table {
-            scope.own_finds.set_unordered();
-        }
-        let row = if after_table && scope.located {
-            None
-        } else {
-            Some(align_query(places, id, lookups, subjects)?)
-        };
-        self.rows.push((id, row));
-        Ok(())
-    }
-
-    /// Each Seq-align's query, with those that the display reads after the table (`read`), and
-    /// the first query id of each query (`PlannedQuery::rows`, `row_ids`).
-    fn finish<'db, 'r>(
-        self,
-        places: QueryPlaces<'_, '_, 'r, 'db>,
-        lookups: &mut QueryLookups<'r>,
-        subjects: &mut Subjects<'db>,
-    ) -> Result<(Vec<usize>, HashMap<usize, &'a ParsedSeqId>)> {
-        let mut rows = Vec::with_capacity(self.rows.len());
-        let mut row_ids = HashMap::new();
-        for (id, row) in self.rows {
-            let row = match row {
-                Some(row) => row,
-                None => align_query(places, id, lookups, subjects)?,
-            };
-            row_ids.entry(row).or_insert(id);
-            rows.push(row);
-        }
-        Ok((rows, row_ids))
-    }
 }
 
 /// The query of each block as the report shows it (its `Query=` lines), by query index: the one
@@ -433,8 +368,6 @@ struct PlannedQuery<'a> {
     /// The query's index and its block's query (`QueryLookups::block_query`).
     q: usize,
     block: usize,
-    /// The Bioseq of the request that the block's query is (`QueryEntry::key`).
-    block_bioseq: Option<BioseqKey>,
     /// Each run's subject is the block query's own sequence (`ReportSequences::subject_is_query`).
     self_runs: Vec<bool>,
     /// The sequence of each Seq-align's query row as `CAlnMix` tells it apart
@@ -823,7 +756,12 @@ fn shown_sources(
         inputs.formats(),
         TitlesRead::Shown(&shown_subjects(planned, subjects.sources.len(), psi_task)),
     )?;
-    let finds = DisplayFinds::of(scope, subjects, !inputs.seq_loc_list, prefetched);
+    // The lines of a request with query locations have their subjects' own titles.
+    let finds = if inputs.seq_loc_list {
+        None
+    } else {
+        DisplayFinds::of(scope, subjects, prefetched)
+    };
     let mut described = match finds {
         Some(finds) => {
             let sorted = table.0.sorts() || psi_task;
@@ -874,15 +812,13 @@ fn described_by_others(
     (sorted, num_alignments): (bool, usize),
 ) -> Result<HashMap<usize, (ParsedSubject, bool)>> {
     let cut = |pq: &PlannedQuery<'_>| pq.hits > pq.table_rows.min(num_alignments);
-    let blocks = || planned.iter().filter_map(|pq| pq.block_bioseq);
     let mut unordered = false;
     let mut others = HashMap::new();
     for pq in planned {
         if sorted && !unordered {
-            finds.set_unordered(scope, subjects, blocks());
+            finds.set_unordered(scope, subjects);
             unordered = true;
         }
-        finds.read_block(scope, pq.q, pq.block_bioseq);
         let lines = if pq.sorted_table {
             pq.hits
         } else {
@@ -915,7 +851,7 @@ fn described_by_others(
         // The lines of a table that a count cuts are read in their order (rows `d75_tte_0d1_np`);
         // the alignments after it are not modelled.
         if cut(pq) && !unordered {
-            finds.set_unordered(scope, subjects, blocks());
+            finds.set_unordered(scope, subjects);
             unordered = true;
         }
         for (i, align) in pq.aligns.iter().enumerate() {
@@ -1242,9 +1178,6 @@ pub(super) fn print_object(
         .and_then(PairwiseView::of)
         .unwrap_or_default();
     let sort = view.report_sort(formatting.formatting.report_sort());
-    if sort.sorts() {
-        scope.own_finds.set_unordered();
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
     // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
@@ -1289,7 +1222,8 @@ pub(super) fn print_object(
         let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
-        let mut row_queries = RowQueries::of(queries[q].location());
+        let mut rows: Vec<usize> = Vec::new();
+        let mut row_ids = HashMap::new();
         let (mut first_query_id, mut run_ids) = (queries[q].location(), Vec::new());
         let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
@@ -1388,7 +1322,7 @@ pub(super) fn print_object(
             ungapped && !set.is_empty(),
             (sort, prefetched),
             tblastx,
-            (num_descriptions, shown_hits, unread_from),
+            (shown_hits, unread_from),
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if aligns.is_empty() && !sort.sorts() {
@@ -1416,12 +1350,13 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            if let Err(error) =
-                row_queries.read(query_places, query_id, &mut lookups, &mut subjects)
-            {
-                catch_up_tables!(runs.len().saturating_sub(1));
-                return Err(error);
-            }
+            let row = match align_query(query_places, query_id, &mut lookups, &mut subjects) {
+                Ok(row) => row,
+                Err(error) => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
+                    return Err(error);
+                }
+            };
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
@@ -1451,8 +1386,7 @@ pub(super) fn print_object(
             }
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
-            let last = previous.filter(|_| same_hit).map(|(last, _)| last);
-            let source = match read_hits.index((hit, last), &mut subjects, (inputs, &scope), id) {
+            let source = match read_hits.index(hit, &mut subjects, (inputs, &scope), id) {
                 Ok(source) => source,
                 Err(error) => {
                     catch_up_tables!(runs.len().saturating_sub(1));
@@ -1464,7 +1398,7 @@ pub(super) fn print_object(
             // An id that does not match the one before opens a hit (`PlannedQuery::hits_by_runs`).
             let s_idx = if same_hit {
                 // Another id of the run (`MatchingRuns`): an id equal to the one before adds no keys.
-                if last.is_some_and(|last| last != id) {
+                if previous.is_some_and(|(last, _)| last != id) {
                     matching.note(id);
                     ids_differ = true;
                 }
@@ -1522,8 +1456,9 @@ pub(super) fn print_object(
             }
             aligns.push(align);
             align_s_idx.push(s_idx as u32);
+            row_ids.entry(row).or_insert(query_id);
+            rows.push(row);
         }
-        let (rows, row_ids) = row_queries.finish(query_places, &mut lookups, &mut subjects)?;
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         let sort_inputs = SortInputs {
@@ -1629,7 +1564,6 @@ pub(super) fn print_object(
             rows,
             q,
             block,
-            block_bioseq: lookups.entry(&queries, block).key(block),
             self_runs: Vec::new(),
             hsp_queries: Vec::new(),
             hits,
@@ -4481,8 +4415,11 @@ fn validate_object_hits<'r>(
                 // Each row's Bioseq of the request (`BioseqKey`, as `row_keys`): the block's
                 // query, a query row of another sequence (`SeqKey::Row`), a subject's.
                 let bioseq_of = |seq: SeqKey| match seq {
-                    SeqKey::Query => pq.block_bioseq,
-                    SeqKey::Row(at) => lookups.entry(queries, at as usize).key(at as usize),
+                    SeqKey::Query => block_query.bioseq().map(|_| BioseqKey::Query(pq.block)),
+                    SeqKey::Row(at) => lookups
+                        .entry(queries, at as usize)
+                        .bioseq()
+                        .map(|_| BioseqKey::Query(at as usize)),
                     SeqKey::Subject(s_idx) => pq
                         .runs
                         .get(s_idx as usize)
@@ -7620,22 +7557,19 @@ struct ReadHits {
     sorted: Option<Vec<bool>>,
     /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
     unread_from: usize,
-    /// `-num_descriptions`: the hits before it are looked up as a description line's
-    /// (`Subjects::note_line`).
-    num_descriptions: usize,
 }
 
 impl ReadHits {
     /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
     /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
     /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
-    /// order, or without a sort those before `unread_from`. `num_descriptions` as in the field.
+    /// order, or without a sort those before `unread_from`.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'_>],
         ungapped: bool,
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
-        (num_descriptions, shown, unread_from): (usize, usize, usize),
+        (shown, unread_from): (usize, usize),
     ) -> Self {
         let sorted = if sort.sorts() && !prefetched {
             sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
@@ -7645,7 +7579,6 @@ impl ReadHits {
         ReadHits {
             sorted,
             unread_from,
-            num_descriptions,
         }
     }
 
@@ -7659,27 +7592,19 @@ impl ReadHits {
 
     /// The subject index of the Seq-align subject id `id` of the hit `hit`: looked up where the
     /// report reads the hit (`Subjects::index_of`), else found without the handles of a lookup
-    /// (`Subjects::index_unread`). `last` is the id of the Seq-align before it in the hit, `None`
-    /// for the hit's first, whose lookup the second one of its description line follows
-    /// (`Subjects::note_line`). The display reads the further ids of a hit after the table.
+    /// (`Subjects::index_unread`).
     fn index<'db>(
         &self,
-        (hit, last): (usize, Option<&ParsedSeqId>),
+        hit: usize,
         subjects: &mut Subjects<'db>,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if last.is_some_and(|last| last != id) {
-            scope.own_finds.set_unordered();
+        if self.reads(hit) {
+            subjects.index_of(inputs, scope, id)
+        } else {
+            subjects.index_unread(inputs, scope, id)
         }
-        if !self.reads(hit) {
-            return subjects.index_unread(inputs, scope, id);
-        }
-        let source = subjects.index_of(inputs, scope, id)?;
-        if last.is_none() && hit < self.num_descriptions {
-            subjects.note_line(scope, source);
-        }
-        Ok(source)
     }
 }
 

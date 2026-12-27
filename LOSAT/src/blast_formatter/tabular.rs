@@ -47,7 +47,6 @@ use crate::report::archive::read::queries::seq_vector::{RowVector, SeqMap};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
-use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
@@ -713,9 +712,6 @@ pub(super) struct QueryEntry<'r> {
     /// Whether the query is a Bioseq of the request's queries (`QueryEntry::new`, never given as
     /// a location), whose result's id is its best id (`QueryEntry::seq_ids`).
     request_bioseq: bool,
-    /// The `-subject` Bioseq that is the query of a location, by its index: the Bioseq is no query
-    /// Bioseq of NCBI's scope, but the hits' own (`key`).
-    subject: Option<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
@@ -781,7 +777,6 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: None,
             request_bioseq: true,
-            subject: None,
         }
     }
 
@@ -812,21 +807,6 @@ impl<'r> QueryEntry<'r> {
                 unreachable!("a database or unresolved query's title is made with it")
             }
         })
-    }
-
-    /// The query of a location that the `-subject` Bioseq `bioseq` of the index `at` is.
-    fn of_subject(bioseq: Bioseq<'r>, at: usize, believe: bool) -> Self {
-        QueryEntry {
-            request_bioseq: false,
-            subject: Some(at),
-            ..Self::new(bioseq, believe)
-        }
-    }
-
-    /// The Bioseq of the request that this query of the index `at` (`QueryLookups::entry`) is.
-    pub(super) fn key(&self, at: usize) -> Option<BioseqKey> {
-        let subject = self.subject.map(BioseqKey::Subject);
-        subject.or_else(|| self.bioseq().map(|_| BioseqKey::Query(at)))
     }
 
     /// The query of the location of the Seq-id `id` whose sequence is this one.
@@ -909,7 +889,6 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: Some(id.clone()),
             request_bioseq: false,
-            subject: None,
         }
     }
 
@@ -1093,6 +1072,7 @@ fn subject_finds(
 ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
     match index.finds_itself(own) {
         None => {}
+        Some(Finds::Several) if made.locations => return Ok(Some(Finds::Several)),
         // Several Bioseqs hold the id's own key (`subject_holding_own_handle`).
         Some(Finds::Several) => {
             return Ok(subject_holding_own_handle(index, subjects, made, own, id));
@@ -1135,12 +1115,13 @@ fn subject_finds(
                 LoadedFind::Unsure => return Err(subject_unsure()),
             }
             // A handle that several Bioseqs hold is taken as the first added one's, whether the
-            // others are equal to it or not (the add order, `subject_holding_own_handle`).
+            // others are equal to it or not (the add order, `subject_holding_own_handle`); with
+            // query locations several (`OwnHandleFinds::locations`).
             match held.iter().find(|&&(other, _)| one_handle(other, id_held)) {
                 None => held.push((id_held, at)),
                 Some(&(_, first))
-                    if made.unordered_reads()
-                        && has_another_handle(bioseq, id_held)
+                    if (made.locations
+                        || (made.at_reads && has_another_handle(bioseq, id_held)))
                         && subjects[first].value().value != bioseq.value().value =>
                 {
                     return Ok(Some(Finds::Several));
@@ -1188,8 +1169,8 @@ fn subject_finds(
 /// and kept in `made` for the other lookups of the id (review 4 of PR #2182, M-A: the places of
 /// one id that many `-subject` copies hold); the walk stops at the first holder that gives
 /// `Several` and takes the least holder, in any order of `own_holders`. `Several` also in a report
-/// without the prefetch (`made.unordered_reads()`) where a later copy holds another id, by which the run
-/// can have found it first.
+/// without the prefetch (`made.at_reads`) where a later copy holds another id, by which the run can
+/// have found it first.
 fn subject_holding_own_handle(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
@@ -1205,7 +1186,7 @@ fn subject_holding_own_handle(
         for at in index.own_holders(own) {
             if holds_handle(subjects[at], handle) {
                 first = Some(first.map_or(at, |first| first.min(at)));
-                if made.unordered_reads() && has_another_handle(subjects[at], id) {
+                if made.at_reads && has_another_handle(subjects[at], id) {
                     by_another = by_another.max(Some(at));
                 }
             } else if !pass {
@@ -1253,26 +1234,13 @@ pub(super) struct OwnHandleFinds {
     /// Two go by the order of the reads: a further id of a hit (`Subjects::index_in_hit`) and the
     /// join of two hits by a sort (`Subjects::unheld_at_reads`).
     pub(super) at_reads: bool,
-    /// Whether the lookups come in the order of NCBI's, of a request whose queries are locations
-    /// on its `-subject` Bioseqs ([`LocatedFinds`], which then answers by that order).
-    ordered: std::cell::Cell<bool>,
+    /// Whether the request's queries are locations on its `-subject` Bioseqs: a query's Bioseq is
+    /// then found as the hits' are, so that the order of all lookups decides which of the Bioseqs
+    /// of one id each of them finds. LOSAT does not model it: such an id names several.
+    pub(super) locations: bool,
 }
 
 impl OwnHandleFinds {
-    /// Whether an order of the reads that LOSAT does not model decides what an id finds.
-    fn unordered_reads(&self) -> bool {
-        self.at_reads && !self.ordered.get()
-    }
-
-    /// From here on the lookups do not come in the order of NCBI's (a sort, a Seq-align of a hit
-    /// under another id than the hit's, which NCBI's report reads after the table): without the
-    /// prefetch an id is answered only where no order changes the answer (`unordered_reads`).
-    pub(super) fn set_unordered(&self) {
-        if self.at_reads && self.ordered.replace(false) {
-            self.by_handle.borrow_mut().clear();
-        }
-    }
-
     /// The answer kept for `handle`, else `make`'s, kept.
     fn get_or_make(&self, handle: &[u8], make: impl FnOnce() -> Option<Finds>) -> Option<Finds> {
         let kept = self.by_handle.borrow().get(handle).copied();
@@ -1455,13 +1423,10 @@ pub(super) fn scope_index(
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
-    /// The ids of the query Bioseqs of the request, each at the index of its query; one equal to an
-    /// earlier one adds none (`add_query_bioseq`). A query location adds none: the `-subject`
-    /// Bioseq that it names is found among those (`located`).
+    /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
+    /// Bioseq of a query location), each at the index of the first query of its sequence; a query
+    /// Bioseq equal to an earlier one adds none (`add_query_bioseq`).
     pub(super) query_ids: ScopeIndex,
-    /// Whether the queries are locations and the request has `-subject` Bioseqs, among which the
-    /// scope finds the queries' sequences as the hits' ([`LocatedFinds`]).
-    pub(super) located: bool,
     /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
     /// query location that the database holds, and the Seq-id of a location that no place holds,
     /// `QueryEntry::unresolved`), at the index of the first query of its sequence. Query Bioseqs
@@ -1555,7 +1520,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// for both, whose names and letters are its own; of any other two Bioseqs of one id the scope
     /// finds the first added (`queries_holding`).
     /// Each id's own keys are made once, for the lookup and the add. Returns the query's ids in
-    /// NCBI's query vector and its result's (`ids`, `QueryEntry::seq_ids`) with their own keys, for their lookups after the adds (`with_query_ids`): the keys that
+    /// NCBI's query vector and its result's (`ids`, `QueryEntry::seq_ids`; none for a query
+    /// location) with their own keys, for their lookups after the adds (`with_query_ids`): the keys that
     /// the add made, or made here for an id that a repeated Bioseq does not add (64 bytes per
     /// query on a 64-bit target, freed when `with_query_ids` returns).
     fn add_query_bioseq<'q>(
@@ -1565,7 +1531,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         bioseq: Bioseq<'r>,
         ids: QueryIds<'q>,
     ) -> AskedIds<'q> {
-        let asked = ids;
+        let asked = if queries[at].location.is_none() {
+            ids
+        } else {
+            [None; 2]
+        };
         let mut made: [Option<OwnKeys>; 2] = [None; 2];
         let mut keep = |id: &ParsedSeqId, own: OwnKeys| {
             for (asked, made) in asked.iter().zip(&mut made) {
@@ -1669,11 +1639,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let mut query_of = FxHashMap::default();
         // Each query Bioseq's two ids that `bioseqs_found` asks, with the keys that the adds made.
         let mut asked: Vec<AskedIds<'_>> = vec![[None; 2]; queries.len()];
-        let mut located = false;
+        let mut locations = false;
         for (at, query) in queries.iter().enumerate() {
             let query_seq_ids = ids(at);
-            if query.location.is_some() || query.subject.is_some() {
-                located = !subjects.is_empty();
+            if query.location.is_some() {
+                locations = !subjects.is_empty();
                 let sequence = query.scope_sequence();
                 if query_of.contains_key(&sequence) {
                     continue;
@@ -1681,7 +1651,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 query_of.insert(sequence, at);
             }
             match query.bioseq() {
-                Some(_) if query.subject.is_some() => {}
                 Some(bioseq) => {
                     asked[at] =
                         Self::add_query_bioseq(&mut query_ids, queries, at, bioseq, query_seq_ids);
@@ -1705,12 +1674,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .iter()
             .fold(load_trees, |trees, index| trees | index.only_name_trees());
         let handles = (trees != 0).then(|| start_handles(queries, subjects, loaders, trees));
-        let own_finds = OwnHandleFinds::default();
-        own_finds.ordered.set(located);
+        let own_finds = OwnHandleFinds {
+            locations,
+            ..OwnHandleFinds::default()
+        };
         let mut scope = ScopeBioseqs {
             queries,
             query_ids,
-            located,
             row_ids,
             query_of,
             subjects,
@@ -1891,22 +1861,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
     /// The Bioseqs of the request that NCBI's scope chooses from for `name`, an id of one of them,
-    /// the one that it finds first: with `queries` the query Bioseq, whose data source it asks
-    /// first (`Err`: [`SEVERAL_QUERIES`]), else the `-subject` Bioseqs of the name's handle that
+    /// the one that it finds first: the query Bioseq, whose data source it asks first (`Err`:
+    /// [`SEVERAL_QUERIES`]), else the `-subject` Bioseqs of the name's handle that
     /// `loaded` takes, as they were added.
     fn request_bioseqs(
         &self,
         name: &ParsedSeqId,
-        queries: bool,
         loaded: impl Fn(&ScopeSequence) -> bool,
     ) -> std::result::Result<Vec<BioseqKey>, &'static str> {
         let own = OwnKeys::of(name);
-        if queries {
-            match self.queries_holding_own(&own, name) {
-                Some(Finds::One(query)) => return Ok(vec![BioseqKey::Query(query)]),
-                Some(Finds::Several) => return Err(SEVERAL_QUERIES),
-                None => {}
-            }
+        match self.queries_holding_own(&own, name) {
+            Some(Finds::One(query)) => return Ok(vec![BioseqKey::Query(query)]),
+            Some(Finds::Several) => return Err(SEVERAL_QUERIES),
+            None => {}
         }
         let mut holders = with_handle_key(name, |handle| {
             let holders = self.subject_ids.own_holders(&own).filter(|&at| {
@@ -1998,33 +1965,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     lookups.database(self, id, inputs, (name, db), subjects, Lookup::Handle)?
                 }
                 None => {
-                    let own = OwnKeys::of(id);
-                    let found = if self.located {
-                        let found = subjects.located.find(self, &own, id, Lookup::Handle);
-                        found.map_err(|what| refused_in(inputs.format, &what))?
-                    } else {
-                        None
-                    };
-                    let row = |blockers: NameBlockers<'_>| self.row_ids.finds_with(id, blockers);
-                    match found {
-                        Some(Finds::One(at)) => {
-                            subjects.located.note(self, id, at);
-                            let at = lookups.located_entry(self, at, inputs.believe);
-                            if keyed {
-                                lookups.found.insert(FoundKey(lookups.key_buf.clone()), at);
-                                lookups.last_found = Some((id.clone(), at));
-                            }
-                            return Ok(at);
-                        }
-                        Some(Finds::Several) => {
-                            return Err(refused_in(
-                                inputs.format,
-                                "a query location whose id names several -subject Bioseqs",
-                            ))
-                        }
-                        None => {}
-                    }
-                    match self.with_blockers(row) {
+                    match self.with_blockers(|blockers| self.row_ids.finds_with(id, blockers)) {
                         Some(Finds::One(at)) => at,
                         None => {
                             return Err(refused_in(
@@ -2093,61 +2034,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 blockers,
             )
         })
-    }
-
-    /// The `-subject` Bioseq that `id`, whose own keys are `own`, finds after the lookups `before`
-    /// of a request whose queries are locations on them (`LocatedFinds`): `subjects_holding` where
-    /// none of those decides, or where `lookup` does not ask the Bioseqs loaded before.
-    fn subject_after(
-        &self,
-        before: &LocatedFinds,
-        own: &OwnKeys,
-        id: &ParsedSeqId,
-        lookup: Lookup,
-    ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-        let kept = with_handle_key(id, |handle| before.found.get(handle).copied());
-        if let Some(at) = kept.flatten() {
-            return Ok(Some(Finds::One(at)));
-        }
-        let first = match self.subjects_holding(own, id)? {
-            Some(Finds::One(at)) if lookup == Lookup::Handle && !before.loaded.is_empty() => at,
-            found => return Ok(found),
-        };
-        let itself = with_handle_key(id, |handle| holds_handle(self.subjects[first], handle));
-        let loaded = if itself == Some(true) {
-            let loaded = |found: &ScopeSequence| before.loaded.contains(found);
-            match self.request_bioseqs(id, false, loaded)?.first() {
-                Some(&BioseqKey::Subject(at)) => Some(at),
-                _ => None,
-            }
-        } else {
-            found_bioseq(self, &before.loaded, id)?
-        };
-        Ok(Some(Finds::One(loaded.unwrap_or(first))))
-    }
-
-    /// The Bioseq that the scope finds for the best id `id` of a `-subject` Bioseq, as the
-    /// subject header names it (`subject_header_texts`): the query Bioseqs before the subjects;
-    /// refused where several hold it. With query locations the lookups before decide between the
-    /// holders of one id, so several are refused there too.
-    fn header_subject(&self, id: &ParsedSeqId) -> Result<Bioseq<'r>> {
-        const SEVERAL: &str = "a subject id that names several -subject Bioseqs";
-        let holders = || self.request_bioseqs(id, false, |_| true);
-        if self.located && holders().map_or(true, |holders| holders.len() > 1) {
-            return Err(refused(SEVERAL));
-        }
-        let own = OwnKeys::of(id);
-        match self.queries_holding_own(&own, id) {
-            Some(Finds::One(at)) => Ok(self.queries[at].bioseq().expect("a query Bioseq")),
-            Some(Finds::Several) => Err(refused("a subject id that names several query Bioseqs")),
-            None => {
-                let found = self.subjects_holding(&own, id);
-                match found.map_err(|what| refused(&what))? {
-                    Some(Finds::One(at)) => Ok(self.subjects[at]),
-                    _ => Err(refused(SEVERAL)),
-                }
-            }
-        }
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
@@ -2242,14 +2128,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 }
 
-/// How NCBI's scope looks a Seq-id up in a database (`QueryLookups::database`) or among the
-/// `-subject` Bioseqs (`LocatedFinds::find`).
+/// How NCBI's scope looks a query's Seq-id up in a database (`QueryLookups::database`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lookup {
     /// `GetBioseqHandle` (`ScopeBioseqs::row_query`): also among the sequences loaded before.
     Handle,
-    /// `GetAccVer` (`ScopeBioseqs::accver_query`, `Subjects::located_name`): not among the
-    /// sequences loaded before.
+    /// `GetAccVer` (`ScopeBioseqs::accver_query`): not among the sequences loaded before.
     AccVer,
 }
 
@@ -2978,23 +2862,6 @@ impl<'r> QueryLookups<'r> {
         })
     }
 
-    /// The query that the `-subject` Bioseq of the index `at` is (an index of `entry`): the first
-    /// query location of it, else one of the rows' (`rows`) for a location whose id finds another
-    /// Bioseq here than alone (`LocatedFinds`, `located_queries`).
-    fn located_entry(&mut self, scope: &ScopeBioseqs<'_, 'r>, at: usize, believe: bool) -> usize {
-        let bioseq = scope.subjects[at];
-        let sequence = ScopeSequence::Bioseq(bioseq.place());
-        if let Some(&q) = scope.query_of.get(&sequence) {
-            return q;
-        }
-        let rows = &mut self.rows;
-        let row = self.row_of.entry(sequence).or_insert_with(|| {
-            rows.push(QueryEntry::of_subject(bioseq, at, believe));
-            rows.len() - 1
-        });
-        scope.queries.len() + *row
-    }
-
     /// The query of the block of query `q` (`block_query`), of the queries `queries`.
     fn block<'s>(&'s self, queries: &'s [QueryEntry<'r>], q: usize) -> &'s QueryEntry<'r> {
         self.entry(queries, self.blocks[q])
@@ -3224,13 +3091,9 @@ impl<'r> QueryLookups<'r> {
             }
         }
         if !database {
-            // The queries of the blocks and rows so far, each a `-subject` Bioseq that a query
-            // location found, and the subjects.
-            let queries = self.blocks.iter().chain(self.found.values());
-            let loaded: FxHashSet<ScopeSequence> = queries
-                .map(|&at| self.entry(scope.queries, at).scope_sequence())
-                .chain(subjects.sources.iter().map(|source| source.sequence(scope)))
-                .collect();
+            let sources = subjects.sources.iter();
+            let loaded: FxHashSet<ScopeSequence> =
+                sources.map(|source| source.sequence(scope)).collect();
             let found = found_bioseq(scope, &loaded, id)?;
             return Ok(found.map(LoadedSubject::Bioseq));
         }
@@ -3249,8 +3112,7 @@ impl<'r> QueryLookups<'r> {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// The `-subject` Bioseq that NCBI's scope finds for `id` among the sequences `loaded`, those that
-/// the Seq-aligns and the query locations found so far (rows `d75_qla_5_np`, `d75_qle_5_np`): the
-/// one that holds it, else by a weak match (`loaded_choice`); of the holders of one handle the
+/// the Seq-aligns found so far: the one that holds it, else by a weak match (`loaded_choice`); of the holders of one handle the
 /// first added (NCBI BLAST+ 2.17.0, rows `d75_two2_5_np`, `d75_bare_5_np`).
 fn found_bioseq(
     scope: &ScopeBioseqs<'_, '_>,
@@ -3273,47 +3135,6 @@ fn found_bioseq(
         let held = std::slice::from_ref(held);
         loaded_match(scope, held, registered, id, subject_unsure)
     })
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:211-221
-/// What NCBI's scope found so far in a request whose queries are locations on its `-subject`
-/// Bioseqs (`ScopeBioseqs::located`): it has no query Bioseq, so the queries' sequences and the
-/// hits' come from one find. An id finds what its handle found before; else, of the `-subject`
-/// Bioseqs that hold it, the first added of those that the lookups before loaded; else the first
-/// added, which it loads. The prefetch looks every Seq-align subject id up at once, before any
-/// load. NCBI BLAST+ 2.17.0 follows this in the 180 random archives of probe z7G with locations,
-/// with and without the prefetch, in the pairwise, XML and JSON reports (heading, titles and
-/// letters).
-#[derive(Default)]
-struct LocatedFinds {
-    loaded: FxHashSet<ScopeSequence>,
-    found: FxHashMap<Box<[u8]>, usize>,
-}
-
-impl LocatedFinds {
-    /// The `-subject` Bioseq that `id`, whose own keys are `own`, finds now: after these lookups
-    /// with query locations (`ScopeBioseqs::subject_after`), else by the request alone.
-    fn find(
-        &self,
-        scope: &ScopeBioseqs<'_, '_>,
-        own: &OwnKeys,
-        id: &ParsedSeqId,
-        lookup: Lookup,
-    ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
-        scope.subject_after(self, own, id, lookup)
-    }
-
-    /// The lookup of `id`, which found the `-subject` Bioseq of the index `at`.
-    fn note(&mut self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) {
-        let sequence = ScopeSequence::Bioseq(scope.subjects[at].place());
-        self.loaded.insert(sequence);
-        with_handle_key(id, |handle| {
-            if !self.found.contains_key(handle) {
-                self.found.insert(handle.into(), at);
-            }
-        });
-    }
 }
 
 /// `seqid::relation::loaded_find` of `id` in a sequence of the ids `held`, with the handles of
@@ -3358,8 +3179,6 @@ pub(super) enum Described {
 /// rows `d75_two2_0`, `d75_abc_0`, `d75_ttb_0`, `d75_tte_0`).
 #[derive(Default)]
 pub(super) struct DisplayFinds {
-    /// Whether the scope has query Bioseqs (the queries are no locations).
-    queries: bool,
     loaded: FxHashSet<ScopeSequence>,
     found: FxHashMap<FoundKey, BioseqKey>,
     /// Where the order of the reads is not modelled: the sequences loaded before the first of
@@ -3368,19 +3187,15 @@ pub(super) struct DisplayFinds {
 }
 
 impl DisplayFinds {
-    /// The finds of an object whose queries are Bioseqs (`queries`) or locations, after the loads
-    /// of the prefetch where it ran (`prefetched`: every Seq-align subject id), or `None` where
-    /// each display id of `subjects` is of one Bioseq of the request.
+    /// The finds of an object whose queries are Bioseqs, after the loads of the prefetch where it
+    /// ran (`prefetched`: every Seq-align subject id), or `None` where each display id of
+    /// `subjects` is of one Bioseq of the request.
     pub(super) fn of(
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &Subjects<'_>,
-        queries: bool,
         prefetched: bool,
     ) -> Option<Self> {
-        let mut finds = DisplayFinds {
-            queries,
-            ..DisplayFinds::default()
-        };
+        let mut finds = DisplayFinds::default();
         let mut sources = subjects.sources.iter();
         if !sources.any(|source| finds.display_shared(scope, source)) {
             return None;
@@ -3423,36 +3238,14 @@ impl DisplayFinds {
         display: &ParsedSeqId,
         loaded: impl Fn(&ScopeSequence) -> bool,
     ) -> std::result::Result<Vec<BioseqKey>, &'static str> {
-        scope.request_bioseqs(display, self.queries, loaded)
+        scope.request_bioseqs(display, loaded)
     }
 
     /// The reads of the object come in an order that is not modelled (a sort, a count that cuts a
-    /// query's hits, psiblast): `described` then answers only what no order changes. `blocks`:
-    /// the queries of the object's blocks.
-    pub(super) fn set_unordered(
-        &mut self,
-        scope: &ScopeBioseqs<'_, '_>,
-        subjects: &Subjects<'_>,
-        blocks: impl Iterator<Item = BioseqKey>,
-    ) {
+    /// query's hits, psiblast): `described` then answers only what no order changes.
+    pub(super) fn set_unordered(&mut self, scope: &ScopeBioseqs<'_, '_>, subjects: &Subjects<'_>) {
         let object = subjects.sources.iter().map(|source| source.sequence(scope));
-        let object =
-            object.chain(blocks.map(|key| ScopeSequence::Bioseq(key.bioseq(scope).place())));
         self.unordered = Some([self.loaded.clone(), object.collect()]);
-    }
-
-    /// The load of the block of the query location `q` by its Seq-id, which found the Bioseq
-    /// `block` (nothing for a query Bioseq).
-    pub(super) fn read_block(
-        &mut self,
-        scope: &ScopeBioseqs<'_, '_>,
-        q: usize,
-        block: Option<BioseqKey>,
-    ) {
-        if let (Some(id), Some(key)) = (scope.queries[q].location(), block) {
-            let sequence = ScopeSequence::Bioseq(key.bioseq(scope).place());
-            self.note(id, sequence, key);
-        }
     }
 
     /// The read of the Seq-align subject id `id`, which found `source`.
@@ -3499,7 +3292,7 @@ impl DisplayFinds {
         if let Some(key) = key {
             self.found.entry(key).or_insert(found);
         }
-        let is_query = |key: BioseqKey| self.queries && matches!(key, BioseqKey::Query(_));
+        let is_query = |key: BioseqKey| matches!(key, BioseqKey::Query(_));
         if let Some([start, object]) = self.unordered.as_ref().filter(|_| !is_query(found)) {
             let holders = self.holders(scope, display, |sequence| object.contains(sequence))?;
             // Settled: the first added of all is loaded before every table.
@@ -3877,8 +3670,6 @@ pub(super) struct Subjects<'db> {
     first_reads: FxHashMap<FoundKey, bool>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
-    /// What the scope found so far for the ids of query locations and hits (`LocatedFinds`).
-    located: LocatedFinds,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
     last: Option<usize>,
     /// One `SeqidLookup`, `HeaderReader` and `ScopeWalk` opened lazily for the whole object.
@@ -3983,7 +3774,6 @@ impl<'db> Subjects<'db> {
                 if let Some(index) = self.handle_answer(key.as_ref(), id) {
                     self.keep(id, index)
                 } else if let Some(index) = self.index_loaded(inputs, scope, id, asked)? {
-                    self.note_located(scope, id, index);
                     self.keep(id, index)
                 } else {
                     let source = self.loaded_source(inputs, scope, id)?;
@@ -4021,7 +3811,7 @@ impl<'db> Subjects<'db> {
         (first, hit): (&ParsedSeqId, Option<usize>),
         lookups: &mut QueryLookups<'r>,
     ) -> Result<usize> {
-        let asked = if scope.own_finds.at_reads {
+        let asked = if scope.own_finds.at_reads && !scope.own_finds.locations {
             Asked::InHit(first, hit, lookups)
         } else {
             Asked::Read
@@ -4043,9 +3833,7 @@ impl<'db> Subjects<'db> {
         let Asked::InHit(first, hit, lookups) = asked else {
             return Ok(None);
         };
-        let loaded = if !inputs.seq_loc_list
-            && query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some()
-        {
+        let loaded = if query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some() {
             None
         } else {
             lookups
@@ -4467,31 +4255,6 @@ impl<'db> Subjects<'db> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2786
-    /// The Seq-id that NCBI's SAM formatter writes for the Seq-align id `id` of a request whose
-    /// queries are locations on its `-subject` Bioseqs (`GetAccVer`, `forced_accession`): that
-    /// call loads nothing, so without the prefetch the formatter's scope finds and loads Bioseqs
-    /// by the written ids alone (NCBI BLAST+ 2.17.0 on the 180 archives of probe z7G with
-    /// locations, with and without the prefetch). `id` for a request of other queries.
-    pub(super) fn located_name<'a>(
-        &self,
-        scope: &'a ScopeBioseqs<'_, '_>,
-        id: &'a ParsedSeqId,
-        formats: FormatsName,
-    ) -> Result<&'a ParsedSeqId> {
-        if !scope.located || is_acc_ver(id) {
-            return Ok(id);
-        }
-        let found = self
-            .located
-            .find(scope, &OwnKeys::of(id), id, Lookup::AccVer);
-        Ok(match found.map_err(|what| refused_in(formats, &what))? {
-            Some(Finds::One(at)) => forced_accession(id, scope.subjects[at].ids()),
-            Some(Finds::Several) | None => id,
-        })
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-245
     /// Whether NCBI's scope finds for `name`, an id of the Bioseq of the request that the subject
     /// `s_idx` is, a Bioseq that `differs` from it: a query Bioseq, whose data source it asks
@@ -4504,13 +4267,15 @@ impl<'db> Subjects<'db> {
         name: &ParsedSeqId,
         differs: impl Fn(Bioseq<'_>, Bioseq<'_>) -> bool,
     ) -> bool {
+        // The records of a request with query locations are not asked (`OwnHandleFinds::locations`).
+        if scope.own_finds.locations {
+            return false;
+        }
         let Some(key) = BioseqKey::of_subject(&self.sources[s_idx]) else {
             return false;
         };
-        let loaded = |found: &ScopeSequence| {
-            self.by_sequence.contains_key(found) || self.located.loaded.contains(found)
-        };
-        let found = scope.request_bioseqs(name, true, loaded);
+        let loaded = |found: &ScopeSequence| self.by_sequence.contains_key(found);
+        let found = scope.request_bioseqs(name, loaded);
         found.map_or(true, |found| {
             let first = found.first();
             first.is_some_and(|first| differs(key.bioseq(scope), first.bioseq(scope)))
@@ -4551,8 +4316,10 @@ impl<'db> Subjects<'db> {
                              several",
                         )
                     };
-                    let found = self.located.find(scope, &own, id, Lookup::Handle);
-                    match found.map_err(|what| refused_in(inputs.formats(), &what))? {
+                    match scope
+                        .subjects_holding(&own, id)
+                        .map_err(|what| refused_in(inputs.formats(), &what))?
+                    {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
                         None if shown == Shown::Subject => {
@@ -4594,30 +4361,7 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
         let index = self.subject_index(inputs, scope, id, source, note)?;
-        self.note_located(scope, id, index);
         Ok(self.keep(id, index))
-    }
-
-    /// The lookup of `id`, which found the subject `index` (`LocatedFinds`).
-    fn note_located(&mut self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, index: usize) {
-        if let (true, SubjectSource::Bioseq(at)) = (scope.located, &self.sources[index]) {
-            self.located.note(scope, id, *at);
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
-    /// The second lookup of a description line, by the display id of the subject `index` read just
-    /// before: its answer is kept for the id's handle, as any other (`LocatedFinds`).
-    pub(super) fn note_line(&mut self, scope: &ScopeBioseqs<'_, '_>, index: usize) {
-        if let (true, SubjectSource::Bioseq(at)) = (scope.located, &self.sources[index]) {
-            if let Some(display) = DisplayFinds::display_id(scope.subjects[*at]) {
-                let own = OwnKeys::of(display);
-                let found = self.located.find(scope, &own, display, Lookup::Handle);
-                if let Ok(Some(Finds::One(found))) = found {
-                    self.located.note(scope, display, found);
-                }
-            }
-        }
     }
 
     /// The subject index `index`, kept as the one that the Seq-align subject id `id` found.
@@ -6375,7 +6119,7 @@ pub(super) fn located_queries<'r>(
                 .map_err(|what| refused_in(format, &what))?
             {
                 Some(Finds::One(at)) => {
-                    out.push(QueryEntry::of_subject(subjects[at], at, believe).at_location(id))
+                    out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
                 None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, None)),
                 None => return Ok(Located::Elsewhere),
@@ -6477,7 +6221,6 @@ fn database_query<'r>(
         loaded: Some(subject.clone()),
         location: None,
         request_bioseq: false,
-        subject: None,
     })
 }
 
@@ -6596,10 +6339,19 @@ fn subject_header_texts(
         let Some(id) = subject.best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        texts.push(acknowledged_title(
-            scope.header_subject(id)?,
-            inputs.believe,
-        ));
+        let own = OwnKeys::of(id);
+        let shown = match scope.queries_holding_own(&own, id) {
+            Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
+            None => match scope
+                .subjects_holding(&own, id)
+                .map_err(|what| refused(&what))?
+            {
+                Some(Finds::One(at)) => scope.subjects[at],
+                _ => return Err(refused("a subject id that names several -subject Bioseqs")),
+            },
+            _ => return Err(refused("a subject id that names several query Bioseqs")),
+        };
+        texts.push(acknowledged_title(shown, inputs.believe));
     }
     inputs.subject_index.set(index);
     Ok(texts)
@@ -8148,7 +7900,10 @@ pub(super) fn row_keys(
     (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {
-    [query.key(q_idx), BioseqKey::of_subject(source)]
+    [
+        query.bioseq().map(|_| BioseqKey::Query(q_idx)),
+        BioseqKey::of_subject(source),
+    ]
 }
 
 /// The row's sequence of the Bioseq of `map` (`RowSequence`).

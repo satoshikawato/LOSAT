@@ -11,7 +11,7 @@ use anyhow::Result;
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in,
-    scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryEntry, QueryLookups, ReportSink,
+    scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink,
     ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
@@ -22,12 +22,11 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    by_master_start, master_start, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow,
-    SamScores, SamSequence, SamSpec,
+    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
 use crate::seqid::mask_handle::with_handle_key;
 use crate::seqid::ParsedSeqId;
@@ -68,8 +67,6 @@ struct ReadRecord {
 /// (`subject_reference_length`).
 #[derive(Default)]
 struct Slots<'a> {
-    /// Whether the ids are written ids (`Subjects::located_name`).
-    located: bool,
     of_id: BTreeMap<&'a ParsedSeqId, usize>,
     names: Vec<ParsedSeqId>,
     sources: Vec<usize>,
@@ -141,10 +138,7 @@ pub(super) fn print_object(
     let spec = SamSpec::parse(&inputs.choice.spec);
     let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
     let db = inputs.database.map(|(_, db)| db);
-    let mut slots = Slots {
-        located: scope.located,
-        ..Slots::default()
-    };
+    let mut slots = Slots::default();
     let mut store = LetterStore::default();
     let mut records: Vec<ReadRecord> = Vec::new();
     // By slot, its index among the current query's subjects (`u32::MAX`: none).
@@ -168,27 +162,17 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
         // A location of a local or SRA Seq-id that no place holds: NCBI's formatter reads the
         // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
-        // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`). NCBI's SAM
-        // formatter does not look a location up: it finds the Seq-aligns' written ids alone
-        // (`Subjects::located_name`), which among `-subject` Bioseqs decide what it loads.
-        let block = if slots.located {
-            None
-        } else {
-            let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
-            check_held(lookups.entry(&queries, block))?;
-            Some(block)
-        };
+        // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
+        let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
+        if !lookups.entry(&queries, block).found() {
+            return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
+        }
         records.clear();
-        let mut all = read_set(set, false);
+        let all = read_set(set, false);
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
-        if slots.located && !spec.subject_as_reference {
-            sort_as_printed(&mut all);
-        }
         let mut query_id: Option<(&ParsedSeqId, usize)> = None;
-        // The Seq-align query id whose written id `query_id` holds.
-        let mut aligned_id: Option<&ParsedSeqId> = None;
         for align in &all {
             match align.variant() {
                 "dendiag" if dendiag => {}
@@ -206,28 +190,13 @@ pub(super) fn print_object(
                 }
             }
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
-            let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
-            let mut subject_index = None;
-            let subject_id = subjects.located_name(&scope, subject_id, SAM_FORMAT)?;
-            // A record's reference is read before its other sequence.
-            if slots.located && spec.subject_as_reference {
-                subject_index = Some(subjects.index_of(inputs, &scope, subject_id)?);
-            }
             match query_id {
                 None => {
                     // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
                     // location's block's (the split of the results); for a query Bioseq's result
                     // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
                     // RG-F3 item L2Q: `@SQ` and the records are that one's).
-                    let name = subjects.located_name(&scope, id, SAM_FORMAT)?;
-                    let row = scope.row_query(name, &mut lookups, &scope_inputs, &mut subjects)?;
-                    let block = match block {
-                        Some(block) => block,
-                        None => {
-                            check_held(lookups.entry(&queries, row))?;
-                            row
-                        }
-                    };
+                    let row = scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));
@@ -237,9 +206,9 @@ pub(super) fn print_object(
                              none, or several",
                         ));
                     }
-                    query_id = Some((name, if block_sequence { block } else { row }));
+                    query_id = Some((id, if block_sequence { block } else { row }));
                 }
-                Some(_) if aligned_id != Some(id) => {
+                Some((first, _)) if first != id => {
                     return Err(refused(
                         "Seq-aligns of one query under different query ids, which NCBI \
                          BLAST+'s SAM formatter lists once in @SQ",
@@ -247,11 +216,8 @@ pub(super) fn print_object(
                 }
                 Some(_) => {}
             }
-            aligned_id = Some(id);
-            let source = match subject_index {
-                Some(source) => source,
-                None => subjects.index_of(inputs, &scope, subject_id)?,
-            };
+            let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
+            let source = subjects.index_of(inputs, &scope, subject_id)?;
             // `@SQ` and the record read the subject's Bioseq.
             inputs
                 .loaders
@@ -286,7 +252,7 @@ pub(super) fn print_object(
         // accession the scope gives for it (`ScopeBioseqs::accver_query`). That accession's
         // handle is the query row's one sequence: `@SQ` gives its whole length
         // (`GetBioseqLength`, also of a location), the records its letters and hard clips.
-        let named = if slots.located || is_acc_ver(query_id) {
+        let named = if is_acc_ver(query_id) {
             row
         } else {
             scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
@@ -295,11 +261,7 @@ pub(super) fn print_object(
         let length = query_reference_length(entry.length)?;
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
-                id: SeqId::Db(if slots.located {
-                    query_id
-                } else {
-                    forced_accession(query_id, entry.scope_ids())
-                }),
+                id: SeqId::Db(forced_accession(query_id, entry.scope_ids())),
                 // The search's range, which only the search's Dense-segs read (the archive's
                 // are made; the records take `SamSequence::length`): a length past the `i32`
                 // range keeps `i32::MAX`, never a negative value.
@@ -423,14 +385,6 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
     Ok(length)
 }
 
-/// Refuses a query `query` that no place holds (`tabular::LOCAL_ELSEWHERE`).
-fn check_held(query: &QueryEntry<'_>) -> Result<()> {
-    if !query.found() {
-        return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
-    }
-    Ok(())
-}
-
 /// Whether the Seq-ids `a` and `b` are one `CSeq_id_Handle` (`mask_handle_key`).
 fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     with_handle_key(a, |a| with_handle_key(b, |b| a == b)).flatten() == Some(true)
@@ -439,7 +393,7 @@ fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 impl<'a> Slots<'a> {
     /// The slot of the Seq-align subject id `id` of the subject `source`, made where no Seq-align
     /// before had it. With `SR` (the subjects are the references), a subject under two names is
-    /// refused where the names are two handles (written with `located`: `reference`): NCBI lists a reference in `@SQ` once per Bioseq
+    /// refused where the names are two handles: NCBI lists a reference in `@SQ` once per Bioseq
     /// within a query (`m_KnownRefSeqs`) and once per handle across the queries
     /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`). A
     /// reference that no sequence holds is refused: NCBI takes its length from an empty Bioseq
@@ -473,7 +427,6 @@ impl<'a> Slots<'a> {
             }
             // No Bioseq (length 0: the record has no clip after its alignment).
             SubjectSource::NoBioseq(_) => id.clone(),
-            SubjectSource::Bioseq(_) if self.located => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
             SubjectSource::Query(at) => {
                 let bioseq = scope.queries[*at]
@@ -483,7 +436,6 @@ impl<'a> Slots<'a> {
             }
         };
         if spec.subject_as_reference
-            && !self.located
             && self.first_of_source[source]
                 .is_some_and(|first| !one_handle(&self.names[first], &name))
         {
@@ -543,9 +495,7 @@ impl<'a> Slots<'a> {
     }
 
     /// The reference of the slot `slot` as the records read it: its name, its subject index and
-    /// its length (`subject_reference_length`). With `located` the name found its subject, the
-    /// Bioseq by which NCBI lists a reference once in a query (`m_KnownRefSeqs`): rows `h027_np`
-    /// and `h082` of probe z7G, whose second name of a Bioseq has no `@SQ` line.
+    /// its length (`subject_reference_length`).
     fn reference(&self, slot: usize) -> SamSequence<'_> {
         let length = self.lengths.get(slot);
         SamSequence {
@@ -556,35 +506,11 @@ impl<'a> Slots<'a> {
                 offset: 0,
                 use_this_seqid: &NO_USE_THIS_SEQID,
             }),
-            key: if self.located {
-                SamKey::Found {
-                    bioseq: self.sources[slot],
-                    own_number: Some(slot as u64),
-                }
-            } else {
-                SamKey::Own(slot as u64)
-            },
+            key: SamKey::Own(slot as u64),
             index: self.sources[slot],
             length,
         }
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-66
-/// The Seq-aligns of a result set in the order in which the default mode's formatter reads and
-/// writes them (`SortHspByMasterStartAscending`); as they are where one does not read, on which
-/// the records' own sort stops.
-fn sort_as_printed(all: &mut Vec<ReadAlign<'_>>) {
-    let key = |align: &ReadAlign<'_>| {
-        let start = master_start(&align.pair_dense_seg().ok()?)?;
-        Some((Some(start), align.sam_aln_scores().ok()?.evalue))
-    };
-    let Some(keys) = all.iter().map(key).collect::<Option<Vec<_>>>() else {
-        return;
-    };
-    let mut keyed: Vec<_> = keys.into_iter().zip(all.drain(..)).collect();
-    keyed.sort_by(|(a, _), (b, _)| by_master_start(*a, *b));
-    all.extend(keyed.into_iter().map(|(_, align)| align));
 }
 
 /// The range of the subject that the record of `dense_seg` writes; `None` without a letter.

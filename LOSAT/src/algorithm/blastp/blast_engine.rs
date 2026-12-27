@@ -3101,11 +3101,11 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
                 // One row per HSP; the probe marks the row without changing its bytes.
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.begin(hsp_index);
-                }
                 if thrown {
+                    if let Some(probe) = probe.as_mut() {
+                        writer.flush()?;
+                        probe.begin(hsp_index);
+                    }
                     rows.write_thrown_default(
                         writer,
                         query_id,
@@ -3174,28 +3174,25 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 );
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
-                crate::report::outfmt6::write_hit_fields_bytes(
-                    writer,
-                    query_id,
-                    // The default fields' subject is `saccver`.
-                    subject_id.accession_version,
-                    hsp.identity,
-                    hsp.num_ident,
-                    counts.length,
-                    hsp.mismatch,
-                    counts.gap_opens,
-                    hsp.q_start,
-                    q_end,
-                    hsp.s_start,
-                    s_end,
-                    hsp.e_value,
-                    hsp.bit_score,
-                    &config,
-                )?;
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.end(hsp_index);
-                }
+                let marks = probe.as_deref_mut().map(|probe| (probe, hsp_index));
+                crate::report::outfmt6::write_hit_row(writer, marks, &config, || {
+                    crate::report::outfmt6::HitFields {
+                        query_id,
+                        // The default fields' subject is `saccver`.
+                        subject_id: subject_id.accession_version,
+                        identity: hsp.identity,
+                        num_ident: hsp.num_ident,
+                        length: counts.length,
+                        mismatch: hsp.mismatch,
+                        gapopen: counts.gap_opens,
+                        q_start: hsp.q_start,
+                        q_end,
+                        s_start: hsp.s_start,
+                        s_end,
+                        e_value: hsp.e_value,
+                        bit_score: hsp.bit_score,
+                    }
+                })?;
                 hsp_index += 1;
             }
         }
@@ -6261,10 +6258,9 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`api::alone::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`ReportOutputs::alone_stop_errors`)
-/// before the archive ends, so that the error archive of a call that fails with it is that
-/// error's.
+/// batches' prefetch stops where the call's first format goes on fails with LOSAT's refusal of
+/// that stop, which in a call of several formats of the library or LOSAT Web diverges the format
+/// (`run_local_database_call`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
@@ -6302,14 +6298,13 @@ pub fn run_local_database(
     )
 }
 
-/// [`run_local_database`] of the call's formats together. A later format whose error is its run
-/// alone's (`api::alone::AloneStop`) gets the error of its search alone
-/// (`ReportOutputs::alone_stop_errors`), of the call's arguments as the call's search left them:
-/// they are copied only for such a format (PLAN_X72H rule 4 of line RG-XT X7-2h: a call of
-/// several formats copied them before its search). Every field that the call's search sets in them
-/// (the task's case, the archive's handle, the database handler's writes, the matrix's search
-/// path) the search alone sets again before it reads it, so the copy searches as the arguments
-/// given to the call do.
+/// [`run_local_database`] of the call's formats together. A later format whose batches prefetch
+/// by the other answer and stop where the call's first format goes on fails with LOSAT's refusal
+/// of that stop (`report_prep::other_stop_error`); in a call of several formats of the library
+/// or LOSAT Web the refusal diverges the format, and its run alone gives its error
+/// (`ReportOutputs::search_formats_alone`, line RG-XT X7-2h unit U1b: the one owner of a format's
+/// run alone, which took over `alone_stop_errors`). The call's arguments are not copied for it
+/// (PLAN_X72H rule 4).
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6348,14 +6343,7 @@ fn run_local_database_call(
         archive.as_ref(),
         no_query,
         |mut args, outputs| {
-            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
-            // The search alone of such a format makes no strategy file: the call's is the call's
-            // (`run_records`).
-            outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
-                let mut own = args.clone();
-                own.strategy = None;
-                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
-            })
+            search_database(&mut args, query_records, query_end, &settings, outputs)
         },
     )
 }
@@ -8031,6 +8019,9 @@ fn write_prolog(
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
     // LOSAT's refusals of the set-up below and before those of a query batch or its report.
     for format in outputs.formats.iter() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(spec) = super::tabular::custom_tabular_spec(format.outfmt, args.app)
             .filter(|spec| spec.checks_taxdb())
         {
@@ -10023,7 +10014,8 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 /// `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0 prolog's
 /// `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that stops at
 /// its first query batch, the prologs that come with the first report, written and flushed: the
-/// start of the XML2 and JSON documents.
+/// start of the XML2 and JSON documents. A format that failed alone before (the `-db` list's sums)
+/// has none, as its run alone ended there.
 fn write_pairwise_prologs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
@@ -10039,6 +10031,9 @@ fn write_pairwise_prologs(
         )
     });
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if blastp_pairwise_view_of(number).is_some() {
             if !before_search {
@@ -10116,6 +10111,10 @@ fn write_reports_without_queries(
         )
     });
     for format in outputs.formats.iter_mut() {
+        // A format that failed alone before writes nothing more (`FormatRefusal`).
+        if format.refusal.refused() {
+            continue;
+        }
         // A Seq-annot format writes nothing without a query. BLAST XML writes the epilog's end
         // of line alone: `m_Outfile` gets `m_BlastXMLIncremental->m_SerialXmlEnd` and `endl`, with the
         // end of the document empty (blast_format.cpp:2242-2243).

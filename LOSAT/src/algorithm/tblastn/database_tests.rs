@@ -386,35 +386,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
 // report rank 0).
 #[test]
 fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
-    use crate::blastinput::fasta_reader::believed::BelievedIds;
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
-    let id = crate::seqid::parse::parse_ids(b"gb|AAQ00001.1|", 0, &mut |_| {})
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let mut keys = Vec::new();
-    for id in &id {
-        crate::seqid::defline_set::scope_keys(id, &mut keys);
-    }
-    let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
-    let record = |h: usize| {
-        (h == 0).then_some(QueryRecordRef {
-            believed: Some(&query),
-            local_id: "",
-            title: b"query",
-            length: 10,
-            letters: &[],
-            source: None,
-        })
-    };
-    let mut seen = FoundShown::default();
-    let keys = crate::seqid::relation::ReportedKeys {
-        own: keys,
-        ..Default::default()
-    };
-    seen.note(0, 5, (&keys, &query.ids[0]), 0..1, 0..1, record, true)
-        .unwrap();
+    let seen = seen_by_id(b"gb|AAQ00001.1|", 0, 5);
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
     let hidden = rank_hit_lists(&mut hitlists, &[5, 9], seen.numbered_from(0)).unwrap();
@@ -426,6 +398,100 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
+}
+
+/// The finds of a run whose searched query `query`, alone in its batch, has the Seq-id `id`, that
+/// of the reported database sequence of ordinal id `ordinal`.
+fn seen_by_id(id: &[u8], query: usize, ordinal: u32) -> crate::report::query_bioseq::FoundShown {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let id = crate::seqid::parse::parse_ids(id, 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let mut keys = Vec::new();
+    for id in &id {
+        crate::seqid::defline_set::scope_keys(id, &mut keys);
+    }
+    let believed = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
+    let record = |h: usize| {
+        (h == query).then_some(QueryRecordRef {
+            believed: Some(&believed),
+            local_id: "",
+            title: b"query",
+            length: 10,
+            letters: &[],
+            source: None,
+        })
+    };
+    let keys = crate::seqid::relation::ReportedKeys {
+        own: keys,
+        ..Default::default()
+    };
+    let batch = query..query + 1;
+    let mut seen = FoundShown::default();
+    seen.note(
+        query,
+        ordinal,
+        (&keys, &believed.ids[0]),
+        batch.clone(),
+        batch,
+        record,
+        true,
+    )
+    .unwrap();
+    seen
+}
+
+// The database sequence gnl|PIG|x001, whose lookup by its id throws, reported by two query
+// batches of one call, of which one holds a query of that id (rows db.x73.tbn.thr*.b1.*): NCBI's
+// scope answers that batch with the query, so its prefetch neither looks the id up nor fails, and
+// its report throws nothing, whichever batch comes first; the other batch's prefetch fails and its
+// report throws at the sequence.
+#[test]
+fn a_batch_that_finds_the_sequence_as_a_query_neither_fails_its_prefetch_nor_throws() {
+    let database = open_with_taxdb("t5/npig1", None, &crate::utils::test_dir::temp_dir());
+    let hitlists = [hitlist(&[(0, 50)]), hitlist(&[(0, 40)])];
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let mut bytes = Vec::new();
+    let formats = [crate::api::local_blast::FormatOutput {
+        outfmt: b"0",
+        refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+        sink: crate::api::local_blast::OutputSink::Writer(&mut bytes),
+    }];
+    let batches = [0..1, 1..2];
+    let loads = |seen: crate::report::query_bioseq::FoundFrom<'_>| {
+        let reading = ReportReading {
+            formats: RunPrefetch::at(&formats, None).with(&formats),
+            seen,
+            ..reading()
+        };
+        let (prefetch, _, loads) =
+            report_loads(&database, &titles, &hitlists, reading, &batches, false).unwrap();
+        [0, 1].map(|query| {
+            let read = prefetch.report_read(query, 0);
+            (
+                read.prefetch_fails,
+                read.one_by_one,
+                loads.thrown_in(query, 0).is_some(),
+            )
+        })
+    };
+    let (fails, writes) = ((true, true, true), (false, false, false));
+    // The query of batch 0 has the id.
+    let first = seen_by_id(b"gnl|PIG|x001", 0, 0);
+    assert_eq!(loads(first.numbered_from(0)), [writes, fails]);
+    // That of batch 1 has it.
+    let second = seen_by_id(b"gnl|PIG|x001", 1, 0);
+    assert_eq!(loads(second.numbered_from(0)), [fails, writes]);
+    // The prefetch of the finding batch alone leaves the sequence out.
+    let scope = crate::seqid::relation::QueryIndex::default;
+    for (batch, found) in [(0..1, false), (1..2, true)] {
+        let queries = prefetch_queries(None, &batch, &scope, second.numbered_from(0));
+        assert_eq!(queries.finds(0), found, "{batch:?}");
+    }
 }
 
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of

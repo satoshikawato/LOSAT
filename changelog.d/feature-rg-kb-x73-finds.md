@@ -14,7 +14,11 @@
 - `blastx`, `rpstblastn` and `tblastn` no longer refuse a reported database sequence that has a tax
   id and the id of a query because the taxonomy database (`taxdb.bti`, `taxdb.btd`) is damaged: NCBI
   takes the query's record and reads no taxonomy for it, as `blastp`, `blastn` and `tblastx` already
-  did.
+  did. The same holds where the sequence's description line has a field of the ASN.1 type
+  `UTF8String`.
+- `blastx` with `-parse_deflines` now writes NCBI's table where the first query has the id of a
+  database sequence that also carries a reported sequence's id as a second entry (such as
+  `-outfmt "6 qseqid sseqid stitle"`). LOSAT refused it.
 - `blastx` and `rpstblastn` with `-query_loc`, without `-parse_deflines`: where the range starts past
   the end of a query and leaves that query out, and the database (made with `-parse_seqids`) has a
   sequence whose id is the one that BLAST+ gives to a query of the file (`Query_2` for the second),

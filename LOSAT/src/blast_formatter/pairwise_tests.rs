@@ -2506,6 +2506,33 @@ fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged
     );
 }
 
+/// The models that `shown_lines` gives with the lines, which `note_shown_subjects_read` takes by
+/// query: a query without a hit has none and leaves the next query its own.
+#[test]
+fn the_models_of_the_shown_lines_are_by_query() {
+    let (table, display) = (
+        (ReportSort::default(), false, 1),
+        (1, PairwiseView::Pairwise, false),
+    );
+    let hit = |subject: &str| vec![align_of((subject, 10), "", "")];
+    let one = [hit("local str \"s\"")];
+    let two = [hit("local str \"s\""), hit("local str \"t\"")];
+    let planned = [
+        plan_of_hits(&[], ReportSort::default(), 1),
+        plan_of_hits(&one, ReportSort::default(), 0),
+        plan_of_hits(&two, ReportSort::default(), 2),
+    ];
+    let (_, made) = shown_lines(&planned, 2, (table, display), false);
+    let runs: Vec<Option<(Vec<usize>, Vec<usize>)>> = made
+        .into_iter()
+        .map(|reads| reads.map(|reads| (reads.described, reads.shown)))
+        .collect();
+    assert_eq!(
+        runs,
+        [None, Some((vec![], vec![0])), Some((vec![0, 1], vec![0]))]
+    );
+}
+
 /// The own definition lines `A00001.1` and `A00002.1` of the Bioseq `A00001.1` of subject index
 /// `at`, as outfmt 0 without `-html` shows them.
 fn own_lines_of_two(at: usize) -> OwnLines {

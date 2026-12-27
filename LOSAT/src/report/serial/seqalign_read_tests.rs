@@ -1153,6 +1153,8 @@ fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
         (scores.is_ok(), table.is_ok())
     };
     assert_eq!(read("gi:abc"), (false, false));
+    // A number without a prefix, which only the table's read converts.
+    assert_eq!(read("42"), (true, false));
     assert_eq!(read("gi:42"), (true, true));
     assert_eq!(read("seqid:A"), (true, true));
 }
@@ -1160,14 +1162,29 @@ fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
 /// Where a read of the scores says that a Seq-align has no list (`AlnScores::listed` false), no
 /// read of its list gives a string: the reports ask for no list there. A list of the first
-/// segment's scores counts only where the own scores do not end the read.
+/// segment's scores (a Dense-seg's, a Dense-diag's or a Std-seg's) counts only where the own
+/// scores do not end the read.
 #[test]
 fn scores_that_say_no_list_have_none() {
-    let read = |own: &str, segment: &str, ext: &str| {
+    let ids = "ids { local str \"q\", local str \"s\" }";
+    let loc = "loc { int { from 0, to 3, id local str \"q\" }, \
+        int { from 0, to 3, id local str \"s\" } }";
+    let kinds = [
+        (
+            "denseg {",
+            format!("dim 2, numseg 1, {ids}, starts {{ 0, 0 }}, lens {{ 4 }}"),
+        ),
+        (
+            "dendiag { {",
+            format!("dim 2, {ids}, starts {{ 0, 0 }}, len 4"),
+        ),
+        ("std { {", format!("dim 2, {loc}")),
+    ];
+    let read_kind = |(kind, segs): &(&str, String), own: &str, segment: &str, ext: &str| {
+        let ends = &" } }"[..2 * kind.matches('{').count()];
         let align = value(&format!(
-            "Seq-align ::= {{ type partial, dim 2, score {{ {own} }}, segs denseg {{ dim 2, \
-             numseg 1, ids {{ local str \"q\", local str \"s\" }}, starts {{ 0, 0 }}, lens {{ 4 }}, \
-             scores {{ {segment} }} }}{ext} }}"
+            "Seq-align ::= {{ type partial, dim 2, score {{ {own} }}, segs {kind} {segs}, \
+             scores {{ {segment} }}{ends}{ext} }}"
         ));
         let set = [V::new(named::SEQ_ALIGN, &align)];
         let read = read_set(&set, false)[0];
@@ -1180,6 +1197,13 @@ fn scores_that_say_no_list_have_none() {
         assert!(listed || empty == [true, true]);
         (listed, empty[0])
     };
+    let read = |own: &str, segment: &str, ext: &str| {
+        let [denseg, dendiag, std] = kinds
+            .each_ref()
+            .map(|kind| read_kind(kind, own, segment, ext));
+        assert_eq!((dendiag, std), (denseg, denseg));
+        denseg
+    };
     let score = "{ id str \"score\", value int 9 }";
     let evalue = "{ id str \"e_value\", value real { 1, 10, -9 } }";
     let gi = "{ id str \"use_this_gi\", value int 7 }";
@@ -1190,6 +1214,10 @@ fn scores_that_say_no_list_have_none() {
     assert_eq!(read(evalue, gi, ""), (false, true));
     assert_eq!(read(score, gi, ""), (true, false));
     assert_eq!(read(gi, evalue, ""), (true, false));
+    let named = "{ id str \"gi:43\", value int 0 }";
+    assert_eq!(read(evalue, named, ""), (false, true));
+    assert_eq!(read(score, named, ""), (true, false));
+    assert_eq!(read(named, evalue, ""), (true, false));
     assert_eq!(read(evalue, score, ext), (true, false));
     assert_eq!(read(evalue, score, other), (true, true));
 }

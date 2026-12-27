@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use super::local_blast::{
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
-    ReportOutputs, ReportedSubject,
+    PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
@@ -537,7 +537,7 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.shared += 1;
         self.observer.phi_occurrences(occurrences);
     }
@@ -682,7 +682,7 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         if self.after_given() {
             self.observer.phi_occurrences(occurrences);
         }
@@ -1901,7 +1901,7 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.observer.phi_occurrences(occurrences);
     }
 

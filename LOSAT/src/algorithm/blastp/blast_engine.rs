@@ -6957,12 +6957,26 @@ fn psiblast_stop_at_invalid_query(
     // be opened stops the first batch when its query and `kbp_psi` are valid (the first read of the
     // preliminary search; volumes in the order NCBI reads them).
     // deltablast's first batch stops at its domain search before (`delta_hooks`) where its query's
-    // context is not valid.
+    // context is not valid. PHI-BLAST's first batch reads where the pattern and its table let it
+    // (`phi_hooks::first_batch`). A batch that fails before the read is the search's call to report
+    // (`split_steps::first_batch_setup`).
     let mut read_stop = match (&read_failure, contexts.first()) {
-        (Some(failure), Some(context)) if failure.precedes_setup_checks() => {
-            (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
+        (Some(failure), Some(context)) => {
+            let precedes = failure.precedes_setup_checks();
+            let searched = if args.phi.is_some() {
+                let batch = batches.searched_span(batches.starts[0].1);
+                let frames = blastp_query_frames(args, &searched_queries[batch]);
+                matches!(
+                    phi_hooks::first_batch(args, &frames),
+                    Ok(phi_hooks::PhiBatchStart::Searched)
+                )
+            } else if precedes {
+                (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
+            } else {
+                context.is_valid && kbp_psi_valid(context)
+            };
+            searched && (precedes || split_steps::setup_checks(args, database, &[], true).is_ok())
         }
-        (Some(_), Some(context)) => context.is_valid && kbp_psi_valid(context),
         _ => false,
     };
     // A query that NCBI splits meets its chunks' stops before the read, and the read where a chunk
@@ -10346,6 +10360,7 @@ fn phi_setup_error(
     let first_searched = query_batches
         .iter()
         .find(|batch| !batch.searched.is_empty());
+    // Not reached for the first batch, whose error `split_steps::first_batch_setup` reports.
     if first_searched.is_none_or(|first| first.searched.start == batch.searched.start) {
         return preliminary_search_error(
             args,
@@ -13489,12 +13504,13 @@ fn search_call<'a>(
     }
 
     // The setup of the first searched batch before the call's search, in NCBI's order
-    // (`split_steps::first_batch_setup`: a split batch's steps, the read of OID 0, the checks).
+    // (`split_steps::first_batch_setup`: a split batch's steps, PHI-BLAST's, the read of OID 0, the
+    // checks).
     let first_error = |name: &[u8], text: &str| setup_error(outputs, query_chunk, name, text);
     let (reads, extent) = split_steps::first_batch_setup(
         &call_in,
         (subject_source, subjects),
-        &contexts,
+        (query_frames, &contexts),
         split_steps::CallBatches(&query_batches, &query_batch_skipped, &query_lengths),
         first_error,
     )?;
@@ -14622,12 +14638,14 @@ fn prefetch_call<'a>(
             && format_plans
                 .iter()
                 .any(|report| matches!(report, BlastpReport::Pairwise(_))));
-    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the occurrence of each.
+    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the result of each.
     let mut phi_occurrences = None;
     let pairwise_hits = match phi_call.as_ref().filter(|_| rows_up_front) {
         Some(phi) => {
-            let (rows, occurrences) =
-                phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?;
+            let (rows, occurrences) = phi.library_rows(
+                &rows_of_lists,
+                Some((&query_lengths, ranges, outputs.observer.as_deref_mut())),
+            )?;
             phi_occurrences = Some(occurrences);
             Some(rows)
         }
@@ -15324,13 +15342,16 @@ fn prefetch_call<'a>(
 
 /// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),
 /// when it wants them: a table per query of `hits.0`, as the reports print them, or in psiblast's
-/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the occurrence of each HSP
-/// (`report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
+/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the result of each HSP (its
+/// reported query and pattern occurrence, `report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
 /// which give the length of each query's `Length=` line; `table`: the report's sort and the
 /// subjects with parsed Seq-ids.
 fn post_subject_scores(
     observer: &mut (dyn FormatObserver + Send),
-    hits: (&[PairwiseHit], Option<&[u32]>),
+    hits: (
+        &[PairwiseHit],
+        Option<&[crate::api::local_blast::PhiOccurrence]>,
+    ),
     queries: (&[usize], &BlastpRanges<'_>, &BlastpReports<'_>),
     table: (
         crate::report::hit_sort::ReportSort,

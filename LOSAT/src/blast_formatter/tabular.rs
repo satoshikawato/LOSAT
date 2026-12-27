@@ -4264,7 +4264,8 @@ impl<'r> QueryLookups<'r> {
         let kept = |sequence: ScopeSequence| located.get(&sequence.database()?).cloned();
         let of_queries = self.found.iter().filter_map(|(key, &at)| {
             let query = self.entry(scope.queries, at);
-            Some((key.clone(), kept(query.scope_sequence())?))
+            let location = kept(query.scope_sequence())?;
+            Some((key.clone(), location))
         });
         let of_subjects = subjects.keys.iter().filter_map(|(id, at)| {
             let location = kept(subjects.sources[*at].sequence(scope))?;

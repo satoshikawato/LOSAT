@@ -31,9 +31,9 @@ const restrict = (files, forbidden) => ({
 // out of HTML, in tests too. It scans this folder on dev each night, not on pull requests: dev's nightly run failed on
 // alerts #56-#60, and on #61-#69, which another pull request brought three hours after their repair (2026-12-27).
 const tagReplace = {
-  selector: "CallExpression[callee.property.name=/^replace(All)?$/][arguments.0.regex.pattern=/^<./]",
+  selector: "CallExpression[callee.property.name=/^replace(All)?$/][arguments.0.regex.pattern=/^<.|<!--|<\\[\\^/]",
   message:
-    'CodeQL flags a regular expression that takes tags or comments out of HTML: use htmlShownText (src/domain/outfmt0-html.ts) for the text that a page shows, or withoutTags (src/domain/made-outfmt0.ts).',
+    'CodeQL flags a regular expression that takes tags or comments out of HTML: use htmlShownText (src/domain/outfmt0-html.ts) for the text that a page shows, withoutTags (src/domain/made-outfmt0.ts), or withoutComments (tests/unit/results.test.ts) for HTML that keeps its tags.',
 };
 
 export default tseslint.config(

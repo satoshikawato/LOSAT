@@ -312,9 +312,9 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     results.selectSubject(2);
     await settle();
     expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
-    const alignments = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    const alignments = plainHtml(await renderHtml(AlignmentsView, { results, state: results.state.get() }));
     expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
-    expect(shownText(alignments)).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
+    expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
     const notice = shownText(await renderHtml(ResultNotices, { state }));
     expect(notice).toContain("The run's outfmt 0 holds the alignments of 2 subjects of this query's 3 (-num_alignments: 250 for each pattern occurrence, or");
     expect(notice).toContain(`The description and alignments of the other subject are not shown: ${PHI_WHY}`);
@@ -431,8 +431,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
       results.selectRound(1);
       const state = results.state.get();
       expect(state.outfmt0Subjects).toBe(0);
-      const html = await renderHtml(ResultNotices, { state });
-      return withoutComments(html).replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+      return plainHtml(await renderHtml(ResultNotices, { state }));
     };
     const html = await notices(PHI_ARGV);
     expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
@@ -1268,6 +1267,10 @@ function shownText(html: string): string {
 function withoutComments(html: string): string {
   const [first, ...rest] = html.split('<!--');
   return first + rest.map((part) => part.slice(part.indexOf('-->') + 3)).join('');
+}
+/** Rendered HTML with its tags: Vue's comments out, white space as one space, quotes as characters. */
+function plainHtml(html: string): string {
+  return withoutComments(html).replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
 }
 function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');

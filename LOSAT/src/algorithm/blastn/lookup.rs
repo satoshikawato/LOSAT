@@ -1656,16 +1656,6 @@ fn build_mb_lookup(
         None if x_csr_layout => (Vec::new(), false, 0),
         None => (vec![0u32; x_table_words], false, x_table_words),
     };
-    // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the read-once
-    // fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no advice on a fresh
-    // one that the keep may give a later build of the loop (`x_kept_later`).
-    let x_kept = if x_resident {
-        x_mb_lookup_once::Kept::Resident
-    } else if x_kept_later && x_keep.is_some() {
-        x_mb_lookup_once::Kept::Later
-    } else {
-        x_mb_lookup_once::Kept::No
-    };
     let mut next_pos = if x_csr_layout {
         Vec::new()
     } else if x_h24 {
@@ -1730,6 +1720,18 @@ fn build_mb_lookup(
         });
         x_csr_on_pool = on_pool;
     } else if let Some(x_parts) = x_on_pool {
+        // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the
+        // read-once fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no
+        // advice on a fresh one that the keep may give a later build of the loop (`x_kept_later`).
+        // Made here, not beside the table: held over the serial fill's loop, which does not read
+        // it, it costs that loop 2 instructions per query.
+        let x_kept = if x_resident {
+            x_mb_lookup_once::Kept::Resident
+        } else if x_kept_later && x_keep.is_some() {
+            x_mb_lookup_once::Kept::Later
+        } else {
+            x_mb_lookup_once::Kept::No
+        };
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,

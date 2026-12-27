@@ -99,7 +99,10 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
             .map(|set| {
                 let mut out = Vec::new();
                 rows.push_lookups(set, &mut out);
-                out.into_iter().map(name).collect()
+                for &(number, id) in &out {
+                    assert_eq!(number.and_then(|number| rows.id(number)), Some(id));
+                }
+                out.into_iter().map(|(_, id)| name(id)).collect()
             })
             .collect(),
         split: rows.split.is_some(),

@@ -2761,6 +2761,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         (self.subject_scope.as_ref()).map_or(&self.table, |scope| &scope.ids)
     }
 
+    /// The object's table ([`Self::table`]) out of its scope, for the lookups after it; not of an
+    /// object of query locations, whose entries share the scope (`QueryEntry::subject_scope`).
+    pub(super) fn into_table(self) -> Handles {
+        let Some(scope) = self.subject_scope else {
+            return self.table;
+        };
+        Arc::into_inner(scope)
+            .expect("a scope of no query location made its `-subject` scope itself")
+            .ids
+    }
+
     /// The own keys of `id`: those that the object made ([`Handles`]), else made now.
     pub(super) fn own_keys(&self, id: &ParsedSeqId) -> OwnKeys {
         self.table().own_keys(id)
@@ -3359,7 +3370,7 @@ impl Handles {
     }
 
     /// The entry kept of `id`.
-    fn kept(&self, id: &ParsedSeqId) -> Option<IdEntry> {
+    pub(super) fn kept(&self, id: &ParsedSeqId) -> Option<IdEntry> {
         if self.entries.is_empty() {
             return None;
         }

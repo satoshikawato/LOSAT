@@ -11,6 +11,10 @@ use crate::seqid::ParsedSeqId;
 /// a table has it. Its readers stop or skip there, each as NCBI does, so the row stays.
 const NO_ID: u32 = u32::MAX;
 
+/// A Seq-id that a lookup of the object asks, with the number of its entry in the object's table
+/// ([`Handles::number`]) where the caller has it.
+pub(super) type Asked<'i> = (Option<u32>, &'i ParsedSeqId);
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
 /// The rows of result sets of an XML2/JSON object, each the query's and the subject's Seq-id by
@@ -192,8 +196,9 @@ impl<'i> AlignRows<'i> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150
     /// Pushes to `out` the Seq-ids that the XML2/JSON report of the result set `set` looks up,
     /// in order: of each row that the pruning keeps (every row where it throws) the subject's,
-    /// then the query's, each run of equal ones once; a row whose Seq-id does not read adds none.
-    pub(super) fn push_lookups(&self, set: usize, out: &mut Vec<&'i ParsedSeqId>) {
+    /// then the query's, each run of equal ones once, with its number; a row whose Seq-id does
+    /// not read adds none.
+    pub(super) fn push_lookups(&self, set: usize, out: &mut Vec<Asked<'i>>) {
         let list = self.split.as_ref().unwrap_or(&self.whole);
         let (Ok(rows) | Err(rows)) = list.kept(set);
         let mut last = [NO_ID; 2];
@@ -203,7 +208,7 @@ impl<'i> AlignRows<'i> {
                     continue;
                 };
                 if std::mem::replace(&mut last[side], row[side]) != row[side] {
-                    out.push(id);
+                    out.push((Some(row[side]), id));
                 }
             }
         }

@@ -2295,7 +2295,9 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
 /// (`OldDbFiles::local_copies`), which the run's later look-ups take for absent: a volume's entry
 /// finds the files that NCBI's removal names for it, however the folder is spelled. A local copy
 /// in the output's folder (where the run writes its own volumes) and one that is a volume
-/// removed (the same folder and name, another spelling) are not kept. Of a database found
+/// removed (the same folder and name, another spelling) are not kept. The volumes that NCBI's
+/// removal passes over and the output's own local copies: tests/makeblastdb_kept_volumes.rs, the
+/// working directory that `GetCwd` does not read: tests/makeblastdb_long_cwd.rs. Of a database found
 /// outside the output's folder the split keeps its own files outside it as well.
 #[test]
 fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
@@ -2310,7 +2312,7 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
         super::OldDbFiles {
             files: (bytes(volumes), bytes(alias_files)),
             local_copies: bytes(local),
-            restarted: super::DbFiles::default(),
+            ..Default::default()
         }
     };
     let name = text(b.join("db"));
@@ -2414,7 +2416,6 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
     let (removed, kept) = output.removal(
         super::OldDbFiles {
             files: (vec![text(b.join("db.01"))], vec![text(b.join("db.pal"))]),
-            local_copies: Vec::new(),
             restarted: (
                 vec![
                     text(x.join("db.00")),
@@ -2423,6 +2424,7 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
                 ],
                 vec![text(x.join("a.pal")), text(b.join("c.pal"))],
             ),
+            ..Default::default()
         },
         false,
         SeqType::Protein,
@@ -2471,8 +2473,8 @@ fn the_removal_keeps_what_the_restart_found_outside_the_output_s_folder() {
 /// The removal's listing (`find_volume_paths`, `LocalCopy::Noted`) reads the working directory
 /// once, as dev's did: for a rooted name that is there (makeblastdb's), where the look-up asks
 /// whether `GetCwd` reads it; for a relative name (makeprofiledb's), where the look-up makes the
-/// search path. That read is the local copy's directory of the volumes that an alias file names.
-/// A database of one volume looks for no local copy. The count is of
+/// search path. That read is the local copy's directory of the volumes that an alias file names,
+/// and of a top-level name without a path separator. The count is of
 /// `blastinput::ncbi_environment::ncbi_cwd`, the one reader of the working directory on the
 /// removal's path, so a direct call to it counts too.
 #[test]

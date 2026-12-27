@@ -797,9 +797,9 @@ impl XMatrix {
 /// cannot use is kept too (with no tables), so that a scratch finds that once, not at every call
 /// as it did before, and the scalar ports read its bounds from here (`XMatrix::bounds`).
 fn x_prepare_matrix<'a>(slot: &'a mut Option<XMatrix>, matrix: &BlastnaMatrix) -> &'a mut XMatrix {
-    if !slot
+    if slot
         .as_ref()
-        .is_some_and(|cached| cached.matrix.id == matrix.id)
+        .is_none_or(|cached| cached.matrix.id != matrix.id)
     {
         x_meet_matrix(slot, matrix);
     }

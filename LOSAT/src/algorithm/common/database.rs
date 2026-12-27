@@ -2641,9 +2641,15 @@ impl<'a> FetchExcluded<'a> {
     }
 
     /// The first of the reads of `excludes` since the last call that took a UTF8String for a
-    /// VisibleString (a batch takes its own after its search).
-    pub(crate) fn take_utf8(&self) -> Option<crate::seqdb::SeqLocation> {
-        self.utf8.take().map(|note| note.at)
+    /// VisibleString (a batch takes its own after its search). With `end`, only a read of a
+    /// sequence before that ordinal id counts: where a negative length stopped the scan of a
+    /// multithreaded search, whose threads can have searched sequences from there on that NCBI's
+    /// scan never reads (the note kept is the one of the smallest ordinal id).
+    pub(crate) fn take_utf8(&self, end: Option<u32>) -> Option<crate::seqdb::SeqLocation> {
+        self.utf8
+            .take()
+            .filter(|note| end.is_none_or(|end| note.order < u128::from(end)))
+            .map(|note| note.at)
     }
 
     /// `items` (preliminary hit lists, or HSP lists) without those on a subject the fetch

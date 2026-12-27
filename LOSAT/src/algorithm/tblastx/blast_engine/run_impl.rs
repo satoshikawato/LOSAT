@@ -7752,7 +7752,7 @@ fn search_query_batch<S: TbxScore>(
         good_init_extends: extensions.load(AtomicOrdering::Relaxed),
         fetched_utf8: fetch_excluded
             .as_ref()
-            .and_then(crate::algorithm::common::database::FetchExcluded::take_utf8),
+            .and_then(|excluded| excluded.take_utf8(None)),
     })
 }
 

@@ -745,17 +745,21 @@ impl SubjectPasses<'_> {
                 };
                 // The re-evaluation's fetches read every sequence with HSPs, in the order of
                 // the subject loop: the first that took a UTF8String for a VisibleString
-                // (`FetchExcluded::excludes`) is the batch's first read of one.
+                // (`FetchExcluded::excludes`) is the batch's first read of one. Of the sequences
+                // from `stopped_at` on, which only LOSAT's threads searched (a negative length
+                // stopped the scan before them), neither a read nor an error counts.
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+                let stopped_at = searched.as_ref().map_or(None, |&end| end);
                 if let Some(at) = ungapped
                     .as_ref()
                     .and_then(|stage| stage.excluded.as_ref())
-                    .and_then(crate::algorithm::common::database::FetchExcluded::take_utf8)
+                    .and_then(|excluded| excluded.take_utf8(stopped_at))
                 {
                     self.fetched_utf8.note(0, at);
                 }
                 // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
-                searched.and_then(|()| {
+                searched.and_then(|_| {
                     match ungapped.as_ref().and_then(|stage| {
                         stage
                             .error
@@ -763,8 +767,10 @@ impl SubjectPasses<'_> {
                             .expect("the error cell is not poisoned")
                             .take()
                     }) {
-                        Some((_, error)) => Err(error),
-                        None => Ok(()),
+                        Some((ordinal, error)) if stopped_at.is_none_or(|end| ordinal < end) => {
+                            Err(error)
+                        }
+                        _ => Ok(()),
                     }
                 })
             }

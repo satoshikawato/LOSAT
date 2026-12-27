@@ -169,7 +169,7 @@ fn stream_blocks<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -180,11 +180,11 @@ where
     loop {
         let blocks = blocks_of(&database.db, next_ordinal, block_bytes, segment.max(1));
         let Some(last) = blocks.last() else {
-            return Ok(());
+            return Ok(None);
         };
         next_ordinal = last.end_ordinal();
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        if search_window(
+        let stopped_at = search_window(
             database,
             pool,
             &blocks,
@@ -192,8 +192,9 @@ where
             new_scratch,
             search,
             merge,
-        )? {
-            return Ok(());
+        )?;
+        if stopped_at.is_some() {
+            return Ok(stopped_at);
         }
     }
 }
@@ -208,7 +209,7 @@ pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -229,7 +230,7 @@ where
 // No NCBI counterpart (scheduling only): the window (module documentation).
 /// The window over `blocks` of `database`: claimed by the threads of `pool` in order, and each
 /// block's results handed to `merge` in ordinal order by the owner; the first error in ordinal
-/// order is returned after the blocks before it are merged.
+/// order is returned after the blocks before it are merged. Returns what `search_blocks` returns.
 fn search_window<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
@@ -238,7 +239,7 @@ fn search_window<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<bool>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -285,9 +286,9 @@ where
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBWIDE", blocks.len() > floor);
     }
     let mut first_error: Option<anyhow::Error> = None;
-    let mut stopped_early = false;
-    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, bool)>| {
-        if first_error.is_some() || stopped_early {
+    let mut stopped_at: Option<u32> = None;
+    let mut hand_over = |i: usize, found: Result<(Vec<(u32, R)>, bool)>| {
+        if first_error.is_some() || stopped_at.is_some() {
             if let Ok((kept, _)) = found {
                 waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::Relaxed);
             }
@@ -303,7 +304,7 @@ where
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                 if stopped {
                     stop.store(true, Ordering::Relaxed);
-                    stopped_early = true;
+                    stopped_at = Some(blocks[i].end_ordinal());
                 }
             }
             Err(error) => {
@@ -330,7 +331,7 @@ where
             // Every block was handed over: a count that does not return to 0 would pin the window
             // at its floor, or lift the bound, without changing a report.
             debug_assert_eq!(waiting_bytes.load(Ordering::Relaxed), 0);
-            Ok(stopped_early)
+            Ok(stopped_at)
         }
     }
 }

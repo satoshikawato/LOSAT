@@ -1431,6 +1431,12 @@ fn search_block<T, R>(
 /// threads claim the blocks in ordinal order and one of them hands the results over in that
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
+///
+/// Returns where a negative length stopped the scan: the ordinal id after the last sequence of
+/// the block that holds it (`None`: the scan read every block). With `parallel` the threads can
+/// have searched later blocks by then, which NCBI's scan never reads: nothing of them reaches
+/// `merge`, and what `search` noted elsewhere of a sequence from that ordinal id on is the
+/// caller's to drop.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -1439,7 +1445,7 @@ pub(super) fn search_blocks<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1511,7 +1517,7 @@ fn search_rounds<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1558,23 +1564,23 @@ where
         });
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
-        for block_results in found {
+        for (range, block_results) in round.iter().zip(found) {
             let (kept, stopped) = block_results?;
             for (ordinal, result) in kept {
                 merge(ordinal, result);
             }
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
             if stopped {
-                return Ok(());
+                return Ok(Some(range.end_ordinal()));
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// `search_blocks` with blocks of at most `block_bytes` and rounds of `blocks_per_thread`
 /// blocks per thread (with LOSAT_X_BNDBSTREAM, the window of `x_db_stream.rs` instead of
-/// rounds).
+/// rounds). Returns what `search_blocks` returns.
 #[allow(clippy::too_many_arguments)]
 fn search_blocks_of<T, R, I, K, M>(
     database: &BlastnDatabase,
@@ -1585,7 +1591,7 @@ fn search_blocks_of<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<Option<u32>>
 where
     R: Send + XWaitingBytes,
     I: Fn() -> T + Sync + Send,
@@ -1647,12 +1653,12 @@ where
             search,
             &mut *merge,
         )?;
-        if stopped {
-            break;
-        }
         next_ordinal = range.end_ordinal();
+        if stopped {
+            return Ok(Some(next_ordinal));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203

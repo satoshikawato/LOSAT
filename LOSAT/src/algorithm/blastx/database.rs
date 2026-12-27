@@ -707,28 +707,6 @@ impl BatchFinds {
     }
 }
 
-/// The subjects of the reports `reports` (each a query's lists, in the walk's order; the queries
-/// of the reader batch from 0) that the scope of the report's batch finds as a query (`seen`), by
-/// report and ordinal id: the walk leaves them out of its loads (`CallReads::found`). Empty where
-/// no reported subject is found (one test).
-fn found_keys(
-    seen: crate::report::query_bioseq::FoundFrom<'_>,
-    reports: &[(usize, &[super::results::HspList])],
-) -> std::collections::HashSet<(usize, usize)> {
-    if !seen.any() {
-        return Default::default();
-    }
-    reports
-        .iter()
-        .enumerate()
-        .flat_map(|(report, &(query, lists))| lists.iter().map(move |list| (report, query, list)))
-        .filter(|&(_, query, list)| {
-            u32::try_from(list.oid).is_ok_and(|ordinal| seen.hides_ordinal([query], ordinal))
-        })
-        .map(|(report, _, list)| (report, list.oid))
-        .collect()
-}
-
 /// The records of the holders that the reports of a batch write for its subjects
 /// (`shared::ShownHolders::shown`; `parsed`: the batch's subjects with parsed Seq-ids by ordinal
 /// id, `loads` by ordinal id), by ordinal id; `holder_tables`: what the tables read of a holder
@@ -1177,7 +1155,17 @@ impl ReportedSubjects {
             (
                 // A subject that the batch's scope finds as a query is loaded by none of them.
                 &crate::report::db_subject::CallReads {
-                    found: found_keys(seen, &report_lists),
+                    found: shared::found_keys(
+                        seen,
+                        report_lists
+                            .iter()
+                            .enumerate()
+                            .flat_map(|(report, &(query, lists))| {
+                                lists.iter().filter_map(move |list| {
+                                    Some((report, query, u32::try_from(list.oid).ok()?))
+                                })
+                            }),
+                    ),
                     ..Default::default()
                 },
                 &|holder| shared::holder_lines(&database.db, holder),

@@ -2423,27 +2423,22 @@ fn pairwise_keys<'p>(
     ))
 }
 
-/// The subjects of the reports of `hit_lists` (report `r` of the call's query `first + r`) whose
-/// Seq-align id the scope of the query's batch finds as a query (`seen`,
-/// `FoundFrom::hides_ordinal`), by report and ordinal id: the walk leaves them out of its loads
-/// (`CallReads::found`). Empty where no reported subject is found (one test).
+/// The subjects of the reports of `hit_lists` (report `r` of the call's query `first + r`) that the
+/// walk leaves out of its loads (`shared::found_keys`).
 fn found_keys(
     seen: crate::report::query_bioseq::FoundFrom<'_>,
     hit_lists: &[Option<BlastnHitList>],
     first: usize,
 ) -> std::collections::HashSet<(usize, usize)> {
-    let mut found = std::collections::HashSet::new();
-    if !seen.any() {
-        return found;
-    }
-    for (report, hit_list) in hit_lists.iter().enumerate() {
-        for hsp_list in hit_list.iter().flat_map(|list| &list.hsplist_array) {
-            if seen.hides_ordinal([first + report], hsp_list.oid) {
-                found.insert((report, hsp_list.oid as usize));
-            }
-        }
-    }
-    found
+    shared::found_keys(
+        seen,
+        hit_lists.iter().enumerate().flat_map(|(report, hit_list)| {
+            hit_list
+                .iter()
+                .flat_map(|list| &list.hsplist_array)
+                .map(move |hsp_list| (report, first + report, hsp_list.oid))
+        }),
+    )
 }
 
 /// What the reports of `hit_lists` load where their batch's reports load one by one

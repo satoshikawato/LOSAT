@@ -3356,6 +3356,7 @@ fn search(
                 &spans,
                 (prefetch, resolved.gapped, pssm.is_some()),
                 &batch_scope,
+                query_bioseqs.numbered_from(0),
             )
             .filter(|(span, _)| {
                 failed
@@ -3681,7 +3682,12 @@ fn search(
                                         xml_cuts,
                                     ),
                                     hitlists,
-                                    &prefetch_queries(Some(reported), span.start, &scope)
+                                    &prefetch_queries(
+                                        Some(reported),
+                                        span,
+                                        &scope,
+                                        query_bioseqs.numbered_from(0),
+                                    )
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3800,8 +3806,13 @@ fn search(
                 reported.as_ref(),
                 prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),
                 &subjects,
-                &prefetch_queries(reported.as_ref(), span.start, &scope)
-                    .after_xml_reports(xml_before.as_ref()),
+                &prefetch_queries(
+                    reported.as_ref(),
+                    &span,
+                    &scope,
+                    query_bioseqs.numbered_from(0),
+                )
+                .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => {

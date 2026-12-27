@@ -5814,6 +5814,24 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     )
 }
 
+/// The subjects of the reports `reports` (report, the query whose batch's scope reads it, ordinal
+/// id) that the scope finds as a query (`seen`, `FoundFrom::hides_ordinal`), by report and ordinal
+/// id: the walk leaves them out of its loads (`db_subject::CallReads::found`). Empty where no
+/// reported subject is found (one test, without a walk of the reports).
+pub(crate) fn found_keys(
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
+    reports: impl IntoIterator<Item = (usize, usize, u32)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    if !seen.any() {
+        return Default::default();
+    }
+    reports
+        .into_iter()
+        .filter(|&(_, query, ordinal)| seen.hides_ordinal([query], ordinal))
+        .map(|(report, _, ordinal)| (report, ordinal as usize))
+        .collect()
+}
+
 /// [`refuse_reported_ids_of_queries`] of the reported sequences `reported` whose parsed Seq-ids
 /// `parsed` gives by ordinal id, where the reports resolve them (BLASTX's titles of a batch,
 /// `blastx::database::BatchTitles`, are not kept by [`ReportedHeader`]).
@@ -12774,9 +12792,8 @@ pub(crate) struct PrefetchQueries<'a> {
     /// Whether the reports of the run write the same where every load of a subject with a
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
-    /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default; BLASTX's and TBLASTN's, whose reports note them in their own walk,
-    /// `ReportedSubjects::seen_of` and `ShownSubjects::reported_finds`, line RG item X7-3).
+    /// The query Bioseqs that the scopes of the run's queries find for reported subjects
+    /// ([`PrefetchQueries::finding`]; none: the default).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,
@@ -12903,9 +12920,8 @@ impl<'a> PrefetchQueries<'a> {
     /// ([`prefetched_subjects`]; psiblast's `ListedTitles::check_prefetched_traceback`), so that their
     /// lookups neither stop nor fail the batch. Not one predicate with [`prefetch_selection`]'s
     /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
-    /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
-    /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would
-    /// write a text and its lookup neither stops nor fails.
+    /// left here (no find noted: a run whose finds are not kept) and leaves one out only after the
+    /// stop is decided, where its load would write a text and its lookup neither stops nor fails.
     #[inline(always)]
     pub(crate) fn hides(
         &self,

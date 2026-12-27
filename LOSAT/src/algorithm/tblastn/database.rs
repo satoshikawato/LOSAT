@@ -491,7 +491,7 @@ impl TblastnDatabase {
         });
         let before = reported
             .into_iter()
-            .flat_map(|reported| Self::loaded_subjects(reported, before));
+            .flat_map(|reported| Self::loaded_subjects(reported, before, queries.found()));
         let stopped =
             shared::batch_prefetch(&self.db, &self.taxdb, before, subjects, PROGRAM, queries).err();
         stopped.expect("`prefetch_stop` found a subject whose lookup stops the batch's prefetch")
@@ -523,18 +523,22 @@ impl TblastnDatabase {
     /// each with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each
     /// batch's Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI
     /// writes read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2;
-    /// review 6, H2).
+    /// review 6, H2), not one that the batch's scope finds as a query (`seen`, in the numbering of
+    /// `before`'s hit lists, `FoundFrom::in_batch`).
     fn loaded_subjects<'s>(
         reported: &'s ReportedSubjects,
         before: LoadedBefore<'s>,
+        seen: crate::report::query_bioseq::FoundFrom<'s>,
     ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
         let gapped = reported.gapped;
         before.subjects(
             |hitlists, span| hitlists.get(span),
             move |_, hitlists| seq_aligns_of(hitlists, gapped),
             // TBLASTN's prefetched set is its reported set.
-            move |_, hitlists, loads| {
+            move |span, hitlists, loads| {
+                let finds = seen.in_batch(span);
                 Self::prefetch_subjects(reported, hitlists, loads.reported_rows())
+                    .filter(move |subject| !finds(subject.ordinal))
             },
         )
     }
@@ -555,7 +559,7 @@ impl TblastnDatabase {
         shared::batch_prefetch(
             &self.db,
             &self.taxdb,
-            Self::loaded_subjects(reported, before),
+            Self::loaded_subjects(reported, before, queries.found()),
             Self::prefetch_subjects(reported, hitlists, SubjectFetch::Every),
             PROGRAM,
             queries,
@@ -1148,17 +1152,20 @@ impl ReportedSubjects {
     }
 }
 
-/// The query batch whose first query is `start`, whose scope of queries at its prefetch `scope`
+/// The query batch of the searched queries `span`, whose scope of queries at its prefetch `scope`
 /// makes (`shared::PrefetchQueries::new`), numbered as the walk of the loads of the reports
 /// `reported` numbers it (`shared::BatchPrefetch::report_read`, the one producer of the number,
-/// RG-D pf-batch D3; no number without reported subjects).
+/// RG-D pf-batch D3; no number without reported subjects), with the subjects that the scopes of the
+/// run's queries find as a query (`seen`, by searched query), which the prefetch neither looks up
+/// nor loads (`shared::PrefetchQueries::finding`).
 pub(super) fn prefetch_queries<'a>(
     reported: Option<&ReportedSubjects>,
-    start: usize,
+    span: &std::ops::Range<usize>,
     scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    seen: crate::report::query_bioseq::FoundFrom<'a>,
 ) -> shared::PrefetchQueries<'a> {
-    let batch = reported.and_then(|reported| reported.prefetch.report_read(start, 0).batch);
-    shared::PrefetchQueries::new(start, batch, scope)
+    let batch = reported.and_then(|reported| reported.prefetch.report_read(span.start, 0).batch);
+    shared::PrefetchQueries::new(span.start, batch, scope).finding(seen, span.clone())
 }
 
 /// The ranks of the reported sequences of the final hit lists `hitlists` (their subject index is
@@ -1179,7 +1186,8 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 /// (`ParsedSubject::prefetch_stops`), with the subjects that batch reports (ordinal id, and the
 /// definition lines of one with parsed Seq-ids, `titles`): NCBI's prefetch stops the run there
 /// (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`, of the sequences of
-/// `db`), before that batch's reports. The caller asks it where the first format prefetches.
+/// `db`, of which the batch's scope finds some as a query, `seen`), before that batch's reports.
+/// The caller asks it where the first format prefetches.
 pub(super) fn prefetch_stop(
     db: &SeqDb,
     titles: &DatabaseTitles,
@@ -1187,6 +1195,7 @@ pub(super) fn prefetch_stop(
     batches: &[std::ops::Range<usize>],
     (prefetch, gapped, has_pssm): (RunPrefetch, bool, bool),
     batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
 ) -> Option<(
     std::ops::Range<usize>,
     Vec<(u32, Option<Arc<ParsedSubject>>)>,
@@ -1254,7 +1263,8 @@ pub(super) fn prefetch_stop(
                 shared::PrefetchSubject::unflipped(*ordinal, parsed.as_deref())
             }),
             // Numbered by the one producer (`BatchPrefetch::report_read`), as `prefetch_queries`.
-            &shared::PrefetchQueries::new(span.start, read.batch, &scope),
+            &shared::PrefetchQueries::new(span.start, read.batch, &scope)
+                .finding(seen, span.clone()),
         )
         .then(|| (span.clone(), subjects))
     })
@@ -2288,7 +2298,7 @@ fn report_loads(
         call,
         pairwise,
         gapped,
-        ..
+        seen,
     } = reading;
     let format = formats.prefetch.format;
     let titled = |ordinal: usize| match titles.get(&u32::try_from(ordinal).ok()?) {
@@ -2308,11 +2318,14 @@ fn report_loads(
                     && super::nullb_report::hitlists_have_empty_subject_row_db(
                         &hitlists[span.clone()],
                     ))
-                    || shared::BatchPrefetch::prefetch_fails_among(
-                        hitlists[span]
+                    || shared::BatchPrefetch::prefetch_fails_in(
+                        hitlists[span.clone()]
                             .iter()
                             .flat_map(KappaResultHitList::lists)
-                            .map(|list| titled(usize::try_from(list.oid).ok()?)),
+                            .filter_map(|list| u32::try_from(list.oid).ok())
+                            .map(|ordinal| (ordinal, titled(ordinal as usize))),
+                        |ordinal| ordinal,
+                        (seen, span),
                     )
             },
         ),
@@ -2353,7 +2366,7 @@ fn report_loads(
         hitlists,
         &prefetch,
         (after, database.taxdb.calls_before()),
-        pairwise_order,
+        (pairwise_order, seen),
         titled,
     );
     Ok((prefetch, reads, loads))
@@ -2423,8 +2436,9 @@ fn check_parsed(
 /// the `Hit`s are those that `blast_xml::prepare`'s reports make (the lists with HSPs), or a
 /// pairwise report's reads (`pairwise_reads[query]`, where given). TBLASTN keeps no record of its
 /// loads: the reports are the call's first loads, after `before`, those of the calls before
-/// (`shared::TaxdbRun::calls_before`, `HitLoads::of_call`). The lines of a holder that no report
-/// names are read from `db` (`shared::holder_lines`).
+/// (`shared::TaxdbRun::calls_before`, `HitLoads::of_call`), without the subjects that the scope of
+/// the report's batch finds as a query (`seen`, `shared::found_keys`). The lines of a holder that no
+/// report names are read from `db` (`shared::holder_lines`).
 fn hit_loads<'p>(
     db: &SeqDb,
     hitlists: &[KappaResultHitList],
@@ -2433,7 +2447,10 @@ fn hit_loads<'p>(
         crate::report::db_subject::FormatThrow,
         crate::report::db_subject::LoadsBefore,
     ),
-    pairwise_reads: Vec<Option<crate::report::db_subject::PairwiseReads>>,
+    (pairwise_reads, seen): (
+        Vec<Option<crate::report::db_subject::PairwiseReads>>,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
 ) -> HitLoads {
     let mut pairwise_reads = pairwise_reads.into_iter();
@@ -2468,7 +2485,21 @@ fn hit_loads<'p>(
                 .unwrap_or(0)
         },
         (
-            &crate::report::db_subject::CallReads::default(),
+            &crate::report::db_subject::CallReads {
+                found: shared::found_keys(
+                    seen,
+                    hitlists.iter().enumerate().flat_map(|(query, hitlist)| {
+                        hitlist
+                            .lists()
+                            .iter()
+                            .filter(|list| !list.hsps.hsps.is_empty())
+                            .filter_map(move |list| {
+                                Some((query, query, u32::try_from(list.oid).ok()?))
+                            })
+                    }),
+                ),
+                ..Default::default()
+            },
             &|holder| shared::holder_lines(db, holder),
         ),
     )

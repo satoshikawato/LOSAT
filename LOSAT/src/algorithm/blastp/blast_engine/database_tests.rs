@@ -3117,7 +3117,7 @@ fn loader_answers_join_other_ids_of_a_domain_bioseq() {
 /// `LoaderAnswers` keeps one record per handle and answer (review 2 of line DBID item dlzpdb, S1),
 /// as each NCBI loader keeps one sequence per handle (`m_Ids`): 2000 query batches of one query
 /// (`BATCH_SIZE=1`) that ask the same ids with the same answers join nothing and leave one record
-/// per handle.
+/// per handle, and one for `sp|P00002.1|` without the name, by which the scope matches too.
 #[test]
 fn loader_answers_keep_one_record_per_handle() {
     let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
@@ -3136,7 +3136,7 @@ fn loader_answers_keep_one_record_per_handle() {
         assert_eq!(answers.ask_joins(&lower, [], main_db), None);
         assert_eq!(answers.ask_joins(&lower, [], main_db), None);
     }
-    assert_eq!(answers.by_handle.len(), 3);
+    assert_eq!(answers.by_handle.len(), 4);
     assert!(answers.by_handle.values().all(|records| records.len() == 1));
 }
 
@@ -3264,13 +3264,22 @@ impl EveryBatchAsk {
     ) -> Option<(&'a crate::seqid::ParsedSeqId, Vec<(LoaderAsk, bool)>)> {
         use crate::report::db_subject::handle_key;
         let entry = |held| answers.entry(ask, held);
-        let asked = handle_key(id);
-        let keyed: Vec<_> = (asked.map(|key| (id, key, entry(false))).into_iter())
-            .chain(held.iter().filter_map(|&id| {
-                let key = handle_key(id).filter(|key| Some(*key) != asked)?;
-                Some((id, key, entry(true)))
-            }))
-            .collect();
+        // The scope matches an id with a name and the same accession and version without one.
+        let mut keyed: Vec<(_, _, AskEntry)> = Vec::new();
+        for (at, &id) in std::iter::once(&id).chain(held).enumerate() {
+            let mut nameless = id.clone();
+            if let Some(text) = nameless.textseq_mut() {
+                text.name = text.name.take().filter(|_| text.accession.is_none());
+            }
+            for key in [handle_key(id), handle_key(&nameless)]
+                .into_iter()
+                .flatten()
+            {
+                if keyed.iter().all(|&(_, known, _)| known != key) {
+                    keyed.push((id, key, entry(at > 0)));
+                }
+            }
+        }
         for &(id, key, later) in &keyed {
             let entries = self.0.get(&key).map_or(&[][..], Vec::as_slice);
             let joining: Vec<_> = (entries.iter())
@@ -3681,7 +3690,7 @@ fn a_hit_shown_by_another_id_gets_that_ids_title_or_is_refused() {
         hit_list.update(BlastpHspList {
             oid,
             query_index: 0,
-            hsps: vec![test_hsp(1, 60)],
+            hsps: vec![test_hsp(oid, 60)],
             best_evalue: 1e-5,
         });
         let mut hit_lists = vec![Some(hit_list)];

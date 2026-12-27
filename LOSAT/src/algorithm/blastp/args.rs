@@ -1159,11 +1159,12 @@ impl BlastpArgs {
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
     /// may differ (`api::alone::ArchiveDiverged`): the caller then runs the archive
     /// alone and skips the bytes already written. The rounds' PSSM files read no subject, so they
-    /// are not a term: the search writes them once, and the archive's run alone none. `-subject` rounds share round 1 and the
-    /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
-    /// archive after the organism report (outfmt 18), whose search keeps the lists as the
-    /// archive's does, is in that search whatever the rule; at rounds where the rule refuses, it
-    /// stops before round 1 and the caller runs it alone (`archive_share`, `ArchiveShare::Alone`).
+    /// are not a term: the search writes them once, and the archive's run alone none. `-subject`
+    /// rounds share round 1 and the archive fails alone at round 2 (NCBI's `Empty reference for
+    /// CSearchDatabase.`). The archive after the organism report (outfmt 18), whose search keeps
+    /// the lists as the archive's does, is in that search whatever the rule; at rounds where the
+    /// rule refuses, it stops before round 1 and the caller runs it alone (`archive_share`,
+    /// `ArchiveShare::Alone`).
     ///
     /// Records the side taken while the switch is on (`x_reach!`).
     pub fn archive_joins(&self) -> bool {

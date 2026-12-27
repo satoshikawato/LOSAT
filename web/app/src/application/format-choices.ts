@@ -22,8 +22,8 @@ function keptChoice(run: RunView, output: RunOutput): FormatChoice {
 }
 
 /**
- * The formats of a run, the run's own -outfmt value first: for a run that keeps its archive (`archiveOf`, a lost one
- * included: its formats say why they cannot be made), every format of its program (`described`, the engine's *describe*
+ * The formats of a run, the run's own -outfmt value first: for a run that keeps its archive (`archiveOf`, one that is
+ * lost or that blast_formatter cannot read included: its formats say why they cannot be made), every format of its program (`described`, the engine's *describe*
  * of it: 13 and 14 too, made as one ZIP file), the own value in place of the number that it is (an own `5` is not offered
  * twice, nor a `6` for an own `6 foo`: its words are read with the program's columns, `storedOutputOf`); for any other run
  * (a failed run, or a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09), and while the program's describe

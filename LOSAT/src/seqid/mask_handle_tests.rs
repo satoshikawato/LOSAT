@@ -602,6 +602,21 @@ fn ncbi_handle_table() {
     }
 }
 
+/// `handle_hash` tells no two ids of one handle apart, and here every two of different handles but
+/// `giim` ids of one number, whose handles the ids before them decide.
+#[test]
+fn the_handle_hash_of_one_handle_is_one() {
+    for (name, mask, db, _) in table() {
+        let one = match (mask_handle_key(&mask), mask_handle_key(&db)) {
+            (Ok(Some(mask)), Ok(Some(db))) => mask == db,
+            (Err(mask), Err(db)) => mask == db,
+            _ => false,
+        };
+        let (mask, db) = (handle_hash(&mask), handle_hash(&db));
+        assert_eq!(mask.is_some() && mask == db, one, "{name}");
+    }
+}
+
 #[test]
 fn neither_accession_nor_name_is_a_new_handle() {
     let id = P::Genbank(tx("", Some(1), "", "x"));

@@ -25,7 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal, STRUCTURED_FORMATS};
-use super::scope_adds::{add_queries, check_added, EarlierObjects};
+use super::scope_adds::{add_queries, check_added, EarlierObjects, HandleHashes};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
@@ -1846,8 +1846,9 @@ const QUERY_WITHOUT_ID: &str = "the first id of a query that has no id";
 /// are refused.
 fn check_subjects(subject: &Subject, queries: &[Bioseq<'_>]) -> anyhow::Result<()> {
     let bioseqs = subject.bioseqs();
+    let mut hashes = HandleHashes::default();
     for (at, bioseq) in bioseqs.iter().enumerate() {
-        check_added(*bioseq, [queries, &bioseqs[..at]], None)?;
+        check_added(*bioseq, [queries, &bioseqs[..at]], None, &mut hashes)?;
         if bioseq.best_id().is_none() {
             return Err(Refusal::Undecided("the best id of a subject that has none").into());
         }

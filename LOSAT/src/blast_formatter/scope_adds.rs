@@ -11,7 +11,8 @@ use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::serial::asn_types::table::member;
 use crate::seqid::label::fasta;
 use crate::seqid::mask_handle::{
-    handle_fasta_is_own, handle_seq_id, handle_tree, mask_handle_key, mask_info_key, GiimTree,
+    handle_fasta_is_own, handle_hash, handle_seq_id, handle_tree, mask_handle_key, mask_info_key,
+    GiimTree,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -35,15 +36,32 @@ pub(super) fn add_queries<'a>(
     objects: Option<EarlierObjects>,
 ) -> anyhow::Result<Vec<Bioseq<'a>>> {
     let mut added = Vec::new();
+    let mut hashes = HandleHashes::default();
     for bioseq in queries.bioseqs() {
         if !*loaders_added && !has_raw_sequence(bioseq) {
             *loaders_added = true;
             continue;
         }
-        check_added(bioseq, [&added, &[]], objects)?;
+        check_added(bioseq, [&added, &[]], objects, &mut hashes)?;
         added.push(bioseq);
     }
     Ok(added)
+}
+
+/// The hashes of the handles of the ids of the Bioseq whose add is checked (`check_added`), in a
+/// buffer that the adds of a request share, so that a Bioseq costs no allocation of its own.
+#[derive(Default)]
+pub(super) struct HandleHashes(Vec<u64>);
+
+impl HandleHashes {
+    /// Whether two ids of `bioseq` have one hash (`handle_hash`): where none do, no two have one
+    /// handle, nor are two of them `giim` ids of one number.
+    fn repeat_in(&mut self, bioseq: Bioseq<'_>) -> bool {
+        self.0.clear();
+        self.0.extend(bioseq.ids().filter_map(handle_hash));
+        self.0.sort_unstable();
+        self.0.windows(2).any(|pair| pair[0] == pair[1])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:884-904
@@ -54,11 +72,14 @@ pub(super) fn add_queries<'a>(
 /// accession as GenBank's and as EMBL's. The message spells each id as its handle does, by the
 /// first id of the object that made the handle's record (`handle_seq_id`): the handles of an
 /// archive's earlier `-subject` object are gone by then. In a document that spans the archive's
-/// objects they are not (`objects`): refused where they can decide.
+/// objects they are not (`objects`): refused where they can decide. The keys of the handles are
+/// made only for a Bioseq two of whose ids have one hash (`hashes`): one that holds no Seq-id twice
+/// costs a hash for each id, not a key and an entry of a set.
 pub(super) fn check_added<'a>(
     bioseq: Bioseq<'a>,
     earlier: [&[Bioseq<'a>]; 2],
     objects: Option<EarlierObjects>,
+    hashes: &mut HandleHashes,
 ) -> anyhow::Result<()> {
     let mut trees = 0u32;
     let shares_tree = bioseq.ids().any(|id| {
@@ -67,8 +88,8 @@ pub(super) fn check_added<'a>(
         trees |= tree;
         met
     });
-    if !shares_tree {
-        // Ids of different trees have different handles.
+    if !shares_tree || !hashes.repeat_in(bioseq) {
+        // Ids of different trees, or of different hashes, have different handles.
         return Ok(());
     }
     let giims_decide = |objects: &EarlierObjects| objects.giims && holds_one_giim_twice(bioseq);

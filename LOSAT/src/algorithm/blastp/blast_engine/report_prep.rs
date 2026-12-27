@@ -831,6 +831,18 @@ pub(super) fn phi_result_warnings(
         })
         .collect()
 }
+/// How the pairwise reports (outfmt 0 to 4) of `format_plans` read each query's subjects, as their
+/// writers read them: the first pairwise format's view (`pairwise_reading`; the formats of a run
+/// whose loads they make share one view's order, `FormatThrow::and`); `None` without one.
+fn first_pairwise_reading(
+    args: &ResolvedBlastpArgs,
+    format_plans: &[BlastpReport],
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    format_plans
+        .iter()
+        .find_map(|outfmt| pairwise_reading(args, *outfmt))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
 /// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
@@ -1366,9 +1378,7 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = format_plans
-        .iter()
-        .find_map(|outfmt| pairwise_reading(args, *outfmt));
+    let pairwise_reading = first_pairwise_reading(args, format_plans);
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -1871,7 +1881,7 @@ pub(super) fn prefetch_reported_subjects(
             // No report's reads are modelled before it (`prefetch_taxids` is off).
             titles
                 .batch_prefetch(
-                    database,
+                    (database, hit_loads),
                     loaded(span.start, false),
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     &crate::algorithm::common::database::PrefetchQueries::new(
@@ -2008,7 +2018,7 @@ pub(super) fn prefetch_reported_subjects(
                                 )?;
                                 titles
                                     .batch_prefetch(
-                                        database,
+                                        (database, hit_loads),
                                         loaded(batch.searched.start, false),
                                         traceback.iter().copied(),
                                         &queries,
@@ -2036,7 +2046,7 @@ pub(super) fn prefetch_reported_subjects(
                                 }
                                 titles
                                     .batch_prefetch(
-                                        database,
+                                        (database, hit_loads),
                                         loaded(batch.searched.start, false),
                                         database::ListedTitles::reported_ranks(lists),
                                         &queries,
@@ -3384,14 +3394,6 @@ pub(super) fn subject_reads(
             BlastpReport::Xml2(_) => true,
             BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
             _ => false,
-        }),
-        // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject whose
-        // handle is empty; every other report that reads the subjects writes it.
-        empty_handle: format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::CustomTabular(spec) => {
-                spec.writes_rows() && spec.reads_subject(crate::blastinput::app::Program::Blastp)
-            }
-            report => report.reads_subjects(),
         }),
     };
     let words = format_plans.iter().fold(

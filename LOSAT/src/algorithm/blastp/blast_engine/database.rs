@@ -4961,10 +4961,11 @@ impl ListedTitles<'_> {
     /// `shared::PrefetchQueries::after_xml_reports`). `ranks`: the reported subjects of a BLASTP
     /// batch; psiblast's whole traceback hit lists (`check_prefetched_traceback`), which NCBI's
     /// prefetch reads as BLASTP's reads its batch's subjects: every one that no query of the
-    /// batch's scope takes the place of.
+    /// batch's scope takes the place of. `loads`: what the batch's prefetch gives for them in the
+    /// run's one walk (`shared::PrefetchSubject::given`).
     pub(super) fn batch_prefetch(
         &self,
-        database: &BlastpDatabase,
+        (database, loads): (&BlastpDatabase, &HitLoads),
         before: impl IntoIterator<Item = (usize, usize)>,
         ranks: impl IntoIterator<Item = usize>,
         queries: &shared::PrefetchQueries<'_>,
@@ -4975,7 +4976,10 @@ impl ListedTitles<'_> {
             before
                 .into_iter()
                 .map(|(batch, rank)| (batch, self.prefetch_subject(rank))),
-            ranks.into_iter().map(|rank| self.prefetch_subject(rank)),
+            ranks.into_iter().map(|rank| {
+                self.prefetch_subject(rank)
+                    .given(loads, (queries.batch, rank))
+            }),
             self.program,
             &queries.with_warning(self.prefetch_warning),
         )
@@ -6081,9 +6085,8 @@ impl ListedTitles<'_> {
     /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
     /// with the records returned (`check_joined_hits`). `reads`: what the formats that read a
     /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
-    /// names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose handle
-    /// is empty, every one but the organism report). `hit_lists` are in the order of the reports.
-    /// `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
+    /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
+    /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
     /// that throws, a subject that no report loads, one for which NCBI's places give another
     /// sequence); `domain`: by rank (ascending), the records of deltablast's domain sequences that
     /// NCBI's scope gives for subjects before `-db`'s loader is asked (`domain_shown`), which take

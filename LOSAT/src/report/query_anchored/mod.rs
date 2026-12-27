@@ -1405,7 +1405,8 @@ pub(crate) fn subject_section_asked(
 /// or `-subject` record: `subject_section_asked`), has a query-anchored section that NCBI BLAST+
 /// aborts on (`merge_stop`, asked by `pairwise::section_aborts` and
 /// `pairwise::anchored_section_stop`), named by its Seq-align id (`label::fasta`; the callers pass
-/// `FastaRecord::seq_loc_believed`).
+/// `FastaRecord::seq_loc_believed`). It is LOSAT's refusal (`common::database::parsed_records_refusal`), not an
+/// error of the engine, in every program (exit status 1).
 pub(crate) fn aborted_section(
     believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     program: &str,
@@ -1414,12 +1415,12 @@ pub(crate) fn aborted_section(
     if let Some(ids) = believed {
         crate::seqid::label::fasta(&ids.best, &mut fasta);
     }
-    anyhow::anyhow!(
+    crate::algorithm::common::database::parsed_records_refusal(format!(
         "the record {} is both a query and a subject under -parse_deflines and NCBI BLAST+ aborts \
          on its query-anchored alignments (outfmt 1 to 4), whose merge leaves out the subject's \
          rows; this is not supported by LOSAT's {program}",
         String::from_utf8_lossy(&fasta)
-    )
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-658

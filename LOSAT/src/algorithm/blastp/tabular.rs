@@ -689,14 +689,14 @@ fn parsed_values<'a>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
 /// The tabular ids (`sseqid`, `sacc`, `saccver`) of a database sequence's record `subject` (its
-/// own or a holder's): none where the scope gets no Bioseq (`scope_finds_none`) or the lookup gives
+/// own or a holder's): none where the scope gets no Bioseq (`empty_handle`) or the lookup gives
 /// none (`ParsedSubject::tabular_ids`); empty ones where it throws and no table `reads` the
 /// subject; else the problem, which LOSAT refuses.
 pub(super) fn parsed_tabular_ids(
     subject: &ParsedSubject,
     reads: bool,
 ) -> std::result::Result<Option<[Vec<u8>; 3]>, &'static str> {
-    if subject.scope_finds_none() {
+    if subject.empty_handle() {
         return Ok(None);
     }
     match subject.tabular_ids(true) {

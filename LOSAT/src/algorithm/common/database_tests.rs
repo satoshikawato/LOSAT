@@ -743,6 +743,12 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         "BLASTP",
     )
     .unwrap();
+    // The same order as a sort of a pairwise report gives it (the total score of copies, that of
+    // -sorthits 2, is another): the copies are one hit there too.
+    let subjects: Vec<_> = hits().flatten().collect();
+    for sort in [1, 3, 4] {
+        ordered_refusal(&subjects, &order, 0, sort).0.unwrap();
+    }
     // A subject without parsed Seq-ids between copies parts them.
     let parted = [Some((3, &s[3])), None, Some((0, &s[0]))];
     assert_eq!(
@@ -844,7 +850,55 @@ fn loads_refusal(
     descriptions: usize,
     loads: &crate::report::db_subject::HitLoads,
 ) -> (Result<()>, bool) {
-    use crate::report::hit_sort::{HspScores, ReportSort};
+    use crate::report::hit_sort::HspScores;
+    let scores = |ordinal: u32| {
+        let bits = 100.0 - f64::from(ordinal);
+        let start = 100 - ordinal as usize;
+        HspScores::of_values(bits, 1e-9, 30, 30, (start, start + 29), (1, 30))
+    };
+    scored_refusal(
+        subjects,
+        outfmts,
+        (hits, hsps),
+        (descriptions, loads),
+        scores,
+    )
+}
+
+/// `sorted_refusal` of a call of `-outfmt outfmt` and `-sorthits sort`, 1 to 4, which puts the
+/// subjects in the order `order` of their ordinal ids: the bit scores, the identities and the query
+/// cover fall in that order.
+fn ordered_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    order: &[u32],
+    outfmt: i32,
+    sort: u8,
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::HspScores;
+    let scores = |ordinal: u32| {
+        let place = order.iter().position(|&own| own == ordinal).unwrap();
+        let bits = 100.0 - place as f64;
+        HspScores::of_values(bits, 1e-9, 30 - place as i64, 30, (1, 100 - place), (1, 30))
+    };
+    let loads = Default::default();
+    scored_refusal(
+        subjects,
+        &[outfmt],
+        (Some(sort), None),
+        (500, &loads),
+        scores,
+    )
+}
+
+/// `loads_refusal` with the values `scores` of the HSP of each ordinal id.
+fn scored_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
+    (hits, hsps): (Option<u8>, Option<u8>),
+    (descriptions, loads): (usize, &crate::report::db_subject::HitLoads),
+    scores: impl Fn(u32) -> crate::report::hit_sort::HspScores,
+) -> (Result<()>, bool) {
+    use crate::report::hit_sort::ReportSort;
     use crate::report::pairwise::{PairwiseReading, PairwiseView};
     let shown = crate::report::db_subject::Shown {
         descriptions,
@@ -869,11 +923,7 @@ fn loads_refusal(
             asked.set(true);
             Ok(subjects.iter().map(|&(ordinal, _)| (ordinal, ordinal)))
         },
-        |&ordinal: &u32| {
-            let bits = 100.0 - f64::from(ordinal);
-            let start = 100 - ordinal as usize;
-            HspScores::of_values(bits, 1e-9, 30, 30, (start, start + 29), (1, 30))
-        },
+        |&ordinal: &u32| scores(ordinal),
         |ordinal| subjects.iter().copied().find(|&(own, _)| own == ordinal),
         (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
     );
@@ -1254,6 +1304,80 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_two_ids_match() {
     let (result, asked) = sorted_refusal(&hits, (Some(1), None));
     result.unwrap();
     assert!(!asked);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
+// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// written as any subject, and with -sorthits 1 to 4 refused as any subject: where the sort puts it
+// next to a hit whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where
+// the sort keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A)
+// and where no hit's id matches (`lcl|300` beside `bbs|300`), it is written.
+#[test]
+fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id() {
+    use crate::report::db_subject::{FoundInstead, GivenBuild, ParsedSubject, ScopeResolution};
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/kb12i/pv4");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let parsed = |ordinal: u32| ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap();
+    // pv4 holds pdb|1ABC|A (0), gb|JHT00002.1| (1) and pdb|1ABC| (2); each empty handle here is
+    // one whose lookup gives pdb|1ABC|A first.
+    let empty = |ordinal: u32| {
+        let chain = crate::seqdb::DbSequence::of_unrestricted(0);
+        parsed(ordinal).resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(chain)),
+            gives: Some(chain),
+            gives_build: GivenBuild::Null(320),
+            ..ScopeResolution::default()
+        })
+    };
+    let (chain, record, blank, unmatched) = (parsed(0), parsed(1), empty(2), empty(1));
+    assert!(blank.scope_finds_none_of_other() && unmatched.scope_finds_none_of_other());
+    // The blank chain two hits after pdb|1ABC|A: no neighbours whose ids match in the hit list.
+    let apart = [(0, &chain), (1, &record), (2, &blank)];
+    sorted_refusal(&apart, (None, None)).0.unwrap();
+    // The refusal of the pair is that of its ids alone: a blank chain that its own lookup finds.
+    let own = parsed(2);
+    let found = [(0, &chain), (1, &record), (2, &own)];
+    // No other hit whose id matches the blank chain's.
+    let alone = [(1, &record), (2, &blank)];
+    // An empty handle whose Seq-align id matches no hit's (gb|JHT00002.1| beside pdb|1ABC|A, as
+    // lcl|300 beside bbs|300).
+    let lone = [(0, &chain), (1, &unmatched)];
+    for (outfmt, sort) in (0..=4).flat_map(|outfmt| (1..=4).map(move |sort| (outfmt, sort))) {
+        // NCBI's -sorthits 1 and 3 of pv4 (pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A, rows f0s1 and
+        // f0s3) and any other order that keeps the two apart: written.
+        for order in [[2, 1, 0], [0, 1, 2]] {
+            let (result, asked) = ordered_refusal(&apart, &order, outfmt, sort);
+            result.unwrap();
+            assert!(asked, "{outfmt} {sort} {order:?}");
+        }
+        // NCBI's -sorthits 2 and 4 (gb|JHT00002.1|, then pdb|1ABC| next to pdb|1ABC|A, rows f0s2
+        // and f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first.
+        for (order, pair) in [([1, 2, 0], "2 and 0"), ([0, 2, 1], "0 and 2")] {
+            for hits in [&apart, &found] {
+                let (result, _) = ordered_refusal(hits, &order, outfmt, sort);
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    format!(
+                        "database sequences {pair} follow each other in the hits of query 2 as \
+                         -sorthits and -sorthsps sort them and have Seq-align ids that NCBI BLAST+ \
+                         takes for one sequence (its outfmt 0 to 4 reports show their alignments as \
+                         one hit) but are not copies of one record; this is not supported by \
+                         LOSAT's BLASTP"
+                    ),
+                    "{outfmt} {sort}"
+                );
+            }
+        }
+        // No two ids match: written in any order, and the check reads no HSP.
+        for (hits, orders) in [(&alone, [[1, 2], [2, 1]]), (&lone, [[0, 1], [1, 0]])] {
+            for order in orders {
+                let (result, asked) = ordered_refusal(hits, &order, outfmt, sort);
+                result.unwrap();
+                assert!(!asked, "{outfmt} {sort} {order:?}");
+            }
+        }
+    }
 }
 
 /// The residues between the two sentinel bytes.

@@ -147,7 +147,7 @@ fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
         assert!(posts.is_empty(), "{posts:?}");
         value.unwrap()
     };
-    // The number of earlier ids read for a Bioseq with the ids `ids` too, and whether it repeats one.
+    // How many earlier ids a Bioseq with the ids `ids` reads, and whether it repeats one.
     let asked = |ids: &str| {
         let (value, other) = (read(ids), read(&b));
         let (bioseq, other) = (V::new(named::BIOSEQ, &value), V::new(named::BIOSEQ, &other));

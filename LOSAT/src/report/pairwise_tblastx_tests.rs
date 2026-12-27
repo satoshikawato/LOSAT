@@ -964,6 +964,85 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     assert!(table(row(10000, 3e9), false).is_ok());
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
+// A computed row of a query of length 0 (an archive whose query has no letters) has no cover: NCBI
+// divides by that length and writes `-2147483648%` and then spaces without end (`blast_formatter
+// -sorthits 0`), so the table is refused before its header (decision D-86-Q1), and never holds the
+// `N/A` of LOSAT Web's table. A given row's cover does not read the query's length.
+#[test]
+fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let titles: std::collections::HashMap<u32, Vec<u8>> = [(0, b"s0".to_vec())].into();
+    let first: std::collections::HashMap<u32, Vec<usize>> = [(0, vec![0])].into();
+    let given = PairwiseConfig {
+        table_values: vec![(
+            0,
+            TableValues {
+                hsp_num: 1,
+                evalue: 1e-5,
+                bit_score: 50.0,
+                total_bit_score: 50.0,
+                percent_coverage: 20,
+                percent_identity: 50.0,
+                sum_n: -1,
+            },
+        )],
+        ..PairwiseConfig::default()
+    };
+    let table = |config: &PairwiseConfig, (num_ident, length), query_length: Option<usize>| {
+        let mut hit = tblastx_hit(1);
+        hit.seqalign_num_ident = num_ident;
+        hit.hit.length = length;
+        let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> = [(0, vec![&hit])].into();
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            &[0],
+            true,
+            &hits,
+            GivenRows::of(config, &first),
+            &titles,
+            &[],
+            &[],
+            false,
+            true,
+            query_length.map(|query_length| SortColumns {
+                query_length,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .map_err(|error| (error, out.len()))
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    let computed = PairwiseConfig::default();
+    // The cover is written before the identity, whose own refusal does not come first.
+    for counts in [(30, 60), (100, 0)] {
+        let (error, written) = table(&computed, counts, Some(0)).unwrap_err();
+        assert_eq!(written, 0, "refused before the header");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            error.to_string(),
+            "-sorthits: the query cover of a subject of the description table has no value for a \
+             query of length 0, where NCBI BLAST+ 2.17.0 divides by that length and writes spaces \
+             without end; run without -sorthits"
+        );
+        assert!(is_sort_column_refusal(&error.into()));
+    }
+    assert!(table(&computed, (30, 60), Some(300)).is_ok());
+    // Without -sorthits the table has no such column.
+    assert!(table(&computed, (30, 60), None).is_ok());
+    let text = table(&given, (30, 60), Some(0)).unwrap();
+    assert!(text.contains("  20%  "), "{text}");
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3171
 // A computed row's identity (its best HSP's identities over its alignment length) widens the

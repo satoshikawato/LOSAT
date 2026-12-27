@@ -2,7 +2,6 @@
 //! command line writes. The tests that compare the entry's reports with the `losat` binary go
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
-use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
     assert_later_prefetch_leaves_found_queries_out, assert_later_receivers_as_alone,
@@ -17,6 +16,7 @@ use crate::api::local_blast::{
 use crate::api::{read_fasta, run_batches, validate, Inputs as ApiInputs, Program, Role};
 use crate::blastinput::fasta_reader::ReaderConfig;
 use crate::cli::{try_parse_from, Cli, Commands};
+use crate::lib_child_support;
 use std::path::Path;
 
 const FORMATS: [&str; 12] = [
@@ -1496,6 +1496,20 @@ fn a_later_formats_receiver_holds_the_offset_error_without_parsed_seq_ids() {
             );
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
+// `db.walkf2.blastn.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
+#[test]
+fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
+    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
+    let taxdb = taxdb_variant("offset_last_past_end");
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    super::support::assert_loads_of_batches_before("blastn", "nv7", "fna");
 }
 
 /// The directory of `name` below `tests/seqdb/taxdb`, a value of `BLASTDB`.

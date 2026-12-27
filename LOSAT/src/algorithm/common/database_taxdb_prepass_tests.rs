@@ -6234,7 +6234,7 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     let db = database("sprot", Some(&variant("bad_magic")));
     let mut run = TaxdbRun::default();
     run.set_keeps_scope(true);
-    let lazy = run.taxdb(db.search_path().unwrap());
+    let lazy = run.taxdb(&db).unwrap();
     let opening = || {
         let mut messages = Vec::new();
         assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
@@ -6301,6 +6301,20 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
         run.as_answer_run(&db, (1, true), lookups_of),
         BlobRead::Fresh
     );
+    // Another run of the database, with answers' runs of its own, over the same files: each of the
+    // four states takes the texts of opening once, and the files open once for all of them.
+    let files = db.taxdb().unwrap();
+    let opened = files.database().unwrap();
+    let second = TaxdbRun::default();
+    let second_lazy = second.taxdb(&db).unwrap();
+    let second_opening = || second_lazy.open().unwrap();
+    for texts in [&wrong_magic[..], &[]] {
+        assert_eq!(second.as_answer_run(&db, (1, true), second_opening), texts);
+        assert_eq!(second_opening(), texts);
+    }
+    assert_eq!(opening(), wrong_magic);
+    assert!(run.as_answer_run(&db, (1, true), opening).is_empty());
+    assert!(std::ptr::eq(opened, files.database().unwrap()));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

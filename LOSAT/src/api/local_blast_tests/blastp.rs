@@ -2633,6 +2633,23 @@ fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
     assert_eq!(own.matches("Offset error at end of taxdb file").count(), 6);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
+// `db.walkf2.blastp.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
+#[test]
+fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
+    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
+    let taxdb = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/seqdb/taxdb/offset_last_past_end"
+    );
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    super::support::assert_loads_of_batches_before("blastp", "pv7", "faa");
+}
+
 /// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
 /// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
 fn later_reads_argv(database: &str) -> [&str; 10] {

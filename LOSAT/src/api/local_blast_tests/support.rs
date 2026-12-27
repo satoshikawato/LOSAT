@@ -1576,3 +1576,43 @@ pub(super) fn assert_hit_records_as_table(
         assert_eq!(shown, rows, "{query} under -subject_loc {loc}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The calls of outfmt 8, which prefetches nothing, and a later format on `tests/db_search/kb12i`'s
+/// `database`, at one query a batch and with a damaged taxonomy database: the lookup of
+/// `pdb|1ABC|` gives another sequence, whose load posts the offset error and the (803.10) warning,
+/// only where no batch that the later format's own run prefetched before loaded the sequence of
+/// `pdb|1ABC|`. In `pq6_bib` the first batch hits it (one of each post); in `pq6_ybi` a batch before
+/// loaded it by `gb|AAA00002|` (none). Each format's report and posts are those of NCBI BLAST+
+/// 2.17.0's run of it alone (rows `db.walkf2.<program>.hist.*`), outfmt 0's report and posts those
+/// of LOSAT's run of it alone.
+pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, extension: &str) {
+    let database = format!("tests/db_search/kb12i/{database}");
+    for (queries, posts) in [("bib", 1), ("ybi", 0)] {
+        let query = format!("tests/db_search/kb12i/pq6_{queries}.{extension}");
+        let argv = [
+            "losat", program, "-query", &query, "-db", &database, "-evalue", "1e-5",
+        ];
+        for (later, row) in [
+            ("6 qseqid sseqid sallseqid stitle slen evalue", Some("6s")),
+            ("0", None),
+        ] {
+            let what = format!("{program}, {queries}, outfmt 8 and {later}");
+            let (refused, receivers) = assert_receivers_as_alone(&argv, &["8", later]);
+            assert_eq!(refused, [None, None], "{what}: the call refuses nothing");
+            let own = String::from_utf8_lossy(&receivers[1]);
+            for post in ["Offset error at end of taxdb file", "Warning: (803.10)"] {
+                assert_eq!(own.matches(post).count(), posts, "{what}: {post}");
+            }
+            assert!(receivers[0].is_empty(), "{what}: outfmt 8 posts nothing");
+            assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+            let (_, sinks, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
+            for (sink, row) in sinks.iter().zip([Some("8"), row]) {
+                let Some(row) = row else { continue };
+                let row = format!("db.walkf2.{program}.hist.{queries}.{row}.out");
+                let ncbi = std::fs::read(format!("tests/fixtures/db_search/{row}")).unwrap();
+                assert!(*sink == ncbi, "{what}: NCBI's bytes of {row}");
+            }
+        }
+    }
+}

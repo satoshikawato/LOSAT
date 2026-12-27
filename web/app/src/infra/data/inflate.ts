@@ -1,5 +1,6 @@
 import { toError } from 'losat/domain';
 import { INFLATED_TOO_LARGE, type FileInflater, type Inflation } from 'losat/ports';
+import { pageMemory } from './input-memory';
 import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 // A source file named `.gz`, `.bz2` or `.zst` is inflated when it is opened (DW-45, line GZ), by the
 // engine's own decoders through the FileInflater port (swebok-improve SW8 D2): the command line and
@@ -44,6 +45,7 @@ class PartCollector {
   private pendingBytes = 0;
   private fresh: Uint8Array[] = [];
   private bytes = 0;
+  private failure: { readonly error: unknown } | undefined;
 
   constructor(private readonly maxBytes: number) {}
 
@@ -55,20 +57,26 @@ class PartCollector {
   /**
    * The chunk is copied: the engine's bytes are valid only during its call (ABI v2 §5). It is
    * called from within the engine's call, so it never throws (that would stop the instance): past
-   * the limit it drops the chunk, and the caller ends the inflation after the call.
+   * the limit it drops the chunk, and the caller ends the inflation after the call. A chunk that the
+   * page has no memory for fails the next `take`.
    */
   add(chunk: Uint8Array): void {
     this.bytes += chunk.length;
-    if (this.over) return;
-    const kept = chunk.slice();
-    this.fresh.push(kept);
-    this.pending.push(kept);
-    this.pendingBytes += kept.length;
-    if (this.pendingBytes >= PART_BYTES) this.flush();
+    if (this.over || this.failure !== undefined) return;
+    try {
+      const kept = chunk.slice();
+      this.fresh.push(kept);
+      this.pending.push(kept);
+      this.pendingBytes += kept.length;
+      if (this.pendingBytes >= PART_BYTES) this.flush();
+    } catch (error) {
+      this.failure = { error };
+    }
   }
 
-  /** The chunks that came since the last call. */
+  /** The chunks that came since the last call; throws the error of one that could not be kept. */
   take(): readonly Uint8Array[] {
+    if (this.failure !== undefined) throw this.failure.error;
     const fresh = this.fresh;
     this.fresh = [];
     return fresh;
@@ -109,8 +117,8 @@ export interface FirstRead<T> {
 
 /**
  * The file inflated under its plain name, in one pass with `scan` when one is given; undefined when its name is plain. Throws
- * the engine's sentence when the data is not of the named compression (or is cut short, or empty), and InflatedTooLargeError
- * once more than `maxBytes` bytes have come out. A scan that fails does not end the inflation: the file is inflated to its
+ * the engine's sentence when the data is not of the named compression (or is cut short, or empty), InflatedTooLargeError
+ * once more than `maxBytes` bytes have come out, and InputMemoryError when the page has no memory for its bytes. A scan that fails does not end the inflation: the file is inflated to its
  * end, so that an error of the file is still the one reported, and the source can be read again with another reader.
  */
 export async function inflateAndScan<T>(file: File, inflater: FileInflater, options: InflateOptions<T> = {}): Promise<FirstRead<T> | undefined> {
@@ -132,18 +140,18 @@ export async function inflateAndScan<T>(file: File, inflater: FileInflater, opti
       for (let start = 0; start < file.size; start += SLICE_BYTES) {
         signal?.throwIfAborted();
         const end = Math.min(start + SLICE_BYTES, file.size);
-        const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
+        const bytes = await pageMemory(async () => new Uint8Array(await file.slice(start, end).arrayBuffer()));
         for (let at = 0; at < bytes.length; at += PUSH_BYTES) {
           await inflation.push(bytes.subarray(at, at + PUSH_BYTES));
           checkLimit();
-          yield* collector.take();
+          yield* await pageMemory(() => collector.take());
         }
         onRead?.(end, file.size);
       }
       signal?.throwIfAborted();
       await inflation.end();
       checkLimit();
-      yield* collector.take();
+      yield* await pageMemory(() => collector.take());
     } catch (error) {
       failure = { error };
       throw error;
@@ -159,7 +167,7 @@ export async function inflateAndScan<T>(file: File, inflater: FileInflater, opti
   const scanned = scan === undefined ? undefined : await settled(scan(chunks, signal));
   while (failure === undefined && (await pass.next()).done !== true);
   if (failure !== undefined) throw (failure as { readonly error: unknown }).error;
-  const plain = new File(collector.finish(), inflation.plainName, { type: 'text/plain' });
+  const plain = await pageMemory(() => new File(collector.finish(), inflation.plainName, { type: 'text/plain' }));
   return scanned === undefined ? { file: plain } : { file: plain, scanned };
 }
 

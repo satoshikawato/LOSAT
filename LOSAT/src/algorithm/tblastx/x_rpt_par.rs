@@ -161,6 +161,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                         hsp.hit.s_idx as usize,
                     ),
                     &config,
+                    None,
                 )?;
             }
             // `~CBlastTabularInfo` of the query's report flushes the stream.
@@ -215,6 +216,7 @@ fn format_chunk(
             query_ids,
             crate::algorithm::common::tabular::printed_id(subject_ids, hsp.hit.s_idx as usize),
             config,
+            None,
         )?;
     }
     Ok(buffer)

@@ -121,6 +121,35 @@ for (const { form, name, range, bytes } of FORMS) {
   });
 }
 
+test('two inputs that the check reads in more than one piece, given together, are both accepted, and a query given with them too', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine checks no text of this size in time: the engine build runs this test');
+  // The check reads 64 MiB at once (data-service.ts CHECK_PIECE_BYTES): each file holds a little more, in 65 records of 1 MiB.
+  const directory = test.info().outputPath();
+  mkdirSync(directory, { recursive: true });
+  const paths = ['one.fna', 'two.fna'].map((name) => join(directory, name));
+  try {
+    for (const [i, path] of paths.entries()) {
+      const line = `${letters('ACGT', i + 1, 1023)}\n`;
+      const file = openSync(path, 'w');
+      for (let record = 0; record < 65; record++) writeSync(file, `>f${i}r${record}\n${line.repeat(1024)}`);
+      closeSync(file);
+    }
+    await openSearch(page);
+    await program(page, 'blastn');
+    await page.getByTestId('subject-files').setInputFiles(paths);
+    await page.getByTestId('query-files').setInputFiles({ name: 'q.fna', mimeType: 'text/plain', buffer: Buffer.from('>q\nACGTACGTTGCAACGTAGCTAGCT\n') });
+    await settled(page, 'query');
+    for (const i of [0, 1]) {
+      await settled(page, 'subject', i);
+      await expect(page.getByTestId(`subject-source-${i}`)).toHaveAttribute('data-status', 'ready');
+      await expect(page.getByTestId(`subject-source-${i}-check`)).toContainText('Accepted by the BLASTN engine: 65 records');
+    }
+    await expect(page.getByTestId('query-source-0-check')).toContainText('Accepted by the BLASTN engine: 1 record');
+  } finally {
+    for (const path of paths) rmSync(path, { force: true });
+  }
+});
+
 test('an input of more FASTA text than the browser can search says so and what to do', async ({ page }) => {
   // One byte over the limit, all but the first record a hole of the file: refused by its size, before any byte is read.
   const directory = test.info().outputPath();

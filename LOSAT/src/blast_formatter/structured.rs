@@ -69,7 +69,7 @@ use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
-use crate::report::serial::asn_types::compact::CompactValue;
+use crate::report::serial::asn_types::compact::CompactValues;
 use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -432,7 +432,7 @@ enum HeldSet {
     /// the flushing object's scope asks the earlier objects' query Bioseqs for
     /// ([`EarlierStore::found`]).
     Kept {
-        aligns: Vec<(u16, CompactValue)>,
+        aligns: CompactValues,
         query: HeldQuery,
         ids: Box<[ParsedSeqId]>,
     },
@@ -3324,7 +3324,7 @@ impl HeldValues {
         let mut values = HeldValues::default();
         for report in held {
             if let HeldSet::Kept { aligns, .. } = &report.set {
-                let set = aligns.iter().map(|(ty, align)| (*ty, align.expand()));
+                let set = (0..aligns.len()).filter_map(|at| aligns.get(at));
                 values.sets.push(set.collect());
                 values.located.push(report.query.location.is_some());
             }
@@ -3420,7 +3420,7 @@ impl HeldValues {
 #[derive(Default)]
 struct EarlierStore {
     obj1: Option<usize>,
-    values: Vec<(u16, CompactValue)>,
+    values: CompactValues,
     index: ScopeIndex,
     more: FxHashMap<u64, Vec<usize>>,
     /// The query data sources added after object 1's ([`ScopeSources`]), in order, each by the
@@ -3457,7 +3457,7 @@ impl EarlierStore {
         self.index_bioseqs(bioseqs);
         self.values.extend(bioseqs.iter().map(|bioseq| {
             let value = bioseq.value();
-            (value.ty, CompactValue::compact(value.value))
+            (value.ty, value.value)
         }));
         base
     }
@@ -3536,11 +3536,12 @@ impl EarlierStore {
         at.sort_unstable();
         at.dedup();
         let obj1 = self.obj1.unwrap_or(0);
-        let values = (at
-            .iter()
-            .filter_map(|&p| Some((p, self.values.get(p.checked_sub(obj1)?)?))))
-        .map(|(p, (ty, value))| (p, *ty, value.expand()))
-        .collect();
+        let values = (at.iter())
+            .filter_map(|&p| {
+                let (ty, value) = self.values.get(p.checked_sub(obj1)?)?;
+                Some((p, ty, value))
+            })
+            .collect();
         (EarlierFound { at, values }, table)
     }
 }
@@ -4219,10 +4220,7 @@ fn kept_set(
     (scope, places): (&ScopeBioseqs<'_, '_>, &KeptPlaces<'_, '_>),
 ) -> HeldSet {
     let kept = prune_seqalign_len(set, hitlist, |_, _| {}).unwrap_or(set.len());
-    let aligns = set[..kept]
-        .iter()
-        .map(|align| (align.ty, CompactValue::compact(align.value)))
-        .collect();
+    let aligns = CompactValues::of(set[..kept].iter().map(|align| (align.ty, align.value)));
     let mut ids = Vec::new();
     align_ids(&set[..kept], ungapped, &mut ids);
     let ids = ids.into_iter().cloned().collect();

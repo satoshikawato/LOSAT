@@ -1965,3 +1965,62 @@ fn the_setup_reads_a_subject_from_the_first_added_that_holds_its_best_id() {
         none()
     );
 }
+
+/// The query and subject Bioseqs and the Seq-aligns of every object of every archive of
+/// `tests/blast_formatter/in`, all kept in one holder, expand to themselves with their types, and
+/// the Bioseqs' Seq-ids read as before.
+#[test]
+fn the_fixture_archives_bioseqs_and_seq_aligns_expand_to_themselves() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_types::{compact::CompactValues, view::V};
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in");
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .expect("the fixtures")
+        .map(|entry| entry.expect("a fixture").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "asn"))
+        .collect();
+    paths.sort();
+    let (mut bioseqs, mut aligns) = (0, 0);
+    for path in paths {
+        let text = std::fs::read(&path).expect("an archive");
+        let mut input = &text[..];
+        let Ok(mut reader) = open_archive_reader(&mut input) else {
+            continue;
+        };
+        // The objects up to one that does not read (some fixtures are refused archives).
+        let mut objects = Vec::new();
+        while let Some((Ok(archive), _)) = reader.next_archive() {
+            objects.extend(archive.search.ok().flatten());
+        }
+        let mut compact = CompactValues::default();
+        let mut kept: Vec<V<'_>> = Vec::new();
+        for search in &objects {
+            let from = kept.len();
+            let queries = search.request.queries.bioseqs();
+            let subjects = search.request.subject.bioseqs();
+            kept.extend(queries.into_iter().chain(subjects).map(Bioseq::value));
+            bioseqs += kept.len() - from;
+            let before = kept.len();
+            kept.extend(search.results.alignments());
+            aligns += kept.len() - before;
+            compact.extend(kept[from..].iter().map(|value| (value.ty, value.value)));
+        }
+        assert_eq!(compact.len(), kept.len(), "{}", path.display());
+        for (at, value) in kept.iter().enumerate() {
+            let (ty, expanded) = compact.get(at).expect("a value kept");
+            assert!(
+                ty == value.ty && expanded == *value.value,
+                "{} value {at}",
+                path.display()
+            );
+            if ty == named::BIOSEQ {
+                let ids = Bioseq::of(V::new(ty, &expanded))
+                    .ids()
+                    .eq(Bioseq::of(*value).ids());
+                assert!(ids, "{} value {at}", path.display());
+            }
+        }
+        assert!(compact.get(kept.len()).is_none());
+    }
+    assert!(bioseqs > 1000 && aligns > 1000, "{bioseqs} {aligns}");
+}

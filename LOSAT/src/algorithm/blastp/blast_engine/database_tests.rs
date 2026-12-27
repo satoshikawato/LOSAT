@@ -3898,14 +3898,22 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 /// - The domain section's `Hit` of the dual record that `-db` (`dlz/pg`) does not hold: the row
 ///   above again; and that of `pdbdomkh`, whose own load throws, so that a holder in `-db`, which
 ///   NCBI's scope then does not ask, does not count (`pdbdualdom` with `pdbdualmh`).
+/// - The `Hit`'s own record where it has an id of another handle, by which the run can load it:
+///   `dlz/dg`'s `lcl|777 ^A gi|777` (OID 1), which the loader does not serve for `gi|777` (NCBI
+///   BLAST+ 2.17.0 with a dual record of the lines `pdb|1AB1|A` (chain 321) and `pdb|1AB2|A`, and a
+///   `-db` that holds `pdb|1AB2|A` alone: the first query's `-db` `Hit` has the domain loader load
+///   the record by that id, and the section's load of `pdb|1AB1|A` then throws, rc 2).
 ///
 /// The catch stays where no other sequence holds the id (`pdbdualdomn`, `pdbdualdom`: the record
 /// that the lookup gives is no other holder; `pdbdualx`, whose OID 2 has the id alone: the loader's
 /// lookup of its one id gives the dual record, whose load throws, so that no run loads it (NCBI
 /// BLAST+ 2.17.0, `-db pdbdualx -rpsdb pdbdualdomn`, OID 2's letters before the domain `Hit`'s
-/// query: `qdn Unknown 0 2.14e-150`, rc 0); `dlz/dg`: nor is the `Hit`'s own record `lcl|777 ^A
-/// gi|777`, which the loader does not serve for `gi|777`), and where the run loads no Bioseq
-/// (outfmt 8, `slen` alone, with no PSSM).
+/// query: `qdn Unknown 0 2.14e-150`, rc 0); LOSAT leaves it out because the index of `pdbdualx`
+/// lists that record under chain C alone, `pdb|1ab1|c`, where `other_holder` does not look), and
+/// where the reports show nothing that a load of the id gives: the domain section's in outfmt 8
+/// and in a table of `slen` alone, whatever PSSM the run makes, and with the prefetch in a table
+/// that reads nothing of the subject, not in one of `slen` alone; the main report's in those
+/// formats with no PSSM.
 #[test]
 fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     use crate::blastinput::app::Program;
@@ -4002,14 +4010,15 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
             )
             .map(|(shown, ordinals)| shown.len() + ordinals.len())
     };
-    let refused = |error: anyhow::Error, place: &str| {
+    let refused_for = |error: anyhow::Error, (oid, place): (u32, &str)| {
         let words = error.to_string();
         let expected = format!(
-            "has a Seq-align id that sequence 2 of {place} also holds (deltablast \
+            "has a Seq-align id that sequence {oid} of {place} also holds (deltablast \
              -show_domain_hits"
         );
         assert!(words.contains(&expected), "{words}");
     };
+    let refused = |error: anyhow::Error, place: &str| refused_for(error, (2, place));
     let (of_domain, of_main) = ("the domain database (-rpsdb)", "-db");
     for outfmt in ["15", "5", "6 qseqid sseqid slen evalue"] {
         let off = (outfmt, Some(0));
@@ -4027,11 +4036,11 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
             let error = section(&run(outfmt, false), databases, &[1], off).unwrap_err();
             refused(error, of_domain);
         }
-        for databases in [
-            (&alone, &main_without),
-            (&two_handles, &main_gi),
-            (&throws, &main_held),
-        ] {
+        // The `Hit`'s own record, which has an id of another handle.
+        let databases = (&two_handles, &main_gi);
+        let error = section(&run(outfmt, false), databases, &[1], off).unwrap_err();
+        refused_for(error, (1, of_domain));
+        for databases in [(&alone, &main_without), (&throws, &main_held)] {
             let caught = section(&run(outfmt, false), databases, &[1], off).unwrap();
             assert!(caught.is_empty(), "{outfmt}");
         }
@@ -4063,13 +4072,20 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     refused(error, of_domain);
     let caught = section(&run("15", false), (&alone, &main), &[1, 2], on).unwrap();
     assert_eq!(caught, [1]);
-    // Formats that load no Bioseq (`LoaderAnswers::bioseq_loads`), without and with a PSSM's reads.
+    // Formats that load no Bioseq, without and with a PSSM's reads, which are of the main report's
+    // subjects alone (`LoaderAnswers::main_reads`, `LoaderAnswers::section_reads`).
     for outfmt in ["8", "6 qseqid slen"] {
         let off = (outfmt, Some(0));
-        let caught = section(&run(outfmt, false), (&held, &main), &[2, 1], off).unwrap();
-        assert_eq!(caught, [1], "{outfmt}");
-        let error = section(&run(outfmt, true), (&held, &main), &[2, 1], off).unwrap_err();
-        refused(error, of_domain);
+        for pssm_reads in [false, true] {
+            let answers = run(outfmt, pssm_reads);
+            let caught = section(&answers, (&held, &main), &[2, 1], off).unwrap();
+            assert_eq!(caught, [1], "{outfmt}");
+            for databases in [(&held, &main_without), (&throws_held, &main)] {
+                let answers = run(outfmt, pssm_reads);
+                let caught = section(&answers, databases, &[1], off).unwrap();
+                assert!(caught.is_empty(), "{outfmt}");
+            }
+        }
         let databases = (&main_held, &main);
         for databases in [databases, (&held, &main)] {
             let shown = main_report(&run(outfmt, false), databases, outfmt).unwrap();
@@ -4077,13 +4093,15 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
             let error = main_report(&run(outfmt, true), databases, outfmt).unwrap_err();
             refused(error, of_domain);
         }
-        for databases in [(&held, &main_without), (&throws_held, &main)] {
-            let caught = section(&run(outfmt, false), databases, &[1], off).unwrap();
-            assert!(caught.is_empty(), "{outfmt}");
-            let error = section(&run(outfmt, true), databases, &[1], off).unwrap_err();
-            refused(error, of_domain);
-        }
     }
+    // The prefetch loads the id, which a table of `slen` alone shows and one that reads nothing of
+    // the subject does not (NCBI BLAST+ 2.17.0, `-db dlz/pg -rpsdb pdbdualdomh`, one round).
+    let on = ("6 qseqid slen", None);
+    let error = section(&run(on.0, false), (&held, &main_without), &[1], on).unwrap_err();
+    refused(error, of_domain);
+    let on = ("6 qseqid evalue", None);
+    let caught = section(&run(on.0, false), (&held, &main_without), &[1], on).unwrap();
+    assert!(caught.is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173

@@ -2170,8 +2170,8 @@ fn search(
         .collect();
     // The `run_local` call of a command (a search of `-db`, line WQA D12a: `run_database` with the
     // run's application settings and databases) into outputs: its result and the ordinals of the
-    // queries that it searched (`searched_queries`). The search of the formats and the archive's
-    // run alone (below) are its calls.
+    // queries that it searched (`searched_queries`). The search of the formats and the runs
+    // alone of a format or the archive (below) are its calls.
     let mut run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| {
         let query_loc = match &command {
             Commands::Blastp(args) => args.query_loc.as_deref(),

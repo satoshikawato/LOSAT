@@ -532,38 +532,36 @@ fn a_tblastx_call_opens_its_database_once() {
 
 // The runs alone of the formats that a call's search cannot serve
 // (`ReportOutputs::search_formats_alone`) read the call's held database (line LIB-SESSION `Held`):
-// the call of `diverge.rs`'s K10, whose search fails for the run, so that each of its five formats
-// takes its run alone, opens the database once for its six searches. That test compares what each
-// format writes with its command line alone.
+// the call of `diverge.rs`'s K12, whose search fails for the run after its opening
+// (`PRE_FETCH_SEQS_LIMIT`, `check_prefetch_environment`), so that each of its four formats takes
+// its run alone, opens the database once for its five searches. That test compares what each
+// format writes with its command line alone. (K10's call opens it again: a search refused right
+// after its opening, before it starts, gives no database back.)
 #[test]
 fn the_runs_alone_of_a_calls_formats_read_its_one_opening() {
     let test = "the_runs_alone_of_a_calls_formats_read_its_one_opening";
-    if !lib_child_support::in_child(module_path!(), test, &[]) {
+    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "abc")]) {
         return;
     }
     let argv = [
         "losat",
-        "blastn",
+        "blastx",
         "-db",
-        "tests/db_search/dbcounts/l0",
+        "tests/db_search/bslice",
         "-query",
-        "tests/db_search/taxfilter/q.fna",
-        "-task",
-        "blastn",
-        "-dbsize",
-        "100000",
+        "tests/db_search/bslice_q.fna",
     ];
-    let formats = ["6 qseqid", "6", "7", "11", "0"].map(|outfmt| (outfmt, true));
+    let formats = ["11", "6", "7", "0"].map(|outfmt| (outfmt, true));
     let mut opened = 0;
     let searched = searches(|| {
         [opened, _] = openings(|| {
             let called = super::support::search_owned(&argv, &formats, false, None, None);
             assert_eq!(called.result, Ok(()));
             let refused = called.refused.iter().map(Option::is_some);
-            assert!(refused.eq([false, false, false, true, false]));
+            assert!(refused.eq([false, true, true, true]));
         });
     });
-    assert_eq!((opened, searched), (1, 6));
+    assert_eq!((opened, searched), (1, 5));
 }
 
 /// The openings of the calls of `CALLS` of `program` against `db` (once and as a `-db` of two
@@ -957,8 +955,9 @@ fn a_tblastn_call_opens_its_database_once() {
 // stream (each report as its format alone); the object manager's exception ends each search after
 // the opening, as the query joins the scope (`PsiSearch::joins_scope`), and the same with the
 // stream failed (the error is a line feed). The search that failed gives the database back, and
-// the call goes on to outfmt 0's search, whose error comes first in the call. Until then each of
-// the two searches opened the database.
+// the call goes on to outfmt 0's search, whose error comes first in the call. Each search that
+// fails is made again as its format's run alone (`ReportOutputs::search_formats_alone`), on the
+// same database: four searches. Until then each search opened the database.
 #[test]
 fn a_tblastn_call_of_a_pssm_opens_its_database_once() {
     let test = "a_tblastn_call_of_a_pssm_opens_its_database_once";
@@ -1001,7 +1000,8 @@ fn a_tblastn_call_of_a_pssm_opens_its_database_once() {
         let mut opened = [0; 2];
         let searched = searches(|| opened = openings(|| called = Some(run(&["0", "6"]))));
         assert_eq!(opened[0], 1, "{name}: the call opens the database once");
-        assert_eq!(searched, 2, "{name}: the call is two searches");
+        let expected = if stop.is_some() { 4 } else { 2 };
+        assert_eq!(searched, expected, "{name}: the searches of the call");
         let called = called.expect("the call ran");
         let Some(stop) = stop else {
             let alone = [pairwise.unwrap(), tabular.unwrap()].concat();

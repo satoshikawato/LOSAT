@@ -6392,7 +6392,7 @@ fn resolve_db_list(
 }
 
 /// `run_local_database` from the taxid or seqid list on, of the call's arguments `args`, which it
-/// leaves to the call (`run_local_database_call`: a format's search alone copies them).
+/// leaves to the call (`run_local_database_call`).
 fn search_database(
     args: &mut BlastpArgs,
     query_records: &[FastaRecord],

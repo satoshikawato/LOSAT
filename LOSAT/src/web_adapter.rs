@@ -915,8 +915,8 @@ pub fn blastn_report_counts(
     crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
 }
 
-// The databases of a run, which its searches (one per format group, and an archive's alone) share:
-// the first search opens the database of `-db`, and each later one reads it, as the searches of a
+// The databases of a run, which its searches (one per format group, and each run alone of a format
+// or an archive) share: the first search opens the database of `-db`, and each later one reads it, as the searches of a
 // library call do. A run makes one (`Default`), of the one argv whose database it holds.
 pub use crate::api::held::HeldDatabases as RunDatabases;
 

@@ -414,7 +414,7 @@ fn web_call(
     use losat::web_adapter::{
         run_database, run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn,
         run_local_tblastx, Commands, FormatOutput, FormatRefusal, OutputSink, PairwiseHit,
-        ReportOutputs, RunDatabases,
+        ReportOutputs, RunDatabases, RunFiles,
     };
     let name = program.name();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();

@@ -1,4 +1,5 @@
-- losat library and pylosat: a call that searches a database now opens it once. The query batches of `run_batches` and pylosat's
+- losat library and pylosat: a call that searches a database now opens it once (again
+  only after a search that is refused before it starts). The query batches of `run_batches` and pylosat's
   `Search.batches`, the output formats that need a search of their own (`-num_alignments` with formats
   0 and 6, for example) and the searches of an archive read that one opening, where each opened the
   database again.

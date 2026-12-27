@@ -2655,6 +2655,24 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "in which NCBI BLAST+ writes a second heading",
     },
+    // The name that only a sequence of the first query's hit holds, which no table and no alignment
+    // loads there (review r8 H1 of #2271).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_name_np0",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_name_np0sh3",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
     // An archive whose Seq-align's query id names a query sequence of the other molecule than
     // its subjects (line RG-F3 item L2Q, hand-made: a BLASTP Seq-align of a nucleotide query row
     // with a query letter alone, a BLASTN Seq-align of a protein query row with a subject letter

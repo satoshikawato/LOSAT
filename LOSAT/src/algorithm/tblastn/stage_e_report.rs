@@ -997,14 +997,14 @@ pub(super) fn render(
                             batch_starts,
                         )
                     });
-                    // Of the queries `queries`, whose reports write the records `parsed`.
-                    let refuse = |queries: std::ops::Range<usize>,
+                    // Of the queries that `asks` names, whose reports write the records `parsed`.
+                    let refuse = |asks: &dyn Fn(usize) -> bool,
                                   parsed: &[Option<
                         Arc<crate::report::db_subject::ParsedSubject>,
                     >]| {
                         crate::algorithm::common::database::refuse_described_lines(
                             query_records.len(),
-                            |q_idx| match queries.contains(&q_idx) {
+                            |q_idx| match asks(q_idx) {
                                 true => reported_ranks(q_idx),
                                 false => Vec::new(),
                             },
@@ -1016,7 +1016,7 @@ pub(super) fn render(
                             program,
                         )?;
                         crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                            queries.clone(),
+                            (0..query_records.len()).filter(|&q_idx| asks(q_idx)),
                             reported_ranks,
                             |q_idx| {
                                 let ranks = described(view, q_idx);
@@ -1031,8 +1031,9 @@ pub(super) fn render(
                                 // the nucleotide sequence's, line RG-KB X7-3 PR-D review D2b); a
                                 // sequence whose record is a holder's, in every batch
                                 // (`ReportedFinds::holds_other`) or in this query's
-                                // (`scoped_records`), stays refused (line DBID hr2dl D-6, as every
-                                // program's).
+                                // (`scoped_records`: there also the sequence's own, where the
+                                // other batches write none), stays refused (line DBID hr2dl D-6, as
+                                // every program's).
                                 crate::algorithm::common::database::pairwise_unshown_ranks(
                                     ranks,
                                     |rank| {
@@ -1051,14 +1052,21 @@ pub(super) fn render(
                             program,
                         )
                     };
-                    // One record of each subject in every report, else each query's own places
-                    // (`scoped_records`; as BLASTP's `held_records`).
-                    if scoped_records.is_empty() {
-                        return refuse(0..query_records.len(), &reported.parsed);
-                    }
-                    (0..query_records.len()).try_for_each(|q_idx| {
+                    // The queries whose reports write the records in the subjects' places, in one
+                    // call (each call reads every reported record once), then each query with
+                    // records of its batch alone (`scoped_records`) with those of its own scope.
+                    let mut apart: Vec<usize> = scoped_list
+                        .iter()
+                        .map(|&((q_idx, _), _)| q_idx as usize)
+                        .collect();
+                    apart.dedup();
+                    refuse(
+                        &|q_idx| apart.binary_search(&q_idx).is_err(),
+                        &reported.parsed,
+                    )?;
+                    apart.iter().try_for_each(|&q_idx| {
                         refuse(
-                            q_idx..q_idx + 1,
+                            &|asked| asked == q_idx,
                             &scoped_records.parsed_of(&reported.parsed, q_idx),
                         )
                     })

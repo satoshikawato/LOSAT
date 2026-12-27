@@ -509,22 +509,23 @@ impl TblastnDatabase {
     /// The sequences that the prefetch of a query batch whose final hit lists are `hitlists`
     /// (subjects named by rank, `reported_subjects`) reads: those with HSPs in them (the protein
     /// query has no strand), or, as its reports read them where the prefetch is off, those whose
-    /// rows read them (`rows`, `reads_subject`).
+    /// rows read them (`rows`, `reads_subject`); each with its rank.
     fn prefetch_subjects<'s>(
         reported: &'s ReportedSubjects,
         hitlists: &'s [KappaResultHitList],
         rows: SubjectFetch,
-    ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
+    ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
         hitlists
             .iter()
             .flat_map(KappaResultHitList::lists)
             .filter(move |list| reads_subject(list, rows))
             .map(|list| {
                 let rank = list.oid as usize;
-                shared::PrefetchSubject::unflipped(
+                let subject = shared::PrefetchSubject::unflipped(
                     reported.ordinals[rank],
                     reported.parsed_subject(rank),
-                )
+                );
+                (rank, subject)
             })
     }
 
@@ -544,6 +545,7 @@ impl TblastnDatabase {
             // TBLASTN's prefetched set is its reported set.
             move |_, hitlists, loads| {
                 Self::prefetch_subjects(reported, hitlists, loads.reported_rows())
+                    .map(|(_, subject)| subject)
             },
         )
     }
@@ -553,7 +555,11 @@ impl TblastnDatabase {
     /// texts of the sequences with HSPs in them, then the warning where the prefetch fails at a
     /// subject whose lookup fails (the protein query has no strand); the stop of the batch of
     /// `queries`, after the batches before, `before` (read only where the batch stops; the outfmt
-    /// 5 reports before it, `shared::PrefetchQueries::after_xml_reports`).
+    /// 5 reports before it, `shared::PrefetchQueries::after_xml_reports`). Each subject is read
+    /// with what this batch's prefetch gives for it in the run's one walk
+    /// (`shared::PrefetchSubject::given`): its place holds the record of the batches that write
+    /// no other (`ReportedSubjects::scoped`), which can be the empty handle where this batch
+    /// reads the sequence itself.
     pub(super) fn batch_prefetch(
         &self,
         reported: &ReportedSubjects,
@@ -565,7 +571,8 @@ impl TblastnDatabase {
             &self.db,
             &self.taxdb,
             Self::loaded_subjects(reported, before),
-            Self::prefetch_subjects(reported, hitlists, SubjectFetch::Every),
+            Self::prefetch_subjects(reported, hitlists, SubjectFetch::Every)
+                .map(|(rank, subject)| subject.given(&reported.loads, (queries.batch, rank))),
             PROGRAM,
             queries,
         )
@@ -1117,11 +1124,14 @@ pub(super) struct ReportedSubjects {
 }
 
 /// The record of a holder that the reports of some query batches only write for the subject of
-/// rank `rank` (`ReportedSubjects::scoped`), as BLASTP's `ShownRecords::scoped`: the scopes of
-/// those batches (`HitLoads::scope_of`, ascending), the holder's Bioseq, whether its identities are
-/// counted again on its letters (as `ReportedSubjects::recounted`), and the letters and length
-/// that the reports read of it there (as a rank's `stores` and `placements`: its letters at the
-/// subject's places, empty where no report reads them and no recount).
+/// rank `rank` (`ReportedSubjects::scoped`), as BLASTP's `ShownRecords::scoped`. The holder is
+/// another database sequence, or the subject itself where the other batches write no record of it
+/// (`Unknown`: an earlier load of the run registered the sequence for its own Seq-align id,
+/// `HitLoad::Shown` of its own ordinal id). The fields: the scopes of those batches
+/// (`HitLoads::scope_of`, ascending), the holder's Bioseq, whether its identities are counted
+/// again on its letters (as `ReportedSubjects::recounted`), and the letters and length that the
+/// reports read of it there (as a rank's `stores` and `placements`: its letters at the subject's
+/// places, empty where no report reads them and no recount).
 pub(super) struct ScopedSubject {
     pub(super) rank: usize,
     pub(super) scopes: Vec<u32>,

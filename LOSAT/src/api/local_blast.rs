@@ -952,7 +952,8 @@ pub struct ReportedSubject {
 /// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
 /// for the subject, whose rows the reports read from that query's Bioseq, or (tblastn with query
 /// batches) the database sequence whose record the scope of that query's batch alone holds for
-/// the subject's Seq-align id (its holder in that batch only; a holder of every batch is the
+/// the subject's Seq-align id (its holder in that batch only, which is the subject itself where
+/// the reports of the other batches write no record of it; a holder of every batch is the
 /// subject's `ReportedSubject` already).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundSubject {
@@ -1095,9 +1096,9 @@ pub trait FormatObserver {
     // Seq-align's id, a query's where the scope holds one of that id.
     /// The pairs of the final hit list (`ReportOutputs::hits`) whose subjects the reports write
     /// with another sequence's record (`FoundSubject`): a query that the scope finds for the
-    /// subject, or (tblastn with query batches) a holder of the query's batch alone, whose ids and
-    /// lengths the tables write for them. The call comes once, with `ReportOutputs::hits` only, and
-    /// only from a search with such pairs.
+    /// subject, or (tblastn with query batches) a holder of the query's batch alone (which can be
+    /// the subject itself, `FoundSubject`), whose ids and lengths the tables write for them. The
+    /// call comes once, with `ReportOutputs::hits` only, and only from a search with such pairs.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546

@@ -5734,7 +5734,7 @@ fn display_id_scope_of<'s>(
 /// `ref|XX_000009.1|`; line RG item X7-3 b-6b, CI fix f1). The reported subjects' records are
 /// the written ones (`parsed`), with no holders placed after them.
 pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -5759,8 +5759,8 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
-/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
-/// of query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
+/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's
+/// query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
 /// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
 /// `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
@@ -5781,7 +5781,7 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// generated id (`ParsedSubject::display_id_is_local`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_display_ids_of_queries<'s>(
-    queries: std::ops::Range<usize>,
+    queries: impl IntoIterator<Item = usize>,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     (parsed, held): (
@@ -6834,7 +6834,7 @@ impl<'d> ShownHolders<'d> {
     /// `description_line_refusal`). Those about another sequence's record (the positive list, the
     /// UTF8String, the taxonomy texts, a generated id) are not asked where the holder is the
     /// subject's own record, whose blob the batch's prefetch reads without a lookup
-    /// ([`PrefetchSubject::own_load`]; TBLASTN and BLASTX give the prefetch the record itself).
+    /// ([`PrefetchSubject::own_load`]; BLASTX gives the prefetch the record itself).
     pub(crate) fn shown(
         &self,
         loads: crate::report::db_subject::ScopeLoads<'_>,
@@ -6857,11 +6857,11 @@ impl<'d> ShownHolders<'d> {
         // (`HitLoad::Placed`). What another sequence's record would change (its Seq-ids under a
         // positive list, the values where a generated id finds a query, the texts of its load) is
         // not asked of it: NCBI loads its own blob without the lookup, and so does LOSAT's
-        // prefetch (`PrefetchSubject::own_load`; TBLASTN and BLASTX give the prefetch the record
-        // itself), so no text of the sequence that the lookup gives is written there; the subject
-        // for whose id it was loaded is checked with this record as its holder. In a batch without
-        // the prefetch, BLASTP, psiblast, BLASTN and TBLASTX still read by the lookup and can write
-        // a text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
+        // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
+        // no text of the sequence that the lookup gives is written there; the subject for whose id
+        // it was loaded is checked with this record as its holder. In a batch without the prefetch,
+        // BLASTP, psiblast, BLASTN, TBLASTN and TBLASTX still read by the lookup and can write a
+        // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;
         let record = self.holder_record(holder)?;

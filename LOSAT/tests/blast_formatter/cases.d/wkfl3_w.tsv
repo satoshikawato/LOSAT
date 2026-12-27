@@ -1,0 +1,10 @@
+# Rows of review 10, causes H, I and D (line RG-F3, ad-RG-F3-114, item FIXB2, 2026-12-27): qheld: object 3's rows name as their query the Seq-id that object 1's query location bound to a -subject Bioseq; qsubj: one object whose Seq-align names gb AB000021.1 as its query, which a -subject Bioseq holds and the query Bioseq gb AB000021 does not; qsubj2: that scope as object 2, whose query id two copies of the -subject Bioseqs hold (the HSP is the catch's); heldtie: object 2's held rows name a Seq-id that two of its query Bioseqs hold alike, but object 3 holds it too and the flush conflicts; otherver, dbver: object 1's location gb AB000021.1, of a -subject Bioseq or of the database, does not answer the query Bioseq gb AB000021 of a later object, whose handle is another. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/r10/fixb2/freeze.py.
+wkfl3_qheld_15	-archive in/wkfl3_qheld.asn -outfmt 15
+wkfl3_qsubj_0	-archive in/wkfl3_qsubj.asn -outfmt 0
+wkfl3_qsubj_6	-archive in/wkfl3_qsubj.asn -outfmt 6
+wkfl3_qsubj_7	-archive in/wkfl3_qsubj.asn -outfmt 7
+wkfl3_qsubj_15	-archive in/wkfl3_qsubj.asn -outfmt 15
+wkfl3_qsubj2_15	-archive in/wkfl3_qsubj2.asn -outfmt 15
+wkfl3_heldtie_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_heldtie.asn -outfmt 15
+wkfl3_otherver_15	-archive in/wkfl3_otherver.asn -outfmt 15
+wkfl3_dbver_15	-archive in/wkfl3_dbver.asn -outfmt 15

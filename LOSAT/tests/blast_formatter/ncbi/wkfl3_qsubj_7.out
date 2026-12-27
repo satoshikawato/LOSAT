@@ -1,0 +1,7 @@
+# BLASTP 2.17.0+
+# Query: AB000021 qV
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB000021.1	NX123	98.095	105	2	0	1	105	1	105	3.35e-75	204
+# BLAST processed 1 queries

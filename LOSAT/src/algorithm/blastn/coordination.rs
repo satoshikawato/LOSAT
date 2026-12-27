@@ -19,6 +19,7 @@ use super::lookup::{
     build_db_word_counts, build_disc_mb_lookup_kept, build_na_lookup, build_pv_direct_lookup,
     build_two_stage_lookup_kept, x_mb_lut_keep, NaLookupTable, PvDirectLookup, TwoStageLookup,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::{FastaRecord, InputRecord};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -788,7 +789,7 @@ pub(crate) fn build_lookup_tables<R: InputRecord>(
     query_masks: &[Vec<MaskedInterval>],
     query_offsets: &[i32],
     subjects: &[R],
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
     approx_table_entries: usize,
     x_keep: Option<&std::sync::Arc<x_mb_lut_keep::Keep>>,
     x_scan_letters: Option<u64>,

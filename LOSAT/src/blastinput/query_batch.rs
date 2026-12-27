@@ -308,6 +308,11 @@ pub(crate) struct BatchCount {
     /// What the count read of the records of the batch being counted (since `next_batch` began
     /// it or `take_counted` took the one before), for the batch's scope in `QueryScopes`.
     batch: CountedBatch,
+    /// Once a record is counted otherwise than the own keys of the ids alone count it
+    /// (`QueryScope::meetings`), so that the batches that they alone would cut are not the count's
+    /// from there on: with the batch's span, every record since that record's batch began, by its
+    /// keys (`by_key`). Empty with the run's span, whose keys are one scope's whatever the cuts.
+    keyed: Option<Box<QueryScope>>,
 }
 
 /// What a `BatchCount` read of the records of one batch, its one reader, for the batch's scope in
@@ -402,6 +407,7 @@ impl BatchCount {
             batch_first: None,
             met_before: false,
             batch: CountedBatch::default(),
+            keyed: None,
         }
     }
 
@@ -473,6 +479,7 @@ impl BatchCount {
         };
         let record = (number, length);
         let past_another = self.scope.handles.past_another_handle();
+        let by_key = self.by_key(believed, by_key, record);
         let batch = &mut self.batch;
         let other_form = if batch.unexplained {
             self.scope
@@ -528,7 +535,62 @@ impl BatchCount {
         if read != RecordRead::NEW {
             batch.reads.push((place, read));
         }
+        self.note_keyed(meets, by_key, (counted, skipped));
         counted
+    }
+
+    /// `by_key`, how the record `record` (its number and its letters) with the ids `believed` meets
+    /// the scope by the own keys alone, once the batches that these would cut are not the count's
+    /// (`keyed`, to which it adds the record): as one that does not tell its earlier record
+    /// (`Meets::Repeat` of several) also where it is the record of a pair whose batch the cuts
+    /// leave open, one in part an earlier record's, or longer than that.
+    fn by_key(
+        &mut self,
+        believed: &BelievedIds,
+        by_key: Meets,
+        (_, length): (usize, usize),
+    ) -> Meets {
+        let Some(keyed) = self.keyed.as_deref_mut() else {
+            return by_key;
+        };
+        let mut met = by_key;
+        if self.span == QueryScopeSpan::Batch {
+            let (_, of_run) =
+                keyed.meetings(None, believed, &self.handles, self.program, &mut Vec::new());
+            let number = keyed.next_record();
+            keyed.records += 1;
+            keyed.add_after_refusal(None, &believed.ids, &self.handles, (number, length));
+            if matches!(of_run, Meets::Other | Meets::Repeat { first: None }) {
+                return Meets::Repeat { first: None };
+            }
+            met = of_run;
+        }
+        match met {
+            Meets::Repeat {
+                first: Some((_, first)),
+            } if length > first => Meets::Repeat { first: None },
+            _ => by_key,
+        }
+    }
+
+    /// Notes that the cuts part (`keyed`) at the record just counted, which met its scope as
+    /// `meets`, and by the own keys alone as `by_key`: where these count another number of letters
+    /// than `counted`, and in BLASTN, whose batch sizes follow its searches, where they read other
+    /// letters.
+    fn note_keyed(&mut self, meets: Meets, by_key: Meets, (counted, skipped): (usize, bool)) {
+        let Meets::Repeat {
+            first: Some((_, first)),
+        } = by_key
+        else {
+            return;
+        };
+        let parts = by_key != meets && (first != counted || self.program == "BLASTN");
+        if parts && !skipped && self.keyed.is_none() {
+            self.keyed = Some(Box::new(match self.span {
+                QueryScopeSpan::Batch => self.scope.clone(),
+                QueryScopeSpan::Run => QueryScope::default(),
+            }));
+        }
     }
 
     /// What the count read of the records counted since the batch began (`CountedBatch`), for
@@ -602,6 +664,9 @@ impl BatchCount {
     /// settles their ids (`QueryIndex::settle`), else the run's scope of `QueryScopes` takes the
     /// count's part of the batch (`take_counted`).
     pub(crate) fn end_batch(&mut self) {
+        if let Some(keyed) = self.keyed.as_deref_mut() {
+            keyed.index.settle();
+        }
         match self.span {
             QueryScopeSpan::Batch => self.close_batch_scope(),
             QueryScopeSpan::Run if self.alone => self.scope.index.settle(),
@@ -2117,11 +2182,13 @@ impl SubjectFinds {
             // SAM's target lines that LOSAT does not follow: refused, the first query's.
             let sam = sam && scopes.is_some_and(|scopes| scopes.sam_unsure(subject, &ids_of));
             // Reports of the Seq-align id alone look no record up: each query is itself, but for
-            // its type where an info has two (`report::query_bioseq::check` refuses the record).
+            // its type where an info has two: followed only where no report shows the record, as
+            // by the own keys alone the later query finds it again.
             if looks_none_up && bound.is_none() && (later.is_some() || display.is_some()) {
                 if scopes.is_some_and(QueryScopes::has_unfollowed_ids) {
                     resolved.finds.push(index);
                     resolved.named.push(subject.alignment_id().clone());
+                    resolved.unshown.push(index);
                 }
                 continue;
             }
@@ -3513,12 +3580,13 @@ impl QueryScopes {
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
         for believed in subjects.into_iter().flatten() {
-            types.note(&believed.ids);
+            types.note(&believed.ids, false);
         }
         self
     }
 
-    /// Notes the Seq-ids of the database sequences `reported` that the run reports (`types`), or
+    /// Notes the Seq-ids of every definition line of the database sequences `reported` that the run
+    /// reports (`types`; NCBI reads the lines of a sequence that it loads), or
     /// LOSAT's refusal of a run read by what the handles alone tell (`handles_decide`) in which an
     /// info has two types. Of any other run nothing is read here: a program whose loop reads
     /// a batch after the reports of the one before gives those of all batches so far (`reported`),
@@ -3532,8 +3600,8 @@ impl QueryScopes {
             return Ok(());
         }
         let mut types = self.lock_types();
-        for subject in reported {
-            types.note(subject.bioseq_ids());
+        for line in reported.into_iter().flat_map(|subject| subject.deflines()) {
+            types.note(&line.ids, false);
         }
         drop(types);
         if self.handles_read {
@@ -4186,11 +4254,14 @@ impl QueryScopes {
             "the count's refusals name the scopes' name, its part of the batch comes with it"
         );
         {
+            // DUST asks the scope for each id of a masked query without its name too
+            // (`dust_binds`), which makes the info of a named id.
+            let named = matches!(self.query_masks, QueryMasks::Reads { .. });
             let types = self.types.get_mut();
             let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
             for (believed, _, _) in batch_records.clone() {
                 let ids = believed.map_or(&[][..], |believed| &believed.ids);
-                types.note(ids);
+                types.note(ids, named);
                 if ids.len() > 1 && self.doubled.is_none() {
                     self.doubled = crate::seqid::relation::doubled_id(ids).cloned();
                 }

@@ -3259,6 +3259,30 @@ fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
     }
     let beside = [longer, b">lcl|o c\nMKVL\n"].concat();
     assert_eq!(refusal("BLASTP", run, embl, &[named, &beside]), None);
+    // Review RVPPOG K2: the own keys count the later query of a pair by the earlier one's letters,
+    // so that a query of the next batch may be in the pair's batch by them.
+    let part: &[u8] = b">gi|7|gb|KCW91010.1|KCNB c\nMKV\n";
+    let pair_of = |letters: &str| {
+        format!(">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNA b\n{letters}\n").into_bytes()
+    };
+    for (letters, refuses) in [("MK", true), ("MKVL", false)] {
+        let refused = refusal("BLASTP", batch, b"", &[&pair_of(letters), part, embl]);
+        assert_eq!(refused.is_some(), refuses, "{letters}");
+    }
+    // Review RVPPOG K3: DUST makes the info of a query's id with a name too.
+    let named_embl: &[u8] = b">emb|KCW91009.1|KCNA d\nMKVL\n";
+    for (masks, refuses) in [
+        (super::QueryMasks::None, false),
+        (
+            super::QueryMasks::Reads {
+                then_repeats: false,
+            },
+            true,
+        ),
+    ] {
+        let mut scopes = QueryScopes::new(batch, "BLASTN").with_query_masks(masks);
+        assert_eq!(read(&mut scopes, &[named_embl, split]).is_some(), refuses);
+    }
     // A record with one Seq-id twice, which NCBI's reader drops (a repeat of an earlier one: alone
     // it is refused as before the handles).
     let doubled: &[u8] = b">gb|KCW91010.1|emb|KCW91010.1| e\nMK\n";

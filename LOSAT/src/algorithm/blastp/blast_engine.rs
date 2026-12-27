@@ -13048,7 +13048,7 @@ fn check_subject_finds(
         &BlastpReports<'_>,
         &mut [crate::api::local_blast::FormatOutput<'_>],
     ),
-    can_show: bool,
+    (can_show, mut seen): (bool, crate::report::query_bioseq::FoundShown),
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
     let Some(scopes) = reports.query_scopes else {
         return Ok(None);
@@ -13086,7 +13086,6 @@ fn check_subject_finds(
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
     // The finds that the reports told, each with the end of its batch's input records.
     let mut told = Vec::new();
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
@@ -14979,8 +14978,8 @@ fn prefetch_call<'a>(
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    // item X7-6, `ResolvedBlastpArgs::subject_finds`): the check of each reported pair
-    // (`check_subject_finds`), whose finds the reports read as a database search's.
+    // item X7-6, `ResolvedBlastpArgs::subject_finds`), whose finds the reports read as a database's.
+    let seen = crate::report::query_bioseq::FoundShown::of_run(outputs);
     let subject_seen = match args.subject_finds.as_deref() {
         Some(finds) => check_subject_finds(
             finds,
@@ -14990,7 +14989,7 @@ fn prefetch_call<'a>(
             &args,
             &requested_formats,
             (reports, &mut outputs.formats[..]),
-            ranges.query_input.range_length.is_none(),
+            (ranges.query_input.range_length.is_none(), seen),
         )?,
         None => None,
     };

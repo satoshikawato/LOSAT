@@ -888,7 +888,8 @@ impl FoundShown {
         Self::default().with_hit_records(outputs.hits.is_some())
     }
 
-    fn with_hit_records(mut self, collected: bool) -> Self {
+    /// With `collected`: the caller collects the hit records ([`Self::of_run`]).
+    pub(crate) fn with_hit_records(mut self, collected: bool) -> Self {
         self.hit_records = collected;
         self
     }

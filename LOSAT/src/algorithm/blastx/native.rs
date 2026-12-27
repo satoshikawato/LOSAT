@@ -1059,6 +1059,7 @@ fn run_inner(
                         &options,
                         &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
                     ),
+                    Default::default(),
                 )
                 .inspect_err(drop_held)?;
                 report::render_queries(
@@ -1490,11 +1491,11 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     queries: &[FastaRecord],
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     (options, refusals): (&super::args::ResolvedOptions, &mut R),
+    mut seen: crate::report::query_bioseq::FoundShown,
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{
         check, per_format, FormatWalk, FoundWriters, Named, QueryRecordRef, ReportedHsps, SeenRun,
     };
-    let mut seen = crate::report::query_bioseq::FoundShown::default();
     let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
     else {
         return Ok(seen);

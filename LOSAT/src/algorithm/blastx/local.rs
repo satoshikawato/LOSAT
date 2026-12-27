@@ -1109,6 +1109,7 @@ fn write_run(
                         .as_ref()
                         .map(|scopes| scopes.numbered_from(queries_before)),
                     (search_options, &mut *refusals),
+                    crate::report::query_bioseq::FoundShown::default().with_hit_records(wants_hits),
                 )?
             }
             _ => Default::default(),

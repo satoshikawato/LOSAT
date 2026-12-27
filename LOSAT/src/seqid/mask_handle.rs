@@ -406,13 +406,17 @@ pub(crate) struct PackedGenbankFamily {
 /// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
 /// a `mask_info_key` across two alternatives).
 pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
+    (id.textseq())
+        .filter(|text| text.name.is_none() && text.release.is_none())
+        .and_then(|_| nameless_genbank_family(id))
+}
+
+/// `packed_genbank_family` of `id` without its name and release.
+fn nameless_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
     let text = match id {
         ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => text,
         _ => return None,
     };
-    if text.name.is_some() || text.release.is_some() {
-        return None;
-    }
     let acc = text.accession.as_deref()?;
     let (prefix_len, digits) = textseq_packed_split(acc)?;
     let mut prefix = [0u8; 7];
@@ -440,9 +444,15 @@ pub(crate) struct InfoTypes {
 }
 
 impl InfoTypes {
-    pub(crate) fn note(&mut self, ids: &[ParsedSeqId]) {
+    /// Notes the ids `ids` of a record; `named`: also those with a name or release, by their ids
+    /// without it.
+    pub(crate) fn note(&mut self, ids: &[ParsedSeqId], named: bool) {
         for id in ids {
-            let Some(info) = packed_genbank_family(id) else {
+            let family = match named {
+                true => nameless_genbank_family(id),
+                false => packed_genbank_family(id),
+            };
+            let Some(info) = family else {
                 continue;
             };
             let first = *self.first.entry(info).or_insert(id.alternative());

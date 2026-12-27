@@ -408,6 +408,7 @@ impl ArchiveBatch<'_> {
                 self.options,
                 &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
             ),
+            Default::default(),
         )
         .map(|_| ())
     }

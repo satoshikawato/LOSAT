@@ -158,8 +158,8 @@ pub struct ResolvedMask {
     pub(crate) before: std::sync::Arc<std::sync::OnceLock<EarlyScan>>,
     /// The first scanned sequence, by ordinal id, whose masks or length
     /// `ResolvedMask::check_losat_limits` could not read: the ones after it are not checked, so
-    /// BLASTN's search, which ends with that read error, does not scan them (shared by the clones
-    /// of the masking).
+    /// BLASTN's search does not scan them and ends with an error (shared by the clones of the
+    /// masking).
     pub(crate) unread: std::sync::Arc<std::sync::OnceLock<u32>>,
 }
 

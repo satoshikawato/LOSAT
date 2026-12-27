@@ -169,10 +169,10 @@ pub(super) struct PrelimBatch<'a> {
     pub(super) subject_besthit: bool,
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
     /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
-    /// sequence's search reads, and the kind), and the first error of those reads by ordinal id (the batch returns it after
-    /// the preliminary stage). The same cell holds the chunk-merge refusals
-    /// (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of initial
-    /// hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
+    /// sequence's search reads, and the kind), and the first error of those reads by ordinal id
+    /// (the batch returns it after the preliminary stage). The same cell holds the chunk-merge
+    /// refusals (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of
+    /// initial hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
     pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
@@ -1164,14 +1164,14 @@ pub(super) type ErrorCell = std::sync::Mutex<Option<(ErrorAt, anyhow::Error)>>;
 /// No NCBI counterpart: keeps `error`, met at `at`, in the batch's error cell
 /// (`PrelimBatch::db_mask_error`) unless it holds one met at a smaller `ErrorAt` (an earlier
 /// subject by ordinal id, or an earlier chunk of the same subject), so that the error reported is
-/// the first the one-thread search meets whatever order the threads take. The one-thread loop
-/// stops a subject at its first refused merge, while the threads search a batch of its chunks
-/// before they merge them, so the out-of-memory report of a later chunk can come first; by
-/// subject alone the report of such a subject would change with the thread count. No two errors
-/// have one `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends
-/// the subject before its chunks, and a subject's chunks start at increasing offsets, but for hard
-/// ranges that start in one byte of packed letters (`next_hard_chunk`), where every chunk but the
-/// last holds fewer than 4 letters, less than a word, so it has no hits and no error.
+/// the first the one-thread search meets whatever order the threads take. The one-thread loop stops
+/// a subject at its first refused merge, while the threads search a batch of its chunks before they
+/// merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
+/// report of such a subject would change with the thread count. No two different errors have one
+/// `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends the subject
+/// before its chunks, and a subject's chunks start at increasing offsets, but for hard ranges that
+/// start in one byte of packed letters (`next_hard_chunk`), where every chunk but the last holds
+/// fewer than 4 letters, less than a word, so it has no hits and no error.
 pub(super) fn record_first_error(error_cell: &ErrorCell, at: ErrorAt, error: anyhow::Error) {
     let mut first = error_cell.lock().expect("the error cell is not poisoned");
     if first.as_ref().is_none_or(|(smallest, _)| at < *smallest) {

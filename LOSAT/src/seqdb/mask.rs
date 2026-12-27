@@ -877,11 +877,12 @@ impl SeqDb {
     /// sequence's place in the database ([`MaskedSequence`]). No NCBI
     /// counterpart: a check of the masks before the search for LOSAT's refusals
     /// (`blastinput::db_mask`, series NP, M4a-2b), with either mask option. The masks are read
-    /// 4,096 sequences at a time (`SeqDb::read_mask_block`), and a sequence whose masks do not
-    /// read there alone: one damaged entry fails the whole read. One whose masks or length cannot
-    /// be read ends the walk without a finding, as the search ends with that read error, and
-    /// `unread` gets its ordinal id; one that the search does not scan (`scanned`, by OID: a
-    /// MegaBLAST index's volume, whose masks are read for its hits alone) is passed over.
+    /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks do not read
+    /// there is read alone (a damaged entry fails the rest of its block). One whose masks or
+    /// length cannot be read ends the walk without a finding, and `unread` gets its ordinal id: a
+    /// search that reads it ends with that error. Passed over are a sequence that the search does
+    /// not scan (`scanned`, by OID: a MegaBLAST index's volume, whose masks are read for its hits
+    /// alone) and one of a length of 0 or less, which the search skips.
     pub fn first_searched_masks<T>(
         &self,
         algo_id: i32,
@@ -997,6 +998,14 @@ impl SeqDb {
                     Ok(Some(found)) => {
                         return Some((sequence.oid, volume.base().to_path_buf(), found))
                     }
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+                    // (cited above): a sequence without a positive length is skipped.
+                    Err(())
+                        if !scanned(oid)
+                            || (!protein
+                                && volume
+                                    .nucleotide_letters_len(vol_oid, oid)
+                                    .is_ok_and(|letters| letters <= 0)) => {}
                     Err(()) => {
                         *unread = Some(seq_ordinal);
                         return None;

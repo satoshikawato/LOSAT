@@ -1823,8 +1823,8 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
 }
 
 // A sequence whose masks cannot be read ends the check, which keeps its ordinal id: the search ends
-// with that read error, as NCBI's. One that the search does not scan (a volume that a MegaBLAST index
-// covers) is passed over: the sequences after it are searched, so they are checked.
+// with that read error, as NCBI's. One that the search does not scan (a volume that a MegaBLAST
+// index covers) is passed over: the sequences after it are searched, so they are checked.
 #[test]
 fn a_mask_that_cannot_be_read_ends_the_check_where_the_search_reads_it() {
     let dir = crate::utils::test_dir::TempDir::unique("db-mask-damaged");

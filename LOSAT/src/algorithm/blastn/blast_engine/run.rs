@@ -12888,22 +12888,21 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
 // `SubjectScratch::db_masks`)
 /// The ranges of database sequence `s_idx` (length `s_len_full`) of a search with `-db_soft_mask`
-/// or `-db_hard_mask` (the masking `mask`): the complement of its stored
-/// masks, read with the masks of its block (`BlastnDatabase::seq_ranges_into`) into the worker's
-/// buffer, as its soft ranges (`-db_soft_mask`), or as its hard ranges in the worker's
-/// `db_hard_split` (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`,
-/// blast_engine.c:162-176: NCBI's are the full range, which only its "no chunking" branch reads
-/// and LOSAT's hard chunks never do, `next_hard_chunk`); the caller gives the soft ranges' buffer
-/// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error
-/// goes to `error_cell` at the sequence's ordinal id and offset 0
-/// (`prelim_subject::record_first_error`: the first, which the batch returns after the
-/// preliminary stage), and `None` ends the sequence's search. So does a sequence after the one at
-/// which the check before the search stopped (`ResolvedMask::unread`): its masks are not checked, and
-/// the run ends with the read error of the one before it, or with this one's. Out of line and cold: the
-/// per-sequence path of a search without the options only tests them.
+/// or `-db_hard_mask` (the masking `mask`): the complement of its stored masks, read with the masks
+/// of its block (`BlastnDatabase::seq_ranges_into`) into the worker's buffer, as its soft ranges
+/// (`-db_soft_mask`), or as its hard ranges in the worker's `db_hard_split`
+/// (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`, blast_engine.c:162-176: NCBI's
+/// are the full range, which only its "no chunking" branch reads and LOSAT's hard chunks never do,
+/// `next_hard_chunk`); the caller gives the soft ranges' buffer back after the sequence's chunks
+/// and ends the hard ones (`HardSplitState::end`). A read error goes to `error_cell` at the
+/// sequence's ordinal id and offset 0 (`prelim_subject::record_first_error`: the first, which the
+/// batch returns after the preliminary stage), and `None` ends the sequence's search. A sequence
+/// after the one at which the check before the search stopped (`ResolvedMask::unread`) is not
+/// searched, as its masks were not checked: the cell gets the read error of that one's masks at its
+/// ordinal id, so the run ends as NCBI's, which reads the masks in the order of the ids. Out of
+/// line and cold: the per-sequence path of a search without the options only tests them.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     mask: &crate::blastinput::db_mask::ResolvedMask,
@@ -12914,11 +12913,24 @@ fn read_db_seq_ranges(
     error_cell: &prelim_subject::ErrorCell,
 ) -> Option<Vec<(i32, i32)>> {
     if let Some(&unread) = mask.unread.get().filter(|&&unread| s_idx as u32 > unread) {
-        let error = anyhow::anyhow!(
-            "LOSAT did not search database sequence {s_idx}: the masks or the length of sequence \
-             {unread} could not be read before the search"
-        );
-        prelim_subject::record_first_error(error_cell, (s_idx as u32, 0), error);
+        let (at, error) = match database.sequence_masks(
+            unread,
+            mask.id,
+            &mut subject_scratch.db_masks,
+            crate::algorithm::common::database::search_read_error_of,
+        ) {
+            Err(error) => (unread, error),
+            // Its length did not read (its own search reports that first), or the file changed.
+            Ok(_) => (
+                s_idx as u32,
+                anyhow::anyhow!(
+                    "LOSAT did not search the database sequence of ordinal id {s_idx}: the masks \
+                     or the length of the one of ordinal id {unread} could not be read before the \
+                     search"
+                ),
+            ),
+        };
+        prelim_subject::record_first_error(error_cell, (at, 0), error);
         return None;
     }
     let hard = mask.is_hard();

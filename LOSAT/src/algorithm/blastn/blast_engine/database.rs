@@ -1261,8 +1261,9 @@ impl BlastnDatabase {
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone
     /// (a block of one sequence in `masks`), with the reader's errors as `error` reports them
-    /// (`stored_masks`): those of the letters of a hard-masked search's fetch.
-    fn sequence_masks<'m>(
+    /// (`stored_masks`): those of the letters of a hard-masked search's fetch, and those of the
+    /// sequence at which the check before the search stopped (`read_db_seq_ranges`).
+    pub(super) fn sequence_masks<'m>(
         &self,
         ordinal: u32,
         algo_id: i32,

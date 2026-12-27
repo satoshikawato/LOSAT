@@ -46,7 +46,7 @@
 //! candidates after its batches); the argument that the calls, their order and the table are the
 //! per-hit loop's is in `x_seed_fused`'s module header. They run only with a value of
 //! `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW` where LOSAT_X_BXCROSS's cell test does not
-//! (`LOSAT_X_BXCROSS=0`, or a CPU without POPCNT). Until 2026-11-02 they had a switch and a rule of
+//! (`LOSAT_X_BXCROSS=0`). Until 2026-11-02 they had a switch and a rule of
 //! their own (LOSAT_X_BXDEFER, LOSAT_X_BXDEFERMIN at 7 hits per used cell), and those places fused
 //! tables from 9 hits per used cell; no default table reached the rule, as 9 is above 7, and every
 //! CPU with AVX2 has POPCNT.

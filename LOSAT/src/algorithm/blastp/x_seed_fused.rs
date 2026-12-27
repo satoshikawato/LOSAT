@@ -42,8 +42,8 @@
 //!   that reaches it takes the per-hit loop (`XDiagMode::in_range`).
 //!
 //! `LOSAT_X_BPDIAG` is a switch of the strict set: on unless it is `0`.
-//! Without AVX2
-//! (another architecture, or an x86-64 CPU without it) the switch keeps the per-hit loop, except
+//! Without AVX2 and POPCNT
+//! (another architecture, or an x86-64 CPU without them) the switch keeps the per-hit loop, except
 //! where LOSAT_X_BPCELL128's 128-bit batches run (below; WebAssembly, x86-64 with SSSE3, SSE4.1 and
 //! POPCNT): the
 //! scalar batch was slower than the per-hit loop on both machines it was timed on (2026-10-14,
@@ -86,7 +86,7 @@
 //! diagonal: the hits of one cell lie on distinct entries, above) it is tested in parts, each part
 //! the hits before the first one that repeats an earlier one's entry of the part, as a batch whose
 //! other lanes repeat the part's first hit. A batch loads its entries, stores their new values (the
-//! lanes of `x_batch_avx2_at` with a subject offset per lane) and calls the closure for its
+//! lanes of `x_batch_avx2` with a subject offset per lane) and calls the closure for its
 //! candidates in lane order, all before the next batch loads. The fewer than eight hits left at the
 //! end of the subject go one after the other through [`x_test_hit`], each candidate called at once;
 //! those left when a chunk is tested move to the front of the stage, before the hits staged next.
@@ -189,7 +189,7 @@
 //! but without AVX2, which ran the per-hit loop on every table before (`XDiagMode::W128`,
 //! `x_scan_cells_w128`, `x_cell_w128`). A cell's hits go in batches of eight, each the test of
 //! eight lanes of LOSAT_X_BXCROSS128's kernel (`x_batch_lanes` with `XCrossW128`, every lane at
-//! the cell's subject offset, so its lane formulas are the AVX2 batch's, `x_batch_avx2_at`); a
+//! the cell's subject offset, so its lane formulas are `x_batch_avx2`'s, LOSAT_X_BPDEFER=0's batch); a
 //! batch's candidates are called at once, in lane order ([`x_call_candidates`], as `x_cell_avx2`
 //! calls them); the fewer than eight hits after the last batch are tested one after the other,
 //! with LOSAT_X_BPHITBF's branch-free test where the per-hit loop takes it ([`XHitBf::new`] once
@@ -1217,16 +1217,6 @@ where
         prefetch: X_PREFETCH_DISTANCE,
     };
     let table = &mut XDiagTable::new(diag_array, diag_mask);
-    #[cfg_attr(
-        not(any(
-            target_arch = "x86_64",
-            all(target_arch = "wasm32", target_feature = "simd128")
-        )),
-        expect(
-            clippy::infallible_destructuring_match,
-            reason = "the `Cross` and `Cross128` variants exist on x86_64 and wasm32 simd128 only, so elsewhere `Diag` is the only pattern"
-        )
-    )]
     let mode = match mode {
         XCellTest::Diag(mode) => mode.in_range(diag_offset, subject_length),
         #[cfg(target_arch = "x86_64")]
@@ -3474,11 +3464,11 @@ where
     left
 }
 
-/// EXPERIMENT (LOSAT_X_BXCROSS): the test of [`x_batch_avx2_at`] for eight lanes with a subject
+/// EXPERIMENT (LOSAT_X_BXCROSS): the test of [`x_batch_avx2`] for eight lanes with a subject
 /// offset each (`s`, lane `i` the subject offset of the hit at `lane_coords[i]`), with the kernel
 /// `Kn` ([`XCrossKernel::lanes_mark`] without the marker): reads the eight entries, stores their
 /// new values and returns the candidate lanes (bit `i` = lane `i`). The lane formulas are
-/// `x_batch_avx2_at`'s with the broadcast subject offset replaced by `s`:
+/// `x_batch_avx2`'s with the broadcast subject offset replaced by `s`:
 /// `subject_plus_offset = s + diag_offset`, `written = (s + diag_offset) & X_LAST_HIT_MASK`,
 /// `diff = s - (last - diag_offset)`. Every load comes before every store, so lanes with the same
 /// coordinate and subject offset (the repeated lanes of [`x_cross_window`]) read the same value
@@ -4154,7 +4144,7 @@ unsafe fn x_scan_cells_w128<const BRANCH_FREE: bool, K: XCell, F>(
 
 /// EXPERIMENT (LOSAT_X_BPCELL128): the hits of one cell (subject offset `s`) in batches of eight,
 /// each the test of eight lanes of the 128-bit kernel ([`x_batch_lanes`] with [`XCrossW128`],
-/// LOSAT_X_BXCROSS128's batch, every lane at `s`: the lane formulas of [`x_batch_avx2_at`]), its
+/// LOSAT_X_BXCROSS128's batch, every lane at `s`: the lane formulas of [`x_batch_avx2`]), its
 /// candidates called in lane order at once ([`x_call_candidates`], as [`x_cell_avx2`] calls them);
 /// the fewer than eight hits after the last batch one after the other, with `bf`
 /// ([`XHitBf::test`], then [`x_test_hit`] for a flag-1 entry or a candidate: LOSAT_X_BPHITBF's

@@ -104,7 +104,7 @@ fn blastp(
 }
 
 /// Checks one search's `[TIMING] x_bpdiag` line: `LOSAT_X_BPDIAG_SIMD=0` runs the scalar batch,
-/// otherwise the AVX2 batch where this CPU has AVX2 (`avx2-defer` when the search runs with
+/// otherwise the AVX2 batch where this CPU has AVX2 and POPCNT (`avx2-defer` when the search runs with
 /// `LOSAT_X_BPDEFER` on, `defer`); where it has not, the 128-bit
 /// batches of `LOSAT_X_BPCELL128` where it has SSSE3, SSE4.1 and POPCNT, and the per-hit loop
 /// (nothing counted) elsewhere. A batched run has tested cells and passed candidates on.
@@ -113,7 +113,8 @@ fn check_counts(counts: &[DiagCounts], simd: &str, defer: bool, what: &str) {
     let c = &counts[0];
     #[cfg(target_arch = "x86_64")]
     let (avx2, w128) = (
-        std::arch::is_x86_feature_detected!("avx2"),
+        std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("popcnt"),
         std::arch::is_x86_feature_detected!("ssse3")
             && std::arch::is_x86_feature_detected!("sse4.1")
             && std::arch::is_x86_feature_detected!("popcnt"),

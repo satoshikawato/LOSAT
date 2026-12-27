@@ -20,8 +20,8 @@ fn entry_of(raw: u32) -> DiagStruct {
 }
 
 /// The modes this machine runs: the per-hit test (the reference), the scalar batch and, with
-/// AVX2, the AVX2 batches (blastp's and blastx's, LOSAT_X_BXCROSS's among them where the CPU
-/// also has POPCNT, with its calls deferred, LOSAT_X_BXCROSSDEFER, and not).
+/// AVX2 and POPCNT, the AVX2 batches (blastp's and blastx's, LOSAT_X_BXCROSS's among them, with
+/// its calls deferred, LOSAT_X_BXCROSSDEFER, and not).
 fn cell_modes() -> Vec<XCellTest> {
     #[allow(unused_mut)]
     let mut modes = vec![XDiagMode::PerHit, XDiagMode::Scalar];
@@ -30,7 +30,7 @@ fn cell_modes() -> Vec<XCellTest> {
         modes.push(XDiagMode::Avx2);
         modes.push(XDiagMode::Avx2Defer);
     } else {
-        eprintln!("no AVX2 on this CPU: the AVX2 batch is not compared");
+        eprintln!("no AVX2 and POPCNT on this CPU: the AVX2 batch is not compared");
     }
     #[cfg(any(
         target_arch = "x86_64",
@@ -335,13 +335,13 @@ fn run_cells(
             #[cfg(target_arch = "x86_64")]
             XDiagMode::Avx2 => {
                 assert!(x_avx2_available());
-                // SAFETY: the CPU has AVX2 (asserted above).
+                // SAFETY: the CPU has AVX2 and POPCNT (asserted above).
                 counted += unsafe { x_cell_avx2(hits, *s, &mut table, test, &mut candidate) };
             }
             #[cfg(target_arch = "x86_64")]
             XDiagMode::Avx2Defer => {
                 assert!(x_avx2_available());
-                // SAFETY: the CPU has AVX2 (asserted above).
+                // SAFETY: the CPU has AVX2 and POPCNT (asserted above).
                 counted += unsafe {
                     x_cell_avx2_overlap(hits, *s, &mut table, test, &mut candidate, &mut buffer)
                 };
@@ -414,13 +414,16 @@ fn distinct_offsets(seed: &mut u64, size: usize, n: usize, base: i32) -> Vec<i32
         .collect()
 }
 
+/// The last diagonal offset from which 5,000 letters stay below 2^30 (`XDiagMode::in_range`).
+const NEAR_LIMIT: i32 = (1 << 30) - 5_001;
+
 /// Diagonal offsets with sums past 2^30 (the 31-bit field truncates) and past 2^31 - 1 (the
 /// i32 sum wraps) for subject offsets up to a few thousand.
 const DIAG_OFFSETS: [i32; 7] = [
     40,
     1_000,
-    // The sums of subject offsets below 5,000 end just below 2^30.
-    (1 << 30) - 5_000,
+    // The sums of subject offsets up to 5,000 end just below 2^30.
+    NEAR_LIMIT,
     (1 << 30) - 600,
     (1 << 30) + 77,
     i32::MAX / 4,
@@ -549,7 +552,7 @@ fn batched_cells_equal_the_per_hit_test_at_every_edge_of_the_test() {
 #[test]
 fn the_overlapped_batches_equal_the_per_hit_test() {
     if !x_avx2_available() {
-        eprintln!("no AVX2 on this CPU: the overlapped batches are not compared");
+        eprintln!("no AVX2 and POPCNT on this CPU: the overlapped batches are not compared");
         return;
     }
     /// The calls for `cells` with hits of type `H`; each cell's hits are followed by eight values
@@ -572,7 +575,7 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
         for (s, hits) in cells {
             let padded: Vec<H> = hits.iter().copied().chain(1990..1998).map(hit).collect();
             let hits = &padded[..hits.len()];
-            // SAFETY: the CPU has AVX2 (checked by the test); eight values follow the hits.
+            // SAFETY: the CPU has AVX2 and POPCNT (checked by the test); eight values follow the hits.
             counted += unsafe {
                 x_cell_avx2_overlap(hits, *s, &mut table, test, &mut candidate, &mut buffer)
             };
@@ -583,7 +586,7 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
     let mut seed = 0x0e41a_u64;
     let size = 2048usize;
     let mask = (size - 1) as i32;
-    let mut calls = 0;
+    let (mut calls, mut near) = (0, 0);
     for (window, word_size) in [(40, 3), (4, 3), (2, 2), (1, 0)] {
         for diag_offset in DIAG_OFFSETS {
             for n in (0..=40).chain([64, 333, 1024]) {
@@ -627,10 +630,12 @@ fn the_overlapped_batches_equal_the_per_hit_test() {
                     assert!(at.is_none(), "{n} {what} hits {test:?}: entry {at:?}");
                 }
                 calls += want.len();
+                near += usize::from(diag_offset == NEAR_LIMIT) * want.len();
             }
         }
     }
     assert!(calls > 1000, "the tables must give candidates: {calls}");
+    assert!(near > 100, "and just below 2^30: {near}");
 }
 
 // No NCBI counterpart: the bound of LOSAT's choice of the cell test.
@@ -1100,7 +1105,7 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
     let mut calls = 0;
     // The diagonal offset after the last subject, less the start.
     let span: usize = subjects.iter().map(|s| s.len() + window as usize).sum();
-    // The second start is the last from which every subject is below 2^30.
+    // The second start keeps every subject below 2^30.
     for start in [
         window,
         (1 << 30) - 1 - span as i32,
@@ -1192,6 +1197,80 @@ fn batched_scans_of_real_lookup_tables_equal_the_per_hit_scan() {
         }
     }
     assert!(calls > 100, "the subjects must give candidates: {calls}");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552 (cited at `x_test_hit`)
+/// The scan of blastp, psiblast and deltablast ([`x_scan_two_hit`], with the cell test it chooses)
+/// equals the per-hit scan below 2^30 and across it, on entries an extension left with the flag:
+/// past 2^30 such an entry reads back negative, and the hit resets it.
+#[test]
+fn the_scan_with_its_own_cell_test_equals_the_per_hit_scan_across_two_to_the_thirtieth() {
+    fn check<K: XCell>(
+        lookup: &BlastAaLookupTable<K>,
+        subjects: &[Vec<u8>],
+        (size, mask, window): (usize, i32, i32),
+    ) -> usize {
+        let mut reset = 0;
+        for diag_offset in [window, NEAR_LIMIT, (1 << 30) - 20, (1 << 30) + 77] {
+            for subject in subjects {
+                let mut buffer = subject.clone();
+                buffer.push(0);
+                let mut left = DiagStruct::default();
+                left.set_flag(1);
+                left.set_last_hit(diag_offset.wrapping_add(20));
+                let left = left.raw_bits();
+                let mut want_table = vec![entry_of(left); size];
+                let mut got_table = want_table.clone();
+                let (mut want, mut got): (Vec<Call>, Vec<Call>) = (Vec::new(), Vec::new());
+                let test = XDiagTest {
+                    diag_offset,
+                    window,
+                    word_size: 3,
+                    prefetch: 0,
+                };
+                scan_subject(
+                    (PER_HIT, 0, false),
+                    lookup,
+                    &buffer,
+                    subject.len(),
+                    &mut XDiagTable::new(&mut want_table, mask),
+                    test,
+                    &mut |q: i32, s: i32, last_hit: i32, diff: i32, entry: &mut DiagStruct| {
+                        want.push((q, s, last_hit, diff, entry.raw_bits()));
+                        extend(q, s, entry, diag_offset);
+                    },
+                );
+                x_scan_two_hit(
+                    lookup,
+                    &buffer,
+                    subject.len(),
+                    &mut got_table,
+                    mask,
+                    diag_offset,
+                    window,
+                    3,
+                    |q, s, last_hit, diff, entry| {
+                        got.push((q, s, last_hit, diff, entry.raw_bits()));
+                        extend(q, s, entry, diag_offset);
+                    },
+                );
+                assert_eq!(got, want, "{diag_offset}: candidate calls");
+                let bits = |t: &[DiagStruct]| t.iter().map(|e| e.raw_bits()).collect::<Vec<_>>();
+                assert!(
+                    bits(&got_table) == bits(&want_table),
+                    "{diag_offset}: tables"
+                );
+                if diag_offset == (1 << 30) - 20 {
+                    reset += want_table.iter().filter(|e| e.raw_bits() != left).count();
+                }
+            }
+        }
+        reset
+    }
+    let (table32, table16, subjects, diagonals) = tables_of_both_widths();
+    let reset = check(&table32, &subjects, diagonals);
+    assert!(reset > 100, "hits must reset entries past 2^30: {reset}");
+    assert_eq!(check(&table16, &subjects, diagonals), reset);
 }
 
 /// The query set of the tests of the table of 16-bit hits, its tables of 32 and 16 bits (cells

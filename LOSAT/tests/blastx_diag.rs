@@ -451,8 +451,8 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
 
 /// The cell test this machine runs with LOSAT_X_BXCROSS (the default): the AVX2 batches where the
 /// CPU has AVX2 and POPCNT, with LOSAT_X_BXCROSSDEFER=`defer` (`0`: the calls at once); otherwise
-/// LOSAT_X_BXCROSS128's 128-bit batches where it has SSSE3, SSE4.1 and POPCNT; otherwise blastp's
-/// AVX2 batches where it has AVX2 and `LOSAT_X_BXDIAG` has a value; the per-hit loop elsewhere.
+/// LOSAT_X_BXCROSS128's 128-bit batches where it has SSSE3, SSE4.1 and POPCNT; the per-hit
+/// loop elsewhere.
 fn cross_mode(defer: &str) -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
@@ -469,9 +469,6 @@ fn cross_mode(defer: &str) -> &'static str {
             && std::arch::is_x86_feature_detected!("sse4.1")
         {
             return CROSS128;
-        }
-        if std::arch::is_x86_feature_detected!("avx2") {
-            return "avx2-defer";
         }
     }
     let _ = defer;
@@ -517,10 +514,11 @@ fn has_cross128() -> bool {
 }
 
 /// The cell test this machine runs with LOSAT_X_BXCROSS=0 and a value of `LOSAT_X_BXDIAG`: blastp's
-/// AVX2 batches (LOSAT_X_BPDEFER's), the per-hit loop without AVX2.
+/// AVX2 batches (LOSAT_X_BPDEFER's), the per-hit loop without AVX2 and POPCNT.
 fn blastp_mode() -> &'static str {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("popcnt")
+    {
         return "avx2-defer";
     }
     "per-hit"

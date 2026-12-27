@@ -321,7 +321,8 @@ impl StaleQuery {
     /// What the report's lookup of its query finds in the scope `scope` of the object whose table
     /// is `table`: a location's Seq-id is one that the `-subject` Bioseqs hold (`location`).
     fn looked_up(&self, scope: &QueryScope<'_, '_>, table: &Handles) -> QueryLookup {
-        scope.query_lookup(self.lookup_id(), |_| self.location.is_some(), table)
+        let asked = self.lookup_id().map(|id| (None, id));
+        scope.query_lookup(asked, |_| self.location.is_some(), table)
     }
 
     /// The results' query id (`ends_held`).
@@ -2046,7 +2047,7 @@ impl Document {
             };
             // The place among the data sources, and the `-subject` Bioseq of a location alone:
             // a pick by address is refused with the report's place (`HeldPlace::of`).
-            let (of_queries, at) = match scope.answer(id, table) {
+            let (of_queries, at) = match scope.answer((None, id), table) {
                 Some(FlushedQuery::Query(SourceFinds::One(pick))) => (true, pick.reported()),
                 Some(FlushedQuery::Query(SourceFinds::Conflict { first, .. })) => {
                     (true, Some(first))
@@ -2783,7 +2784,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
     fn query_lookup(
         &self,
-        id: Option<&ParsedSeqId>,
+        asked: Option<Asked<'_>>,
         in_subjects: impl FnOnce(&ParsedSeqId) -> bool,
         table: &Handles,
     ) -> QueryLookup {
@@ -2791,10 +2792,10 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             conflicted,
             by_address,
         };
-        let Some(id) = id else {
+        let Some((number, id)) = asked else {
             return found(false, false);
         };
-        match self.answer(id, table) {
+        match self.answer((number, id), table) {
             Some(FlushedQuery::Query(SourceFinds::Conflict { by_address, .. })) => {
                 found(true, by_address)
             }
@@ -2815,8 +2816,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// report's place ([`Self::query_lookup`]) and its query (`Document::rebind_held`). By the
     /// verdict on the handle of `id` in the object's table `table` first: a sole holder is the
     /// answer, bound or not ([`Holder::Sole`]).
-    fn answer(&self, id: &ParsedSeqId, table: &Handles) -> Option<FlushedQuery> {
-        let holder = self.holder(None, id, table);
+    fn answer(&self, (number, id): Asked<'_>, table: &Handles) -> Option<FlushedQuery> {
+        let holder = self.holder(number, id, table);
         if let Holder::Sole { at, .. } = holder {
             let sole = QueryPick::One(at as usize);
             return Some(FlushedQuery::Query(SourceFinds::One(sole)));
@@ -3457,7 +3458,7 @@ fn group_set<'a, 'r, 'db>(
             (Some(query_scope), _) => {
                 let in_subjects = |id: &ParsedSeqId| two_copies(id, query_number).is_some();
                 let conflicted = query_scope
-                    .query_lookup(Some(query_id), in_subjects, scope.table())
+                    .query_lookup(Some((query_number, query_id)), in_subjects, scope.table())
                     .conflicted;
                 query_before = Some((query_id, conflicted));
                 conflicted

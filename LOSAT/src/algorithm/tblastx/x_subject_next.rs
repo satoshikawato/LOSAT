@@ -33,6 +33,11 @@
 //! the pool) runs only stolen units, which end on their own. A loop never waits: it takes indices
 //! until the counter passes the last one. A panic in a search stops the other loops before their
 //! next subject, and `rayon::broadcast` raises it on the calling thread.
+//!
+//! A search of one thread or of one subject, and every search of a build without threads, runs the
+//! same loop with one worker, the calling thread ([`on_this_thread`]): the subjects in their order
+//! with one state. So the loop is TBLASTX's only subject loop, and `=0` changes only how several
+//! threads share several subjects.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -80,9 +85,24 @@ pub(super) fn for_each_subject<S>(
         return;
     }
     let _ = help;
-    let next = AtomicUsize::new(0);
-    let stopped = AtomicBool::new(false);
-    take_subjects(n, &next, &stopped, init, search);
+    on_this_thread(n, init, search);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1475
+/// Runs `search` for the subjects `0..n` in their order on this thread, with one state from
+/// `init`: the loop of [`for_each_subject`] with one worker.
+pub(super) fn on_this_thread<S>(
+    n: usize,
+    init: &(impl Fn() -> S + Sync),
+    search: &(impl Fn(&mut S, usize) + Sync),
+) {
+    take_subjects(
+        n,
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+        init,
+        search,
+    );
 }
 
 /// The loop of one thread: the next index from `next` until it passes `n - 1` or another thread's

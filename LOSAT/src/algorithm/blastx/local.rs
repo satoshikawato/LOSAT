@@ -908,14 +908,14 @@ fn write_run(
     let search_options = &resolved[0];
     // The Bioseq of a cut record in the archive and the search strategy's request holds its whole
     // letters (`FastaRecord::cut_in_place`), as the command line's reader keeps them
-    // (`native::run_inner`); so do the rows of outfmt 0 to 4 of a query that the scope finds for a
-    // database sequence (`native::keeps_found_letters`).
+    // (`native::run_inner`); so do the rows of a query that the scope finds for a database sequence,
+    // in outfmt 0 to 4 (`native::keeps_found_letters`) and in the caller's hit records.
     let keep_whole = archive.is_some()
         || strategy.is_some()
         || query_range.is_some()
             && parse_deflines
             && database.is_some()
-            && super::native::keeps_found_letters(resolved);
+            && (wants_hits || super::native::keeps_found_letters(resolved));
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`), as the command line's reader.
     let around = match database {

@@ -35,23 +35,23 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 218
+          value int 211
         },
         {
           id str "blast_score",
-          value int 218
+          value int 211
         },
         {
           id str "e_value",
-          value real { 851596200355422, 10, -43 }
+          value real { 741181061756346, 10, -42 }
         },
         {
           id str "bit_score",
-          value real { 88581739830027, 10, -12 }
+          value real { 858853427986055, 10, -13 }
         },
         {
           id str "num_ident",
-          value int 40
+          value int 39
         },
         {
           id str "comp_adjustment_method",
@@ -59,7 +59,7 @@ Seq-annot ::= {
         },
         {
           id str "num_positives",
-          value int 40
+          value int 39
         },
         {
           id str "hsp_percent_coverage",
@@ -77,13 +77,13 @@ Seq-annot ::= {
           },
           loc {
             int {
-              from 360,
+              from 363,
               to 479,
               strand plus,
               id local str "qa"
             },
             int {
-              from 0,
+              from 1,
               to 39,
               strand unknown,
               id pir {
@@ -100,19 +100,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 26
+          value int 27
         },
         {
           id str "blast_score",
-          value int 26
+          value int 27
         },
         {
           id str "e_value",
-          value real { 246430940795593, 10, -14 }
+          value real { 194820867081512, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 146234212538952, 10, -13 }
+          value real { 150086208298125, 10, -13 }
         },
         {
           id str "num_ident",
@@ -128,7 +128,7 @@ Seq-annot ::= {
         },
         {
           id str "hsp_percent_coverage",
-          value real { 605, 10, -1 }
+          value real { 620384615384615, 10, -13 }
         }
       },
       segs std {
@@ -193,7 +193,7 @@ Seq-annot ::= {
         },
         {
           id str "hsp_percent_coverage",
-          value real { 73, 10, 0 }
+          value real { 748589743589744, 10, -13 }
         }
       },
       segs std {

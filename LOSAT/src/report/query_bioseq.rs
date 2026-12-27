@@ -1393,7 +1393,7 @@ impl FoundShown {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// [`Self::note_described`] of the `-subject` record `ordinal`, whose display id `display` (not
     /// its Seq-align id, `ParsedSubject::display_other_id`) finds `found` in the scope `scopes` of
     /// the searched query `query`, for the reports of `run` that look it up as `lookup`: NCBI keeps
@@ -2455,7 +2455,7 @@ pub(crate) enum FoundWriter<'s> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:675-706, 750-755
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187, 212-243
 impl FoundWriter<'_> {
     /// Whether the report looks a reported sequence up in NCBI's scope by its Seq-align id: every
@@ -4774,7 +4774,7 @@ pub(crate) fn check(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141, 179-187, 212-243
 /// [`check`] of a sequence whose Seq-align id finds no query: the writers that look its display id
 /// up again ([`FoundWriter::display_lookup`]) write what they find by it, the description lines

@@ -19,16 +19,16 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-pir||KCPIR7 q weak_pir skipped                                        88.6    9e-29
+pir||KCPIR7 q weak_pir skipped                                        85.9    7e-28
 KCW91010.1 kc12c ctl_rev subject                                      16.2    0.65 
 
 
 
 For reading frame +1 of query sequence:
 
-qa      361  TTCAGAATGCTACCACGCTGAACACAAACGTGAACACATG  456
-KCPIR7  1    ....ACTCTA.CGA.T...ACCACGCTGAACAC.A..G.A  40
-KCPIR7  73       ACCG.TA.ATGGCG........TG              96
+qa      364  AACGAATGCTACCACGCTGAACACAAACGTGAACACATG  456
+KCPIR7  2    TCAACTCTA.CGA.T...ACCACGCTGAACAC.A..G.A  40
+KCPIR7  73      ACCG.TA.ATGGCG........TG              96
 
 For reading frame -2 of query sequence:
 
@@ -43,21 +43,7 @@ Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 79380
-
-
-Query= pir||KCPIR7 q weak_pir skipped
-
-Length=360
-
-
-***** No hits found *****
-
-
-
-
-
-Effective search space used: 0
+Effective search space used: 79920
 
 
   Database: kc12c kcp

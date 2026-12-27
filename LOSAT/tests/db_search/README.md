@@ -4289,8 +4289,10 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `>lcl|kcz2 long rec` (the letters of `../x76/qnp_weak_pir_1.faa`): the sequence `pir|KCPIR7|` that `lcl|kcz2`
   reports is found weakly as the skipped record.
 - `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
-  1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
-  which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.
+  1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 362-480`,
+  which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record
+  (rows `db.qlo.bx.{skiphit,sub.skiphit}.*`). With `-query_loc 361-480` (rows `db.qlo.bx.{emptyhit,sub.emptyhit}.*`) NCBI
+  does not skip it: the range starts one past its last letter, and it is searched as a query of no letters.
 - `sp_sevd.fa`, `sn_sevd.fa` (`-subject`): `>gi|91011|gb|KCW91004| subject own title` (160 random letters) and
   `>gi|91011|gb|AAQ00004| subject own title` (480 random bases). `qpp_sevd_<order>.faa`, `qnn_sevd_<order>.fna`: queries
   that match its display id `gb|KCW91004|` (`gb|AAQ00004|`), in the order of the name: `s` a `short` record of 50 other
@@ -4369,8 +4371,12 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `qnn_txss.fna`: `>lcl|rep reporter` and `>gb|AAQ00004.1| shorter` (the first 300 and 330 bases of `sn_sevd.fa`);
   `txss.ss`: the strategy that NCBI BLAST+ 2.17.0's `tblastx -db tests/db_search/qlo/sn_sevd -query
   tests/db_search/qlo/qnn_txss.fna -evalue 1e-10 -max_hsps 1 -strand plus -parse_deflines` exported (run from `LOSAT/`), which
-  `blastn -import_search_strategy` runs (rows `db.qlo.bn.txss.*`: SAM's length and letters are the second query's).
-- The rows `db.qlo.{bx,tn}.weak.{f0,f1}`, `db.qlo.bx.skiphit.*`, `db.qlo.tn.skipweak.*`, `db.qlo.tx.{own,skipown}.{f0,f1}`,
+  `blastn -import_search_strategy` runs (rows `db.qlo.bn.txss.*`, of which `sub.f17sq` with `-subject`: SAM's length and
+  letters are the second query's).
+- `rq_skipgnl.fna` (RPSTBLASTN): `>gnl|CDD|101 short own` (5 letters, which `-query_loc 10-540` skips) then `>lcl|rq long
+  reporter` (the letters of `../kb12c/rq_gnl.fna`): the profile `gnl|CDD|101` is found as the skipped record (rows
+  `db.qlo.rn.skipown.*`).
+- The rows `db.qlo.{bx,tn}.weak.{f0,f1}`, `db.qlo.bx.{skiphit,emptyhit}.*`, `db.qlo.tn.skipweak.*`, `db.qlo.tx.{own,skipown}.{f0,f1}`,
   `db.qlo.tx.b2skip.f0`, `db.qlo.{bx,tn,tx}.rep.f1` and `db.qlo.rn.own.*` (BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, `-db`,
   `-query_loc`, `-outfmt` 0 to 4) take the files of the rows beside them, `../x76`, `../kbx73/rep_{bx,tbn,tbx}_s.*` and
   `../kb12c/rq_gnl.fna`.

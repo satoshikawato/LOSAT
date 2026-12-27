@@ -1129,6 +1129,49 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
     assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
+// Line RG-XT item qloc-ownid, review RVQLY B2: a database sequence that the scope finds as a query
+// that `-query_loc` cuts (rows db.qlo.bx.weak.*) or skips (rows db.qlo.bx.skiphit.*). The caller's
+// hit records read that query's whole letters, as outfmt 0's rows do (`native::keeps_found_letters`),
+// whatever format the call writes: outfmt 8 reads none of them.
+#[test]
+fn hit_records_of_a_found_query_under_a_range_hold_its_letters_in_every_format() {
+    for (query, range, evalue) in [
+        ("tests/db_search/x76/qpn_weak_pir_1.fna", "31-450", "1e-10"),
+        ("tests/db_search/qlo/skiphit.fna", "362-480", "10"),
+    ] {
+        let argv = [
+            "losat",
+            "blastx",
+            "-db",
+            "tests/db_search/kb12c/kcp",
+            "-query",
+            query,
+            "-evalue",
+            evalue,
+            "-parse_deflines",
+            "-query_loc",
+            range,
+        ];
+        let records = |outfmt: &str| -> Vec<(usize, usize, usize, String)> {
+            let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
+            assert_eq!(called.result, Ok(()), "{query} outfmt {outfmt}");
+            (called.hit_records.iter())
+                .map(|record| {
+                    let hit = &record.hit;
+                    let row = record.subject_seq.clone().unwrap_or_default();
+                    (hit.s_start, hit.s_end, hit.num_ident, row)
+                })
+                .collect()
+        };
+        let shown = records("0");
+        assert!(!shown.is_empty(), "{query}");
+        for (.., row) in &shown {
+            assert!(row.bytes().any(|letter| letter != b'-'), "{query}: {row}");
+        }
+        assert_eq!(records("8"), shown, "{query}");
+    }
+}
+
 // BLASTX: a call whose formats all failed alone ends the run (`assert_all_failed_call_ends_run`;
 // line RG item X7-2h PR 1, F7h): LOSAT Web's call of outfmt 0 alone holds 0's refusal of the
 // first query batch instead of the second batch's prefetch error.

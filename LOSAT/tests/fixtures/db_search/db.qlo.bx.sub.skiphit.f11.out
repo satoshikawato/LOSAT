@@ -31,33 +31,6 @@ Blast4-archive ::= {
 01DF26E7A5F4272CF90B17A0F07BD5FC18237C28DCA4EDA4FBE906B4F41DCD839C519E04406C0B
 F938549E34D38516B03A6E044E167F608515BA'H
             }
-          },
-          seq {
-            id {
-              pir {
-                name "KCPIR7"
-              }
-            },
-            descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">pir||KCPIR7 q weak_pir skipped"
-                  }
-                }
-              },
-              title "q weak_pir skipped"
-            },
-            inst {
-              repr raw,
-              mol na,
-              length 360,
-              seq-data ncbi2na 'F41DCD839C519E04406C0BF938549E34D38516B03A6E04
-4E167F608515BADFDEAB7B9E6002F4AB35658581B811E9148D85EE779CEBE7879C71BFA841BC11
-797AFC61AE1C4EF6B4BA5B7012AF15B74674AF15EF56BF148E17A596'H
-            }
           }
         }
       },
@@ -633,13 +606,13 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
         },
         {
           name "EffectiveSearchSpace",
-          value big-integer 79380
+          value big-integer 79920
         }
       },
       program-options {
         {
           name "RequiredStart",
-          value integer 360
+          value integer 361
         },
         {
           name "RequiredEnd",
@@ -656,23 +629,23 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
         score {
           {
             id str "score",
-            value int 218
+            value int 211
           },
           {
             id str "blast_score",
-            value int 218
+            value int 211
           },
           {
             id str "e_value",
-            value real { 851596200355422, 10, -43 }
+            value real { 741181061756346, 10, -42 }
           },
           {
             id str "bit_score",
-            value real { 88581739830027, 10, -12 }
+            value real { 858853427986055, 10, -13 }
           },
           {
             id str "num_ident",
-            value int 40
+            value int 39
           },
           {
             id str "comp_adjustment_method",
@@ -680,7 +653,7 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
           },
           {
             id str "num_positives",
-            value int 40
+            value int 39
           },
           {
             id str "hsp_percent_coverage",
@@ -698,13 +671,13 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
             },
             loc {
               int {
-                from 360,
+                from 363,
                 to 479,
                 strand plus,
                 id local str "qa"
               },
               int {
-                from 0,
+                from 1,
                 to 39,
                 strand unknown,
                 id pir {
@@ -721,19 +694,19 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
         score {
           {
             id str "score",
-            value int 26
+            value int 27
           },
           {
             id str "blast_score",
-            value int 26
+            value int 27
           },
           {
             id str "e_value",
-            value real { 246430940795593, 10, -14 }
+            value real { 194820867081512, 10, -14 }
           },
           {
             id str "bit_score",
-            value real { 146234212538952, 10, -13 }
+            value real { 150086208298125, 10, -13 }
           },
           {
             id str "num_ident",
@@ -749,7 +722,7 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
           },
           {
             id str "hsp_percent_coverage",
-            value real { 605, 10, -1 }
+            value real { 620384615384615, 10, -13 }
           }
         },
         segs std {
@@ -814,7 +787,7 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
           },
           {
             id str "hsp_percent_coverage",
-            value real { 73, 10, 0 }
+            value real { 748589743589744, 10, -13 }
           }
         },
         segs std {
@@ -913,7 +886,7 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
             }
           }
         },
-        frame plus2
+        frame plus1
       }
     },
     ka-blocks {
@@ -931,9 +904,9 @@ VPTRNMWHAENWTRNEDPIWGKHVSNHFNIWIKSDDKHDRSGQSTPQNPCMISQNEWTAYPFEVHEFPDHVHGH"
       }
     },
     search-stats {
-      "Effective search space: 79380",
-      "Effective search space used: 79380",
-      "Length adjustment: 13"
+      "Effective search space: 79920",
+      "Effective search space used: 79920",
+      "Length adjustment: 12"
     }
   }
 }

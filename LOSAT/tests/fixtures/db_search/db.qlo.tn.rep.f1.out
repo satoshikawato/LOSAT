@@ -19,25 +19,36 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kcb0 kc12c own_lcl better                                             192     6e-68
+kcb0 kc12c own_lcl better                                             398     5e-146
+kco1 q own_lcl pos2                                                   221     5e-77 
 
 
 
 kco1  11   LWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITG  70
 kcb0  31   ............................................................  210
 
-kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDN  100
-kcb0  211  ..............................  300
+kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQDNLP  130
+kcb0  211  ............................................................  390
+
+kco1  131  PTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVV  190
+kcb0  391  ............................................................  570
+
+kco1  191  KILLTKQRTEIIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMR  250
+kcb0  571  ..........                                                    600
+kco1  1              XXXXXXXXXXXXXXXXXXXXXXXVXXXXXXXXXXXXXXXXXXXXXXXXXX  150
+
+kco1  251  WEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI  300
+kco1  151  XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  300
 
 
 Lambda      K        H        a         alpha
-   0.315    0.133    0.416    0.792     4.96 
+   0.320    0.135    0.443    0.792     4.96 
 
 Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 148480
+Effective search space used: 592620
 
 
 Query= kco1 q own_lcl pos2
@@ -46,25 +57,33 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kcb0 kc12c own_lcl better                                             192     6e-68
+kcb0 kc12c own_lcl better                                             400     3e-148
+kco1 q own_lcl pos2                                                   32.7    1e-05 
 
 
 
 kco1  11   LWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITG  70
 kcb0  31   ............................................................  210
 
-kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDN  100
-kcb0  211  ..............................  300
+kco1  71   TSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTCIPPRGQDNLP  130
+kcb0  211  ............................................................  390
+
+kco1  131  PTQFWCKRPKTAIYVMFQELDEYSSMDLQNQSRIEFFSRFKKPKGNMIDIWTIDSVTQVV  190
+kcb0  391  ............................................................  570
+
+kco1  191  KILLTKQRTEIIDAPFHHTHSNG  213
+kcb0  571  ..........               600
+kco1  1              XXXXXXXXXXXXX  39
 
 
 Lambda      K        H        a         alpha
-   0.315    0.133    0.416    0.792     4.96 
+   0.317    0.133    0.414    0.792     4.96 
 
 Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 148480
+Effective search space used: 396880
 
 
   Database: kc12c kcn

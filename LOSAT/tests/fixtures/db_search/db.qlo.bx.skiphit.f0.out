@@ -19,27 +19,27 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-pir||KCPIR7 q weak_pir skipped                                        88.6    9e-29
+pir||KCPIR7 q weak_pir skipped                                        85.9    7e-28
 KCW91010.1 kc12c ctl_rev subject                                      16.2    0.65 
 
 
 >pir||KCPIR7 q weak_pir skipped
 Length=360
 
- Score = 88.6 bits (218),  Expect = 9e-29, Method: Compositional matrix adjust.
- Identities = 2/40 (5%), Positives = 2/40 (5%), Gaps = 0/40 (0%)
+ Score = 85.9 bits (211),  Expect = 7e-28, Method: Compositional matrix adjust.
+ Identities = 2/39 (5%), Positives = 2/39 (5%), Gaps = 0/39 (0%)
  Frame = +1
 
-Query  361  FNSIECYHAEHKRKVCMTQLIIMTTGKWREHMTAFEDHPW  480
-                 C                           A      
-Sbjct  1    TTCAACTCTATCGAATGCTACCACGCTGAACACAAACGTA  40
+Query  364  nsiecyhaehkRKVCMtqliimttGKWREHMTAFEDHPW  480
+                C                           A      
+Sbjct  2    TCAACTCTATCGAATGCTACCACGCTGAACACAAACGTA  40
 
 
- Score = 14.6 bits (26),  Expect = 2.5, Method: Compositional matrix adjust.
+ Score = 15.0 bits (27),  Expect = 1.9, Method: Compositional matrix adjust.
  Identities = 1/24 (4%), Positives = 1/24 (4%), Gaps = 0/24 (0%)
  Frame = +1
 
-Query  373  ECYHAEHKRKVCMTQLIIMTTGKW  444
+Query  373  ecyhaehkRKVCMtqliimttGKW  444
              C                      
 Sbjct  73   ACCGGTAAATGGCGTGAACACATG  96
 
@@ -64,21 +64,7 @@ Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 79380
-
-
-Query= pir||KCPIR7 q weak_pir skipped
-
-Length=360
-
-
-***** No hits found *****
-
-
-
-
-
-Effective search space used: 0
+Effective search space used: 79920
 
 
   Database: kc12c kcp

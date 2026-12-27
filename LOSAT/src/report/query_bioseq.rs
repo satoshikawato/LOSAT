@@ -1053,6 +1053,11 @@ impl FoundShown {
         self
     }
 
+    /// Whether the caller collects the hit records (`with_hit_records`).
+    pub(crate) fn collects_hit_records(&self) -> bool {
+        self.hit_records
+    }
+
     /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
     /// (`joined`) of a sequence that the searched query `query` reports.
     fn note_joined(

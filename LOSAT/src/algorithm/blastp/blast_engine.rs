@@ -13156,18 +13156,19 @@ fn looks_record_up(
 
 /// The pairs (the call's query, the record) of the run's `-subject` finds
 /// (`ResolvedBlastpArgs::subject_finds`; `None` without) in the hit lists `hit_lists`, before the
-/// formatter's cut of psiblast's, that a call of the reports `formats` looks up in NCBI's scope
-/// (`looks_record_up`), ascending: psiblast looks up the hits that its reports cut too (NCBI BLAST+
-/// 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the Seq-align id's type
-/// is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`). `None` too of a PHI-BLAST call
-/// (`phi_call`), whose lists the reports split by its pattern's occurrences: all of theirs.
+/// formatter's cut of psiblast's, ascending, each with whether a call of the reports `formats` looks
+/// it up in NCBI's scope (`looks_record_up`): psiblast looks up the hits that its reports cut too
+/// (NCBI BLAST+ 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the
+/// Seq-align id's type is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`). `None` too of a
+/// PHI-BLAST call (`phi_call`), whose lists the reports split by its pattern's occurrences: all of
+/// theirs.
 #[inline]
 fn looked_up_records(
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
     (formats, reports): (&[BlastpReport], &BlastpReports<'_>),
     phi_call: &Option<phi_hooks::PhiCall>,
-) -> Option<Vec<(usize, u32)>> {
+) -> Option<Vec<(usize, u32, bool)>> {
     let finds = (args.subject_finds.as_deref()).filter(|_| phi_call.is_none())?;
     let writers = BlastpReport::found_writers(args, formats, reports.psi_round);
     let types_apart =
@@ -13178,11 +13179,13 @@ fn looked_up_records(
             continue;
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        let looked_up = (hit_list.hsplist_array[..count].iter()).filter(|hsp_list| {
-            finds.named(hsp_list.oid).is_some()
-                && (types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list))
-        });
-        pairs.extend(looked_up.map(|hsp_list| (query, hsp_list.oid)));
+        let found = (hit_list.hsplist_array[..count].iter())
+            .filter(|hsp_list| finds.named(hsp_list.oid).is_some());
+        pairs.extend(found.map(|hsp_list| {
+            let looked_up =
+                types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list);
+            (query, hsp_list.oid, looked_up)
+        }));
     }
     pairs.sort_unstable();
     Some(pairs)
@@ -13207,7 +13210,7 @@ fn looked_up_records(
 fn check_subject_finds(
     (finds, looked_up): (
         &crate::blastinput::query_batch::SubjectFinds,
-        Option<&[(usize, u32)]>,
+        Option<&[(usize, u32, bool)]>,
     ),
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
@@ -13247,15 +13250,17 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
-    // The records that each query looks up (all of its hits where `looked_up` is not told). The hits of
-    // every batch of the call are at hand.
+    // The records that each query looks up (all of its hits where `looked_up` is not told, and where
+    // the caller collects the hit records, which hold the query found). The hits of every batch of the
+    // call are at hand.
+    let every = seen.collects_hit_records();
     let of_query = |query: usize| -> Vec<u32> {
         match (looked_up, hit_lists.get(query)) {
             (Some(pairs), _) => {
-                let of = |bound: usize| pairs.partition_point(|&(held, _)| held < bound);
-                pairs[of(query)..of(query + 1)]
-                    .iter()
-                    .map(|&(_, record)| record)
+                let of = |bound: usize| pairs.partition_point(|&(held, ..)| held < bound);
+                (pairs[of(query)..of(query + 1)].iter())
+                    .filter(|&&(.., looked_up)| looked_up || every)
+                    .map(|&(_, record, _)| record)
                     .collect()
             }
             (None, Some(Some(hit_list))) => {

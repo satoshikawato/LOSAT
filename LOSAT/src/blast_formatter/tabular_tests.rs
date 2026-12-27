@@ -3335,6 +3335,59 @@ fn an_id_that_a_loaded_subject_bioseq_matches_is_refused() {
     });
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+/// Review 17 of PR #2182, M1: the Bioseqs loaded before a read are those that the report read
+/// before it. The description table reads the first id of each hit before the alignments read a
+/// further one, whatever the archive's order (row `d75_na_0_np`); no refusal where a sort or SAM
+/// gives the order (row `d75_nb_0sh1_np`), nor for an id that the report never reads.
+#[test]
+fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
+    let seqs = [
+        seq_text(
+            "genbank { name \"LOCN\", accession \"AB000013\", version 2 }",
+            "MKVL",
+        ),
+        seq_text("genbank { name \"LOCN\" }", "MKVA"),
+    ];
+    let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            // Whether the last of the ids of `queries`, read in turn, finds its own Bioseq (else
+            // it is refused).
+            let last = |queries: &[&[(&str, When)]]| {
+                let mut subjects = Subjects::default();
+                let mut found = true;
+                for query in queries {
+                    for &(text, when) in *query {
+                        assert!(found, "{text}");
+                        found = subjects
+                            .index_when(inputs, scope, &seq_id(text), when)
+                            .is_ok();
+                    }
+                    subjects.end_query();
+                }
+                found
+            };
+            let (table, alignments) = (When::InTurn, When::Alignments);
+            assert!(!last(&[&[(named, table), (own, table)]]));
+            assert!(!last(&[&[(named, table), (own, alignments)]]));
+            assert!(last(&[&[(named, alignments), (own, table)]]));
+            assert!(!last(&[&[(named, alignments), (own, alignments)]]));
+            assert!(last(&[&[(named, When::Never), (own, alignments)]]));
+            assert!(last(&[&[(named, table), (own, When::Never)]]));
+            assert!(last(&[&[(named, table), (own, When::Unordered)]]));
+            // The alignments of a query come before the next query's table.
+            assert!(!last(&[&[(named, alignments)], &[(own, table)]]));
+            assert!(last(&[&[(named, When::Never)], &[(own, table)]]));
+            // A Bioseq that the alignments loaded, then read by the table too.
+            let again = [(named, alignments), (named, table), (own, table)];
+            assert!(!last(&[&again]));
+            let again = [(own, alignments), (named, table), (own, table)];
+            assert!(!last(&[&again]));
+        });
+    });
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 760-786
 /// Review 16 of PR #2182, M2: an id that no Bioseq holds and that NCBI asks its servers for ends
 /// the prefetch before the scope keeps an answer. The object is refused where the order of the

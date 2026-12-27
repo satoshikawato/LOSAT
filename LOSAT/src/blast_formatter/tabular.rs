@@ -3698,6 +3698,23 @@ enum Asked<'a, 'r> {
     Unshown,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+/// When NCBI's report reads a Seq-align subject id that a driver looks up in the archive's order
+/// (`Subjects::index_when`). The pairwise report's description table reads the first id of each of
+/// its hits before the alignments read any other id of the query.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum When {
+    /// After the ids that the driver looked up before it, or in the query's description table.
+    #[default]
+    InTurn,
+    /// In the query's alignments, after its description table.
+    Alignments,
+    /// Never: a further id of a hit that only the description table shows.
+    Never,
+    /// In an order of the report's own, that of a sort or of the SAM records.
+    Unordered,
+}
+
 /// What a report shows of the subject of an id (`Subjects::source_for`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shown {
@@ -3747,6 +3764,11 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
+    /// When NCBI's report reads the id looked up now (`index_when`).
+    when: When,
+    /// The subjects that the description table's reads so far have not loaded, but only the
+    /// query's alignments (`When::Alignments`) or nothing (`When::Never`), by subject index.
+    late: FxHashMap<usize, When>,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -3813,6 +3835,36 @@ impl<'db> Subjects<'db> {
         self.index_at(inputs, scope, id, Asked::Read)
     }
 
+    /// `index_of` of an id that NCBI's report reads `when`: which of the subjects are loaded by
+    /// then decides a refusal (`refuse_loaded_match`).
+    pub(super) fn index_when(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        when: When,
+    ) -> Result<usize> {
+        self.when = when;
+        let index = self.index_of(inputs, scope, id);
+        self.when = When::InTurn;
+        index
+    }
+
+    /// The end of a query's report: its alignments have loaded what they read.
+    pub(super) fn end_query(&mut self) {
+        self.late.retain(|_, when| *when == When::Never);
+    }
+
+    /// Whether NCBI's report has loaded the subject `index` by the read of now (`when`).
+    fn is_loaded(&self, index: usize) -> bool {
+        !self.unnoted.contains(&index)
+            && match self.late.get(&index) {
+                None => true,
+                Some(When::Alignments) => self.when != When::InTurn,
+                Some(_) => false,
+            }
+    }
+
     /// `index_of`, `index_in_hit` and `index_unshown`, as `asked` says.
     fn index_at<'r>(
         &mut self,
@@ -3822,7 +3874,15 @@ impl<'db> Subjects<'db> {
         asked: Asked<'_, 'r>,
     ) -> Result<usize> {
         let index = match self.known(id) {
-            Some(index) => index,
+            Some(index) => {
+                // An id that the alignments or nothing read before, now in the table.
+                if self.late.get(&index).is_some_and(|&late| late > self.when) {
+                    if let SubjectSource::Bioseq(at) = self.sources[index] {
+                        self.refuse_loaded_match(inputs.formats(), scope, id, at)?;
+                    }
+                }
+                index
+            }
             None => {
                 scope.note_handles([id]);
                 if matches!(asked, Asked::Unshown) {
@@ -3843,6 +3903,13 @@ impl<'db> Subjects<'db> {
                 }
             }
         };
+        if let Some(late) = self.late.get(&index).copied() {
+            if self.when == When::InTurn {
+                self.late.remove(&index);
+            } else if self.when < late {
+                self.late.insert(index, self.when);
+            }
+        }
         if let Ok(at) = self
             .looked
             .binary_search_by_key(&index, |&(s_idx, _)| s_idx)
@@ -4415,9 +4482,12 @@ impl<'db> Subjects<'db> {
     /// the `-subject` Bioseq `at`, not loaded yet, where an earlier read loaded another one that
     /// `id` matches (`gb|AB000013.2|LOCN` after `gb||LOCN`): NCBI's scope asks the loaded Bioseqs
     /// for the id and for its weak matches before it loads one. The loaded one is not taken in its
-    /// place, as under a sort the reads come here in the archive's order, not in the report's. A
-    /// hit that the report does not read is not loaded (`unnoted`). The loaded Bioseqs are walked
-    /// only where the ids of the `-subject` Bioseqs hold a weak match of `id` that can be loaded.
+    /// place, as the drivers look the ids up in the archive's order: the Bioseqs loaded are those
+    /// of the reads before this one in the report's order (`when`, `is_loaded`; not of a hit that
+    /// the report does not read, `unnoted`). Not where the driver does not know that order (a
+    /// sort, SAM: `When::Unordered`), nor for an id that the report never reads. The loaded
+    /// Bioseqs are walked only where the ids of the `-subject` Bioseqs hold a weak match of `id`
+    /// that can be loaded.
     fn refuse_loaded_match(
         &self,
         formats: FormatsName,
@@ -4425,14 +4495,16 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
         at: usize,
     ) -> Result<()> {
-        if !scope.own_finds.at_reads || scope.own_finds.locations {
+        if !scope.own_finds.at_reads
+            || scope.own_finds.locations
+            || matches!(self.when, When::Never | When::Unordered)
+        {
             return Ok(());
         }
         let sequence = |at: usize| ScopeSequence::Bioseq(scope.subjects[at].place());
-        let is_loaded = |index: &usize| !self.unnoted.contains(index);
         let loaded = |at: usize| {
             let index = self.by_sequence.get(&sequence(at));
-            index.is_some_and(is_loaded)
+            index.is_some_and(|&index| self.is_loaded(index))
         };
         let before: FxHashSet<ScopeSequence> = match scope.subjects_matched_weakly(id) {
             None => return Ok(()),
@@ -4441,7 +4513,7 @@ impl<'db> Subjects<'db> {
             Some(Finds::One(other)) => std::iter::once(sequence(other)).collect(),
             Some(Finds::Several) => {
                 let subjects = self.by_sequence.iter();
-                let subjects = subjects.filter(|&(_, index)| is_loaded(index));
+                let subjects = subjects.filter(|&(_, &index)| self.is_loaded(index));
                 subjects.map(|(sequence, _)| sequence.clone()).collect()
             }
         };
@@ -4499,6 +4571,7 @@ impl<'db> Subjects<'db> {
         if let Some(&index) = self.by_sequence.get(&sequence) {
             if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
                 Self::note(inputs, scope, &self.sources[index], note);
+                self.note_late(index);
             }
             return Ok(self.note_found_id(index, id));
         }
@@ -4507,7 +4580,10 @@ impl<'db> Subjects<'db> {
             Note::Unread => {
                 self.unnoted.insert(self.sources.len());
             }
-            Note::Load | Note::Noted => Self::note(inputs, scope, &source, note),
+            Note::Load | Note::Noted => {
+                Self::note(inputs, scope, &source, note);
+                self.note_late(self.sources.len());
+            }
         }
         if scope.keeps_handles() && display_asks(&source) {
             self.looked.push((self.sources.len(), None));
@@ -4516,6 +4592,14 @@ impl<'db> Subjects<'db> {
         self.sources.push(source);
         self.facts.push(facts);
         Ok(self.note_found_id(self.sources.len() - 1, id))
+    }
+
+    /// The first load of the subject `index`, by the read of now (`when`): kept in `late` where
+    /// the description table has not made it.
+    fn note_late(&mut self, index: usize) {
+        if matches!(self.when, When::Alignments | When::Never) {
+            self.late.insert(index, self.when);
+        }
     }
 
     /// The subject index `index`, which the Seq-align subject id `id` found: noted in

@@ -30,7 +30,7 @@ use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
     prefetches, row_keys, Answers, BioseqKey, BioseqRecords, Described, DisplayFinds, LetterCache,
     LetterEnd, LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink,
-    ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead,
+    ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead, When,
     SEVERAL_QUERIES,
 };
 use super::PROGRAM;
@@ -1392,7 +1392,18 @@ pub(super) fn print_object(
             }
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
-            let source = match read_hits.index(hit, &mut subjects, (inputs, &scope), id) {
+            let table = !same_hit && table_runs && hit < num_descriptions;
+            let when = if sort.sorts() {
+                When::Unordered
+            } else if table {
+                When::InTurn
+            } else if hit < formatting.counts.num_alignments {
+                When::Alignments
+            } else {
+                When::Never
+            };
+            let (hit, places) = ((hit, when), (inputs, &scope));
+            let source = match read_hits.index(hit, &mut subjects, places, id) {
                 Ok(source) => source,
                 Err(error) => {
                     catch_up_tables!(runs.len().saturating_sub(1));
@@ -1465,6 +1476,7 @@ pub(super) fn print_object(
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }
+        subjects.end_query();
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         let sort_inputs = SortInputs {
@@ -7633,7 +7645,7 @@ fn joined_line_differs(
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its
-/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
+/// alignments) and so looks up (`Subjects::index_when`); the others' subjects come without the
 /// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
 struct ReadHits {
     /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
@@ -7675,17 +7687,17 @@ impl ReadHits {
     }
 
     /// The subject index of the Seq-align subject id `id` of the hit `hit`: looked up where the
-    /// report reads the hit (`Subjects::index_of`), else found without the handles of a lookup
-    /// (`Subjects::index_unread`).
+    /// report reads the hit, the id `when` (`Subjects::index_when`), else found without the
+    /// handles of a lookup (`Subjects::index_unread`).
     fn index<'db>(
         &self,
-        hit: usize,
+        (hit, when): (usize, When),
         subjects: &mut Subjects<'db>,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
         id: &ParsedSeqId,
     ) -> Result<usize> {
         if self.reads(hit) {
-            subjects.index_of(inputs, scope, id)
+            subjects.index_when(inputs, scope, id, when)
         } else {
             subjects.index_unread(inputs, scope, id)
         }

@@ -1671,7 +1671,8 @@ fn run_local_formats(
 /// a run that fails in its first query batch, the prologs that come with the first report, written
 /// and flushed: the start of the XML2 and JSON documents. `subject_path` names a FASTA subject set
 /// of `num_subjects` records (`subject_letters`); a database search shows its `Database:` lines
-/// (`database`).
+/// (`database`). A format that failed alone before (the `-db` list's sums) has no prolog, as its
+/// run alone ended there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_first_batch_prologs(
     outputs: &mut ReportOutputs<'_>,
@@ -1694,6 +1695,9 @@ pub(super) fn write_first_batch_prologs(
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if (0..=4).contains(&number) {
             if !before_search {
@@ -3996,7 +4000,7 @@ fn search(
         let walk = reported
             .as_ref()
             .map_or(&no_walk, |reported| &reported.loads);
-        let ended = failed.as_ref().map(|(range, _)| range.start);
+        let ended = reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
         let batch_reached = |first: usize| walk.reaches_batch(first, ended);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in

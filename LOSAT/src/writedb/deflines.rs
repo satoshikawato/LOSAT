@@ -748,7 +748,7 @@ pub(crate) fn decode_request_deflines(data: &Value) -> Result<DeflineSet, Reques
 /// `CSeqDB::ExtractBlastDefline` deserializes (`s_ExtractBlastDefline`): the first user
 /// descriptor of type string `ASN1_BlastDefLine` whose first field is an `oss`, the field's label
 /// unread. The one walk of that rule: [`request_deflines`] decodes what it finds, and the
-/// blast_formatter scope finds with it which Bioseqs hold binary definition lines
+/// blast_formatter scope keeps what it finds in each of its Bioseqs, walked once
 /// (`tabular::DeflinesHeld`). `None` where the Bioseq has no such object; `Err` where LOSAT
 /// refuses the walk itself: a descriptor stated as `NULL` before the object (NCBI reads it
 /// through a null reference) and an object without fields (NCBI reads its first field past the

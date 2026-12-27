@@ -1163,50 +1163,58 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// asked once with the keys that the adds made (`with_query_ids`), for
     /// `shown_bioseq` and `QueryLookups::block_query_found`.
     bioseqs_found: Vec<[u32; 2]>,
-    /// Which Bioseqs of the scope hold binary definition lines (`request_deflines_field`),
-    /// found in one pass over the queries' and the `-subject` Bioseqs at the first read that
-    /// extracts them (`SubjectSource::builds_deflines`).
-    deflines_held: OnceCell<DeflinesHeld>,
+    /// The Bioseqs of the scope that hold binary definition lines (`request_deflines_field`) and
+    /// the data that hold them, found in one pass over the queries' and the `-subject` Bioseqs at
+    /// the first ask: a read that extracts them (`SubjectSource::builds_deflines`) or the records
+    /// of the subjects (`BioseqRecords::of`).
+    deflines_held: OnceCell<DeflinesHeld<'r>>,
 }
+
+/// The data of a Bioseq's binary definition lines, or why LOSAT refuses its descriptors
+/// (`request_deflines_field`).
+type DeflinesField<'r> = std::result::Result<
+    &'r crate::report::serial::asn_types::Value,
+    crate::writedb::deflines::RequestDeflinesError,
+>;
 
 /// The Bioseqs of a scope that hold binary definition lines (`request_deflines_field`): the
 /// indices, in order, of the queries whose Bioseq holds them and of the `-subject` Bioseqs
-/// that do (`ScopeBioseqs::deflines_held`).
+/// that do, each with what the walk of its descriptors found (`ScopeBioseqs::deflines_held`).
 #[derive(Debug)]
-struct DeflinesHeld {
-    queries: Vec<usize>,
-    subjects: Vec<usize>,
+struct DeflinesHeld<'r> {
+    queries: Vec<(usize, DeflinesField<'r>)>,
+    subjects: Vec<(usize, DeflinesField<'r>)>,
 }
 
-impl DeflinesHeld {
+impl<'r> DeflinesHeld<'r> {
     /// The queries (`queries`, by their Bioseq) and the `-subject` Bioseqs (`subjects`) that hold
     /// binary definition lines, walked once.
-    fn of(queries: &[QueryEntry<'_>], subjects: &[Bioseq<'_>]) -> Self {
+    fn of(queries: &[QueryEntry<'r>], subjects: &[Bioseq<'r>]) -> Self {
         // One walk of NCBI's rule for both: the lines that a report writes are those it finds
         // (`request_deflines`). A Bioseq whose walk LOSAT refuses holds them too: NCBI reads its
         // descriptors there.
-        let holds = |bioseq: Bioseq<'_>| {
-            crate::writedb::deflines::request_deflines_field(bioseq.value().value).is_some()
+        let field = |bioseq: Bioseq<'r>| {
+            crate::writedb::deflines::request_deflines_field(bioseq.value().value)
         };
+        let query = |(at, query): (usize, &QueryEntry<'r>)| Some((at, field(query.bioseq()?)?));
+        let subject = |(at, &bioseq): (usize, &Bioseq<'r>)| Some((at, field(bioseq)?));
         DeflinesHeld {
-            queries: (0..queries.len())
-                .filter(|&at| queries[at].bioseq().is_some_and(holds))
-                .collect(),
-            subjects: (0..subjects.len())
-                .filter(|&at| holds(subjects[at]))
-                .collect(),
+            queries: queries.iter().enumerate().filter_map(query).collect(),
+            subjects: subjects.iter().enumerate().filter_map(subject).collect(),
         }
     }
 
-    /// Whether the request Bioseq of `source` (a query's or a `-subject` Bioseq) is one of those
-    /// that hold binary definition lines; a database sequence's and a hit's without a Bioseq are
-    /// not request Bioseqs.
-    fn includes(&self, source: &SubjectSource) -> bool {
-        match source {
-            SubjectSource::Query(at) => self.queries.binary_search(at).is_ok(),
-            SubjectSource::Bioseq(at) => self.subjects.binary_search(at).is_ok(),
-            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => false,
-        }
+    /// What the walk found in the request Bioseq of `source` (a query's or a `-subject` Bioseq):
+    /// `None` where it holds no binary definition lines; a database sequence's and a hit's
+    /// without a Bioseq are not request Bioseqs.
+    fn field(&self, source: &SubjectSource) -> Option<DeflinesField<'r>> {
+        let (held, at) = match source {
+            SubjectSource::Query(at) => (&self.queries, at),
+            SubjectSource::Bioseq(at) => (&self.subjects, at),
+            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => return None,
+        };
+        let found = held.binary_search_by_key(at, |&(held, _)| held).ok()?;
+        Some(held[found].1)
     }
 }
 
@@ -1221,6 +1229,12 @@ pub(super) type QueryIds<'q> = [Option<&'q ParsedSeqId>; 2];
 type AskedIds<'q> = [Option<(&'q ParsedSeqId, OwnKeys)>; 2];
 
 impl<'r> ScopeBioseqs<'_, 'r> {
+    /// The Bioseqs of the scope that hold binary definition lines, walked at the first ask.
+    fn deflines_held(&self) -> &DeflinesHeld<'r> {
+        self.deflines_held
+            .get_or_init(|| DeflinesHeld::of(self.queries, self.subjects))
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
     /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids`
     /// (`scope_index`), as NCBI's blast_formatter adds the request's query Bioseqs to its scope one
@@ -2713,10 +2727,7 @@ impl SubjectSource {
     /// cost a table of 500 rows that reads no definition line 9,000 instructions).
     #[inline(never)]
     fn held_in(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
-        scope
-            .deflines_held
-            .get_or_init(|| DeflinesHeld::of(scope.queries, scope.subjects))
-            .includes(self)
+        scope.deflines_held().field(self).is_some()
     }
 
     /// The subject of the Seq-align id `id` that no Bioseq of the request and no database
@@ -4277,7 +4288,7 @@ impl BioseqRecords {
             // to 4 below), and readable lines in outfmt 0 to 4 where a part of the report writes
             // other bytes of them than the Bioseq's (`own_lines`, `UNREAD_DEFLINES`).
             let field = if (made || row) && reads_deflines {
-                crate::writedb::deflines::request_deflines_field(bioseq.value().value)
+                scope.deflines_held().field(source)
             } else {
                 None
             };

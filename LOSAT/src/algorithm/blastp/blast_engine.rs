@@ -15390,6 +15390,7 @@ fn report_call(
     reports: &BlastpReports<'_>,
 ) -> Result<()> {
     let later_search = outputs.later_search();
+    let lead_writes_query_warnings = outputs.first_writes_query_warnings();
     let database = subject_source.database();
     let subject_records = subject_source.fasta_records();
     let SearchedCall {
@@ -15764,7 +15765,17 @@ fn report_call(
     for (answer, posts) in std::mem::take(&mut prefetched.other_posts) {
         crate::report::query_warnings::with_other_answer(&mut query_posts, answer, posts);
     }
-    let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
+    // The throw answer of a format whose batches prefetch by the other answer.
+    let by_other_of = |format: usize| {
+        let answer = prefetched.answers.answer_of(format);
+        (prefetched.answers.answers()[answer].by_other).then_some(answer)
+    };
+    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
+    let lead_posts = crate::report::query_warnings::lead_posts(
+        &query_posts,
+        (lead.filter(|&lead| lead > 0)).map(|lead| (by_other_of(lead), lead_writes_query_warnings)),
+    );
+    let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
@@ -15970,10 +15981,7 @@ fn report_call(
         // A later format whose batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
         // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
         // first's.
-        let answer = prefetched.answers.answer_of(format_index);
-        let by_other = prefetched.answers.answers()[answer]
-            .by_other
-            .then_some(answer);
+        let by_other = by_other_of(format_index);
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
             (outfmt == BlastpReport::Archive, by_other),
@@ -16009,17 +16017,16 @@ fn report_call(
             )
             .with_title_decodes(Some(&prefetched.title_decodes));
             // A later format's writer that writes its own reads' texts reads the subjects one by
-            // one too (`QueryWarnings::writes_own_reads`).
+            // one too (`QueryWarnings::writes_own_reads`). The first format's reads one by one are
+            // not those of a format whose batches prefetch by the other answer, also where that
+            // is the first written one (`lead_posts`).
             match (first_lines, warnings.writes_own_reads()) {
+                _ if by_other.is_some() => warnings,
                 (Some(_), _) => warnings
                     .with_subject_reads(prefetched.subject_reads.queries())
                     .with_held_arrivals(&prefetched.held_arrivals),
-                // The first format's reads one by one are not those of a format whose batches
-                // prefetch by the other answer.
-                (None, true) if by_other.is_none() => {
-                    warnings.with_subject_reads(prefetched.subject_reads.queries())
-                }
-                (None, _) => warnings,
+                (None, true) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
+                (None, false) => warnings,
             }
         });
         let format_result = write_format_report(

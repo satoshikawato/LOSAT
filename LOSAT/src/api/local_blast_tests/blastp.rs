@@ -2571,6 +2571,46 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+// A first format that fails alone after its prefetch posted (outfmt 2 of a query that NCBI BLAST+
+// aborts on, whose batch's prefetch asks the damaged `taxdb.bti`): each format's receiver holds
+// what its own run posts, also where the first one that stays does not prefetch (outfmt 8).
+#[test]
+fn a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch() {
+    let test = "a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let queries = TempFasta(temp_path("refused_q.faa"));
+    let mut records = std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa");
+    records.extend(std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa"));
+    std::fs::write(&queries.0, records).expect("the queries");
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let mut failures = Vec::new();
+    for program in ["blastp", "psiblast"] {
+        let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
+        argv.extend(["-parse_deflines", "-seg", "yes", "-evalue", "1e-3"]);
+        for formats in [
+            &[("2", true), ("8", false)][..],
+            &[("2", true), ("6", false)],
+            &[("2", true), ("8", true), ("6", true)],
+            &[("2", true), ("6", true), ("8", true)],
+        ] {
+            let checked = std::panic::catch_unwind(|| {
+                let (refused, _) = assert_marked_receivers_as_alone(&argv, formats);
+                assert!(refused[0].is_some(), "outfmt 2 alone fails");
+            });
+            if checked.is_err() {
+                failures.push(format!("{program} {formats:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 // The third row of `outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once`'s comment.
 #[test]
 fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {

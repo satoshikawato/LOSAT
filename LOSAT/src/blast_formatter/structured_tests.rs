@@ -178,8 +178,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
 /// Once the `-subject` Bioseqs were added again (`ScopeBindings::readded`), the report's lookup of
 /// a `-subject` location conflicts unless an earlier lookup kept its handle (one handle for
-/// `gb|X.1|` and `emb|X.1|`); before the re-add, or without a location, the query rule alone
-/// decides (cells `Eb`, `Ea` of WKFL3-14h).
+/// `gb|X.1|` and `emb|X.1|`); before the re-add, or for an id that they do not hold, the query
+/// rule alone decides (cells `Eb`, `Ea` of WKFL3-14h).
 #[test]
 fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     use crate::seqid::model::TextseqId;
@@ -205,15 +205,30 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     let table = Handles::default();
     let kept = answered(&gb1);
     let readded = QueryScope::new(None, &ids, &kept, true);
-    assert!(readded.query_lookup(None, Some(&gb3), &table).conflicted);
-    assert!(!readded.query_lookup(None, Some(&gb1), &table).conflicted);
-    assert!(!readded.query_lookup(None, None, &table).conflicted);
+    assert!(
+        readded
+            .query_lookup(Some(&gb3), |_| true, &table)
+            .conflicted
+    );
+    assert!(
+        !readded
+            .query_lookup(Some(&gb1), |_| true, &table)
+            .conflicted
+    );
+    assert!(!readded.query_lookup(None, |_| true, &table).conflicted);
+    // An id that the `-subject` Bioseqs do not hold is in no copy.
+    let unheld = readded.query_lookup(Some(&gb3), |_| false, &table);
+    assert!(!unheld.conflicted);
     let kept = answered(&gb3);
     let readded = QueryScope::new(None, &ids, &kept, true);
-    assert!(!readded.query_lookup(None, Some(&emb3), &table).conflicted);
+    assert!(
+        !readded
+            .query_lookup(Some(&emb3), |_| true, &table)
+            .conflicted
+    );
     let unbound = KeptAnswers::default();
     let before = QueryScope::new(None, &ids, &unbound, false);
-    assert!(!before.query_lookup(None, Some(&gb3), &table).conflicted);
+    assert!(!before.query_lookup(Some(&gb3), |_| true, &table).conflicted);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
@@ -486,7 +501,10 @@ fn a_weak_tie_of_a_later_object_is_bound_by_address_and_refused() {
         let binds = scope.binds(&table, &[], &[], [id]);
         let answer = binds.answer(table.read(id).handle);
         assert_eq!(answer, Some(BindAnswer::ByAddress(None)));
-        scope.query_lookup(Some(id), None, &table).shown().is_err()
+        scope
+            .query_lookup(Some(id), |_| false, &table)
+            .shown()
+            .is_err()
     };
     assert!(refused(&kept));
     let pick = sources.look_up(&OwnKeys::of(id), id);
@@ -541,7 +559,10 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
                 table.entry(held);
             }
             let binds = scope.binds(&table, &entries, &positions, [id]);
-            let refused = scope.query_lookup(Some(id), None, &table).shown().is_err();
+            let refused = scope
+                .query_lookup(Some(id), |_| false, &table)
+                .shown()
+                .is_err();
             // One Bioseq's query is `Bound` once a lookup bound it: no tie.
             let answer = binds.answer(table.read(id).handle);
             let tie = answer.filter(|answer| matches!(answer, BindAnswer::ByAddress(_)));
@@ -676,7 +697,7 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let table = table_of(id);
         let binds = scope.binds(&table, &entries, &[Some(0)], [id]);
-        let conflicted = scope.query_lookup(Some(id), None, &table).conflicted;
+        let conflicted = scope.query_lookup(Some(id), |_| false, &table).conflicted;
         (conflicted, binds.answer(table.read(id).handle))
     };
     let mut kept = KeptAnswers::default();
@@ -770,10 +791,10 @@ fn the_length_of_a_conflict_is_the_whole_first_data_sources() {
     let scope = QueryScope::new(Some(&sources), &ids, &kept, true);
     let table = table_of(id_x);
     assert!(scope
-        .query_lookup(Some(id_x), None, &table)
+        .query_lookup(Some(id_x), |_| false, &table)
         .shown()
         .is_err());
-    assert!(scope.query_lookup(None, Some(id_x), &table).conflicted);
+    assert!(scope.query_lookup(Some(id_x), |_| true, &table).conflicted);
     // The object's scope reads both facts of the one handle: the conflict and the pick by address.
     let entries = [a, b].map(|bioseq| QueryEntry::new(bioseq, true));
     let binds = scope.binds(&table, &entries, &[Some(0), Some(1)], [id_x]);
@@ -863,8 +884,8 @@ fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
     let (ids, mut bindings) = (ScopeIds::default(), ScopeBindings::default());
     let (unbound, table) = (KeptAnswers::default(), Handles::default());
     let scope = QueryScope::new(Some(&sources), &ids, &unbound, true);
-    assert!(!scope.query_lookup(None, Some(id_x), &table).conflicted);
-    assert!(scope.query_lookup(None, Some(id_y), &table).conflicted);
+    assert!(!scope.query_lookup(Some(id_x), |_| true, &table).conflicted);
+    assert!(scope.query_lookup(Some(id_y), |_| true, &table).conflicted);
     assert_eq!(scope.answer(id_y, &table), None);
     let binds = ScopeBindings::single_binds([(None, id_x), (None, id_y)], &scope, &table);
     bindings.bind(binds);
@@ -877,7 +898,7 @@ fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
         scope.answer(id_y, &table),
         Some(FlushedQuery::Subject(Some(1)))
     );
-    assert!(!scope.query_lookup(None, Some(id_y), &table).conflicted);
+    assert!(!scope.query_lookup(Some(id_y), |_| true, &table).conflicted);
 }
 
 /// XML2/JSON's one scope over the objects 2..N of a document, as `Document::object` makes it.

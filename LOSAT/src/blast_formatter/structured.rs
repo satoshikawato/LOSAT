@@ -317,6 +317,12 @@ impl StaleQuery {
         self.location.as_deref().or(self.seq_id.as_ref())
     }
 
+    /// What the report's lookup of its query finds in the scope `scope` of the object whose table
+    /// is `table`: a location's Seq-id is one that the `-subject` Bioseqs hold (`location`).
+    fn looked_up(&self, scope: &QueryScope<'_, '_>, table: &Handles) -> QueryLookup {
+        scope.query_lookup(self.lookup_id(), |_| self.location.is_some(), table)
+    }
+
     /// The results' query id (`ends_held`).
     fn result_id(&self) -> Option<&ParsedSeqId> {
         self.result_id.as_deref().or(self.seq_id.as_ref())
@@ -1501,13 +1507,12 @@ impl Document {
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         let mut held_groups = Vec::with_capacity(held_sets.len());
         let query_binds = is_xml2.then_some(&query_scope);
-        for (at, (set, &located)) in held_sets.iter().zip(&held_values.located).enumerate() {
+        for (at, set) in held_sets.iter().enumerate() {
             let place = GroupPlace {
                 scope: &scope,
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
-                located,
                 numbers: numbered.then(|| held_rows.report_rows(at)),
             };
             held_groups.push(group_set(
@@ -1549,8 +1554,6 @@ impl Document {
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
-                // A database's location is no `-subject` Bioseq's (`StaleQuery::location` neither).
-                located: inputs.seq_loc_list && inputs.database.is_none(),
                 numbers: numbered.then(|| rows.report_rows(q)),
             };
             query_groups.push(group_set(
@@ -1779,12 +1782,7 @@ impl Document {
                     });
                     continue;
                 }
-                let location = q_stale.location.as_deref();
-                let place = HeldPlace::of(
-                    (&query_scope, scope.table()),
-                    [q_stale.seq_id.as_ref(), location],
-                    false,
-                )?;
+                let place = HeldPlace::of((&query_scope, scope.table()), q_stale, false)?;
                 self.head.report_data()?;
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
@@ -2182,12 +2180,7 @@ impl Document {
                 &self.bindings.answers,
                 self.bindings.readded,
             );
-            let query = query_scope.query_lookup(
-                q_stale.seq_id.as_ref(),
-                q_stale.location.as_deref(),
-                &table,
-            );
-            let conflicted = query.shown()? && is_xml2;
+            let conflicted = q_stale.looked_up(&query_scope, &table).shown()? && is_xml2;
             let xml_query = XmlQuery {
                 id: if conflicted {
                     &q_stale.fasta_id
@@ -2712,15 +2705,16 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         self.readded || self.sources.is_some()
     }
 
-    /// The report's lookup of its query: of its `-subject` location `location`
-    /// (`StaleQuery::location`), else of `query_id`. The scope answers as for any Seq-id: a
-    /// handle that a lookup before kept (`bound`); then object 1's query Bioseqs (priority -1, or
-    /// a handle that its query locations resolved); then the query data sources of the objects
-    /// 2..N (priority 9), of which two that hold it throw `CObjMgrException::eFindConflict`
-    /// ([`QueryLookup::conflicted`], [`SourceFinds::Conflict`]); then, of a location, the
-    /// `-subject` Bioseqs (priority 10): once they were added again two data sources hold it, as
-    /// each object's `AddScope` of the `-subject` scope copies its Bioseqs into a data source of
-    /// its own at one priority. Line RG-F3 item WKF-L3, cells `Eb`, `Ec`, `Ew`, `Na`, `Nb` (NCBI
+    /// The lookup of a query's Seq-id `id`, of a report ([`StaleQuery::looked_up`]) or of a
+    /// Seq-align (`group_set`), and the one rule that it conflicts. The scope answers as for any
+    /// Seq-id: a handle that a lookup before kept (`bound`); then object 1's query Bioseqs
+    /// (priority -1, or a handle that its query locations resolved); then the query data sources
+    /// of the objects 2..N (priority 9), of which two that hold it throw
+    /// `CObjMgrException::eFindConflict` ([`QueryLookup::conflicted`],
+    /// [`SourceFinds::Conflict`]); then the `-subject` Bioseqs (priority 10): once they were added
+    /// again two data sources hold an id that they hold (`in_subjects`, asked only where nothing before them answers), as each
+    /// object's `AddScope` of the `-subject` scope copies its Bioseqs into a data source of its
+    /// own at one priority. Line RG-F3 item WKF-L3, cells `Eb`, `Ec`, `Ew`, `Na`, `Nb` (NCBI
     /// BLAST+ 2.17.0, rc 0, twice), `PC_15` of review 8 M-1 and `m9a` of review 9 M-9 (a held
     /// location that object 2's query Bioseq holds). It gives a sequence by memory
     /// addresses ([`QueryLookup::by_address`]) where the id names several query Bioseqs that the
@@ -2734,15 +2728,15 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
     fn query_lookup(
         &self,
-        query_id: Option<&ParsedSeqId>,
-        location: Option<&ParsedSeqId>,
+        id: Option<&ParsedSeqId>,
+        in_subjects: impl FnOnce(&ParsedSeqId) -> bool,
         table: &Handles,
     ) -> QueryLookup {
         let found = |conflicted: bool, by_address: bool| QueryLookup {
             conflicted,
             by_address,
         };
-        let Some(id) = location.or(query_id) else {
+        let Some(id) = id else {
             return found(false, false);
         };
         match self.answer(id, table) {
@@ -2753,7 +2747,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
                 found(false, pick == QueryPick::ByAddress { alike: None })
             }
             Some(FlushedQuery::Subject(_)) => found(false, false),
-            None => found(location.is_some() && self.readded, false),
+            None => found(self.readded && in_subjects(id), false),
         }
     }
 
@@ -3248,18 +3242,14 @@ fn indexed_groups(
 }
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
-/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), whether the
-/// set's query is a `-subject` location (`located`: the copies of the `-subject` Bioseqs answer
-/// it, `QueryScope::query_lookup`; a database is one data source in every object, whose
-/// location no lookup finds twice), and the numbers in the object's table of the two
-/// Seq-ids of each row of the set (`numbers`, [`AlignRows::report_rows`]; `None` where the
+/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`); and the numbers in
+/// the object's table of the two Seq-ids of each row of the set (`numbers`, [`AlignRows::report_rows`]; `None` where the
 /// object's rows are not numbered: each lookup finds its Seq-id).
 struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'db>,
     scope_inputs: &'p ScopeInputs<'db>,
     query_scope: Option<&'p QueryScope<'s, 'k>>,
-    located: bool,
     numbers: Option<&'p [[u32; 2]]>,
 }
 
@@ -3330,7 +3320,6 @@ fn group_set<'a, 'r, 'db>(
         inputs,
         scope_inputs,
         query_scope,
-        located,
         numbers,
     } = *place;
     let GroupState {
@@ -3347,8 +3336,8 @@ fn group_set<'a, 'r, 'db>(
         matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
     };
     // The two copies of the `-subject` Bioseqs that the lookup of a Seq-id in an XML2/JSON object
-    // 2..N finds: of a Seq-align's subject id, and of the query id of a row that a `-subject`
-    // Bioseq answers.
+    // 2..N finds: of a Seq-align's subject id, and of its query id that no query data source
+    // answers (`QueryScope::query_lookup`), a location's or a row's (`ScopeBioseqs::subject_row`).
     let two_copies = |id: &ParsedSeqId, number: Option<u32>| scope.subject_conflict(id, number);
     // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the `-subject`
     // Bioseqs (`two_copies`), or two objects' query data sources that hold it, unbound
@@ -3399,18 +3388,10 @@ fn group_set<'a, 'r, 'db>(
             (None, _) => false,
             (Some(_), Some((id, conflicted))) if id == query_id => conflicted,
             (Some(query_scope), _) => {
-                let location = located.then_some(query_id);
-                // A row query of a `-subject` Bioseq in an object of query Bioseqs conflicts
-                // where two copies of it hold the id (`ScopeBioseqs::subject_row`).
-                let of_subject = || {
-                    let query = scope.queries.get(row);
-                    query.is_none_or(|query| query.location().is_some())
-                        && two_copies(query_id, query_number).is_some()
-                };
+                let in_subjects = |id: &ParsedSeqId| two_copies(id, query_number).is_some();
                 let conflicted = query_scope
-                    .query_lookup(Some(query_id), location, scope.table())
-                    .conflicted
-                    || (!located && of_subject());
+                    .query_lookup(Some(query_id), in_subjects, scope.table())
+                    .conflicted;
                 query_before = Some((query_id, conflicted));
                 conflicted
             }
@@ -3544,9 +3525,8 @@ fn flush_held_iters(
     head.report_data()?;
     // The report's one query is the first held iteration's shown query (`HeldPlace::of`).
     let first = &iters[0].query;
-    let query = [first.seq_id.as_ref(), first.location.as_deref()];
     let places: Vec<HeldPlace> = (0..iters.len())
-        .map(|idx| HeldPlace::of((query_scope, table), query, idx > 0))
+        .map(|idx| HeldPlace::of((query_scope, table), first, idx > 0))
         .collect::<Result<_>>()?;
     let run = head.xml_run();
     for (iter, place) in iters.into_iter().zip(places) {
@@ -3595,8 +3575,6 @@ fn conflict_len(
 #[derive(Default)]
 struct HeldValues {
     sets: Vec<Vec<(u16, Value)>>,
-    /// Whether the query of each kept result set is a location (`GroupPlace::located`).
-    located: Vec<bool>,
 }
 
 impl HeldValues {
@@ -3607,7 +3585,6 @@ impl HeldValues {
             if let HeldSet::Kept { aligns, .. } = &report.set {
                 let set = (0..aligns.len()).filter_map(|at| aligns.get(at));
                 values.sets.push(set.collect());
-                values.located.push(report.query.location.is_some());
             }
         }
         values
@@ -5123,13 +5100,12 @@ fn made_at_error<'q>(
     let mut unscoped = Unscoped::default();
     let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
     let mut groups = Vec::with_capacity(sets.len());
-    for (at, (set, &located)) in sets.iter().zip(&values.located).enumerate() {
+    for (at, set) in sets.iter().enumerate() {
         let place = GroupPlace {
             scope: &scope,
             inputs: &inputs,
             scope_inputs: &scope_inputs,
             query_scope: Some(&query_scope),
-            located,
             numbers: Some(held_rows.report_rows(at)),
         };
         groups.push(group_set(
@@ -5211,8 +5187,7 @@ impl HeldPlace {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:443-466
     /// The place of a `Search` of a report (`joins_held`: after the report's first) in the scope
     /// `scope` of the object whose table is `table`: each `Search` looks the report's one query
-    /// `query` up (its shown query's Seq-id
-    /// and `-subject` location, of the first held iteration: the report data's `m_Query`) by
+    /// `query` up (of the first held iteration: the report data's `m_Query`) by
     /// [`QueryScope::query_lookup`], each HSP its own Seq-align's query id (`group_set`) (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
     /// BLAST+ 2.17.0, rc 0, twice: in a report of `lcl|5` and `lcl|"5"`, the first `Search`'s
     /// HSPs are the `catch`'s, the second's aligned, its Seq-aligns' query id bound by the
@@ -5221,10 +5196,10 @@ impl HeldPlace {
     /// ([`QueryLookup::shown`]; an HSP's: `ScopeBioseqs::row_query`).
     fn of(
         (scope, table): (&QueryScope<'_, '_>, &Handles),
-        query: [Option<&ParsedSeqId>; 2],
+        query: &StaleQuery,
         joins_held: bool,
     ) -> Result<Self> {
-        let query_conflicted = scope.query_lookup(query[0], query[1], table).shown()?;
+        let query_conflicted = query.looked_up(scope, table).shown()?;
         Ok(HeldPlace {
             joins_held,
             query_conflicted,

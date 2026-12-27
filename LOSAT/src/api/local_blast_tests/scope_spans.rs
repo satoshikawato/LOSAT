@@ -1136,9 +1136,8 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once_for_each_repeat_search
             run_collect(&search, Inputs::database(&queries, db), &["0", "6"]).unwrap();
         });
     });
-    // The searches of the call's database, one for each group; the others are the repeats'.
-    assert!(searched >= 4, "each group searches both: {searched}");
-    assert_eq!(opened[0], 1 + searched - 2, "two format groups");
+    // Each group's search of the call's database, and the repeat search of each of its two batches.
+    assert_eq!((opened[0], searched), (5, 6), "two groups of two batches");
     let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
     let fasta = TempFasta::new(
         "scope_spans_repeat_openings.fna",
@@ -1162,8 +1161,9 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once_for_each_repeat_search
             (opened[0], searched)
         };
         let ((_, own), (opened, searched)) = (count(&without), count(&argv));
-        assert!(searched > own, "{formats:?}: the repeats are searched");
-        assert_eq!(opened, 1 + searched - own, "the call of {formats:?}");
+        // Each search of the call's database has two batches, so two repeat searches.
+        assert_eq!(searched, 3 * own, "the call of {formats:?}");
+        assert_eq!(opened, 1 + 2 * own, "the call of {formats:?}");
     }
     assert_calls_as_alone(&argv);
 }

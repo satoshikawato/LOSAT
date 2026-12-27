@@ -278,7 +278,7 @@ pub(crate) struct BlastnDatabase {
 /// The BLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
 /// by the call's first search and read by each later one (`BlastnDatabase::open_held`), and the
 /// total length that the mixer of BLASTN's application reads for its first batch size
-/// (`QueryBatchSizes::of_held_database`), read once per call.
+/// (`QueryBatchSizes::of_database`), read once per call.
 pub(crate) type HeldBlastn = HeldDatabase<BlastnDatabase>;
 
 impl SearchDatabase for BlastnDatabase {

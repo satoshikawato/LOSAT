@@ -470,10 +470,10 @@ fn web_call(
         losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
         command = Commands::Blastp(blastp);
     }
-    // The databases of the call's searches (below), opened once, as the adapter's run holds them.
+    // The database of the call's searches (below), opened once, as the adapter's run holds it.
     let mut databases = RunDatabases::default();
     if let Commands::Blastn(args) = &mut command {
-        losat::web_adapter::resolve_blastn_repeat_filter(args, &settings, &mut databases);
+        losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
     }
     // The start's settings for the taxonomy database of a `-subject` search's reports, as the
     // adapter's `run::give_run_resources` gives them.

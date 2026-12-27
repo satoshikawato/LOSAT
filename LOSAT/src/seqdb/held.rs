@@ -17,8 +17,8 @@
 //!   held database's searches share: one `Search`), and never by a search; or read from the
 //!   files at first use and the same for every later read (`lookup_files`, `lookup_isams`,
 //!   `mask_algorithms`, `included_length`, `parsed_seqids`, `taxdb`, the volumes' lazily opened
-//!   files): `seqtype`, `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`, `counts`,
-//!   `stats_num_seqs`, `stats_total_length`, `printed_num_seqs`, `printed_total_length`,
+//!   files): `seqtype`, `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`,
+//!   `counts`, `stats_num_seqs`, `stats_total_length`, `printed_num_seqs`, `printed_total_length`,
 //!   `volume_set_length`, `included_length`, `alias_totals`, `all_bits_shape`, `list_applied`,
 //!   `alias_scanned`, `alias_range`, `oid_list_error`, `oid_list_fails_scan`, `listed_tree`,
 //!   `unlisted_oid_list_error`, `search_reads_meet_oid_list`, `alias_cerr`, `filter`,

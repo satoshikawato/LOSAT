@@ -610,9 +610,10 @@ fn adopt_diag(
 /// (the pool thread), which runs `with_run_pool(requested, ..)` and serves each call handed to it
 /// ([`PoolHandle::run`]): every search of every call finds that one pool, as the searches of one
 /// `with_run_pool` find it, and the pool's threads take each call's diagnostic stream at the
-/// call's start once they all run, and the workers as they start (`start_waiting`). With 1 thread, or a build without threads, it holds no pool and no thread, and
-/// each call runs on its caller's thread. [`HeldPool::end`], or dropping it, ends the pool thread
-/// and joins it, after the pool's workers. The threads belong to the process that started them: in
+/// call's start once they all run, and the workers as they start (`start_waiting`). With 1 thread, or
+/// a build without threads, it holds no pool and no thread, and each call runs on its caller's
+/// thread. [`HeldPool::end`], or dropping it, ends the pool thread and joins it, after the pool's
+/// workers. The threads belong to the process that started them: in
 /// a process forked from it, which has none of them, a call fails and the end joins nothing.
 /// WebAssembly: each call runs on its caller's thread and each of its searches
 /// makes its own pool there, since only the main thread can start threads (the WASI thread hosts

@@ -4149,7 +4149,10 @@ Rebuilding less:
   493 nt cDNA against the 4.6 Mb MG1655 genome: 16.2 % of the run at one thread and 28.6-36.2 % at 8 threads). A
   window holds 196,608 codon starts and reads the two letters after them; the residues of its codon starts have
   indices of their own in each frame, so the windows run in any order on any thread and give the frames of the one
-  pass. The ambiguous letters of a record that keeps its letters draw from one `CRandom` in letter order, as NCBI
+  pass. A thread takes the next window's residues from what is left of the six frames, so the split allocates
+  nothing for a record. On wasm32 the codons of one residue class in a window are a call of their own
+  (`x_translate_codons`), so that V8's optimized code is used from an early call on (the reason is at
+  `LOSAT_X_BNPACKPAR`). The ambiguous letters of a record that keeps its letters draw from one `CRandom` in letter order, as NCBI
   does (blast_objmgr_tools.cpp:427-474): the letters that draw are counted per block of 65,536 on the pool, the
   draws are taken one after another (one byte each, the draw `% 12`, which gives the base the draw gives for 4, 3 or
   2 choices), and each window reads its own draws. Memory beyond the frames: one window of letters (192 KiB) per

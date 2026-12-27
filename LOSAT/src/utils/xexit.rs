@@ -71,6 +71,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::x_greedy_row_print_summary();
     #[cfg(target_arch = "x86_64")]
     crate::utils::x_xdrop_ntso::print_summary();
+    crate::algorithm::blastn::x_ungap_count::seed_bound_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();

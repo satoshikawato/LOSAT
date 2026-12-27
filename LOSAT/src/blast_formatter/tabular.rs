@@ -683,6 +683,10 @@ pub(super) struct QueryEntry<'r> {
     /// which answers before the query data sources that each object's `AddScope` adds
     /// (`ScopeBioseqs::obj1_ids`). `None` for every other query.
     obj1_source: Option<u32>,
+    /// Of a row's query that is a `-subject` Bioseq of the scope (`QueryLookups::subject_row`),
+    /// its index among those (`ScopeBioseqs::subjects`), by which the rows read it
+    /// ([`Self::bioseq_key`]); `None` for every other query.
+    row_subject: Option<u32>,
     /// Of a query location without a database (`located_queries`): the object's scope of its
     /// `-subject` Bioseqs after NCBI's lookups ([`SubjectScope`]), which the rows read.
     subject_scope: Option<Arc<SubjectScope>>,
@@ -739,14 +743,16 @@ impl<'r> QueryEntry<'r> {
             location: None,
             request_bioseq: true,
             obj1_source: None,
+            row_subject: None,
             subject_scope: None,
         }
     }
 
-    /// The query of a row whose query id finds this Bioseq, no query Bioseq of the request
-    /// (`QueryLookups::subject_row`).
-    fn of_row(mut self) -> Self {
+    /// The query of a row whose query id finds this Bioseq, the `-subject` Bioseq at `at` of the
+    /// scope and no query Bioseq of the request (`QueryLookups::subject_row`).
+    fn of_row_subject(mut self, at: usize) -> Self {
         self.request_bioseq = false;
+        self.row_subject = Some(u32::try_from(at).expect("a subject index fits in u32"));
         self
     }
 
@@ -792,6 +798,18 @@ impl<'r> QueryEntry<'r> {
             QuerySequence::Bioseq(bioseq) => Some(bioseq),
             QuerySequence::Database(_) | QuerySequence::Unresolved => None,
         }
+    }
+
+    /// The Bioseq of the request that the rows of this query, of the index `at` that
+    /// `QueryLookups::entry` gives, read ([`row_keys`]): a query's, or the `-subject` Bioseq of a
+    /// row's query (`row_subject`), whose index is past the scope's queries; `None` for a database
+    /// sequence and a location that no place holds.
+    pub(super) fn bioseq_key(&self, at: usize) -> Option<BioseqKey> {
+        self.bioseq()?;
+        Some(match self.row_subject {
+            Some(subject) => BioseqKey::Subject(subject as usize),
+            None => BioseqKey::Query(at),
+        })
     }
 
     /// Where the rows read the query's letters: its Bioseq of the request (which the caller
@@ -841,6 +859,7 @@ impl<'r> QueryEntry<'r> {
             location: Some(id.clone()),
             request_bioseq: false,
             obj1_source: None,
+            row_subject: None,
             subject_scope: None,
         }
     }
@@ -4188,7 +4207,7 @@ impl<'r> QueryLookups<'r> {
         let row = *(self.row_of)
             .entry(ScopeSequence::Bioseq(bioseq.place()))
             .or_insert_with(|| {
-                rows.push(QueryEntry::new(bioseq, believe).of_row());
+                rows.push(QueryEntry::new(bioseq, believe).of_row_subject(at));
                 rows.len() - 1
             });
         scope.queries.len() + row
@@ -8141,6 +8160,7 @@ fn database_query<'r>(
         location: None,
         request_bioseq: false,
         obj1_source: None,
+        row_subject: None,
         subject_scope: None,
     })
 }
@@ -9976,17 +9996,14 @@ impl<'r> LetterCache<'r> {
 }
 
 /// The Bioseqs of the request that a row of the query `query` (of the index `q_idx` that
-/// `QueryLookups::entry` gives: a row's database query is past the scope's queries) and the
-/// subject `source` reads (`BioseqKey`): a query location's, a row's database query's and a
-/// database subject's are none.
+/// `QueryLookups::entry` gives: a row's own query lies past the scope's queries) and the
+/// subject `source` reads (`BioseqKey`, [`QueryEntry::bioseq_key`]): a database sequence's is
+/// none.
 pub(super) fn row_keys(
     (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {
-    [
-        query.bioseq().map(|_| BioseqKey::Query(q_idx)),
-        BioseqKey::of_subject(source),
-    ]
+    [query.bioseq_key(q_idx), BioseqKey::of_subject(source)]
 }
 
 /// The row's sequence of the Bioseq of `map` (`RowSequence`).

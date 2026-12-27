@@ -404,7 +404,8 @@ fn a_local_number_and_its_string_are_two_handles_of_the_memos() {
 
 /// Cells `k_48_min` and `class_k48_a` of review round 10 of line RG-F3 item WKF-L3 (NCBI BLAST+
 /// 2.17.0 rc 0, stderr empty, each twice): a row's query id that no query Bioseq holds finds the
-/// `-subject` Bioseq that holds it, one row's query for each, and one that nothing holds is refused.
+/// `-subject` Bioseq that holds it, one row's query for each, whose rows read that Bioseq, and one
+/// that nothing holds is refused.
 #[test]
 fn a_rows_query_id_finds_a_subject_bioseq_after_the_queries() {
     use crate::report::serial::asn_input::Names;
@@ -450,6 +451,23 @@ fn a_rows_query_id_finds_a_subject_bioseq_after_the_queries() {
     for (row, subject) in [(1, subjects[1]), (2, subjects[0])] {
         let bioseq = lookups.entry(&queries, row).bioseq().unwrap();
         assert_eq!(bioseq.place(), subject.place());
+    }
+    // The Bioseqs that the rows read are the scope's: none is a query past its queries.
+    let mut made = MadeMaps::new(queries.len(), subjects.len());
+    let keys = [
+        BioseqKey::Query(0),
+        BioseqKey::Subject(1),
+        BioseqKey::Subject(0),
+    ];
+    for (row, key) in keys.into_iter().enumerate() {
+        let entry = lookups.entry(&queries, row);
+        let row_key = row_keys((row, entry), &SubjectSource::Bioseq(0))[0].unwrap();
+        assert_eq!(row_key, key);
+        made.make(row_key);
+        assert_eq!(
+            row_key.bioseq(&scope).place(),
+            entry.bioseq().unwrap().place()
+        );
     }
 }
 

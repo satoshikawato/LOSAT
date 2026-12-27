@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a subject id that two loaded database sequences match, by an id that is not an accession without a version are not supported by LOSAT's BLAST_FORMATTER

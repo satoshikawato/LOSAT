@@ -613,23 +613,33 @@ struct CompressedInput<'a> {
     /// The inflated bytes that `appears_fasta` read, given before those of `inflater`.
     ahead: std::io::Cursor<Vec<u8>>,
     inflater: Box<dyn Read + 'a>,
-    /// Set by `ReadWatch` when a read of the file itself failed.
-    file_failed: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The most bytes that a read asks `inflater` for: makeblastdb's room during `appears_fasta`.
+    room: usize,
+    file: std::rc::Rc<FileReads>,
     fault: Option<String>,
+}
+
+/// What `CompressedInput` shares with the reader of its file (`ReadWatch`).
+struct FileReads {
+    /// A read of the file itself failed.
+    failed: std::cell::Cell<bool>,
+    /// The most bytes of a read of the file: makeblastdb's 16 KiB during `appears_fasta`.
+    piece: std::cell::Cell<usize>,
 }
 
 /// A reader that remembers whether a read of its own failed.
 struct ReadWatch<R: Read> {
     inner: R,
-    failed: std::rc::Rc<std::cell::Cell<bool>>,
+    file: std::rc::Rc<FileReads>,
 }
 
 impl<R: Read> Read for ReadWatch<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let result = self.inner.read(buf);
+        let len = buf.len().min(self.file.piece.get());
+        let result = self.inner.read(&mut buf[..len]);
         if let Err(error) = &result {
             if error.kind() != std::io::ErrorKind::Interrupted {
-                self.failed.set(true);
+                self.file.failed.set(true);
             }
         }
         result
@@ -638,15 +648,19 @@ impl<R: Read> Read for ReadWatch<R> {
 
 impl<'a> CompressedInput<'a> {
     fn new(input: impl Read + 'a, compression: Compression) -> Self {
-        let file_failed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let file = std::rc::Rc::new(FileReads {
+            failed: std::cell::Cell::new(false),
+            piece: std::cell::Cell::new(usize::MAX),
+        });
         let watch = ReadWatch {
             inner: input,
-            failed: std::rc::Rc::clone(&file_failed),
+            file: std::rc::Rc::clone(&file),
         };
         Self {
             ahead: std::io::Cursor::default(),
             inflater: compression.decoder(watch),
-            file_failed,
+            room: usize::MAX,
+            file,
             fault: None,
         }
     }
@@ -658,26 +672,33 @@ impl<'a> CompressedInput<'a> {
     }
 
     /// `format_guess::appears_fasta` on the inflated bytes, which `read` then gives from the first
-    /// one on: the build decodes nothing twice. The guess reads makeblastdb's calls of the
-    /// decompressor (16 KiB of output), of which a failing one gives no byte: a fault in the first
-    /// reads as "not FASTA".
+    /// one on: the build decodes nothing twice. A `.gz` or `.bz2` file is read in makeblastdb's
+    /// calls: 16 KiB of the file, room for 16 KiB of output, 1 byte less after the first output. A
+    /// call that fails throws out of `istream::read`, whose `gcount()` is then 0 whatever the calls
+    /// before it gave: not FASTA. (The zstd decoder does not make libzstd's calls: a `.zst` file is
+    /// judged by the bytes before the fault.)
     ///
-    /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-    fn appears_fasta(&mut self) -> bool {
+    /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
+    /// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
+    fn appears_fasta(&mut self, compression: Compression) -> bool {
+        self.room = NCBI_CHUNK as usize;
+        self.file.piece.set(NCBI_CHUNK as usize);
         let calls = std::io::BufReader::with_capacity(NCBI_CHUNK as usize, &mut *self);
         let (fasta, mut ahead, calls) = guess_fasta(calls);
         ahead.extend_from_slice(calls.buffer());
         self.ahead = std::io::Cursor::new(ahead);
+        self.room = usize::MAX;
+        self.file.piece.set(usize::MAX);
         // The build meets a fault again where its reading comes to it.
-        self.file_failed.set(false);
-        self.fault = None;
-        fasta
+        self.file.failed.set(false);
+        let failed = self.fault.take().is_some();
+        fasta && !(failed && compression != Compression::Zstd)
     }
 
     /// The fault of the compressed data that ended the reading, if the file itself read without
     /// error.
     fn fault(&self) -> Option<&str> {
-        if self.file_failed.get() {
+        if self.file.failed.get() {
             return None;
         }
         self.fault.as_deref()
@@ -690,11 +711,16 @@ impl Read for CompressedInput<'_> {
         if ahead > 0 {
             return Ok(ahead);
         }
-        let result = self.inflater.read(buf);
-        if let Err(error) = &result {
-            if error.kind() != std::io::ErrorKind::Interrupted && self.fault.is_none() {
+        let room = buf.len().min(self.room);
+        let result = self.inflater.read(&mut buf[..room]);
+        match &result {
+            Ok(given) if *given > 0 && self.room == NCBI_CHUNK as usize => self.room -= 1,
+            Err(error)
+                if error.kind() != std::io::ErrorKind::Interrupted && self.fault.is_none() =>
+            {
                 self.fault = Some(error.to_string());
             }
+            _ => {}
         }
         result
     }
@@ -757,7 +783,9 @@ fn verify_input_files(
         let looks_like_fasta = match compression_of_name(&path) {
             Some(compression) => {
                 let mut input = CompressedInput::open(&path, compression);
-                let fasta = input.as_mut().is_some_and(CompressedInput::appears_fasta);
+                let fasta = input
+                    .as_mut()
+                    .is_some_and(|input| input.appears_fasta(compression));
                 if index == 0 {
                     first = input;
                 }

@@ -27,6 +27,11 @@ const restrict = (files, forbidden) => ({
   },
 });
 
+// In the e2e tests: a condition that holds where the build has the engine, and a statement that leaves the test out.
+const ENGINE_BUILD =
+  ":matches(Identifier[name='BUILD_HAS_ENGINE']:not(UnaryExpression[operator='!'] > Identifier), BinaryExpression[operator=/^!==?$/][left.name='ENGINE'])";
+const LEAVES_OUT = ':matches(ReturnStatement:not([argument]), ExpressionStatement[expression.callee.property.name=/^(skip|fixme)$/])';
+
 // CodeQL's js/incomplete-multi-character-sanitization and js/bad-tag-filter flag a `replace` that takes tags or comments
 // out of HTML, in tests too. It scans this folder on dev each night, not on pull requests: dev's nightly run failed on
 // alerts #56-#60, and on #61-#69, which another pull request brought three hours after their repair (2026-12-27).
@@ -109,6 +114,24 @@ export default tseslint.config(
             },
           ],
         },
+      ],
+      // web.yml runs on the FakeEngine build only the tests tagged for it: a test that leaves itself out where the build
+      // has the engine, without the tag, would run nowhere in CI. The usual forms: a skip under that condition (but one
+      // that asks for the native CLI too, which those jobs have), an `if` with a return or a skip, and a test that a
+      // file has only without the engine. This list replaces the one above for these files, so it holds tagReplace too.
+      'no-restricted-syntax': [
+        'error',
+        tagReplace,
+        ...[
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE']))${ENGINE_BUILD}`,
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE'])) ${ENGINE_BUILD}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > .consequent${LEAVES_OUT}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > BlockStatement.consequent > ${LEAVES_OUT}:first-child`,
+          "Program > IfStatement[test.operator='!'][test.argument.name='BUILD_HAS_ENGINE']",
+        ].map((selector) => ({
+          selector,
+          message: 'Tag the test with fakeEngineOnly(reason) (tests/e2e/support/fake-engine.ts): CI runs no other test on the FakeEngine build.',
+        })),
       ],
     },
   },

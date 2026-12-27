@@ -390,6 +390,7 @@ export LOSAT_X_BNFEWSUBJ=1
 export LOSAT_X_BNHITGROUP=1
 export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
+export LOSAT_X_BNPACKPAR=1
 export LOSAT_X_BNPOPCNT=1
 export LOSAT_X_BNPVONCE=1
 export LOSAT_X_BNQGANY=1
@@ -3914,6 +3915,11 @@ Rebuilding less:
   (0.834-0.890; block form 1.145), 211 -> 145 MiB; one query at 8 threads 0.998, 79 -> 67 MiB. It is faster than
   the default, probably because the hand-over runs while the threads search instead of after them and fewer
   results are held (not measured separately).
+  Since the pull request that added `LOSAT_X_BNPACKPAR` (2026-12-27) the window's two counters that are written for
+  every subject, `next` and `handed`, have cache lines of their own (`Padded`; no switch). Before, the place of the window on
+  the stack decided which fields shared their lines. 300,000 subjects of 120 nt x one cDNA, dev 8800cad38b against that
+  pull request, medians of 5 rounds on the workstation: the search phase 157 -> 103 ms at 8 threads and 174 -> 98 ms at 16,
+  wall 0.45 -> 0.40 and 0.47 -> 0.39 s, one thread 0.34 s in both.
 - `LOSAT_X_BNSTORE=1` (BLASTN, all tasks, `-subject` without `-subject_loc`, memory; in the strict set since
   2026-10-18 (perf/bn-memory-rules, evidence at the end of this entry): on unless it is `0`)
   each subject record's letters are packed as
@@ -3956,6 +3962,54 @@ Rebuilding less:
   threads 1.014 (0.961-1.041) and, on the candidate, 1.001 (0.835-1.244), cycles within 3 %; megablast of 16S, one
   query at one thread 0.999 at -38.0 MiB (26.0 MiB), 100 queries at 8 threads 0.999 at -38.2 MiB. It saves memory
   wherever subjects are held (-3 to -38 MiB) and never adds any, and no measured cell loses time, so it has no rule.
+- `LOSAT_X_BNPACKPAR=1` (BLASTN, every task, a subject set whose records keep their letters, speed; in the strict set
+  from the pull request that added it, 2026-12-22 (perf/spd-wasm-w4bn); `=0` packs in one serial loop) packs the
+  records of such a set (the library entry `run_local` and LOSAT Web, which register letters; on the command line
+  `-subject` with `-subject_loc`, with `-outfmt 11` or `-export_search_strategy`, or with `LOSAT_X_BNSTORE=0`) on the
+  threads of the run's search pool (`blastn/x_subject_store.rs` `x_pack_records`, called by
+  `PreparedSubjects::pack_letters`, just before `run_in_pool`). The records are cut into at most 8 x threads + 1
+  pieces of consecutive records (`pieces`: a piece ends with the record that brings its bytes to an eighth of a
+  thread's share). The calling thread allocates, at `1` and at `0`, a buffer for the packed bytes of each piece and an
+  array of the records' places (`PackedRecords`; the serial loop before it gave each record a `Vec`), and each piece
+  is packed into its own buffer. So different threads can take the long records at the head of a genome's file, short
+  records travel together, and no thread allocates. Two earlier forms of the pull request were slower than the serial
+  loop in threaded WebAssembly. One allocation and one pool job per record: 300,000 records of 120 nt, Encode 39 ->
+  108 ms at 8 threads, 41 -> 149 ms at 16 (the likely cause, not sampled, is the allocator's one lock there). One
+  buffer for the set: the D. melanogaster genome, Encode 129 -> 141-217 ms at 8 threads and 129 -> 38-292 ms at 16
+  (eight runs each, different from run to run), because several threads each packed a chromosome in one call that V8
+  kept in its baseline code, whose loops write one tier-up counter for all threads; with `--liftoff-only` (no counter)
+  or `--no-liftoff` the same module was not slower. `pack_groups` (`core/blast_encoding.rs`) is therefore a call per
+  65,536 letters on wasm32, and the later calls run the optimized code. With that buffer (34 MiB) the peak RSS was
+  22-30 MiB above dev's, likely as it fitted no part of the heap that reading the records left free. Cause removed:
+  the thread that starts the search packed every record one after another before the first query batch; no other
+  thread worked meanwhile (in the library and LOSAT Web the run's pool waited, on the command line it had not
+  started). In the Web engine, a 493 nt cDNA against the D. melanogaster genome of 1,870 records, 144 Mb: 25.8 % of
+  the run at one thread and 27.2-29.8 % at 8 threads. Each record's bytes are a function of that record alone (its
+  ambiguous letters resolved by a `CRandom` seeded with its length, as NCBI's `s_Ncbi4naToNcbi2na`), so the thread and
+  the order change no byte. The form holds for every such set at every thread count (no rule; a search of one thread
+  has no pool, so its caller packs the records one after another); it gains least where one record holds most of the
+  letters (bounded by that record: chromosome 3R is 22 % of the D. melanogaster genome's bases). `LOSAT_TIMING`'s
+  Encode phase measures the same span; with `LOSAT_X_STATS=1` a `[X_STATS] BNPACKPAR pool_records= serial_records=`
+  line gives the records packed on a pool and on the caller's thread. Tests: the lib tests
+  `blastn::x_subject_store::tests` (`pool_packing_equals_the_serial_loop`: empty sets and records, every length
+  remainder, random records with and without N runs, IUPAC codes and lower case, one record of 300,001 letters among
+  small ones, at 1, 2, 3 and 8 threads with the switch on and off, against the serial loop;
+  `the_pieces_are_the_set_cut_by_its_bytes`: the pieces hold every record once and in order, each buffer is as long as
+  its records' bytes, and they are as many and as large as the rule says, at 1 to 500 threads;
+  `packing_runs_on_the_pool_threads`: the records are packed on at least two workers of a pool of three, and never on
+  a pool with the switch off or at one thread; `a_genomes_first_records_are_packed_on_several_threads`: of seven long
+  records before 1,800 short ones, the first two are packed at the same time;
+  `the_word_counts_read_the_packed_records`: the word counts of `limit_lookup` from the packed records are those from
+  the letters) and `LOSAT/tests/blastn_subject_pack_par.rs` (three frozen NCBI BLAST+ reports, `-outfmt 11`,
+  `-subject_loc` and `-task blastn` with `LOSAT_X_BNSTORE=0`, at one and four threads, the default and `=0`, with the
+  counters; `run_local` at three threads against NCBI's report and the CLI's with `=0`).
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation, dev d7e38b38e8, warm). This
+  form against dev 8800cad38b (workstation, 2026-12-27, 16 cores alone, medians of 3 or 5 rounds, output unchanged; 1 / 8 /
+  16 threads): that genome x one cDNA, native wall 0.44 -> 0.43, 0.41 -> 0.34, 0.41 -> 0.35 s, Wasm 1.22 -> 1.20,
+  1.08 -> 1.00, 1.07 -> 1.00 s, Encode in Wasm 130 -> 108, 129 -> 33, 128 -> 34 ms, peak RSS in Wasm 319 -> 322,
+  414 -> 419, 494 -> 513 MiB; 300,000 records of 120 nt, Wasm wall 1.12 -> 1.12, 1.06 -> 0.97, 1.15 -> 1.04 s (with
+  `=0` 1.12, 0.98 and 1.05 s: most of it comes from the window's change at `LOSAT_X_BNSTREAM` and from the pieces'
+  buffers, not from packing on the threads).
 - SEEDRELEASE (graduated 2026-10-22, in the set since 2026-10-13; no variable; always on) (TBLASTX, memory)
   the tables that only the scan reads are freed before the HSP list of the batch's last subject is merged
   and linked, which is where the heap of a large search peaks
@@ -4243,11 +4297,11 @@ Scheduling (each value computed by one thread with the original function; order 
   loop's by the `=0` runs of `LOSAT/tests/blastn_mb_lookup_once.rs` and by its unit tests. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_build` counts `once=<n>` (the builds the
   read-once fill made), and `[TIMING] x_mb_lookup_once:
   fills= chunks= read_wall= read_max= read_sum= read_late= update_... last_... prefault_... arena= prefault_rounds=
-  prefault_touches=` gives, per phase summed over the chunks of the search's fills, the calling
+  prefault_touches= prefault_advised=` gives, per phase summed over the chunks of the search's fills, the calling
   worker's wall time, the longest job, the jobs' summed time and the latest start (`read`: the read and the links of
   the chunk before; `update`: the owners' updates; `last`: the last links and the copies' flush; `prefault`: the
-  prefault round of `LOSAT_X_MBLUTPREFAULT`), the largest arena (MiB), and the fills that ran that round and the
-  zeros it wrote.
+  prefault round of `LOSAT_X_MBLUTPREFAULT`), the largest arena (MiB), and the fills that ran that round, the
+  zeros it wrote and the 2 MiB regions it advised.
   Measured 2026-10-18 on the workstation (da08ced7, the same release code; 16 physical cores of node 1 with their
   siblings idle for 2-16 threads, 32 with their siblings for 64; a warm-up, then 3-5 rounds of wall runs and 1-2 of
   `LOSAT_TIMING` runs per cell, arms rotated: base without the switch, the switch, a since-removed switch alone
@@ -4279,28 +4333,52 @@ Scheduling (each value computed by one thread with the original function; order 
   the removed private-copies switch lost on few-table inputs), and every cell of these windows with an NCBI figure stays below
   NCBI's max RSS (blastn of 1,775 cDNAs at 16 threads 113.0 MiB with the switch, NCBI 143.5 at one thread); the
   chunk size changes no table element (the unit tests fill with chunks of 1 to 2^19 positions).
-- `LOSAT_X_MBLUTPREFAULT=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous
-  megablast lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault, evidence at the end of this
-  entry): on unless it is `0`) a prefault
-  round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form of `LOSAT_X_DISCLUTPAR`'s round below,
-  page by page): when the first chunk of the processing order has at least 8 positions per 1,024 cells of the table
-  (131,072 for 4^12 cells, the first chunk of 4 threads), its readers mark the 4 KiB page of each word's cell, and the
-  fill's threads write 0 to the middle element of each marked page (one thread per page, the owner of that element's
-  block) before any cell is updated. The update reads a cell before it writes it, so without the round a fresh page is
-  first mapped to the kernel's zero page and then copied on write, which flushes its entry from the TLBs of every other
-  CPU running the search; written first, it takes one fault and no flush. Each element written holds the 0 it was
-  allocated with (the table is zeroed, NCBI's `calloc`), and only pages the fill writes are marked, so every array
-  and every report is what it is without the round, and at 4 KiB pages it maps no page the fill does not map (no
-  `next_pos` page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write;
-  the timing evidence is Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines
-  (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), and their OR, freed with the fill. With
+- `LOSAT_X_MBLUTPREFAULT=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous megablast
+  lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault): on unless it is `0`) a prefault round:
+  before the fill updates its first cell, its threads write 0 to one element of pages of the table that the fill writes
+  (`blastn/x_mb_lookup_once.rs`, module documentation). The update reads a cell before it writes it, so without the
+  round a fresh page is first mapped to the kernel's zero page and then copied on write, which flushes its entry from
+  the TLBs of every other CPU running the search; written first, it takes one fault and no flush. Each element written
+  holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`), so every array and every report is what it
+  is without the round. The saving rests on Linux's zero page and copy-on-write; the timing evidence is Linux only.
+  The marks: the readers mark the 4 KiB page of each word's cell in the first chunk of the processing order, then in the
+  next chunks (their positions read a second time, without the fill's writes) until every 2 MiB region (512 pages by
+  address) that lies whole inside the table has half of its pages marked or no chunk is left. Marks are only added, so a
+  region that has reached the half stays there, and the choice made for each whole region is the one that the marks of
+  the whole fill give. The regions at the table's ends are judged on the table's own pages in them and the marks so far.
+  The choice: in a region marked at half or more the round touches the marked pages. Under transparent huge pages (THP
+  `always`, or `madvise` with `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`) its first write there can map the whole 2 MiB,
+  which then holds no more pages that the fill does not write than pages it writes (at an end of the table also pages
+  beyond it). A region marked below half is first advised `MADV_NOHUGEPAGE` (`select_advice`; one call per run of
+  adjacent regions, made while no thread of the fill runs), so that its marked pages come in at 4 KiB. A region with no
+  marked page is neither advised nor touched. The advice is given on 64-bit Linux with glibc in a table of 32 MiB and a
+  page or more (every table of 4^12 cells), which glibc maps whatever its mmap threshold; the advice on a smaller block
+  could outlive the table. Elsewhere the marked pages are touched without it, so on Linux a region written below half
+  can map its whole 2 MiB there under THP.
+  A fresh table that `LOSAT_X_MBLUTKEEP` may give a later build of the batch loop (every build of the loop but its last)
+  is not advised: a later build of no fewer cells zeroes the whole table, so the advice saves no memory then, and the
+  advised regions would stay at 4 KiB pages, which is slower. The later tables can also all be smaller, and then this
+  one can hold the search's peak; so only the first chunk marks it, and where that chunk has at least 8 positions per
+  page of the table (`prefault_gate`: 98,304 for 4^12 cells of 3 bytes, the first chunk of 3 threads; 131,072 for cells
+  of 4 bytes, that of 4 threads) the round touches the marked pages, as before #2290; with fewer it touches only those
+  in regions marked at half or more. A kept table runs no round.
+  Until #2290 that count decided whether the round ran at all, and the round touched every page of the first chunk's
+  words: on 300 kb of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the table's 12,289 pages)
+  it raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b). The forms tried and not taken are in
+  `docs/decisions/OWNER_DECISIONS.d/2290.md`. The present form against dev 39a38dfeeb (ws A/B pfab8, 23 rows with and
+  without huge pages, 14 runs per cell) is in the text of #2290.
+  Memory: the readers' marks, one bit per page per reader on whole cache lines (for a 4^12 table 1,600 bytes per reader
+  with cells of 3 bytes, 25 KiB at 16 threads, and 2,112 with cells of 4 bytes), and their OR (one row); one row more in
+  a table that a later build may take whose first chunk is below `prefault_gate`; freed with the fill. With
   `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the
-  round, as the other phases) and `prefault_rounds= prefault_touches=` (fills that ran it, zeros written). (Until
-  2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and compared every element.)
+  marking of the later chunks and the round, as the other phases) and `prefault_rounds= prefault_touches=
+  prefault_advised=` (fills that ran it, zeros written, 2 MiB regions advised). (Until 2026-10-22 the shadow of
+  `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and compared every element.)
   Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli
   genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns
   to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took whole runs to
-  0.73-0.94 of the read-once fill's time at 16-64 threads. This round, on the i9 (2026-10-19, ws unreachable; WSL2,
+  0.73-0.94 of the read-once fill's time at 16-64 threads. The round as it was until #2290, on the i9 (2026-10-19, ws
+  unreachable; WSL2,
   8 alternating pairs per cell in one run, load 4-6, every report of a cell identical, the cDNAs' equal to NCBI
   BLAST+ 2.17.0's; v4-D `results/i9_ab*_summary.md`), round / without, wall per round, and max RSS (MiB): E. coli x
   LC738868 0.69 at 4 threads (141 -> 141), 0.64 at 8 (228 -> 241), 0.61 at 16 (330 -> 349), 0.63 at 32 (332 -> 354),
@@ -4350,8 +4428,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the next cell's byte, and write a link as one 4-byte store whose fourth byte, the next element's first, is not written
   yet (the words come in increasing order of offset); the pool fills (PAIRPAR's and `LOSAT_X_MBLUTONCE`'s) read and write
   every element as exactly its 3 bytes, since the next cell or offset may be another worker's; the prefault round of
-  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table, at least 98,304
-  positions in the first chunk). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
+  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
   takes its first 12,582,913 words; after a 4-byte 4^12 build in the same loop the keep holds the 64 MiB table, and the
   3-byte builds use its start. The readers (`for_each_hit`, `contains_hit`, `count_hits`) find a 3-byte table behind the
   bounds check of the head that already sends the CSR tables of `LOSAT_X_BNCSR` elsewhere, so the scans of 4-byte tables

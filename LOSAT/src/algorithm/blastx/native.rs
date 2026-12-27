@@ -1733,19 +1733,16 @@ impl BatchPrefetch {
 // `common::database::stop_lookup_unsure`: the formatter keeps its scope after a batch in outfmt
 // 5 only)
 /// NCBI's scope of the query records at the prefetch of each query batch of a BLASTX run
-/// (`common::database::PrefetchQueries`), whose reader drops each batch once it is reported: the
-/// batch's records (those that the `-query_loc` range skipped included, `input::shown_ids`;
-/// `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter keeps, those
-/// of the batches before, which the run keeps as they are reported (`reported`) where a prefetch
-/// can depend on them: under `-parse_deflines` against every database with parsed Seq-ids, as a
-/// query can then have the id of a subject whose lookup throws on the id, which neither fails the
-/// prefetch nor writes its warning (`ParsedSubject::hidden_by_query`; RPSTBLASTN's profile past
-/// `-max_target_seqs`, review 2 of line DBID pig-rps-range, B1); with generated ids, for which no
-/// lookup throws so, against a database whose prefetch can stop only
-/// (`BlastxDatabase::prefetch_can_stop`, asked at the first batch reported; review 3 of line DBID
-/// loadord, M1). `query_batch::QueryScopes`, the owner of the run's scopes, does not answer here:
-/// it has the ids that `-parse_deflines` reads only, and RPSTBLASTN's loop adds batches to it
-/// before the reports of the batch before them, whose scope does not hold them yet.
+/// (`common::database::PrefetchQueries`) with generated ids, whose reader drops each batch once it
+/// is reported: the batch's records (those that the `-query_loc` range skipped included,
+/// `input::shown_ids`; `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter
+/// keeps, those of the batches before, which the run keeps as they are reported (`reported`)
+/// against a database whose prefetch can stop (`BlastxDatabase::prefetch_can_stop`, asked at the
+/// first batch reported; review 3 of line DBID loadord, M1): no lookup throws on a generated id,
+/// so nothing else of a prefetch depends on them. Under `-parse_deflines` nothing is kept here:
+/// the run's scopes answer (`query_batch::QueryScopes::at_prefetch`), but in a library call of one
+/// batch whose scopes hold no ids (`QueryScopes::with_batch_scope`), which asks `of_batch`, the
+/// records of that call.
 pub(super) struct BatchScopes<'a> {
     /// The run's database where its reports include outfmt 5.
     database: Option<&'a BlastxDatabase>,
@@ -1775,13 +1772,14 @@ impl<'a> BatchScopes<'a> {
         scope
     }
 
-    /// The batch of the records `queries` was reported: in outfmt 5 its records stay in the scope
-    /// of the batches after it, where a prefetch of the run can depend on them.
+    /// The batch of the records `queries` was reported: in outfmt 5 its generated ids stay in the
+    /// scope of the batches after it, where a prefetch of the run can stop.
     pub(super) fn reported(&self, queries: &[FastaRecord]) {
         let Some(database) = self.database else {
             return;
         };
-        // The ids of `-parse_deflines` (the first record's tell, as `index_of_shown` takes them).
+        // Whether the ids are those of `-parse_deflines` (the first record's tell, as
+        // `index_of_shown` takes them), which the run's scopes keep.
         let believed = || {
             super::input::shown_ids(queries)
                 .next()
@@ -1789,7 +1787,7 @@ impl<'a> BatchScopes<'a> {
         };
         if !*self
             .keeps
-            .get_or_init(|| believed() || database.prefetch_can_stop())
+            .get_or_init(|| !believed() && database.prefetch_can_stop())
         {
             return;
         }
@@ -1869,10 +1867,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         0,
         Some(queries_before),
         batch_scope,
-    );
+    )
+    .shown_by(query_scopes.and_then(|scopes| scopes.at_prefetch()));
     let read = prefetch.report_read(&titles, queries_before, prefetch_queries);
     let x_t = super::x_timing::lap();
-    let prefetch_scope = || prefetch_queries.query_scope();
     let reported = ReportedSubjects::for_batch(
         database,
         search_subjects,
@@ -1899,7 +1897,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             crate::blastinput::app::Program::Blastx,
             matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
         ),
-        &prefetch_scope,
+        prefetch_queries,
     );
     super::x_timing::run(XRun::Titles, x_t);
     let mut reported = reported.map_err(reported_error)?;
@@ -1938,13 +1936,14 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             Some(scopes) if scopes.run().span_of(first).end != usize::MAX => first + queries.len(),
             _ => usize::MAX,
         };
-        // The batch's scope as its prefetch makes it (`BatchScopes::of_batch`, one producer). The
-        // later batches' generated ids where a format of the call keeps the run's scope (outfmt
-        // 5), as BLASTN's and TBLASTN's scope of the call's formats; a walk of the formats that
-        // keep one batch's does not find them (`query_bioseq::check`, review RV2H-1 F1).
+        // The batch's generated ids as its prefetch makes them (`BatchScopes::of_batch`, one
+        // producer). The later batches' generated ids where a format of the call keeps the run's
+        // scope (outfmt 5), as BLASTN's and TBLASTN's scope of the call's formats; a walk of the
+        // formats that keep one batch's does not find them (`query_bioseq::check`, review RV2H-1
+        // F1).
         let queries = crate::blastinput::query_batch::BatchQueries::of(
             query_scopes.map(|scopes| scopes.run()),
-            prefetch_queries.scope(),
+            batch_scope,
             writers
                 .keeps_run_scope()
                 .then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),

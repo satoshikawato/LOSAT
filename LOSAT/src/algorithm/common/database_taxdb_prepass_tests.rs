@@ -4274,7 +4274,7 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     // A query read with -parse_deflines holds the dual record's Seq-align id.
     let held = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed.alignment_id())]);
     let scope = held();
-    assert!(parsed.hidden_by_query(|| &scope));
+    assert!(parsed.hidden_by_query(|keys| scope.surely_finds(keys)));
     let hiding = PrefetchQueries::new(0, Some(0), &held);
     // `gnl|BL_ORD_ID|4` and on (sequences without parsed Seq-ids: their ordinal ids, packed 4 and
     // more; the map does not read them).
@@ -4336,7 +4336,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     let plain = PrefetchQueries::new(1, Some(1), &none);
     assert!(!plain.finds(ordinal));
     let empty = none();
-    assert!(!parsed.hidden_by_query(|| &empty));
+    assert!(!parsed.hidden_by_query(|keys| empty.surely_finds(keys)));
     // The batch of the run's queries 1 and 2 finds it; the batch of query 0 does not.
     let finding = plain.finding(seen.numbered_from(0), 1..3);
     assert!(finding.finds(ordinal));

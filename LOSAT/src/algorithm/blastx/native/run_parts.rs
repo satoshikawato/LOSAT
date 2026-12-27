@@ -480,7 +480,11 @@ impl ArchiveBatch<'_> {
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
-                            &crate::seqid::relation::QueryIndex::default,
+                            &crate::algorithm::common::database::PrefetchQueries::new(
+                                0,
+                                Some(queries_before),
+                                &crate::seqid::relation::QueryIndex::default,
+                            ),
                         )
                         .map_err(reported_error)?,
                     };

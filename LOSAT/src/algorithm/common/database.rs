@@ -12707,6 +12707,16 @@ impl PrefetchWarning {
     }
 }
 
+/// The queries that NCBI's scope holds at a batch's prefetch ([`PrefetchQueries`]).
+#[derive(Clone, Copy)]
+enum PrefetchScope<'a> {
+    /// An index of them, made where a subject asks ([`PrefetchQueries::new`]).
+    Made(&'a dyn Fn() -> crate::seqid::relation::QueryIndex),
+    /// What the run's scopes of `-parse_deflines` ids hold of them
+    /// ([`PrefetchQueries::shown_by`]).
+    Shown(crate::seqid::relation::FindsAtPrefetch<'a>),
+}
+
 /// What the stop of a query batch's prefetch ([`prefetch_stop`]) asks of the batch's queries, made
 /// by each program where it prefetches a batch ([`batch_prefetch`]).
 #[derive(Clone, Copy)]
@@ -12720,14 +12730,15 @@ pub(crate) struct PrefetchQueries<'a> {
     /// of the number). `None`: a batch that the walk does not number, whose
     /// prefetch notes nothing ([`batch_prefetch`]).
     pub(crate) batch: Option<usize>,
-    /// The query records that NCBI's scope holds at the batch's prefetch, asked only where the
-    /// batch stops ([`stop_lookup_unsure`]): the one owner of the ids of the queries of a scope is
+    /// The query records that NCBI's scope holds at the batch's prefetch, asked only by a subject
+    /// that a query may take the place of ([`PrefetchQueries::surely_finds`],
+    /// [`PrefetchQueries::holds_query_of`]): the one owner of the ids of the queries of a scope is
     /// `seqid::relation::QueryIndex` (`query_batch::index_of_shown_records`). They are the input records that
     /// NCBI's reader has added for the batch (a record that `-query_loc` drops included, and the
     /// query of a PSSM), and in outfmt 5, whose scope the formatter does not reset
     /// (`CBlastFormat::ResetScopeHistory`, cited at [`stop_lookup_unsure`]), those of the batches
     /// before too; never those of the batches after.
-    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    scope: PrefetchScope<'a>,
     /// The outfmt 5 reports of the queries before the batch, where outfmt 5 is the first format
     /// of a program that writes them after the stop ([`PrefetchQueries::after_xml_reports`]).
     xml_before: Option<&'a XmlReportsBefore<'a>>,
@@ -12756,7 +12767,7 @@ impl<'a> PrefetchQueries<'a> {
         Self {
             error_query,
             batch,
-            scope,
+            scope: PrefetchScope::Made(scope),
             xml_before: None,
             reports_unchanged_by_load_throws: false,
             found: Default::default(),
@@ -12782,11 +12793,40 @@ impl<'a> PrefetchQueries<'a> {
         Self { warning, ..self }
     }
 
-    /// The maker of the batch's scope of queries (`new`), which the check of line RG item X7 asks
-    /// too (`query_batch::GeneratedQueries`): one producer of a batch's scope (review 1 of X7-1,
-    /// S1).
-    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::seqid::relation::QueryIndex {
-        self.scope
+    /// The same batch, whose scope the run's scopes of `-parse_deflines` ids hold already
+    /// (`finds`, `query_batch::QueryScopes::at_prefetch`), so that no index is made of it; `None`:
+    /// unchanged, the scope that [`PrefetchQueries::new`]'s maker gives.
+    pub(crate) fn shown_by(
+        self,
+        finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
+    ) -> Self {
+        Self {
+            scope: finds.map_or(self.scope, PrefetchScope::Shown),
+            ..self
+        }
+    }
+
+    /// Whether the batch's scope surely finds a query for a reported sequence with the keys `keys`
+    /// (`seqid::relation::QueryIndex::surely_finds`). `made` keeps the index of a scope that is
+    /// made where asked.
+    pub(crate) fn surely_finds(
+        &self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        made: &std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    ) -> bool {
+        match self.scope {
+            PrefetchScope::Made(make) => made.get_or_init(make).surely_finds(keys),
+            PrefetchScope::Shown(finds) => finds.surely_finds(keys),
+        }
+    }
+
+    /// Whether the batch's scope finds a query for a reported sequence with the keys `keys`, by
+    /// the id itself or weakly (`seqid::relation::QueryIndex::found`).
+    fn holds_query_of(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        match self.scope {
+            PrefetchScope::Made(make) => make().found(keys).is_some(),
+            PrefetchScope::Shown(finds) => finds.finds(keys),
+        }
     }
 
     /// The same batch of a run whose formats write the same where every load of a subject with a
@@ -12827,11 +12867,6 @@ impl<'a> PrefetchQueries<'a> {
         }
     }
 
-    /// Builds NCBI's query scope at this batch's prefetch.
-    pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
-        (self.scope)()
-    }
-
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
     /// The same batch, whose searched queries are `batch` in the numbering of `found` (the query
@@ -12870,9 +12905,9 @@ impl<'a> PrefetchQueries<'a> {
 
     /// Whether a query of the batch's scope takes the place of the subject `ordinal` (parsed
     /// Seq-ids `parsed`) at its prefetch: the scope finds it as a query ([`PrefetchQueries::finds`])
-    /// or hides it (`ParsedSubject::hidden_by_query`, of the scope that `held` keeps, made where
-    /// asked). The answer of the subjects that the prefetch leaves out before its stop is decided
-    /// ([`prefetched_subjects`]; psiblast's `ListedTitles::check_prefetched_traceback`), so that their
+    /// or hides it (`ParsedSubject::hidden_by_query`, of the batch's scope, whose index, where one
+    /// is made, `held` keeps). The answer of the subjects that the prefetch leaves out before its
+    /// stop is decided ([`prefetched_subjects`]; psiblast's `ListedTitles::check_prefetched_traceback`), so that their
     /// lookups neither stop nor fail the batch. Not one predicate with [`prefetch_selection`]'s
     /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
     /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
@@ -12886,9 +12921,8 @@ impl<'a> PrefetchQueries<'a> {
         held: &std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
     ) -> bool {
         self.finds(ordinal)
-            || parsed.is_some_and(|parsed| {
-                parsed.hidden_by_query(|| held.get_or_init(|| (self.scope)()))
-            })
+            || parsed
+                .is_some_and(|parsed| parsed.hidden_by_query(|keys| self.surely_finds(keys, held)))
     }
 }
 
@@ -13125,9 +13159,7 @@ fn prefetch_selection<'s>(
         subject.parsed.is_some_and(|parsed| {
             !subject.stops()
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
-                && query_scope
-                    .get_or_init(|| (queries.scope)())
-                    .surely_finds(parsed.reported_keys())
+                && queries.surely_finds(parsed.reported_keys(), &query_scope)
         })
     };
     subjects.retain(|subject| (stops || !subject.stops()) && !taken_by_query(subject));
@@ -14317,8 +14349,8 @@ impl LoadOrder {
 /// NCBI's scope finds a query by its id before it asks the BLAST database's data loader, and that
 /// loader keeps every Seq-id of each sequence that the run has loaded (`RegisterIds`) and gives
 /// that sequence for the id without a lookup. So the lookup may not be made where
-/// - a query that the scope holds at the batch's prefetch ([`PrefetchQueries::new`]'s scope, made
-///   here only) has an id that the scope takes for the stopping id, or that the stopping id
+/// - a query that the scope holds at the batch's prefetch ([`PrefetchQueries::holds_query_of`])
+///   has an id that the scope takes for the stopping id, or that the stopping id
 ///   matches weakly (the keys of [`refuse_id_of_a_query`]): nothing is loaded instead;
 /// - a load of the batch that may come before the stop (`before` of `subjects`, from
 ///   [`load_before_stop`]: `Yes` or `Unknown`) gives a sequence (the first OID of its Seq-align
@@ -14360,7 +14392,7 @@ fn stop_lookup_unsure(
     // `-max_target_seqs`, `ListedTitles::check_prefetched_traceback`): `check` notes every other find, which
     // `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later
     // batch's generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
-    if (queries.scope)().found(parsed.reported_keys()).is_some() {
+    if queries.holds_query_of(parsed.reported_keys()) {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),
             instead: Some(Vec::new()),

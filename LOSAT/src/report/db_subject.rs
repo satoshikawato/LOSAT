@@ -6329,9 +6329,9 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-    /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's prefetch,
-    /// made where asked) for this subject's Seq-align id before it calls the BLAST database data
-    /// loader, where that changes what NCBI does: the scope surely finds a query for the id, by the
+    /// Whether NCBI's scope finds a query Bioseq (`surely_finds`: whether the query scope at a
+    /// batch's prefetch surely finds one for the keys) for this subject's Seq-align id before it
+    /// calls the BLAST database data loader, where that changes what NCBI does: the scope surely finds a query for the id, by the
     /// id itself (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
     /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
     /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
@@ -6348,15 +6348,15 @@ impl ParsedSubject {
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
     /// `common::database::stop_lookup_unsure`'s.
     #[inline]
-    pub(crate) fn hidden_by_query<'s>(
+    pub(crate) fn hidden_by_query(
         &self,
-        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
+        surely_finds: impl FnOnce(&crate::seqid::relation::ReportedKeys) -> bool,
     ) -> bool {
         (self.load_throws
             || self.scope_finds_none
             || self.bioseq_load_throws()
             || self.prefetch_fails())
-            && scope().surely_finds(self.reported_keys())
+            && surely_finds(self.reported_keys())
     }
 
     /// Whether LOSAT's load of this subject writes a text that NCBI's does not make where its

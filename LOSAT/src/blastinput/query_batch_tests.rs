@@ -2500,6 +2500,95 @@ fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
+// `common::database::stop_lookup_unsure`)
+// The queries that NCBI's scope holds at a batch's prefetch (`at_prefetch`): with the run's span
+// those of the batch and of the batches before it, whichever later batch has the same id; not
+// those of a later batch alone. A weak find is one that is not sure, and a record that a
+// `-query_loc` range skips counts.
+#[test]
+fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
+    use super::{BatchScope, QueryScopeSpan, QueryScopes};
+    // Records a, b | c | d, and in the last batch a and c again (b of the id `pir||KCPIR7`).
+    let batches: [&[u8]; 3] = [
+        b">a x\nAC\n>pir||KCPIR7 x\nAC\n",
+        b">c x\nAC\n",
+        b">d x\nAC\n>a x\nAC\n>c x\nAC\n",
+    ];
+    let scopes_of = |span, skip_first: bool| {
+        let mut scopes = QueryScopes::new(span, "BLASTX");
+        let mut first = 0;
+        for (batch, fasta) in batches.iter().enumerate() {
+            let records = parsed_records(fasta);
+            let mut skipped = vec![false; records.len()];
+            skipped[0] = skip_first && batch == 0;
+            // The records of a batch with a repeated id join the scope, refused or not.
+            let _ = scopes.add_batch(&records, &skipped, first);
+            first += skipped.iter().filter(|&&skipped| !skipped).count();
+        }
+        scopes
+    };
+    // What the prefetch of the batch of `query` surely finds of a, c and d, and whether it finds
+    // b, by an id that matches it weakly.
+    let found = |scopes: &QueryScopes, query: usize| {
+        let finds = scopes.at_prefetch(query).unwrap();
+        let sure = ["a", "c", "d"].map(|id| {
+            let keys = local_keys(id);
+            assert_eq!(
+                finds.surely_finds(&keys),
+                finds.finds(&keys),
+                "{query} {id}"
+            );
+            finds.surely_finds(&keys)
+        });
+        assert!(!finds.surely_finds(&weak_pir_keys()), "{query}");
+        (sure, finds.finds(&weak_pir_keys()))
+    };
+    let run = scopes_of(QueryScopeSpan::Run, false);
+    for (query, want) in [
+        (0, ([true, false, false], true)),
+        (1, ([true, false, false], true)),
+        (2, ([true, true, false], true)),
+        (3, ([true, true, true], true)),
+        (5, ([true, true, true], true)),
+    ] {
+        assert_eq!(found(&run, query), want, "run {query}");
+    }
+    // The scope of one batch, which the formatter empties after its reports.
+    let one_batch = scopes_of(QueryScopeSpan::Batch, false);
+    for (query, want) in [
+        (0, ([true, false, false], true)),
+        (2, ([false, true, false], false)),
+        (3, ([true, true, true], false)),
+    ] {
+        assert_eq!(found(&one_batch, query), want, "batch {query}");
+    }
+    // a skipped: b is query 0 and c query 1.
+    let skipping = scopes_of(QueryScopeSpan::Run, true);
+    assert_eq!(found(&skipping, 0), ([true, false, false], true));
+    assert_eq!(found(&skipping, 1), ([true, true, false], true));
+    // The call's queries from 2 on (`numbered_from`).
+    let from_2 = run.numbered_from(2).at_prefetch().unwrap();
+    assert!(from_2.surely_finds(&local_keys("c")));
+    assert!(!from_2.finds(&local_keys("d")));
+    // No batch added, and a library call whose records hold the views of repeats already: the
+    // scopes hold no ids of the batch.
+    let none = QueryScopes::new(QueryScopeSpan::Run, "BLASTX");
+    assert!(none.at_prefetch(0).is_none());
+    let repeat = super::RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 2,
+    };
+    for span in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
+        let mut views = QueryScopes::new(span, "BLASTX")
+            .with_batch_scope(Some(BatchScope::Repeats(vec![(0, repeat)])));
+        let records = parsed_records(batches[1]);
+        views.add_batch(&records, &[false], 0).unwrap();
+        assert!(views.at_prefetch(0).is_none(), "{span:?}");
+    }
+}
+
 // The last query of a batch and the first query of the next map to their own batches
 // (`partition_point` of the batches' first searched queries), in the middle of three batches and
 // at the ends.

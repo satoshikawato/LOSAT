@@ -982,7 +982,7 @@ impl ReportedSubjects {
             Option<crate::report::pairwise::PairwiseReading>,
         ),
         holder_tables: shared::HolderTables,
-        prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        prefetch_queries: &shared::PrefetchQueries<'_>,
     ) -> Result<Self> {
         let BatchTitles {
             listed,
@@ -1009,7 +1009,7 @@ impl ReportedSubjects {
                             parsed.get(&list.oid).map(Arc::as_ref),
                         ))
                     }),
-                &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
+                prefetch_queries,
             ));
         // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
         let mut past_cut =
@@ -1149,7 +1149,8 @@ impl ReportedSubjects {
                 // A query of the batch's scope takes the subject's place
                 // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
                 let seen_by_scope = written.seen_by_scope(
-                    parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
+                    parsed[&oid]
+                        .hidden_by_query(|keys| prefetch_queries.surely_finds(keys, &scope)),
                 );
                 if read_here && reads {
                     subject

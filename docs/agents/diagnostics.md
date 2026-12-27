@@ -1490,11 +1490,16 @@ Rebuilding less:
   holds its scan ranges. A plan a search keeps has buffers of its own and dropping it frees them (a
   packed subject's frame of 1 MiB or more goes to `X_BYTES` in a `-db` search); a plan made for one use takes its thread's kept
   buffers (`TBNFRAMEREUSE`).
-  A kept plan's other buffers of 128 KiB or more are mapped too (64-bit glibc; `x_kept_buffer`), so
-  that their memory goes back to the system when their page is replaced: from the heap they left holes
-  (2,400 proteins against 1,030 sequences, 31 of them of 700 kb, `-db`, 4 threads, peak anonymous
-  memory, medians of 8 runs of one build, no huge pages: 101 MiB from the heap, 67 MiB mapped; lib test
-  `c5_large_buffers_of_kept_plans_are_mapped`).
+  Where the ring has fewer pages than the subjects fill, so that it replaces them, the other buffers of
+  128 KiB or more of its plans are mapped too (64-bit glibc) and go from the dropped plans of a
+  replaced page to the ring's next plans (`XPlanSpares`), which grow or shrink the nearest one in place
+  (`mremap`). From the heap they left holes (2,400 proteins against 1,030 sequences, 31 of them of 700
+  kb, `-db`, 4 threads, peak anonymous memory, medians of 8 runs of one build, no huge pages: 101 MiB
+  from the heap, 67 MiB mapped); mapped again for every plan they faulted again on every page. The
+  buffers in use and waiting are together never more bytes than were in use at once before (lib tests
+  `c5_large_buffers_of_page_plans_are_mapped`,
+  `c5_plans_of_a_ring_take_the_buffers_of_its_dropped_plans`,
+  `c5_only_a_ring_that_replaces_pages_has_spares`).
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,

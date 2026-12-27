@@ -491,9 +491,20 @@ impl XPlanBuffers {
 pub(super) struct XSubjectPlan {
     pub frames: XFrames,
     pub(super) buffers: XPlanBuffers,
-    /// Made for one use (`x_scan_plan`): its buffers are its thread's kept ones
-    /// (`x_subject_translate::x_plan_buffers`). A plan a search keeps has its own.
-    pub(super) own: bool,
+    /// Where its buffers go when it is dropped.
+    pub(super) home: XPlanHome,
+}
+
+/// Who holds a plan, and so where its buffers come from (`x_subject_translate::x_plan_buffers`) and
+/// go (`x_drop_buffers`).
+pub(super) enum XPlanHome {
+    /// Made for one use (`x_scan_plan`): the buffers its thread keeps for that.
+    Once,
+    /// Kept to the end of the search: buffers of its own.
+    Search,
+    /// Kept while its page is in a ring that replaces its pages: large buffers from the ring's
+    /// spares, others of its own.
+    Page(std::sync::Arc<super::x_subject_translate::XPlanSpares>),
 }
 
 // No NCBI counterpart: reads the parts of a plan; it changes no value NCBI computes.
@@ -522,7 +533,7 @@ impl XSubjectPlan {
 // buffers to the next such plan of the thread instead.
 impl Drop for XSubjectPlan {
     fn drop(&mut self) {
-        super::x_subject_translate::x_drop_buffers(std::mem::take(&mut self.buffers), self.own);
+        super::x_subject_translate::x_drop_buffers(std::mem::take(&mut self.buffers), &self.home);
     }
 }
 
@@ -592,6 +603,9 @@ pub(super) enum TranslationPages {
         /// Kept bytes of the live pages of the search, within `limit`.
         budget: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         limit: usize,
+        /// Where its pages' plans are kept: `XPlanHome::Page` when the ring has fewer pages than
+        /// the subjects fill, so that it replaces them.
+        home: XPlanHome,
     },
 }
 
@@ -753,6 +767,10 @@ impl TranslationPages {
         mask_lowercase: bool,
         limit: usize,
     ) -> Self {
+        let replaces = pages.max(1) < subjects.div_ceil(PAGE_SUBJECTS);
+        let spares = replaces
+            .then(super::x_subject_translate::XPlanSpares::of_ring)
+            .flatten();
         Self::Ring {
             id: X_RINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             subjects,
@@ -761,6 +779,7 @@ impl TranslationPages {
             cells: (0..pages.max(1)).map(|_| PageCell::default()).collect(),
             budget: std::sync::Arc::default(),
             limit,
+            home: spares.map_or(XPlanHome::Search, XPlanHome::Page),
         }
     }
 
@@ -770,7 +789,7 @@ impl TranslationPages {
     // construction, wait on a OnceLock or destruction of a plan takes place with the lock held.
     /// The store of subject `oid`, or `None` past the subjects of the search.
     pub(super) fn acquire(&self, oid: usize) -> Option<XPage<'_>> {
-        let (subjects, gencode, mask_lowercase, cells, budget, limit) = match self {
+        let (subjects, gencode, mask_lowercase, cells, budget, limit, home) = match self {
             Self::Whole(side) => return (oid < side.slots.len()).then_some(XPage::Whole(side)),
             Self::Ring {
                 subjects,
@@ -779,8 +798,17 @@ impl TranslationPages {
                 cells,
                 budget,
                 limit,
+                home,
                 ..
-            } => (*subjects, *gencode, *mask_lowercase, cells, budget, *limit),
+            } => (
+                *subjects,
+                *gencode,
+                *mask_lowercase,
+                cells,
+                budget,
+                *limit,
+                home,
+            ),
         };
         if oid >= subjects {
             return None;
@@ -802,8 +830,8 @@ impl TranslationPages {
             .and_then(|(_, page)| page.upgrade());
         let page = pinned.unwrap_or_else(|| {
             let length = (subjects - first).min(PAGE_SUBJECTS);
-            let mut side =
-                XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget);
+            let mut side = XSubjectSide::with_limit(length, gencode, mask_lowercase, limit)
+                .sharing(budget, home);
             side.first = first;
             Page::new(side)
         });
@@ -850,6 +878,18 @@ impl TranslationPages {
             ring: id,
             page: Some(page),
         }))
+    }
+
+    /// Whether the plans of this store take their large buffers from spares, for tests.
+    #[cfg(test)]
+    pub(super) fn has_spares(&self) -> bool {
+        matches!(
+            self,
+            Self::Ring {
+                home: XPlanHome::Page(_),
+                ..
+            }
+        )
     }
 
     /// The budget the pages of a ring share, for tests.
@@ -931,6 +971,8 @@ pub(super) struct XSubjectSide {
     /// The kept bytes of all live pages of the search (LOSAT_X_TBNPAGES), held within `limit`
     /// (`None`: `kept_bytes` is). A page gives its bytes back when it is dropped.
     budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    /// Where the kept plans' buffers come from: `XPlanHome::Search`, or the ring's.
+    home: XPlanHome,
 }
 
 // No NCBI counterpart: gives a page's reservation back to the search; it changes no value NCBI
@@ -1027,12 +1069,21 @@ impl XSubjectSide {
             kept_bytes: std::sync::atomic::AtomicUsize::new(0),
             limit,
             budget: None,
+            home: XPlanHome::Search,
         }
     }
 
-    /// This page's plans reserved within the search's `budget` (LOSAT_X_TBNPAGES).
-    fn sharing(mut self, budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+    /// This page's plans reserved within the search's `budget`, their buffers from the ring's
+    /// `home` (LOSAT_X_TBNPAGES).
+    fn sharing(
+        mut self,
+        budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        home: &XPlanHome,
+    ) -> Self {
         self.budget = Some(std::sync::Arc::clone(budget));
+        if let XPlanHome::Page(spares) = home {
+            self.home = XPlanHome::Page(std::sync::Arc::clone(spares));
+        }
         self
     }
 
@@ -1322,6 +1373,10 @@ pub(super) fn x_scan_plan(
     // subject (`XSubjectSide::keeps`, decided once per subject; `x_lean_subject` read the same
     // decision before a `-db` sequence was read for its units).
     let x_own = x_slot.is_none_or(|(side, slot)| !side.keeps(slot, length));
+    let x_home = match x_slot {
+        Some((side, _)) if !x_own => &side.home,
+        _ => &XPlanHome::Once,
+    };
     let x_build_subject = || -> Result<std::sync::Arc<XSubjectPlan>> {
         use super::x_subject_store::XPrelimSubject;
         use crate::sequence::packed_subject::SubjectNt;
@@ -1345,19 +1400,19 @@ pub(super) fn x_scan_plan(
                     length,
                     db_gencode,
                     db_mask,
-                    x_own,
+                    x_home,
                 )
             }),
             XPrelimSubject::Nt(SubjectNt::Letters(letters)) => {
                 match super::x_subject_store::x_plan_store(letters, mask_lowercase) {
-                    Some(store) => {
-                        super::x_subject_translate::x_packed_subject_plan(&store, db_gencode, x_own)
-                    }
+                    Some(store) => super::x_subject_translate::x_packed_subject_plan(
+                        &store, db_gencode, x_home,
+                    ),
                     None => super::x_subject_translate::x_subject_plan(
                         letters,
                         db_gencode,
                         mask_lowercase,
-                        x_own,
+                        x_home,
                     ),
                 }
             }
@@ -1376,7 +1431,7 @@ pub(super) fn x_scan_plan(
                         return super::x_subject_translate::x_packed_lean_plan(store, db_gencode);
                     }
                 }
-                super::x_subject_translate::x_packed_subject_plan(store, db_gencode, x_own)
+                super::x_subject_translate::x_packed_subject_plan(store, db_gencode, x_home)
             }
         }
     };

@@ -30,7 +30,7 @@
 //! TBNXLATESIMD`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNUNITXLATE plans= units=
 //! residues= buffers= freed=` when a plan without residues was made.
 
-use super::search_seed::{XFrame, XFrames, XPlanBuffers, XSubjectPlan, XUnit};
+use super::search_seed::{XFrame, XFrames, XPlanBuffers, XPlanHome, XSubjectPlan, XUnit};
 use crate::algorithm::common::translated_chunks::{
     translated_chunk_scan_ranges, translated_db_mask_chunks, TranslatedChunk,
 };
@@ -281,23 +281,20 @@ fn x_generate_frames(
 // The subject plan as `x_scan_plan` makes it, with the frames from the tables. The chunks and
 // scan ranges of the frames come from the same function as there
 // (`translated_chunk_scan_ranges`), in the same order.
-/// The plan of one subject from the tables (`own`: made for one use, `x_plan_buffers`).
+/// The plan of one subject from the tables, for `home` (`x_plan_buffers`).
 fn x_table_plan(
     subject: &[u8],
     db_gencode: u8,
     mask_lowercase: bool,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let ncbi2na = x_subject_ncbi2na(subject)?;
     let frames = XFrames::of(subject.len());
     // A long subject's frames have their own size, as every new one of this translation.
-    let mut buffers = x_plan_buffers(own, &frames, |length| {
-        if own {
-            vec![0; length]
-        } else {
-            x_kept_buffer(length)
-        }
+    let mut buffers = x_plan_buffers(home, &frames, |length| match home {
+        XPlanHome::Page(_) if length >= X_MAPPED_FRAME => x_mapped_buffer(length),
+        _ => home.buffer(length),
     });
     x_generate_frames(&ncbi2na, tables, &frames, buffers.parts(&frames));
     if mask_lowercase && subject.iter().any(u8::is_ascii_lowercase) {
@@ -317,9 +314,9 @@ fn x_table_plan(
         buffers.set_unmasked_units(&frames);
     }
     Ok(XSubjectPlan {
+        home: home.of_plan(&frames),
         frames,
         buffers,
-        own,
     })
 }
 
@@ -331,7 +328,7 @@ pub(super) fn x_plan_fields_difference(
     tables: &XSubjectPlan,
     reference: &XSubjectPlan,
 ) -> Option<String> {
-    // Every field by name, so that a field added to a plan has to be compared here. `own` says only
+    // Every field by name, so that a field added to a plan has to be compared here. `home` says only
     // where the buffers go.
     let XSubjectPlan {
         frames,
@@ -341,7 +338,7 @@ pub(super) fn x_plan_fields_difference(
                 long: _,
                 units,
             },
-        own: _,
+        home: _,
     } = tables;
     let theirs = &reference.buffers;
     if **frames != *reference.frames {
@@ -374,9 +371,9 @@ pub(super) fn x_subject_plan(
     subject: &[u8],
     db_gencode: u8,
     mask_lowercase: bool,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_table_plan(subject, db_gencode, mask_lowercase, own).map(Arc::new)
+    x_table_plan(subject, db_gencode, mask_lowercase, home).map(Arc::new)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064
@@ -438,16 +435,18 @@ pub(super) fn x_kept_residues() -> usize {
 }
 
 /// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
-/// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
-/// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer:
-/// a kept plan's is of their own size (`x_kept_buffer`), and a thread's of the next power of two, at
-/// most `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its length.
+/// (`XPlanBuffers::parts`). A plan for one use takes those this thread kept, their bytes not
+/// cleared; a plan a search keeps has its home's (`XPlanHome::buffer`). Up to `X_JOINED_BYTES` the
+/// frames share one buffer: a kept plan's is of their own size, and a thread's of the next power of
+/// two, at most `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its
+/// length.
 fn x_plan_buffers(
-    own: bool,
+    home: &XPlanHome,
     frames: &XFrames,
     long_frame: impl Fn(usize) -> Vec<u8>,
 ) -> XPlanBuffers {
-    let mut buffers = if own {
+    let once = matches!(home, XPlanHome::Once);
+    let mut buffers = if once {
         X_KEPT_BUFFERS.take()
     } else {
         XPlanBuffers::EMPTY
@@ -460,8 +459,8 @@ fn x_plan_buffers(
         buffers.long.extend(frames);
         return buffers;
     }
-    if !own {
-        *residues = x_kept_buffer(length);
+    if !once {
+        *residues = home.buffer(length);
         return buffers;
     }
     if residues.capacity() < length {
@@ -474,27 +473,127 @@ fn x_plan_buffers(
     buffers
 }
 
-/// The bytes from which a buffer of a plan the search keeps is mapped: the size from which glibc maps
-/// a block until the free of a mapped one raises its threshold (`DEFAULT_MMAP_THRESHOLD`).
+/// The bytes from which a buffer of a plan of a replaced page is mapped and used again
+/// (`XPlanSpares`): the size from which glibc maps a block until the free of a mapped one raises its
+/// threshold (`DEFAULT_MMAP_THRESHOLD`).
 const X_MAPPED_KEPT: usize = 128 << 10;
 
-/// A buffer of `length` bytes, zeros, of a plan the search keeps, of that size. With 64-bit glibc, one
-/// of `X_MAPPED_KEPT` bytes or more is mapped whatever the threshold is by then (unless an arena has a
-/// free chunk above its ceiling), so that its memory goes back to the system when its page of the ring
-/// is replaced; from the heap, such a buffer can leave a hole that stays resident. It is reserved above
-/// the ceiling (`x_unthresholded_capacity`) and shrunk in place to its size before a byte is written;
-/// its free can raise the threshold to that size, as any mapped block's does. Where the address space
-/// has no room for the reservation (`ulimit -v`) it is a plain buffer.
-fn x_kept_buffer(length: usize) -> Vec<u8> {
-    use crate::utils::x_mapped::{x_unthresholded_capacity, X_MAPPED_ALLOCATOR};
-    if !X_MAPPED_ALLOCATOR || length < X_MAPPED_KEPT {
-        return vec![0; length];
+/// The large buffers of the plans of one ring that replaces its pages
+/// (`search_seed::TranslationPages`), with 64-bit glibc: one buffer for all frames, or a frame below
+/// `X_MAPPED_FRAME`, of `X_MAPPED_KEPT` bytes or more. They are mapped whatever
+/// glibc's threshold is by then: from the heap, a replaced page's buffers can leave holes that stay
+/// resident. A mapping that is freed and made again faults on every page, so the buffers of a
+/// dropped plan wait here for the ring's next plans, which take the one nearest in size and grow or
+/// shrink it in place to their own (`mremap`: the pages it has stay resident). Those in use and
+/// those waiting are together never more bytes than were in use at once before, so the ring's peak
+/// is that of its plans. The rest goes with the ring.
+#[derive(Default)]
+pub(super) struct XPlanSpares(std::sync::Mutex<XSpareBuffers>);
+
+#[derive(Default)]
+struct XSpareBuffers {
+    idle: Vec<Vec<u8>>,
+    /// Bytes of `idle`.
+    waiting: usize,
+    /// Bytes of the buffers of live plans, and the most they were.
+    used: usize,
+    most: usize,
+}
+
+// No NCBI counterpart: where the buffers of kept plans come from; no value NCBI computes changes.
+impl XPlanSpares {
+    /// The spares of a ring, where its buffers are mapped (`X_MAPPED_ALLOCATOR`).
+    pub(super) fn of_ring() -> Option<Arc<Self>> {
+        crate::utils::x_mapped::X_MAPPED_ALLOCATOR.then(Arc::default)
     }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, XSpareBuffers> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A buffer of `length` bytes and that capacity, with bytes of an earlier plan in it or zeros.
+    fn take(&self, length: usize) -> Vec<u8> {
+        let mut freed = Vec::new();
+        let near = {
+            let mut spares = self.lock();
+            let near = (0..spares.idle.len())
+                .min_by_key(|&index| spares.idle[index].len().abs_diff(length))
+                .map(|index| spares.idle.swap_remove(index));
+            spares.waiting -= near.as_ref().map_or(0, Vec::len);
+            spares.used += length;
+            spares.most = spares.most.max(spares.used);
+            while spares.used + spares.waiting > spares.most {
+                let Some(spare) = spares.idle.pop() else {
+                    break;
+                };
+                spares.waiting -= spare.len();
+                freed.push(spare);
+            }
+            near
+        };
+        // The system calls are made without the lock.
+        drop(freed);
+        let Some(mut buffer) = near else {
+            return x_mapped_buffer(length);
+        };
+        buffer.truncate(length);
+        buffer.shrink_to(length);
+        buffer.reserve_exact(length - buffer.len());
+        buffer.resize(length, 0);
+        buffer
+    }
+
+    /// Takes back a buffer `take` gave.
+    fn give(&self, buffer: Vec<u8>) {
+        let mut spares = self.lock();
+        spares.used -= buffer.len();
+        spares.waiting += buffer.len();
+        spares.idle.push(buffer);
+    }
+
+    /// The bytes waiting, in use and the most in use, for tests.
+    #[cfg(test)]
+    pub(super) fn bytes(&self) -> (usize, usize, usize) {
+        let spares = self.lock();
+        let idle: usize = spares.idle.iter().map(Vec::len).sum();
+        assert_eq!(idle, spares.waiting);
+        (spares.waiting, spares.used, spares.most)
+    }
+}
+
+// No NCBI counterpart: see `XPlanSpares`.
+impl XPlanHome {
+    /// A new buffer of `length` bytes, zeros or bytes the caller writes over, of that size.
+    fn buffer(&self, length: usize) -> Vec<u8> {
+        match self {
+            Self::Page(spares) if length >= X_MAPPED_KEPT => spares.take(length),
+            _ => vec![0; length],
+        }
+    }
+
+    /// The home of the plan of `frames`: a plan with no large buffer has nothing for the spares.
+    fn of_plan(&self, frames: &XFrames) -> Self {
+        match self {
+            Self::Once => Self::Once,
+            Self::Page(spares) if frames.residue_bytes() >= X_MAPPED_KEPT => {
+                Self::Page(Arc::clone(spares))
+            }
+            _ => Self::Search,
+        }
+    }
+}
+
+/// A new mapped buffer of `length` bytes, zeros, of that size (64-bit glibc, unless an arena has a
+/// free chunk above its ceiling). It is reserved above the ceiling (`x_unthresholded_capacity`) and
+/// shrunk in place to its size before a byte is written; its free can raise the threshold to that
+/// size, as any mapped block's does. Where the address space has no room for the reservation
+/// (`ulimit -v`) it is a plain buffer.
+fn x_mapped_buffer(length: usize) -> Vec<u8> {
     let mut buffer = Vec::new();
-    if buffer
-        .try_reserve_exact(x_unthresholded_capacity(length, 1))
-        .is_err()
-    {
+    let room = crate::utils::x_mapped::x_unthresholded_capacity(length, 1);
+    if buffer.try_reserve_exact(room).is_err() {
         return vec![0; length];
     }
     buffer.shrink_to(length);
@@ -517,17 +616,28 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
     frame
 }
 
-/// Takes the buffers of a dropped plan: those of a plan for one use (`own`) stay with this thread
-/// for its next `x_plan_buffers`, but for a long subject's frames and a list of units of more than
-/// `X_JOINED_BYTES`. While a `-db` stream is open, frames of `X_MAPPED_FRAME` bytes or more go to
-/// `utils::x_mapped::X_BYTES` (which frees the idle buffers beyond its bound). The rest is freed.
-pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, own: bool) {
+/// Takes the buffers of a dropped plan: those of a plan for one use stay with this thread for its
+/// next `x_plan_buffers`, but for a long subject's frames and a list of units of more than
+/// `X_JOINED_BYTES`; those of a page's plan go back to the ring's spares (`XPlanSpares`). While a
+/// `-db` stream is open, frames of `X_MAPPED_FRAME` bytes or more go to `utils::x_mapped::X_BYTES`
+/// (which frees the idle buffers beyond its bound). The rest is freed.
+pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, home: &XPlanHome) {
     for mut frame in buffers.long.drain(..) {
-        if frame.capacity() >= X_MAPPED_FRAME && x_frames_pooled() {
-            crate::utils::x_mapped::X_BYTES.give(&mut frame);
+        if frame.capacity() >= X_MAPPED_FRAME {
+            if x_frames_pooled() {
+                crate::utils::x_mapped::X_BYTES.give(&mut frame);
+            }
+        } else if let XPlanHome::Page(spares) = home {
+            spares.give(frame);
         }
     }
-    if own {
+    if let XPlanHome::Page(spares) = home {
+        if !buffers.residues.is_empty() {
+            spares.give(buffers.residues);
+        }
+        return;
+    }
+    if matches!(home, XPlanHome::Once) {
         // The scan ranges of masked units go now.
         buffers.units.clear();
         if buffers.units.capacity() * std::mem::size_of::<XUnit>() > X_JOINED_BYTES {
@@ -868,9 +978,9 @@ unsafe fn x_phase_residues_avx2(
 fn x_packed_plan(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<XSubjectPlan> {
-    x_bytes_plan(store.packed(), store.len(), db_gencode, None, own)
+    x_bytes_plan(store.packed(), store.len(), db_gencode, None, home)
 }
 
 /// The database masking of a subject's plan (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b
@@ -887,22 +997,22 @@ pub(super) struct XDbMaskRanges<'r> {
 // strand, and each frame's chunks and scan ranges follow from them as for a protein subject
 // (`translated_db_mask_chunks`).
 /// EXPERIMENT (LOSAT_X_TBNSTORE): [`x_packed_plan`] of a subject's packed bytes and length, with
-/// the units of its database masking `db_mask` (`None`: a search without the options); `own`: made
-/// for one use (`x_plan_buffers`).
+/// the units of its database masking `db_mask` (`None`: a search without the options), for `home`
+/// (`x_plan_buffers`).
 fn x_bytes_plan(
     packed: &[u8],
     length: usize,
     db_gencode: u8,
     db_mask: Option<XDbMaskRanges<'_>>,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let frames = XFrames::of(length);
-    let mut buffers = x_plan_buffers(own, &frames, |length| {
-        if own || length >= X_MAPPED_FRAME {
+    let mut buffers = x_plan_buffers(home, &frames, |length| {
+        if matches!(home, XPlanHome::Once) || length >= X_MAPPED_FRAME {
             x_frame_buffer(length)
         } else {
-            x_kept_buffer(length)
+            home.buffer(length)
         }
     });
     x_packed_frames_with(
@@ -933,9 +1043,9 @@ fn x_bytes_plan(
     }
     super::x_subject_store::x_count_packed_plan();
     Ok(XSubjectPlan {
+        home: home.of_plan(&frames),
         frames,
         buffers,
-        own,
     })
 }
 
@@ -945,9 +1055,9 @@ fn x_bytes_plan(
 pub(super) fn x_packed_subject_plan(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_packed_plan(store, db_gencode, own).map(Arc::new)
+    x_packed_plan(store, db_gencode, home).map(Arc::new)
 }
 
 /// [`x_packed_subject_plan`] of a database sequence's packed
@@ -958,9 +1068,9 @@ pub(super) fn x_packed_bytes_plan(
     length: usize,
     db_gencode: u8,
     db_mask: Option<XDbMaskRanges<'_>>,
-    own: bool,
+    home: &XPlanHome,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_bytes_plan(packed, length, db_gencode, db_mask, own).map(Arc::new)
+    x_bytes_plan(packed, length, db_gencode, db_mask, home).map(Arc::new)
 }
 
 // No NCBI counterpart: reads LOSAT_X_TBNUNITXLATE once; it does not change any value NCBI
@@ -1004,7 +1114,7 @@ pub(super) fn x_packed_lean_plan(
     x_codon_tables(db_gencode)?;
     let frames = XFrames::of(store.len());
     // Made for one use always (`x_units_translate`): the thread's list, no residues.
-    let mut buffers = x_plan_buffers(true, &XFrames::default(), x_frame_buffer);
+    let mut buffers = x_plan_buffers(&XPlanHome::Once, &XFrames::default(), x_frame_buffer);
     buffers.set_unmasked_units(&frames);
     super::x_subject_store::x_count_packed_plan();
     if x_stats() {
@@ -1013,7 +1123,7 @@ pub(super) fn x_packed_lean_plan(
     Ok(Arc::new(XSubjectPlan {
         frames,
         buffers,
-        own: true,
+        home: XPlanHome::Once,
     }))
 }
 

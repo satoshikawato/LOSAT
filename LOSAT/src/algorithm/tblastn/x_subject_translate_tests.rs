@@ -84,7 +84,7 @@ fn reference_plan(
     Ok(Arc::new(XSubjectPlan {
         frames: laid_out,
         buffers,
-        own: false,
+        home: XPlanHome::Search,
     }))
 }
 
@@ -258,7 +258,8 @@ fn x_table_plans_are_the_reference_plans() {
             };
             for db_gencode in codes {
                 for mask_lowercase in [false, true] {
-                    let tables = x_table_plan(&subject, db_gencode, mask_lowercase, false);
+                    let tables =
+                        x_table_plan(&subject, db_gencode, mask_lowercase, &XPlanHome::Search);
                     let reference = reference_plan(&subject, db_gencode, mask_lowercase);
                     assert_eq!(
                         x_plan_difference(&tables, &reference),
@@ -337,7 +338,7 @@ fn x_subject_plans_agree_with_the_reference_and_the_scan_plan() {
     let lookup = OnceLock::new();
     for (db_gencode, mask_lowercase) in [(1, false), (1, true), (4, true), (11, false)] {
         let expected = reference_plan(&subject, db_gencode, mask_lowercase);
-        let plan = x_subject_plan(&subject, db_gencode, mask_lowercase, false)
+        let plan = x_subject_plan(&subject, db_gencode, mask_lowercase, &XPlanHome::Search)
             .map(|plan| Arc::try_unwrap(plan).ok().expect("one owner"));
         assert_eq!(x_plan_difference(&plan, &expected), None);
         let query: &[u8] = b"MKVLAAGIVGLLLAQWSTRE";
@@ -357,7 +358,7 @@ fn x_subject_plans_agree_with_the_reference_and_the_scan_plan() {
         )
         .unwrap()
         .expect("a subject long enough to search");
-        let tables = x_table_plan(&subject, db_gencode, mask_lowercase, false);
+        let tables = x_table_plan(&subject, db_gencode, mask_lowercase, &XPlanHome::Search);
         assert_eq!(x_plan_difference(&tables, &Ok(scan.subject)), None);
     }
     let mut bad = subject.clone();
@@ -367,7 +368,7 @@ fn x_subject_plans_agree_with_the_reference_and_the_scan_plan() {
         .expect("no letter")
         .to_string();
     assert_eq!(expected, "TBLASTN subject base 'u' is not implemented");
-    let error = x_subject_plan(&bad, 1, false, false)
+    let error = x_subject_plan(&bad, 1, false, &XPlanHome::Search)
         .err()
         .expect("no letter");
     assert_eq!(error.to_string(), expected);
@@ -379,7 +380,7 @@ fn x_subject_plans_agree_with_the_reference_and_the_scan_plan() {
 fn x_plan_difference_sees_every_part_of_a_plan() {
     let subject = letters(b"ACGTacgt", 300, 3);
     let reference = reference_plan(&subject, 1, true);
-    let table_plan = || x_table_plan(&subject, 1, true, false).unwrap();
+    let table_plan = || x_table_plan(&subject, 1, true, &XPlanHome::Search).unwrap();
     assert_eq!(x_plan_difference(&Ok(table_plan()), &reference), None);
 
     let mut plan = table_plan();
@@ -460,7 +461,7 @@ fn x_packed_plans_are_the_reference_plans() {
             };
             for db_gencode in codes {
                 let reference = reference_plan(&subject, db_gencode, false);
-                let packed = x_packed_plan(&store, db_gencode, false);
+                let packed = x_packed_plan(&store, db_gencode, &XPlanHome::Search);
                 assert_eq!(
                     x_plan_difference(&packed, &reference),
                     None,
@@ -774,15 +775,15 @@ fn x_w128_loops_read_every_codon_at_every_place() {
 #[test]
 fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
     use crate::sequence::packed_subject::PackedNucleotide;
-    let packed = |subject: &[u8], db_gencode, own| {
+    let packed = |subject: &[u8], db_gencode, home: &XPlanHome| {
         x_packed_plan(
             &PackedNucleotide::from_subject_letters(subject).expect("letters"),
             db_gencode,
-            own,
+            home,
         )
     };
     let long = letters(b"ACGTACGTACGTacgtn", 5_000, 7);
-    let first = packed(&long, 1, true).unwrap();
+    let first = packed(&long, 1, &XPlanHome::Once).unwrap();
     let at = first.buffers.residues.as_ptr();
     // Of the next power of two: 10,008 bytes of residues.
     let capacity = 16_384;
@@ -793,7 +794,7 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
     for (length, seed) in (0..=200).chain([1_001, 9_002, 60_000]).zip(8u64..) {
         let subject = letters(b"ACGTMRSVWYHKDBN-acgtmrsvwyhkdbn", length, seed);
         let reference = reference_plan(&subject, 4, false);
-        let kept = packed(&subject, 4, false);
+        let kept = packed(&subject, 4, &XPlanHome::Search);
         assert_eq!(x_plan_difference(&kept, &reference), None, "{length} bases");
         let kept = kept.unwrap();
         let XPlanBuffers {
@@ -813,7 +814,7 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
             drop(kept);
             assert_eq!(x_kept_residues(), before, "a kept plan's buffers are freed");
         }
-        let own = packed(&subject, 4, true);
+        let own = packed(&subject, 4, &XPlanHome::Once);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
         assert_eq!(x_plan_difference(&own, &reference), None, "{length} bases");
         if length <= 5_000 {
@@ -842,7 +843,7 @@ fn c5_the_kept_buffers_are_bounded() {
     // The plan of a subject of `length` bases made and dropped: where its joined residues were.
     let next = |length| {
         let frames = XFrames::of(length);
-        let mut buffers = x_plan_buffers(true, &frames, x_frame_buffer);
+        let mut buffers = x_plan_buffers(&XPlanHome::Once, &frames, x_frame_buffer);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
         let joined = frames.residue_bytes() <= X_JOINED_BYTES;
         assert_eq!(buffers.long.len(), if joined { 0 } else { frames.len() });
@@ -857,7 +858,7 @@ fn c5_the_kept_buffers_are_bounded() {
             assert_eq!(frame.capacity(), x_frame_capacity(frame.len()));
         }
         let at = buffers.residues.as_ptr();
-        x_drop_buffers(buffers, true);
+        x_drop_buffers(buffers, &XPlanHome::Once);
         at
     };
     let longest = 786_428;
@@ -879,37 +880,37 @@ fn c5_the_kept_buffers_are_bounded() {
         assert_eq!(next(length), first, "{length} bases");
         assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     }
-    let mut listed = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer);
+    let mut listed = x_plan_buffers(&XPlanHome::Once, &XFrames::of(300), x_frame_buffer);
     listed
         .units
         .reserve_exact(X_JOINED_BYTES / size_of::<XUnit>() + 1);
-    x_drop_buffers(listed, true);
+    x_drop_buffers(listed, &XPlanHome::Once);
     assert_eq!(x_kept_residues(), X_JOINED_BYTES);
-    let units = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer).units;
+    let units = x_plan_buffers(&XPlanHome::Once, &XFrames::of(300), x_frame_buffer).units;
     assert_eq!(units.capacity(), 0, "a longer list of units is freed");
     for length in [300, longest, longest + 1] {
-        let own_size = x_plan_buffers(false, &XFrames::of(length), x_frame_buffer);
+        let own_size = x_plan_buffers(&XPlanHome::Search, &XFrames::of(length), x_frame_buffer);
         let capacity =
             own_size.residues.capacity() + own_size.long.iter().map(Vec::capacity).sum::<usize>();
         assert_eq!(capacity, bytes(length));
-        x_drop_buffers(own_size, false);
+        x_drop_buffers(own_size, &XPlanHome::Search);
         assert_eq!(x_kept_residues(), 0, "a kept plan's buffers are freed");
     }
     // The frames of a plan made from letters have their own size, however long.
     let letters = b"ACGTTGCA".repeat(400_000);
-    let plan = x_table_plan(&letters, 1, false, false).expect("genetic code 1");
+    let plan = x_table_plan(&letters, 1, false, &XPlanHome::Search).expect("genetic code 1");
     assert_eq!(plan.buffers.long.len(), 6);
     for frame in &plan.buffers.long {
         assert!(frame.len() >= X_MAPPED_FRAME && frame.capacity() == frame.len());
     }
 }
 
-// No NCBI counterpart: the buffers of the plans a search keeps, of 128 KiB or more, are mapped also
-// after glibc raised its mmap threshold, so that a replaced page of the ring leaves no hole in the
-// heap. A block glibc maps starts 16 bytes into a page.
+// No NCBI counterpart: the large buffers of the plans of a ring that replaces its pages are mapped
+// also after glibc raised its mmap threshold, so that they leave no hole in the heap. A block glibc
+// maps starts 16 bytes into a page.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn c5_large_buffers_of_kept_plans_are_mapped() {
+fn c5_large_buffers_of_page_plans_are_mapped() {
     use crate::sequence::packed_subject::PackedNucleotide;
     // The free of a mapped block of 8 MiB raises the threshold to its size.
     drop(std::hint::black_box(vec![1u8; 8 << 20]));
@@ -922,13 +923,17 @@ fn c5_large_buffers_of_kept_plans_are_mapped() {
         return;
     }
     drop(fresh);
-    // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame).
-    for bases in [65_536, 100_000, 786_000, 800_000, 1_000_000] {
+    let spares = XPlanSpares::of_ring().expect("64-bit glibc");
+    let home = XPlanHome::Page(Arc::clone(&spares));
+    // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame), each taking
+    // the buffers of those before it, and back.
+    let up = [65_536, 100_000, 786_000, 800_000, 1_000_000];
+    for bases in up.into_iter().chain(up.into_iter().rev()) {
         let letters = b"ACGTTGCA".repeat(bases / 8);
         let packed = PackedNucleotide::from_subject_letters(&letters).expect("letters");
         let plans = [
-            x_table_plan(&letters, 1, false, false).expect("genetic code 1"),
-            x_packed_plan(&packed, 1, false).expect("genetic code 1"),
+            x_table_plan(&letters, 1, false, &home).expect("genetic code 1"),
+            x_packed_plan(&packed, 1, &home).expect("genetic code 1"),
         ];
         for plan in &plans {
             let buffers = std::iter::once(&plan.buffers.residues).chain(&plan.buffers.long);
@@ -937,6 +942,97 @@ fn c5_large_buffers_of_kept_plans_are_mapped() {
                 assert_eq!(buffer.capacity(), buffer.len(), "{bases} bases");
             }
         }
+    }
+    assert_eq!(spares.bytes().1, 0, "no plan is left");
+}
+
+// No NCBI counterpart: test of the spares of a ring; it does not change any value NCBI computes.
+// A plan of a page takes the waiting buffer nearest in size, grown or shrunk to its own size, and is
+// still the reference plan of its letters; the buffers in use and waiting are never more bytes than
+// were in use at once; a plan without a large buffer, or kept to the end of the search, has nothing
+// from them.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn c5_plans_of_a_ring_take_the_buffers_of_its_dropped_plans() {
+    use crate::sequence::packed_subject::PackedNucleotide;
+    let spares = XPlanSpares::of_ring().expect("64-bit glibc");
+    let home = XPlanHome::Page(Arc::clone(&spares));
+    let bytes = |length: usize| XFrames::of(length).residue_bytes();
+    // The plan of a subject from its letters or its packed bases, compared with the reference.
+    let plan = |length: usize, seed: u64| {
+        let subject = letters(b"ACGTMRSVWYHKDBN", length, seed);
+        let plan = if seed % 2 == 0 {
+            x_table_plan(&subject, 1, false, &home)
+        } else {
+            let packed = PackedNucleotide::from_subject_letters(&subject).expect("letters");
+            x_packed_plan(&packed, 1, &home)
+        };
+        let reference = reference_plan(&subject, 1, false);
+        assert_eq!(x_plan_difference(&plan, &reference), None, "{length} bases");
+        let (waiting, used, most) = spares.bytes();
+        assert!(waiting + used <= most, "{waiting} + {used} > {most}");
+        plan.unwrap()
+    };
+    let held = |plans: &[usize]| plans.iter().map(|&length| bytes(length)).sum::<usize>();
+    // 65,531 bases: 131,074 bytes, the first of 128 KiB or more among these lengths.
+    let small = plan(60_000, 1);
+    assert!(matches!(small.home, XPlanHome::Search));
+    assert_eq!(spares.bytes(), (0, 0, 0));
+    let (a, b) = (plan(70_000, 2), plan(200_000, 3));
+    let both = held(&[70_000, 200_000]);
+    assert_eq!(spares.bytes(), (0, both, both));
+    let at = b.buffers.residues.as_ptr();
+    drop((a, b));
+    assert_eq!(spares.bytes(), (both, 0, both));
+    // The nearest: the one of 200,000 bases, in place, and the one of 70,000 still waits.
+    let c = plan(199_990, 4);
+    assert_eq!(c.buffers.residues.as_ptr(), at);
+    assert_eq!(spares.bytes(), (held(&[70_000]), held(&[199_990]), both));
+    // Grown past what was in use at once: the most is the new sum, and nothing waits.
+    let d = plan(600_000, 5);
+    let most = held(&[199_990, 600_000]);
+    assert_eq!(spares.bytes(), (0, most, most));
+    drop((c, d));
+    // A subject with a buffer per frame takes both and maps four; one with frames of 1 MiB or more
+    // takes none.
+    let e = plan(1_200_000, 6);
+    assert_eq!(e.buffers.long.len(), 6);
+    let most = held(&[1_200_000]);
+    assert_eq!(spares.bytes(), (0, most, most));
+    drop(e);
+    let f = plan(3_200_000, 8);
+    assert_eq!(spares.bytes(), (most, 0, most));
+    drop(f);
+    // A plan that is longer than a waiting buffer frees others where the two would pass the most.
+    let g = plan(700_000, 7);
+    let (waiting, used, still) = spares.bytes();
+    assert_eq!((used, still), (held(&[700_000]), most));
+    assert!(waiting > 0 && waiting + used <= most);
+    drop(g);
+    let kept = x_table_plan(&letters(b"ACGT", 200_000, 9), 1, false, &XPlanHome::Search);
+    assert_eq!(spares.bytes().1, 0);
+    drop(kept);
+}
+
+// No NCBI counterpart: which rings have spares; it does not change any value NCBI computes.
+// A ring with a page for every `PAGE_SUBJECTS` subjects replaces none: its plans have buffers of
+// their own, as those of the store of the whole search.
+#[test]
+fn c5_only_a_ring_that_replaces_pages_has_spares() {
+    use super::super::search_seed::{TranslationPages, PAGE_SUBJECTS};
+    for (pages, subjects, replaces) in [
+        (16, 16 * PAGE_SUBJECTS, false),
+        (16, 16 * PAGE_SUBJECTS + 1, true),
+        (2, PAGE_SUBJECTS + 6, false),
+        (1, PAGE_SUBJECTS + 6, true),
+    ] {
+        let ring = TranslationPages::ring(pages, subjects, 1, false, 1 << 20);
+        let spares = crate::utils::x_mapped::X_MAPPED_ALLOCATOR && replaces;
+        assert_eq!(
+            ring.has_spares(),
+            spares,
+            "{pages} pages, {subjects} subjects"
+        );
     }
 }
 
@@ -1022,7 +1118,7 @@ fn x_frame_residues_of_a_range_are_the_frames() {
         };
         for db_gencode in codes {
             let tables = x_codon_tables(db_gencode).unwrap();
-            let plan = x_packed_plan(&store, db_gencode, false).unwrap();
+            let plan = x_packed_plan(&store, db_gencode, &XPlanHome::Search).unwrap();
             for (index, frame) in plan.frames.iter().enumerate() {
                 let aa_seq = plan.aa_seq(index);
                 let aa_len = frame.aa_len;
@@ -1082,7 +1178,7 @@ fn x_lean_plans_are_the_plans_without_residues() {
         let subject = letters(b"ACGTMRSVWYHKDBN-acgtn", length, length as u64 + 17);
         let store = PackedNucleotide::from_subject_letters(&subject).expect("letters");
         for db_gencode in [1, 11] {
-            let plan = x_packed_plan(&store, db_gencode, false).unwrap();
+            let plan = x_packed_plan(&store, db_gencode, &XPlanHome::Search).unwrap();
             let lean = x_packed_lean_plan(&store, db_gencode).unwrap();
             assert_eq!(*lean.frames, *plan.frames, "{length} bases");
             assert!(lean.buffers.residues.is_empty() && lean.buffers.long.is_empty());
@@ -1108,7 +1204,7 @@ fn x_lean_plans_are_the_plans_without_residues() {
     let refused = |plan: Result<Arc<XSubjectPlan>>| format!("{:#}", plan.err().unwrap());
     assert_eq!(
         refused(x_packed_lean_plan(&store, 7)),
-        refused(x_packed_plan(&store, 7, false).map(Arc::new))
+        refused(x_packed_plan(&store, 7, &XPlanHome::Search).map(Arc::new))
     );
 }
 
@@ -1134,7 +1230,7 @@ fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
         })
         .collect();
     let store = PackedNucleotide::from_stored(&packed, length, &[]);
-    let plan = x_packed_plan(&store, 1, false).unwrap();
+    let plan = x_packed_plan(&store, 1, &XPlanHome::Search).unwrap();
     let lean = x_packed_lean_plan(&store, 1).unwrap();
     assert_eq!(lean.units(), plan.units());
     assert_eq!(lean.units().len(), 18);

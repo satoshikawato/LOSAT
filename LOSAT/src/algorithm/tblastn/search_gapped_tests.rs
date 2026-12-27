@@ -1,6 +1,8 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback_with_scratch;
-use crate::algorithm::tblastn::search_seed::{XFrame, XFrames, XPlanBuffers, XSubjectPlan};
+use crate::algorithm::tblastn::search_seed::{
+    XFrame, XFrames, XPlanBuffers, XPlanHome, XSubjectPlan,
+};
 use crate::algorithm::tblastn::stage_d_linking::{
     link_preliminary_hsps, reap_by_evalue, LinkedHspList,
 };
@@ -50,7 +52,7 @@ fn one_hit_plan(length: usize, frames: &[QueryFrame]) -> XSubjectPlan {
     XSubjectPlan {
         frames: laid_out,
         buffers,
-        own: false,
+        home: XPlanHome::Search,
     }
 }
 
@@ -520,7 +522,7 @@ fn one_hit_bytes_after_a_unit_translated_frame_are_the_translation_buffer() {
             .map(|i| b"ACGT"[(i * 7 + i / 3 + i / 11) % 4])
             .collect();
         let store = PackedNucleotide::from_subject_letters(&letters).unwrap();
-        let full = x_packed_subject_plan(&store, 1, false).unwrap();
+        let full = x_packed_subject_plan(&store, 1, &XPlanHome::Search).unwrap();
         let lean = x_packed_lean_plan(&store, 1).unwrap();
         assert!((0..6).all(|index| lean.aa_seq(index).is_empty()));
         let subject = XPrelimSubject::Nt(SubjectNt::Packed(&store));

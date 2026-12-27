@@ -31,7 +31,7 @@ fn x_with_units(
     std::sync::Arc::new(XSubjectPlan {
         frames: XFrames::of(plan.frames[0].orig_len),
         buffers,
-        own: false,
+        home: XPlanHome::Search,
     })
 }
 
@@ -1105,7 +1105,12 @@ fn x_subject_plan_is_made_and_charged_once_when_batches_race() {
         builds.fetch_add(1, Ordering::Relaxed);
         // Long enough for every thread to arrive while the first builds.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        crate::algorithm::tblastn::x_subject_translate::x_subject_plan(&subject, 1, false, false)
+        crate::algorithm::tblastn::x_subject_translate::x_subject_plan(
+            &subject,
+            1,
+            false,
+            &XPlanHome::Search,
+        )
     };
     let threads = 8;
     let barrier = std::sync::Barrier::new(threads);
@@ -1373,14 +1378,14 @@ fn x_plan_bytes_of_a_length_are_the_bytes_of_its_plan() {
     for length in (1..=40).chain([1_000, 4_999, 100_003]) {
         let subject = x_test_subject(length);
         let bytes = XSubjectSide::plan_bytes_of(length);
-        let letters = x_subject_plan(&subject, 1, false, false).unwrap();
+        let letters = x_subject_plan(&subject, 1, false, &XPlanHome::Search).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&letters),
             bytes,
             "{length} bases, letters"
         );
         let store = PackedNucleotide::from_subject_letters(&subject).expect("letters");
-        let packed = x_packed_subject_plan(&store, 1, false).unwrap();
+        let packed = x_packed_subject_plan(&store, 1, &XPlanHome::Search).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&packed),
             bytes,

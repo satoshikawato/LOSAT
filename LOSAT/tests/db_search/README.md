@@ -4374,3 +4374,16 @@ refuses) and `db.sh1ids.blastp.refgb.b1` (NCBI writes the holder for the second 
 `tests/db_search_manifest/blastp.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
 
     for d in l m n; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+
+`r` (protein) and `s` (nucleotide, the same six sequences back-translated) hold `gb|AAA00001.2|`, `gb|AAA00001|` and
+`gb|AAA00001.1|` of one family, each with two copies of the family's domain, and three fillers `lcl|fill<n>` of the
+family, which keep their hits apart. `q7.faa` and `q7.fna` are the query `gi|777|gb|AAA00001|`, whose title has the
+byte 0x81, which NCBI cannot decode. NCBI's scope finds the query for the database's `gb|AAA00001|`, and its title
+throws. The description line then has the id of the hit itself and the title `Unknown` (rows
+`db.sh1ids.<program>.found.f1`), and with `-html` each alignment of that hit starts a heading, so that the `blast_rank`
+of the headings after it counts both (rows `db.sh1ids.<program>.rank.h`; not TBLASTN, where NCBI counts that hit
+once). Rows in `tests/db_search_manifest/<program>.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0 from
+`LOSAT/tests/db_search/sh1_ids`:
+
+    makeblastdb -in r.faa -dbtype prot -parse_seqids -title r -out r
+    makeblastdb -in s.fna -dbtype nucl -parse_seqids -title s -out s

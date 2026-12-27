@@ -1945,6 +1945,9 @@ impl DomainCall<'_> {
                 moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
+                batch_last: batches
+                    .dropped_run(batches.searched_span(self.query))
+                    .contains(self.query),
                 db_walk,
                 prefetch: self.prefetch,
                 db_read,

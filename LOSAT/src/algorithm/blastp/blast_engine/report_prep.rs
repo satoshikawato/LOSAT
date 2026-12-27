@@ -2630,7 +2630,8 @@ fn batch_scope_posts(
     // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
     // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
     // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
-    // scope's lines alone (`DomainFormatter::scope_posts`).
+    // scope's lines alone (`DomainFormatter::scope_posts`), none where every live format holds the
+    // section's result in an XML2 or JSON report that NCBI never makes.
     let mut search_posts = Vec::new();
     let mut scope_posts = Vec::new();
     if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
@@ -2664,10 +2665,14 @@ fn batch_scope_posts(
                         })
                 });
             let (search, scope) = match args.domain_formatter.as_deref() {
-                Some(section) => (
-                    crate::report::diag_log::Posts::default(),
-                    section.scope_posts(reads),
-                ),
+                Some(section) => {
+                    let live = super::live_reports(prep.format_plans, &prep.outputs.formats);
+                    let unmade = live == (true, false) && prep.reports.held_report_unmade();
+                    (
+                        crate::report::diag_log::Posts::default(),
+                        section.scope_posts(reads && !unmade),
+                    )
+                }
                 None => crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),
                     seq_aligns > 0,

@@ -4019,6 +4019,12 @@ before the batch's round 1): rows `db.ps15b5.dsf.tx.*` of `tests/db_search_manif
 domain section with `staxid` (after `lcl|zzq`'s, 186 bytes), else at round 1's prefetch of `-db`'s `gi|888` (after both
 sections, 326 bytes); LOSAT writes those sections, then refuses. The near rows run without a taxonomy database.
 
+`qdup.faa` (the two sequences of `qab.faa` under one id, `lcl|z1`) against `pc` with `-rpsdb tests/db_search/dlz/dm1v -parse_deflines
+-show_domain_hits -num_iterations 0 -outfmt 15` and `PRE_FETCH_SEQS_LIMIT=abc`: row `db.ps15b5.pfx.dm1v.dup.it0.15`. One held
+report has both queries' domain sections, and NCBI stops at round 1's prefetch before it makes that report, so the domain
+database's loader is never asked and does not write the line of `dm1v.txt`; with `qab.faa` (`db.ps15b5.pfx.dm1v.it0.15`) the
+second query's section makes the first's report, which asks.
+
 `qz2.faa` (line PS, PS-FQB-O3, 2026-12-26): `zq.faa`'s query, then `lcl|Query_2` with the title and letters of `pg`'s record of that id.
 With `-outfmt 5`, whose scope NCBI keeps for the run, and one query per batch (rows `db.fqb.o3.dl.own.*`), the second query shows
 `pg`'s record where the domain database has no sequence of the id (`dm2`), and `wdom2`'s `lcl|Query_2` (`dom q2`, other letters)

@@ -11093,6 +11093,10 @@ struct DomainResults<'a> {
     /// `deltablast_app.cpp:405-417`; with one round after them, 364-375): the `-db` `Hit`s of the
     /// report that its arrival makes are made before that prefetch (`HeldCarry::made_first`).
     before_prefetch: bool,
+    /// Whether the section's query is in its batch's trailing joined run
+    /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
+    /// that holds the section's result (`BlastpReports::held_report_unmade`).
+    batch_last: bool,
     /// The walk of `-db` that loads the `-db` `Hit`s of the report that the section's arrival
     /// makes (`blast_xml::BlastpXml::db_walk`): the made reports and their records
     /// (`report_prep::ReportedPrefetch`) of the `-db` call of the section's query that the run
@@ -11581,6 +11585,19 @@ impl<'a> BlastpReports<'a> {
             self.domain_results.map(|domain| domain.prefetch),
             Some(DomainPrefetch::None)
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417,490-491
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2399
+    /// Whether NCBI never makes the XML2 or JSON report that holds the call's result: a domain
+    /// section with rounds (`DomainPrefetch::None`) in its batch's trailing joined run
+    /// (`DomainResults::batch_last`), where the read of `PRE_FETCH_SEQS_LIMIT` at the batch's
+    /// round 1 prefetch, which comes next, ends the run (`psi_round::phase_error`). Its scope
+    /// then never asks the domain database's loader for the section's subjects.
+    fn held_report_unmade(&self) -> bool {
+        self.domain_results
+            .is_some_and(|domain| domain.prefetch == DomainPrefetch::None && domain.batch_last)
+            && crate::blastinput::app::prefetch_seqs_limit().is_err()
     }
 
     /// The database whose walk loads the call's `Hit`s of its held reports

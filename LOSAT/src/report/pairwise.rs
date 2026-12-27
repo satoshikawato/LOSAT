@@ -5269,8 +5269,7 @@ pub(crate) fn section_merge_stop(
 /// The translated program whose section HSPs `anchored_section_stop` makes (`section_hsps` of
 /// each, `translated_section_hsps`): TBLASTX's of the query of `query_length` letters, BLASTX's
 /// and TBLASTN's. The untranslated sections of blast_formatter's archive take
-/// `archive_section_hsps`, whose query rows of the other molecule (`Hsps::set_other_query_rows`)
-/// tell their found query Bioseqs.
+/// `archive_section_hsps`. `Hsps::set_found` marks the query rows of the other molecule of both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SectionRows {
     Blastx,
@@ -8149,7 +8148,8 @@ pub struct TblastxPairwiseReport {
     /// `alignment_id_texts`): blast_formatter's (its runs' OIDs, `run_values`), whose rows can
     /// skip an HSP (`PairwiseEdge::NullbSkipTranslate`, a row past the end of a record now
     /// shorter than the one searched) on a line that names the subject's `BL_ORD_ID:<oid>`;
-    /// `None` for a search, whose HSPs skip none and convert.
+    /// `None` for a search: the line of an HSP that a found query's rows skip names the Seq-align
+    /// id (`subject_skipped_id`).
     pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).

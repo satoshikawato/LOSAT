@@ -169,8 +169,6 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 },
                 &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
                 &|kept: &()| vec![*kept],
-                &|_: &()| 1,
-                false,
             )
         })
         .unwrap();
@@ -885,8 +883,6 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 },
                 &|kept: &u32| if fence { Vec::new() } else { span(kept) },
                 &|kept: &u32| vec![*kept],
-                &|kept: &u32| *kept as usize,
-                true,
             )
         })
         .unwrap();
@@ -964,8 +960,6 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                 },
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
-                &|kept: &u32| *kept as usize,
-                false,
             )
         })
         .unwrap();
@@ -978,94 +972,67 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
     }
 }
 
-// No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): the parallel traceback that hands the
-// sequences out most `weight` first gives what the parallel iterator and the serial loop give,
-// list for list in listed order, at 1 to 8 and 16 threads; the weights are random with many ties
-// and one entry holding most of the work. Without nested parallel work each claim job makes one
-// scratch at most (`1..=min(threads, listed)`).
+// No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): a listed sequence's per-query jobs run
+// inside the parallel iterator's tasks, where a thread waiting for them may trace another listed
+// sequence: the results are the serial loop's, in listed order, at 2 to 8 and 16 threads.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
     ignore = "needs threads: a build without the parallel feature has none"
 )]
-fn the_traceback_by_weight_gives_the_listed_order() {
-    use std::sync::atomic::{AtomicU64, Ordering};
+fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
+    use super::super::x_qgroup_par::{run, Stage};
     let database = open("nucl_mv");
-    let mut seed = 0xD1B4_0000_2026_1209u64;
-    let mut next = |bound: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed % bound
-    };
-    // Each sequence 20 times, in ascending ordinal order, numbered in `kept`.
+    // Each sequence 20 times, in ascending ordinal order, numbered in `kept`; one entry holds
+    // most of the work.
     let listed: Vec<(u32, u32)> = (0..12u32 * 20).map(|i| (i / 20, i)).collect();
-    let mut weights: Vec<usize> = listed.iter().map(|_| next(4) as usize).collect();
-    let heavy = next(listed.len() as u64) as usize;
-    weights[heavy] = 1_000;
-    let work = |entry: u32| -> u64 {
-        let rounds = 50 + weights[entry as usize] as u64 * 300 + next_free(entry);
-        (0..rounds).fold(u64::from(entry), |acc, x| {
+    let work = |entry: u32, query: u32| -> u64 {
+        let rounds = if entry == 171 {
+            20_000
+        } else {
+            50 + (entry * 7919 + query * 104_729) % 3_000
+        };
+        (0..u64::from(rounds)).fold(u64::from(entry + query), |acc, x| {
             acc.wrapping_mul(31).wrapping_add(x)
         })
     };
-    let trace = |ordinal: u32, kept: &u32| (ordinal % 5 != 3).then(|| (*kept, work(*kept)));
-    let serial = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        traceback_listed(
-            &database,
-            true,
-            None,
-            pool,
-            false,
-            &listed,
-            &|| (),
-            &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| trace(ordinal, kept),
-            &|_: &u32| Vec::new(),
-            &|kept: &u32| vec![*kept],
-            &|kept: &u32| weights[*kept as usize],
-            false,
-        )
-    })
-    .unwrap();
+    let trace = |threads: usize| {
+        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                None,
+                pool,
+                threads > 1,
+                &listed,
+                &|| u32::MAX,
+                &|scratch: &mut u32, ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
+                    // The sequences that a wait in `run` traces on this thread take other scratches.
+                    *scratch = *kept;
+                    let queries = 1 + *kept % 9;
+                    let order: Vec<u32> = (0..queries).rev().collect();
+                    let parts = run(
+                        pool,
+                        Stage::Traceback,
+                        &order,
+                        queries as usize,
+                        || (),
+                        |_, query| work(*kept, query),
+                    );
+                    assert_eq!(*scratch, *kept, "a scratch of two sequences at a time");
+                    (ordinal % 5 != 3).then_some((*kept, parts))
+                },
+                &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
+            )
+        })
+        .unwrap()
+    };
+    let serial = trace(1);
     assert_eq!(serial.len(), listed.len() - 2 * 20);
-    for threads in (1..=8usize).chain([16]) {
-        for by_weight in [true, false] {
-            let scratches = AtomicU64::new(0);
-            let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                traceback_listed(
-                    &database,
-                    true,
-                    None,
-                    pool,
-                    threads > 1,
-                    &listed,
-                    &|| {
-                        scratches.fetch_add(1, Ordering::Relaxed);
-                    },
-                    &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
-                        trace(ordinal, kept)
-                    },
-                    &|_: &u32| Vec::new(),
-                    &|kept: &u32| vec![*kept],
-                    &|kept: &u32| weights[*kept as usize],
-                    by_weight,
-                )
-            })
-            .unwrap();
-            assert_eq!(found, serial, "{threads} threads, by weight {by_weight}");
-            let made = scratches.load(Ordering::Relaxed);
-            assert!(
-                (1..=threads as u64).contains(&made),
-                "{threads} threads, by weight {by_weight}: {made} scratches"
-            );
-        }
+    for threads in (2..=8usize).chain([16]) {
+        assert_eq!(trace(threads), serial, "{threads} threads");
     }
-}
-
-/// No NCBI counterpart (test input): a few more rounds for some entries, so that equal weights
-/// do not mean equal work.
-fn next_free(entry: u32) -> u64 {
-    u64::from(entry.wrapping_mul(7919) % 500)
 }
 
 // No NCBI counterpart (scheduling only): the walk of a parallel traceback's results in listed
@@ -1692,4 +1659,80 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
         }
     }
     assert!(compared >= 20, "{compared} forms opened");
+}
+
+// Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, row `db.runend.bn.src.0`): what NCBI's run
+// reads of each reported subject (`run_reads`, `shared::RunReads::reads`), with the call's batches
+// numbered from its first query in the run (none: the call is one batch), as the reads take them
+// from the call's first hit list. Query 1's report ends the run at a load that throws; rank 2 only
+// query 3 reports: its batch's Seq-aligns read it where query 3 is in the batch of the reports
+// before (one batch of the call's four queries, given or not), nothing where it is in a later batch.
+#[test]
+fn the_run_reads_take_the_batches_numbered_from_the_calls_first_query() {
+    use crate::report::db_subject::{FoundInstead, LookupFailure};
+    use shared::RankReads::{Loaded, Never, SeqAligns};
+    let set = |accession: &str| crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(accession.as_bytes().to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let plain = |accession| ParsedSubject::new(set(accession)).unwrap();
+    let failure = LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO);
+    let thrown = plain("AAA00006").found_instead(Some(FoundInstead::Failed(failure)));
+    let (five, seven) = (plain("AAA00005"), plain("AAA00007"));
+    let parsed = |ordinal: usize| match ordinal {
+        5 => Some(&five),
+        6 => Some(&thrown),
+        7 => Some(&seven),
+        _ => None,
+    };
+    // Ranks 0, 1, 2 are the ordinal ids 5, 6, 7; the hit lists name them by rank.
+    let ordinals = [5u32, 6, 7];
+    let hit_lists = [
+        hit_list(vec![(0, 1e-5)], 1),
+        hit_list(vec![(1, 1e-5)], 1),
+        None,
+        hit_list(vec![(2, 1e-5)], 1),
+    ];
+    let loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(crate::report::db_subject::RunThrow::every_row(
+            crate::report::db_subject::AfterThrow::EndsRun,
+        )),
+        [
+            (true, vec![Some(5)]),
+            (true, vec![Some(6)]),
+            (true, vec![]),
+            (true, vec![Some(7)]),
+        ],
+        parsed,
+        |_, _| 0,
+    );
+    assert!(loads.leaves_unread());
+    let reads = |batches: &[std::ops::Range<usize>]| {
+        let prefetch = shared::BatchPrefetch::at(
+            Some(0),
+            shared::PrefetchFormat::of(6, false),
+            hit_lists.len(),
+            10,
+            batches,
+            (
+                |_: std::ops::Range<usize>| 0,
+                |_: std::ops::Range<usize>| false,
+            ),
+        );
+        run_reads(&loads, &prefetch, (batches, 10), &hit_lists, &ordinals)
+    };
+    assert_eq!(reads(&[10..14]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[]), Some(vec![Loaded, Loaded, SeqAligns]));
+    assert_eq!(reads(&[10..12, 12..14]), Some(vec![Loaded, Loaded, Never]));
 }

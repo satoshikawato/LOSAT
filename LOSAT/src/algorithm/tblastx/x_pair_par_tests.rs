@@ -1634,9 +1634,6 @@ fn decide_checks_the_gates_and_the_guard() {
                 reference_loop,
                 chunk_switches,
                 threads: 1,
-                cost_gate: false,
-                n1_gate: false,
-                threshold: 13,
                 band,
                 unit_mask: false,
             })
@@ -1673,9 +1670,6 @@ fn decide_checks_the_gates_and_the_guard() {
             reference_loop,
             chunk_switches: false,
             threads: 1,
-            cost_gate: false,
-            n1_gate: false,
-            threshold: 13,
             band: true,
             unit_mask: true,
         })
@@ -1683,25 +1677,6 @@ fn decide_checks_the_gates_and_the_guard() {
     assert_eq!(decision_mask(&longer, false), XDecision::Units);
     assert_eq!(decision_mask(&fits, false), XDecision::Units);
     assert_eq!(decision_mask(&longer, true), XDecision::Gate);
-    // LOSAT_X_PAIRPARGATE still decides after the guard: this table of 256 cells at one thread.
-    let gated = |band: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size,
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(&long),
-            reference_loop: false,
-            chunk_switches: false,
-            threads: 1,
-            cost_gate: true,
-            n1_gate: false,
-            threshold: 13,
-            band,
-            unit_mask: false,
-        })
-    };
-    assert_eq!(gated(true), XDecision::Cost);
-    assert_eq!(gated(false), XDecision::Guard);
     // The second guard (`last_hit_fits`): with a window just under 2^29 the slack is almost
     // 2^29, so the first guard holds for the short subject and the units still do not run.
     let wide = diag_array_size_for(query_length, 536_870_000);
@@ -1715,9 +1690,6 @@ fn decide_checks_the_gates_and_the_guard() {
         reference_loop: false,
         chunk_switches: false,
         threads: 1,
-        cost_gate: false,
-        n1_gate: false,
-        threshold: 13,
         band: false,
         unit_mask: false,
     };
@@ -1730,94 +1702,6 @@ fn decide_checks_the_gates_and_the_guard() {
         }),
         XDecision::Guard
     );
-}
-
-// No NCBI counterpart: LOSAT_X_PAIRPARGATE chooses between two LOSAT paths with the same result.
-// The cost gate comes after the gates and the guard, keeps the units below
-// the default threshold, for a reference table of 2^18 cells or more, and at several threads
-// for a subject that holds more than one and a half thread's share of the bases.
-#[test]
-fn the_cost_gate_keeps_the_units_where_they_gain() {
-    let mut rng = Rng(7);
-    let alphabet = aa("ACDEKW");
-    let window = 40;
-    let (_, contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &alphabet))]);
-    let query_length = query_length_of(&contexts);
-    let diag_array_size = diag_array_size_for(query_length, window);
-    assert_eq!(diag_array_size, 256);
-    let one = [FastaRecord::new("", b"s", &[b'A'; 120])];
-    // 120 of 200 bases in one subject: 2 * 120 * t > 3 * 200 from t = 3.
-    let mixed = [
-        FastaRecord::new("", b"s", &[b'A'; 120]),
-        FastaRecord::new("", b"t", &[b'A'; 40]),
-        FastaRecord::new("", b"u", &[b'A'; 40]),
-    ];
-    let none: [FastaRecord; 0] = [];
-    let long = [
-        FastaRecord::new("", b"s", &[b'A'; 30]),
-        FastaRecord::new("", b"l", &[b'A'; 123]),
-    ];
-    let decision_at = |threshold: i32,
-                       diag_array_size: i32,
-                       subjects: &[FastaRecord],
-                       reference_loop: bool,
-                       threads: usize,
-                       cost_gate: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size,
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
-            reference_loop,
-            chunk_switches: false,
-            threads,
-            cost_gate,
-            n1_gate: false,
-            threshold,
-            band: false,
-            unit_mask: false,
-        })
-    };
-    let decision = |diag_array_size: i32,
-                    subjects: &[FastaRecord],
-                    reference_loop: bool,
-                    threads: usize,
-                    cost_gate: bool| {
-        decision_at(
-            13,
-            diag_array_size,
-            subjects,
-            reference_loop,
-            threads,
-            cost_gate,
-        )
-    };
-    // Without the gate nothing changes.
-    for t in [1, 2, 8] {
-        assert_eq!(decision(256, &one, false, t, false), XDecision::Units);
-    }
-    // One thread: the table size alone.
-    assert_eq!(decision(256, &one, false, 1, true), XDecision::Cost);
-    assert_eq!(decision(1 << 17, &one, false, 1, true), XDecision::Cost);
-    assert_eq!(decision(1 << 18, &one, false, 1, true), XDecision::Units);
-    assert_eq!(decision(256, &none, false, 1, true), XDecision::Cost);
-    // Several threads: one subject is all of the bases.
-    assert_eq!(decision(256, &one, false, 2, true), XDecision::Units);
-    assert_eq!(decision(256, &none, false, 2, true), XDecision::Cost);
-    assert_eq!(decision(256, &mixed, false, 2, true), XDecision::Cost);
-    assert_eq!(decision(256, &mixed, false, 3, true), XDecision::Units);
-    assert_eq!(decision(256, &mixed, false, 8, true), XDecision::Units);
-    assert_eq!(decision(1 << 18, &mixed, false, 2, true), XDecision::Units);
-    // Below the default threshold (and INT_MIN, `-threshold +inf`) the units stay.
-    assert_eq!(decision_at(12, 256, &one, false, 1, true), XDecision::Units);
-    assert_eq!(
-        decision_at(i32::MIN, 256, &one, false, 1, true),
-        XDecision::Units
-    );
-    assert_eq!(decision_at(14, 256, &one, false, 1, true), XDecision::Cost);
-    // The gates and the guard come first.
-    assert_eq!(decision(256, &one, true, 1, true), XDecision::Gate);
-    assert_eq!(decision(256, &long, false, 1, true), XDecision::Guard);
 }
 
 // No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's groups: two units per thread on the longest
@@ -1865,78 +1749,6 @@ fn a_batch_takes_the_groups_the_pool_needs() {
     );
     assert_eq!(x_takes_few_groups(&contexts, 3), Some(true));
     assert_eq!(x_takes_few_groups(&contexts, X_MAX_GROUPS), None);
-}
-
-// No NCBI counterpart: LOSAT_X_PAIRPARN1 moves the one-thread line of LOSAT_X_PAIRPARGATE from
-// 2^18 cells to batches of 5,000 letters, and LOSAT_X_TBXFEWGROUPS takes the same line at several
-// threads; the threshold rule and the gates before them are unchanged.
-#[test]
-fn the_one_thread_line_keeps_the_units_from_5000_letters() {
-    let mut rng = Rng(11);
-    let alphabet = aa("ACDEKW");
-    let (_, contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &alphabet))]);
-    let one = [FastaRecord::new("", b"s", &[b'A'; 120])];
-    // 10 subjects of 40 bases: no subject holds one and a half thread's share at 2 or 8 threads.
-    let spread: Vec<FastaRecord> = (0..10)
-        .map(|_| FastaRecord::new("", b"s", &[b'A'; 40]))
-        .collect();
-    // The batch's length in letters (the table follows it, as at the build site).
-    let decision = |query_length: i32,
-                    subjects: &[FastaRecord],
-                    threads: usize,
-                    threshold: i32,
-                    n1_gate: bool,
-                    reference_loop: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size: diag_array_size_for(query_length, 40),
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
-            reference_loop,
-            chunk_switches: false,
-            threads,
-            cost_gate: true,
-            n1_gate,
-            threshold,
-            band: false,
-            unit_mask: false,
-        })
-    };
-    assert_eq!(diag_array_size_for(140_000, 40), 1 << 18);
-    // One thread: the units from 5,000 letters with the switch, from 2^18 cells without it.
-    assert_eq!(decision(4_999, &one, 1, 13, true, false), XDecision::Cost);
-    assert_eq!(decision(5_000, &one, 1, 13, true, false), XDecision::Units);
-    assert_eq!(
-        decision(100_000, &spread, 1, 13, true, false),
-        XDecision::Units
-    );
-    assert_eq!(decision(5_000, &one, 1, 13, false, false), XDecision::Cost);
-    assert_eq!(
-        decision(100_000, &one, 1, 13, false, false),
-        XDecision::Cost
-    );
-    assert_eq!(
-        decision(140_000, &one, 1, 13, false, false),
-        XDecision::Units
-    );
-    // Several threads, LOSAT_X_TBXFEWGROUPS: the same line for spread subjects.
-    for threads in [2, 8] {
-        assert_eq!(
-            decision(4_999, &spread, threads, 13, true, false),
-            XDecision::Cost
-        );
-        assert_eq!(
-            decision(5_000, &spread, threads, 13, true, false),
-            XDecision::Units
-        );
-        assert_eq!(
-            decision(5_000, &one, threads, 13, true, false),
-            XDecision::Units
-        );
-    }
-    // The threshold rule and the gates come first.
-    assert_eq!(decision(4_999, &one, 1, 12, true, false), XDecision::Units);
-    assert_eq!(decision(5_000, &one, 1, 13, true, true), XDecision::Gate);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266
@@ -3417,9 +3229,6 @@ fn groups_never_cut_keep_the_masked_rule() {
         reference_loop: false,
         chunk_switches: false,
         threads,
-        cost_gate: false,
-        n1_gate: false,
-        threshold: 13,
         band: true,
         unit_mask: true,
     };
@@ -3458,9 +3267,6 @@ fn groups_never_cut_keep_the_masked_rule() {
         {
             return XDecision::Guard;
         }
-        if g.cost_gate && !units_gain(g) {
-            return XDecision::Cost;
-        }
         XDecision::Units
     };
     let mut rng = Rng(0x4b17_dec1_0000_0004);
@@ -3480,9 +3286,6 @@ fn groups_never_cut_keep_the_masked_rule() {
             reference_loop: rng.below(8) == 0,
             chunk_switches: rng.below(8) == 0,
             threads: [1, 4, 8, 32][rng.below(4) as usize],
-            cost_gate: rng.below(2) == 0,
-            n1_gate: rng.below(2) == 0,
-            threshold: [11, 13][rng.below(2) as usize],
             band: rng.below(4) != 0,
             unit_mask: rng.below(4) != 0,
         };
@@ -3490,7 +3293,7 @@ fn groups_never_cut_keep_the_masked_rule() {
         assert_eq!(got, reference(&g));
         seen.insert(format!("{got:?}"));
     }
-    assert_eq!(seen.len(), 4, "every decision met: {seen:?}");
+    assert_eq!(seen.len(), 3, "every decision met: {seen:?}");
 }
 
 // No NCBI counterpart: the slicing rule's table term (`x_tbx_qslice::x_slices_fit`): words of 2

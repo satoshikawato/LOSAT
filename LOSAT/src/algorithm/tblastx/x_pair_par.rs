@@ -115,8 +115,8 @@
 //! the slack: for one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells (1.76-2.0
 //! kb, 7.0-8.2 kb, ..., 56-65 kb, 112-131 kb, 225-262 kb, 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb,
 //! 3.6-4.2 Mb), and multi-query batches whose letters lie just below a power of two. With the rule,
-//! those against subject frames of at most 2^k letters (genome pairs of similar size) go through
-//! `LOSAT_X_PAIRPARGATE` like any other batch instead of always going to the reference frame loop,
+//! those against subject frames of at most 2^k letters (genome pairs of similar size) take
+//! the units like any other batch instead of going to the reference frame loop,
 //! which searches a subject on one thread; those against longer subjects (a gene against a genome)
 //! keep the reference loop without LOSAT_X_TBXUNITMASK and take the units on masked tables with it
 //! (section below). The `[X_STATS] PAIRPAR` line counts the band batches
@@ -266,7 +266,8 @@ use x_tbx_qslice::XSliced;
 static BATCHES: AtomicU64 = AtomicU64::new(0);
 static FALLBACK_GATE: AtomicU64 = AtomicU64::new(0);
 static FALLBACK_GUARD: AtomicU64 = AtomicU64::new(0);
-static FALLBACK_COST: AtomicU64 = AtomicU64::new(0);
+/// The batches whose units take their contexts from the table of LOSAT_X_TBXCTXTABLE.
+static CTX_TABLES: AtomicU64 = AtomicU64::new(0);
 static SUBJECTS: AtomicU64 = AtomicU64::new(0);
 static UNITS: AtomicU64 = AtomicU64::new(0);
 static INIT_HSPS: AtomicU64 = AtomicU64::new(0);
@@ -347,22 +348,6 @@ fn x_groups_wanted(
 /// group's diagonal table outgrows the cache: 100-300 kb queries x1.03-1.05 in one or three groups,
 /// x1.05-1.11 for 291 kb x 590 kb (BLOSUM45), so those batches keep their six groups.
 const X_FEW_GROUPS_LETTERS: usize = 1 << 17;
-
-// No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
-// same result (the unit path and the reference frame loop, module doc items 1-4); NCBI has one path.
-/// LOSAT_X_PAIRPARGATE: a strict-set switch (on unless it is `0`; `utils/xswitch.rs`).
-pub(super) fn cost_gate() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_PAIRPARGATE"))
-}
-
-// No NCBI counterpart: a LOSAT variable that moves the line between the same two LOSAT paths at one
-// thread (`units_gain`); NCBI has one path.
-/// LOSAT_X_PAIRPARN1: a strict-set switch (on unless it is `0`; `utils/xswitch.rs`).
-pub(super) fn n1_gate() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_PAIRPARN1"))
-}
 
 // No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
 // same result (the unit path and the reference frame loop, module doc item 3); NCBI has one path.
@@ -708,15 +693,15 @@ pub fn print_summary() {
     }
     if std::env::var_os("LOSAT_X_STATS").is_some() {
         crate::report::ostream::diag_line!(
-            "[X_STATS] PAIRPAR batches={} subjects={} units={} init_hsps={} fallback_gate={} fallback_guard={} fallback_cost={} band={}",
+            "[X_STATS] PAIRPAR batches={} subjects={} units={} init_hsps={} fallback_gate={} fallback_guard={} band={} ctx_tables={}",
             load(&BATCHES),
             load(&SUBJECTS),
             load(&UNITS),
             load(&INIT_HSPS),
             load(&FALLBACK_GATE),
             load(&FALLBACK_GUARD),
-            load(&FALLBACK_COST),
-            load(&BAND)
+            load(&BAND),
+            load(&CTX_TABLES)
         );
     }
     if timing() {
@@ -800,33 +785,6 @@ pub(super) fn last_hit_fits(
 /// No NCBI counterpart: room left below 2^29 in `last_hit_fits`.
 const X_LAST_HIT_MARGIN: i64 = 1 << 16;
 
-/// No NCBI counterpart: LOSAT_X_PAIRPARGATE keeps the unit path for a batch whose reference
-/// diagonal table has at least this many cells (4 bytes each, 1 MiB; a query batch of more than
-/// about 65 kb). Measured at one thread (session 13, DESIGN_s13_unitgate.md): from 2^18 cells the
-/// small per-group tables of the units make them faster than the reference loop (x0.74-0.99); with
-/// 2^17 cells and fewer the units' scan of every subject frame once per group makes them slower
-/// (x1.03-1.72).
-const X_GATE_DIAG_CELLS: i32 = 1 << 18;
-
-/// No NCBI counterpart: with LOSAT_X_PAIRPARN1, LOSAT_X_PAIRPARGATE keeps the unit path at one
-/// thread for a query batch of at least this many letters (`query_length`: the translated frames
-/// with their sentinels; a nucleotide query of about 2.5 kb). The constant above was measured
-/// before the units' branch-free hit loop and masked tables; measured again (workstation, one
-/// thread, line A session 9, 2026-10-25) the units ran x0.82-0.94 of the reference loop for queries
-/// of 3-40 kb against one genome (4.6 Mb), the same genome cut into 2-1,000 kb subjects and 3,000
-/// zebrafish cDNAs, and x0.906 on 10 fly transcripts against the zebrafish cDNA database (the
-/// search that set the constant above); x0.99-1.03 at 2-2.1 kb (about 4,000-4,200 letters) and
-/// x1.15-1.96 at 1 kb and 300 bases, where the units' scan of every subject frame once per group
-/// outweighs the hits.
-const X_GATE_N1_LETTERS: i32 = 5_000;
-
-/// No NCBI counterpart: LOSAT_X_PAIRPARGATE acts only for a lookup threshold of at least TBLASTX's
-/// default (13), where it was measured. A lower threshold puts more words in every query position:
-/// more hits share each scan position (the units' extra scans weigh less) and the full table grows
-/// faster than the group tables (`-threshold +inf`, which NCBI converts to INT_MIN, every word: 14.2
-/// GB for the reference loop, 3.3 GB for the units, 5.9 GB for NCBI on the option-sweep inputs).
-const X_GATE_MIN_THRESHOLD: i32 = 13;
-
 /// The per-batch inputs of `XPairPar::prepare`.
 pub(super) struct XBatch<'a, M: TbxScore = Blosum62Score> {
     pub lookup: &'a BlastAaLookupTable,
@@ -844,8 +802,6 @@ pub(super) struct XBatch<'a, M: TbxScore = Blosum62Score> {
     pub lut: Option<XLutBatch>,
     /// The threads of the batch's search pool (`SearchPool::threads`), as the build site reads them.
     pub threads: usize,
-    /// The lookup threshold, as the build site reads it (`XLutEarly::threshold`).
-    pub threshold: i32,
     /// The search's matrix (`-matrix`; no data for BLOSUM62's instance).
     pub sc: M,
 }
@@ -858,9 +814,6 @@ pub(super) enum XDecision {
     /// An exactness guard fails (`last_hit_fits`, or `guard` without LOSAT_X_TBXBAND): the
     /// reference loop ("fallback: guard").
     Guard,
-    /// LOSAT_X_PAIRPARGATE: the units would be slower than the reference loop, which runs
-    /// ("fallback: cost"; `units_gain`).
-    Cost,
     /// The units run.
     Units,
 }
@@ -876,12 +829,6 @@ pub(super) struct XGates<'a> {
     pub chunk_switches: bool,
     /// The threads of the batch's search pool (`SearchPool::threads`).
     pub threads: usize,
-    /// `cost_gate()`: LOSAT_X_PAIRPARGATE acts.
-    pub cost_gate: bool,
-    /// `n1_gate()`: LOSAT_X_PAIRPARN1 acts (one thread: the units from `X_GATE_N1_LETTERS`).
-    pub n1_gate: bool,
-    /// The lookup threshold (`lookup->threshold`, `ncbi_int4_from_double` of `-threshold`).
-    pub threshold: i32,
     /// `tbx_band()`: LOSAT_X_TBXBAND, `guard` is not applied.
     pub band: bool,
     /// `unit_mask_kib().is_some()`: LOSAT_X_TBXUNITMASK, `x_band_fits` is not applied to a batch
@@ -920,14 +867,6 @@ pub(super) fn decide(g: &XGates<'_>) -> XDecision {
     if !first_guard || !last_hit_fits(longest_subject_chunk, g.query_length, g.diag_array_size) {
         return XDecision::Guard;
     }
-    if g.cost_gate {
-        let gain = units_gain(g);
-        // The gate's rule sends a batch without gain to the reference loop (false).
-        crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARGATE", gain);
-        if !gain {
-            return XDecision::Cost;
-        }
-    }
     XDecision::Units
 }
 
@@ -937,8 +876,8 @@ pub(super) fn decide(g: &XGates<'_>) -> XDecision {
 // `rule_cuts`), as `prepare` keeps its masked tables: the first guard holds. `decide` reads the
 // contexts for that guard only (the longest context, `x_guard_lengths`, and `x_band_masked`); with
 // no context the guard holds (a slack of `diag_array_size - query_length > 0` letters), and the
-// gates before it and the second guard and the cost gate after it read the same values. So this is
-// `decide` on the gates without their contexts.
+// gates before it and the second guard after it read the same values. So this is `decide` on the
+// gates without their contexts.
 /// `decide` for a batch whose groups are never cut.
 #[inline(never)]
 pub(super) fn decide_uncut(g: &XGates<'_>) -> XDecision {
@@ -951,9 +890,6 @@ pub(super) fn decide_uncut(g: &XGates<'_>) -> XDecision {
             reference_loop: g.reference_loop,
             chunk_switches: g.chunk_switches,
             threads: g.threads,
-            cost_gate: g.cost_gate,
-            n1_gate: g.n1_gate,
-            threshold: g.threshold,
             band: g.band,
             unit_mask: g.unit_mask,
         });
@@ -1021,42 +957,6 @@ fn x_guard_lengths(
     let longest_subject_chunk =
         (subjects.longest_and_total().0 / 3).min(tblastx_max_dbseq_len_for_run());
     (max_context_len, longest_subject_chunk)
-}
-
-// No NCBI counterpart: a choice between two LOSAT paths with the same result (module doc items
-// 1-4), from the batch's sizes and the thread count only.
-/// LOSAT_X_PAIRPARGATE: whether the unit path is expected to be faster than the reference loop for
-/// a batch. Either the lookup threshold is below `X_GATE_MIN_THRESHOLD` (not measured; the units
-/// stay), or the reference's diagonal table is large (`X_GATE_DIAG_CELLS`), or, at one thread with
-/// LOSAT_X_PAIRPARN1, the batch has at least `X_GATE_N1_LETTERS` letters, or the search has several
-/// threads and one subject holds more than one and a half thread's share of the bases
-/// (`2 * longest * threads > 3 * total`): the reference loop searches a subject on one thread, the
-/// units split it over the pool. With LOSAT_X_TBXFEWGROUPS several threads take the one-thread line
-/// too: one group for spread subjects, as at one thread. Without it they keep the reference loop
-/// below `X_GATE_DIAG_CELLS`: the six groups used less CPU there but lost wall time on many short
-/// subjects (x1.02-1.06 at eight threads, session 9 of line A).
-fn units_gain(g: &XGates<'_>) -> bool {
-    if g.threshold < X_GATE_MIN_THRESHOLD || g.diag_array_size >= X_GATE_DIAG_CELLS {
-        return true;
-    }
-    if g.threads <= 1 {
-        if !g.n1_gate {
-            return false;
-        }
-        let gain = g.query_length >= X_GATE_N1_LETTERS;
-        // The one-thread rule sends a batch below the line to the reference loop (false).
-        crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARN1", gain);
-        return gain;
-    }
-    // LOSAT_X_TBXFEWGROUPS: the one-thread line, as the batch takes the groups the pool needs
-    // (one with subjects enough) and no more scans of each frame than at one thread.
-    if few_groups() && g.query_length >= X_GATE_N1_LETTERS {
-        crate::utils::xreach::x_reach!("LOSAT_X_TBXFEWGROUPS", true);
-        return true;
-    }
-    let (longest, total) = g.subjects.longest_and_total();
-    let (longest, total) = (longest as u128, u128::from(total));
-    2 * longest * g.threads as u128 > 3 * total
 }
 
 /// The inputs of `lut_build`: what the lookup build site of the batch has
@@ -1192,9 +1092,6 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
             e.subjects,
         ),
         threads: e.pool.threads(),
-        cost_gate: cost_gate(),
-        n1_gate: n1_gate(),
-        threshold: e.threshold,
         band: tbx_band(),
         unit_mask: unit_mask_kib().is_some(),
     };
@@ -2053,8 +1950,8 @@ impl<M: TbxScore> XPairPar<M> {
     // Dispatch point (per batch, after the lookup build): checks the gates and the guard (`decide`)
     // and builds the sub-lookups, or takes the ones PAIRLUT built at the lookup build site
     // (`lut_build`). None means the reference loop runs for every subject of the batch.
-    /// The unit path for this batch, or None (a gate, the guard or the cost rule sends it to the
-    /// reference loop).
+    /// The unit path for this batch, or None (a gate or a guard sends it to the reference
+    /// loop).
     pub(super) fn prepare(b: XBatch<'_, M>) -> Option<Self> {
         let wanted = x_groups_wanted(b.threads, b.subjects);
         let decision = decide_for(
@@ -2067,9 +1964,6 @@ impl<M: TbxScore> XPairPar<M> {
                 reference_loop: b.reference_loop,
                 chunk_switches: b.chunk_switches,
                 threads: b.threads,
-                cost_gate: cost_gate(),
-                n1_gate: n1_gate(),
-                threshold: b.threshold,
                 band: tbx_band(),
                 unit_mask: unit_mask_kib().is_some(),
             },
@@ -2082,28 +1976,17 @@ impl<M: TbxScore> XPairPar<M> {
             XDecision::Guard => {
                 FALLBACK_GUARD.fetch_add(1, AtomicOrdering::Relaxed);
             }
-            XDecision::Cost => {
-                FALLBACK_COST.fetch_add(1, AtomicOrdering::Relaxed);
-            }
             XDecision::Units => {}
         }
-        // The unit path runs for the batch (`Units`), or the switches that act only on it are left
-        // with the reference loop.
+        // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
+        // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
+        // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", units);
         if units {
             if let Some(few) = x_takes_few_groups(b.contexts, wanted) {
                 crate::utils::xreach::x_reach!("LOSAT_X_TBXFEWGROUPS", few);
             }
-        }
-        if seed_compact() {
-            crate::utils::xreach::x_reach!("LOSAT_X_SEEDCOMPACT", units);
-        }
-        if x_kmerge::on() {
-            crate::utils::xreach::x_reach!("LOSAT_X_TBXKMERGE", units);
-        }
-        if ctx_table_on() {
-            crate::utils::xreach::x_reach!("LOSAT_X_TBXCTXTABLE", units);
         }
         if !units {
             x_tbx_hitbf::x_reach_not_taken();
@@ -2207,6 +2090,7 @@ impl<M: TbxScore> XPairPar<M> {
             && b.sc.x_sent_walks()
             && x_tbx_sent_contexts(b.contexts.iter().map(|c| c.aa_seq.as_slice()));
         let ctx_of = x_ctx_table(b.lookup, ctx_table_on());
+        CTX_TABLES.fetch_add(u64::from(ctx_table_on()), AtomicOrdering::Relaxed);
         // EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of the tables the scan on presence
         // bytes takes, made now that every table of the batch is built, not between the tables
         // (`XGroup::presence`).

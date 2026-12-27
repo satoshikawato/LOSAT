@@ -11,7 +11,7 @@
 //! word sizes 2 to 4) against the report with `LOSAT_X_TBXLUT=0`, at the default threshold (13) and
 //! at 11 at one, four, eight and sixteen threads, and at `+inf` (NCBI's INT_MIN: every word enters every cell it can) at one thread; and
 //! on the default path, where the unit path builds its own tables and the switch acts only on a
-//! batch the guard or `LOSAT_X_PAIRPARGATE` sends back.
+//! batch a gate or the guard sends back.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

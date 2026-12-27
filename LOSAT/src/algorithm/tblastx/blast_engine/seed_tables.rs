@@ -141,10 +141,10 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
     // the branch-free loop (decided once per table).
     let x_scan_bf = crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(lookup);
 
-    // EXPERIMENT (PAIRPAR), dispatch point 1 (per batch): the gates, the exactness guards (the
-    // first one only without LOSAT_X_TBXBAND) and the cost rule, then one lookup table per query
-    // context (each backbone chain filtered to the context, order kept). None (a gate, a guard
-    // or the cost rule) keeps the reference loop for every subject of the batch.
+    // EXPERIMENT (PAIRPAR), dispatch point 1 (per batch): the gates and the exactness guards (the
+    // first one only without LOSAT_X_TBXBAND), then one lookup table per query context (each
+    // backbone chain filtered to the context, order kept). None (a gate or a guard) keeps the
+    // reference loop for every subject of the batch.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:337-344
@@ -170,9 +170,8 @@ pub(super) fn scan_tables<'b, S: TbxScore>(
             chunk_switches: use_serial_scan_chunks || use_parallel_chunks,
             // PAIRLUT: the groups built at dispatch point 0.
             lut: x_pair_lut_batch,
-            // LOSAT_X_PAIRPARGATE: the thread count and threshold dispatch point 0 decided with.
+            // The thread count dispatch point 0 decided with.
             threads: parallel_pool.threads(),
-            threshold: crate::core::blast_util::ncbi_int4_from_double(args.word_threshold()),
             sc,
         })
     };

@@ -94,21 +94,11 @@ fn stats(stderr: &str) -> Option<[u64; 5]> {
     )
 }
 
-/// `[X_STATS] PAIRPAR`: units, fallback_cost. At one thread the default search takes the reference
-/// frame loop (the cost rule: `units=0 fallback_cost=1`), at four, eight and sixteen threads its
-/// units (`units>0`).
-fn check_path(stderr: &str, threads: u32, what: &str) {
-    let [units, fallback_cost] = counters(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_cost"])
+/// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
+fn check_path(stderr: &str, what: &str) {
+    let [units] = counters(stderr, "[X_STATS] PAIRPAR ", ["units"])
         .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
-    if threads == 1 {
-        assert_eq!(
-            (units, fallback_cost),
-            (0, 1),
-            "{what}: the frame loop:\n{stderr}"
-        );
-    } else {
-        assert!(units > 0, "{what}: the unit path:\n{stderr}");
-    }
+    assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
 
 /// The checks every run shares: the stats line is there, index sorts ran,
@@ -147,7 +137,7 @@ fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() 
             switches.extend_from_slice(merge);
             let (report, stderr) = tblastx(threads, &switches);
             assert_eq!(report, expected, "{what}");
-            check_path(&stderr, threads, &what);
+            check_path(&stderr, &what);
             seen.push(check_stats(&stderr, &what));
         }
         if merge.is_empty() {

@@ -8,14 +8,12 @@
 //! table of 4,096 cells, a slack of about 290); the subject is MjeNMV's first 9,000 bases (frames of
 //! about 3,000 letters: the band) or the PemoMJNVA genome (frames of about 99,000 letters: the
 //! memory rule keeps the guard without `LOSAT_X_TBXUNITMASK`, masked units with it).
-//! `LOSAT_X_PAIRPARGATE` still decides after the guards: at one thread the batch (about 3,800
-//! letters, under the 5,000 of `LOSAT_X_PAIRPARN1`) keeps the reference loop ("fallback: cost"), at
-//! several the units split the one subject over the pool.
+//! The units take the batch at one thread as at several.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
 //! The switch is in the strict set (on unless `LOSAT_X_TBXBAND=0`). The tests compare the reports
 //! of the default and of `LOSAT_X_TBXBAND=0`, read `[X_STATS] PAIRPAR ... units= fallback_guard=
-//! fallback_cost= band=`.
+//! band=`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -110,7 +108,7 @@ fn counters<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> [u6
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const BAND_OFF: (&str, &str) = ("LOSAT_X_TBXBAND", "0");
 const PAIRPAR_LINE: &str = "[X_STATS] PAIRPAR ";
-const PAIRPAR_FIELDS: [&str; 4] = ["units", "fallback_guard", "fallback_cost", "band"];
+const PAIRPAR_FIELDS: [&str; 3] = ["units", "fallback_guard", "band"];
 
 // No NCBI counterpart: LOSAT_X_TBXBAND chooses between two LOSAT paths with the same result.
 #[test]
@@ -143,17 +141,18 @@ fn a_band_batch_takes_the_units_at_several_threads_with_the_same_report() {
     }
 }
 
-// At one thread `LOSAT_X_PAIRPARGATE` keeps the reference loop for this batch (under the 5,000
-// letters of `LOSAT_X_PAIRPARN1`), with the switch as without it.
+// At one thread too: the reference loop with `=0`, the units by default.
 #[test]
-fn the_cost_gate_still_decides_at_one_thread() {
+fn the_units_take_the_band_batch_at_one_thread() {
     let q = query("MjeNMV.fasta", 1_900);
     let s = query("MjeNMV.fasta", 9_000);
     let (reference, off) = tblastx(&q, &s, 1, &[STATS, BAND_OFF]);
-    assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0, 0]);
+    assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     let (report, on) = tblastx(&q, &s, 1, &[STATS]);
     assert!(report == reference, "the report differs with the switch");
-    assert_eq!(counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 0, 1, 0]);
+    let [units, guard, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
+    assert!(units > 0, "{on}");
+    assert_eq!((guard, band), (0, 1), "{on}");
 }
 
 const MASK_OFF: (&str, &str) = ("LOSAT_X_TBXUNITMASK", "0");

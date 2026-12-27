@@ -409,8 +409,8 @@ impl<'a> XCodonsLeft<'a> {
 /// translates the codon starts q in `[w * window, min((w + 1) * window, len - 2))` (reading the
 /// letters up to two past them), whose residues have indices of their own in each frame: those of
 /// forward frame q % 3 follow the earlier windows' (index q / 3), those of the reverse frame
-/// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of `pool`
-/// (`x_each_on_pool`), each item taking the next one (`XCodonsLeft`); each fills its letters
+/// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of
+/// `pool` (`x_each_on_pool`), each item taking the next one (`XCodonsLeft`); each fills its letters
 /// (`fill(w * window, ..)`) in a buffer that its thread keeps for the next window. The frames are
 /// those of `x_generate_frames_in_windows` (the same residues at the same indices, the same lengths
 /// and sentinels), whichever thread translates which window and in which order: one form for every

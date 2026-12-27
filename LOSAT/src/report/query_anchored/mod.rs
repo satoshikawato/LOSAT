@@ -231,8 +231,8 @@ pub(crate) struct Hsps {
     /// the merge keeps the Dense-seg's width 3 and gives a Dense-seg with no widths.
     other_queries: Vec<(SeqKey, bool)>,
     /// The program run, in LOSAT's words, of the report of a section with a query row of the
-    /// molecule `other` (`set_unreadable_program`), whose merge failures are refused in its name
-    /// (`merge_error`, `MergeOf::PssmOther`); `None` for any other section.
+    /// molecule `other` with protein letters (`set_unreadable_program`), whose merge failures are
+    /// refused in its name (`merge_error`, `MergeOf::PssmOther`); `None` for any other section.
     unreadable_program: Option<Box<str>>,
 }
 
@@ -369,10 +369,11 @@ impl Hsps {
     }
 
     /// Has the refusal of a failed merge of the section name the program run `program`
-    /// (`unreadable_program`): a query row is of the molecule `other`. blast_formatter, whose
-    /// sections mark such rows as every other query row (`set_other_query_rows`), asks it in its
-    /// checks before the object's first byte (`refuse_other_row_merge`, `merge_stop`), in the
-    /// words of the searches' writer.
+    /// (`unreadable_program`): a query row is of the molecule `other` with protein letters
+    /// (`blast_formatter::pairwise::pssm_other`). blast_formatter, whose sections mark such rows
+    /// as every other query row (`set_other_query_rows`), asks it in its checks before the
+    /// object's first byte (`refuse_other_row_merge`, `merge_stop`), in the words of the
+    /// searches' writer.
     pub(crate) fn set_unreadable_program(&mut self, program: &str) {
         self.unreadable_program = Some(program.into());
     }
@@ -1375,11 +1376,11 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
 }
 
 /// The error of the merge of `hsps` (`write_decorated_section`, `write_unreadable_section`):
-/// LOSAT's refusal (`UnreadableMergeRefusal`) where a query row of the molecule `other`
-/// (`Hsps::set_query_unreadable`, `Hsps::set_unreadable_program`) or a query row of the other
-/// molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`) makes NCBI's
-/// merge fail without a checkable result (`MergeFailure`), else `unasked_merge_stop` (NCBI's
-/// exception, `MixError::NcbiThrows`, among them).
+/// LOSAT's refusal (`UnreadableMergeRefusal`) where a query row of the molecule `other` with
+/// protein letters (`Hsps::set_query_unreadable`, `Hsps::set_unreadable_program`) or a query row
+/// of the other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`)
+/// makes NCBI's merge fail without a checkable result (`MergeFailure`), else
+/// `unasked_merge_stop` (NCBI's exception, `MixError::NcbiThrows`, among them).
 fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     let of = match (&hsps.unreadable_program, hsps.other_queries.first()) {
         (Some(program), _) => Some(MergeOf::PssmOther(program.to_string())),

@@ -5700,7 +5700,7 @@ fn archive_hsps(
 /// marked (review R-L2Q-3a M-1: a protein query row's self-hit section at width 1 hid NCBI's
 /// abort), so a merge that fails on such a row gets the writer's refusal
 /// (`query_anchored::merge_stop`), which names the program `unreadable` where such a row is of
-/// the molecule `other` (`Hsps::set_unreadable_program`).
+/// the molecule `other` with protein letters (`pssm_other`, `Hsps::set_unreadable_program`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does
 /// (`Hsps::set_subject_proteins`). `check_frees`: the merge's free of an HSP of length 0 is

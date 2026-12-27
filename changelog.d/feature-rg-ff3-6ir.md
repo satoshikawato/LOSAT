@@ -10,11 +10,9 @@
   query row past the end of the query's sequence", and where that protein record holds every row LOSAT no longer
   writes other bytes than NCBI's at `-outfmt` 1 to 4 (the reading-frame groups and the query's letters); LOSAT
   writes NCBI BLAST+ 2.17.0's bytes at `-outfmt` 0 to 4.
-- `blast_formatter -archive`: at `-outfmt` 1 to 4 a blastn or blastp archive whose query Bioseq has the molecule
-  `other` in place of `dna`, `rna` or `na` shows the query's rows as NCBI BLAST+ 2.17.0 does. LOSAT read such a
-  query as a protein: a blastn alignment was missing or a blastp query row had its nucleotide letters. A blastn
-  archive of such a query, or of one whose Bioseq is a protein (`aa`), with an alignment on the minus strand no
-  longer stops the run at `-outfmt` 0 to 4 ("a Seq-align whose strands BLAST does not write").
+- `blast_formatter -archive`: a blastn archive whose query Bioseq has the molecule `other` in place of `dna`, `rna`
+  or `na`, or is a protein (`aa`), with an alignment on the minus strand no longer stops the run at `-outfmt` 0 to 4
+  ("a Seq-align whose strands BLAST does not write"); LOSAT writes NCBI BLAST+ 2.17.0's bytes.
 - `blast_formatter -archive`: at `-outfmt` 1 to 4 a tblastn archive whose query is found as a nucleotide sequence (a
   record of the archive's nucleotide database that carries the protein query's Seq-id, or a query Bioseq of the
   molecule `other` or `na`) shows the nucleotide letters of every row where its database sequences are found as

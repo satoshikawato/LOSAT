@@ -24,8 +24,10 @@ use crate::seqid::defline_set::{
     alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
     TabularId,
 };
+use crate::seqid::mask_handle::mask_handle_order;
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::relation::{weak_match_ends_of, HandleRank};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
@@ -742,23 +744,25 @@ impl BlobKeys {
 
 /// One Seq-id of the definition line by which a sequence was loaded, as [`ScopePlaces`] and
 /// [`BlobKeys`] keep it for NCBI's scope's index: its handle (among the line's handles, `None`
-/// where it has none, [`handle_key`]), its handle's tree and version, by which the scope takes one
-/// matching id over another (`relation::better_version`), and the keys by which another id finds
-/// it: `defline_set::scope_keys`, then `id_scope::kind_keys` (hashes that no key of the other
-/// kind equals, `relation::ScopeIndex`).
+/// where it has none, [`handle_key`]), what the scope asks of it where it takes one matching id
+/// over another (`rank`), and the keys by which another id finds it: `defline_set::scope_keys`,
+/// then `id_scope::kind_keys` (hashes that no key of the other kind equals, `relation::ScopeIndex`).
 struct HeldId<'k> {
     handle: Option<HandleKey>,
-    rank: (u8, Option<i32>),
+    /// Its place among the handles (`HandleRank::order`) is that of every packed handle or of every
+    /// unpacked one: the packed ones that one id matches have its number (an accession's digits).
+    rank: HandleRank,
     keys: &'k [u64],
 }
 
 impl<'k> HeldId<'k> {
     /// The bits of an id's head after its version (32 bits): whether it has a version, whether it
-    /// has a handle, its tree (8 bits) and the number of its keys.
+    /// has a handle, whether that is packed, its tree (8 bits) and the number of its keys.
     const VERSIONED: u64 = 1 << 32;
     const HANDLE: u64 = 1 << 33;
-    const TREE: u32 = 34;
-    const COUNT: u32 = 42;
+    const PACKED: u64 = 1 << 34;
+    const TREE: u32 = 35;
+    const COUNT: u32 = 43;
 
     /// Adds `id` to a line: its handle, where it has one, to the line's `handles`, its head and its
     /// keys to the line's `ids`.
@@ -769,10 +773,12 @@ impl<'k> HeldId<'k> {
         ids.push(0);
         crate::seqid::defline_set::scope_keys(id, ids);
         crate::seqid::id_scope::kind_keys(id, ids);
-        let (tree, version) = crate::seqid::relation::handle_rank(id);
-        ids[head] = version.map_or(0, |version| Self::VERSIONED | u64::from(version as u32))
+        let rank = HandleRank::of(id);
+        let versioned = |version| Self::VERSIONED | u64::from(version as u32);
+        ids[head] = rank.version.map_or(0, versioned)
             | handle.map_or(0, |_| Self::HANDLE)
-            | (u64::from(tree) << Self::TREE)
+            | (u64::from(rank.order != mask_handle_order(0)) * Self::PACKED)
+            | (u64::from(rank.tree) << Self::TREE)
             | (((ids.len() - head - 1) as u64) << Self::COUNT);
     }
 
@@ -788,10 +794,11 @@ impl<'k> HeldId<'k> {
             ids = rest;
             Some(HeldId {
                 handle: (head & Self::HANDLE != 0).then(|| handles.next()).flatten(),
-                rank: (
-                    (head >> Self::TREE) as u8,
-                    (head & Self::VERSIONED != 0).then_some(head as u32 as i32),
-                ),
+                rank: HandleRank {
+                    tree: (head >> Self::TREE) as u8,
+                    version: (head & Self::VERSIONED != 0).then_some(head as u32 as i32),
+                    order: mask_handle_order(i64::from(head & Self::PACKED != 0)),
+                },
                 keys,
             })
         })
@@ -1543,54 +1550,48 @@ impl ScopeIndex {
     }
 }
 
-/// One id by which a scope finds sequences that it loaded ([`ScopePlaces::matches`]): its handle,
-/// its handle's tree and version, and what the loads that hold it give ([`ScopePlaces::first_of`]).
+/// One id by which a scope finds sequences that it loaded ([`ScopePlaces::matches`]), and what the
+/// loads that hold it give ([`ScopePlaces::first_of`]).
 struct IdMatch {
     handle: Option<HandleKey>,
-    rank: (u8, Option<i32>),
+    rank: HandleRank,
     resolved: Resolved,
     definite: bool,
 }
 
 impl IdMatch {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880 (`x_GetSeqMatch`)
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311 (`x_IsBetter`)
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
     /// What the scope gives of the ids `ids` that match one Seq-align id, and whether it surely
-    /// holds one of them (not only a failed prefetch's load): the scope walks the matching ids in
-    /// their handles' order and keeps the one it has where that is better than the next
-    /// (`relation::better_version`), so of ids of one tree it gives one of the highest version, an
-    /// id with a version before one without. Among ids of which none is better, and among those of
-    /// two trees, that order decides, which LOSAT does not know: `Unknown` where they give other
-    /// sequences. An id that only a failed prefetch may have loaded puts no other id aside.
-    fn best(mut ids: Vec<IdMatch>) -> Option<(Resolved, bool)> {
-        if ids.len() > 1 && ids.iter().all(|id| id.rank.0 == ids[0].rank.0) {
-            let sure = (ids.iter().filter(|id| id.definite))
-                .map(|id| id.rank)
-                .max();
-            ids.retain(|id| {
-                sure.is_none_or(|sure| !crate::seqid::relation::better_version(sure, id.rank))
-            });
-        }
-        let first = ids.first()?.resolved;
+    /// holds one of them (not only a failed prefetch's load): the sequence of the id at which its
+    /// walk of the matching ids ends (`relation::weak_match_ends_of`: the highest version of one
+    /// tree, an unpacked id, as one with a name, after a packed one). `Unknown` where the walk may
+    /// end at ids that give other sequences: where the addresses of the ids' records order them
+    /// (`gb|X.1|` and `ref|X.1|`), or as the failed prefetch loaded.
+    fn best(ids: &[IdMatch]) -> Option<(Resolved, bool)> {
         let definite = ids.iter().any(|id| id.definite);
-        let sequence = |resolved: Resolved| match resolved {
-            Resolved::Blob(sequence, ..) => Some(sequence),
-            Resolved::Unknown(..) | Resolved::Throws | Resolved::Nothing => None,
+        if let [only] = ids {
+            return Some((only.resolved, definite));
+        }
+        let ranks: Vec<HandleRank> = ids.iter().map(|id| id.rank).collect();
+        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite)
+            .into_iter()
+            .flatten()
+            .map(|at| ids[at].resolved)
+            .collect();
+        let &first = ends.first()?;
+        let Resolved::Blob(holder, by, _) = first else {
+            return Some((first, definite));
         };
-        let resolved = match first {
-            _ if ids.len() == 1 => first,
-            Resolved::Blob(holder, by, _)
-                if ids.iter().all(|id| sequence(id.resolved) == Some(holder)) =>
-            {
-                let line = one_line(ids.iter().map(|id| match id.resolved {
-                    Resolved::Blob(_, _, line) => line,
-                    _ => NO_LINE,
-                }));
-                Resolved::Blob(holder, by, line)
-            }
-            Resolved::Blob(holder, ..) => Resolved::Unknown(Some(holder), ShownBy::Order, None),
-            _ => first,
+        let one =
+            (ends.iter()).all(|end| matches!(end, Resolved::Blob(other, ..) if *other == holder));
+        let resolved = if one {
+            let line = one_line(ends.iter().map(|end| match end {
+                Resolved::Blob(_, _, line) => *line,
+                _ => NO_LINE,
+            }));
+            Resolved::Blob(holder, by, line)
+        } else {
+            Resolved::Unknown(Some(holder), ShownBy::Order, None)
         };
         Some((resolved, definite))
     }
@@ -1748,7 +1749,7 @@ impl ScopePlaces {
     fn matches(&self, keys: &IdKeys, exact: bool, recorded: Option<u32>) -> Vec<IdMatch> {
         let mut found = self.holders(keys, exact);
         found.retain(|&(at, _)| recorded.is_none_or(|loads| at < loads));
-        let mut held: Vec<(Option<HandleKey>, (u32, ShownBy), (u8, Option<i32>))> = Vec::new();
+        let mut held: Vec<(Option<HandleKey>, (u32, ShownBy), HandleRank)> = Vec::new();
         for (at, _) in found {
             let (handles, ids) = self.line_of(at);
             held.extend(HeldId::of_line(handles, ids).filter_map(|id| {
@@ -3492,7 +3493,7 @@ impl ScopeWalk {
                 ids.push(id);
             }
         }
-        IdMatch::best(ids)
+        IdMatch::best(&ids)
     }
 
     /// Loads `subject`'s own blob (as `sequence`) by `line` and `requested`: registers its handles

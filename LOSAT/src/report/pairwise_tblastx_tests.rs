@@ -968,8 +968,8 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
 #[test]
 fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
     use crate::report::serial::seqalign_read::TableValues;
-    let titles: std::collections::HashMap<u32, Vec<u8>> = [(0, b"s0".to_vec())].into();
-    let first: std::collections::HashMap<u32, Vec<usize>> = [(0, vec![0])].into();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec())].into_iter().collect();
+    let first: rustc_hash::FxHashMap<u32, Vec<usize>> = [(0, vec![0])].into_iter().collect();
     let given = PairwiseConfig {
         table_values: vec![(
             0,

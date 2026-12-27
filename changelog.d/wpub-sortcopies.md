@@ -47,7 +47,9 @@
   of the first, BLASTN, TBLASTN and TBLASTX wrote two hits where NCBI BLAST+ writes one. LOSAT now
   refuses such a search with a message that names the two sequences. Where the last matches the
   sequence right before it but not the first (`gb|X00001.1|`, `gb|X00001|`, `gb|X00001.2|`), LOSAT
-  now writes two hits, as NCBI BLAST+ does; before, it refused the search.
+  now writes two hits, as NCBI BLAST+ does, if the database has the first before the second;
+  before, it refused the search. It still refuses it in PSIBLAST and DELTABLAST with `-outfmt` 13
+  to 16, and in tables without a field that reads the sequence (such as `6 qseqid sstart qcovs`).
 - `-subject` with `-parse_deflines`, `-outfmt` 5 and 13 to 16 and the tables with `qcovs` or
   `qcovus`: three subject sequences that follow each other in the hits and whose IDs match in part
   (`pdb|1ABC|`, `pdb|1ABC|AA` and `pdb|1ABC|BB`: the ID without a chain matches both others) are now

@@ -5664,7 +5664,7 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(0, &u0)]);
     assert_eq!(walk.load(&u1), HitLoad::Loaded);
-    assert_eq!(walk.load(&u0), shown(None, ShownBy::Order));
+    assert_eq!(walk.load(&u0), shown(Some(1), ShownBy::Order));
 
     // A failed prefetch where another subject's second line registers S's exact handle in `m_Ids`:
     // S's maybe exact load in the scope must still check the loader and refuse (`ShownBy::Order`).
@@ -5684,6 +5684,114 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(1, &u1)]);
     assert_eq!(walk.load(&u0), shown_at(1, ShownBy::Order, 0));
+}
+
+/// Of the ids that match a Seq-align id, the scope gives the sequence of the one at which NCBI's
+/// walk of them ends, whichever was loaded first: loads that a record holds, that the walk made, or
+/// one of each. `PRE_FETCH_SEQS_LIMIT=1`, `gb|JHT00001.1|`, then `.2` loaded by the queries before:
+/// NCBI BLAST+ 2.17.0 shows the hit `gb|JHT00001|` with the letters of `.2`.
+#[test]
+fn a_scope_gives_the_best_of_the_ids_that_match() {
+    let bare = sequence(vec![gb_unversioned("AAA00001")], 2);
+    let of = |[first, second]: [ParsedSeqId; 2]| {
+        let (first, second) = (sequence(vec![first], 0), sequence(vec![second], 1));
+        for loads in [[&first, &second], [&second, &first]] {
+            let mut answers = Vec::new();
+            for noted in 0..=loads.len() {
+                let before = match noted {
+                    0 => LoadsBefore::none(),
+                    _ => recorded(0, &loads[..noted], Some(0), false),
+                };
+                let mut walk = ScopeWalk::new(before, Some(false));
+                for load in &loads[noted..] {
+                    assert_eq!(walk.load(load), HitLoad::Loaded);
+                }
+                answers.push(walk.load(&bare));
+            }
+            assert!(
+                answers.iter().all(|answer| answer == &answers[0]),
+                "{answers:?}"
+            );
+        }
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        assert_eq!(walk.load(&first), HitLoad::Loaded);
+        assert_eq!(walk.load(&second), HitLoad::Loaded);
+        walk.load(&bare)
+    };
+    let second = shown_at(1, ShownBy::Weak, 0);
+    // The higher version, also across the GenBank kinds (one tree).
+    assert_eq!(of([gb("AAA00001", 1), gb("AAA00001", 2)]), second);
+    assert_eq!(of([emb("AAA00001", 1), gb("AAA00001", 2)]), second);
+    // Two trees: the addresses of the ids' records order them, whatever their versions.
+    let other = ParsedSeqId::Other(crate::seqid::model::TextseqId {
+        accession: Some(b"AAA00001".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    });
+    assert_eq!(
+        of([gb("AAA00001", 1), other]),
+        shown(Some(0), ShownBy::Order)
+    );
+}
+
+/// Of one id that two loaded sequences hold, the scope gives the one loaded first (NCBI's
+/// `x_IsBetter`); in a record, whose order LOSAT does not hold, that is not known. Ids that give one
+/// sequence give it whichever the walk ends at.
+#[test]
+fn a_scope_gives_the_first_load_of_an_id() {
+    let of = DbSequence::of_unrestricted;
+    let keys = IdKeys::of(&gb_unversioned("AAA00001"));
+    let best = |places: &ScopePlaces, recorded| {
+        IdMatch::best(&places.matches(&keys, false, recorded)).expect("a match")
+    };
+    let mut places = ScopePlaces::default();
+    places.add_ids(of(7), 1, &[gb("AAA00001", 2)]);
+    places.add_ids(of(5), 0, &[gb("AAA00001", 2)]);
+    places.add_ids(of(3), 0, &[gb("AAA00001", 1)]);
+    assert_eq!(
+        best(&places, None),
+        (Resolved::Blob(of(7), ShownBy::Weak, 1), true)
+    );
+    let unknown = Resolved::Unknown(Some(of(7)), ShownBy::Order, None);
+    assert_eq!(best(&places, Some(3)), (unknown, true));
+    assert_eq!(
+        best(&places, Some(1)),
+        (Resolved::Blob(of(7), ShownBy::Weak, 1), true)
+    );
+    let text = |version, name: Option<&str>| crate::seqid::model::TextseqId {
+        accession: Some(b"AAA00001".to_vec()),
+        version,
+        name: name.map(|name| name.as_bytes().to_vec()),
+        ..Default::default()
+    };
+    // One line that holds the ids of two trees.
+    let mut places = ScopePlaces::default();
+    places.add_ids(
+        of(4),
+        0,
+        &[gb("AAA00001", 1), ParsedSeqId::Other(text(None, None))],
+    );
+    assert_eq!(
+        best(&places, None),
+        (Resolved::Blob(of(4), ShownBy::Weak, 0), true)
+    );
+    // One version: the unpacked handle, which a name makes, comes after the packed one; a packed
+    // one of a higher version is better than it.
+    let named = ParsedSeqId::Genbank(text(Some(1), Some("NAMEQ")));
+    let mut places = ScopePlaces::default();
+    places.add_ids(of(6), 0, &[gb("AAA00001", 1)]);
+    places.add_ids(of(8), 0, &[named]);
+    for recorded in [None, Some(2)] {
+        assert_eq!(
+            best(&places, recorded),
+            (Resolved::Blob(of(8), ShownBy::Weak, 0), true)
+        );
+    }
+    places.add_ids(of(9), 0, &[gb("AAA00001", 2)]);
+    assert_eq!(
+        best(&places, None),
+        (Resolved::Blob(of(9), ShownBy::Weak, 0), true)
+    );
 }
 
 #[test]

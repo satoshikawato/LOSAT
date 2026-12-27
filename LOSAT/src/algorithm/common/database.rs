@@ -6868,7 +6868,7 @@ impl<'d> ShownHolders<'d> {
     /// `held`, each with the ordinal id of the sequence whose letters it reads, in one database
     /// sequence's place: `FoundWriters::held_effect`, with how the letters compare (the lengths;
     /// the letters, read where a report shows them, `same_letters`). Under a positive list the
-    /// titles and the fields of several lines count as apart (the Seq-aligns' `use_this_seqid`).
+    /// organism report counts as apart (it reads the Seq-aligns' `use_this_seqid`).
     fn records_apart(
         &self,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,

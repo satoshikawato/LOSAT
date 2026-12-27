@@ -1342,7 +1342,9 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
 // writes the call of outfmt 5 and such a format, the call of two of them and TBLASTX's tables,
 // which LOSAT refused; the two queries have the same letters, so the same rows. Where a field shows
 // the other record (`stitle`: `nine`; `sallseqid`) and beside outfmt 0, each format is its command
-// line's. `-parse_deflines` changes nothing: no query has an id of a sequence.
+// line's. `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
+// (`-taxids`) changes nothing either: NCBI's rows are the same (review RVR3FQ N2, `list18.py` of
+// `h/lead140/R3FQ/pr`).
 #[test]
 fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
     let test = "a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5";
@@ -1359,24 +1361,37 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
     ];
     for program in ["blastn", "tblastx"] {
         let whole = drawn(true, 11);
-        for titles in [titles, one_title] {
+        let list = &["-taxids", "9606", "-no_taxid_expansion"][..];
+        for (titles, options) in [
+            (titles, &[][..]),
+            (one_title, &[][..]),
+            (titles, list),
+            (one_title, list),
+        ] {
+            let taxid: &[&str] = match options.is_empty() {
+                true => &[],
+                false => &["-taxid", "9606"],
+            };
             let records = titles.map(|title| [(title, whole.clone())]);
-            let databases = records.each_ref().map(|record| (&record[..], &[][..]));
+            let databases = records.each_ref().map(|record| (&record[..], taxid));
             let queries = [
                 ("lcl|q1 plain", whole.clone()),
                 ("lcl|q2 plain", whole.clone()),
             ];
-            one_query_batches(program, &queries, &databases, &[], |argv| {
+            one_query_batches(program, &queries, &databases, options, |argv| {
                 let mut written = vec![
                     "6",
                     "7",
                     "10",
-                    "18",
                     "6 qseqid sseqid",
                     "6 qseqid saccver evalue",
                     "6 qseqid sseqid slen",
                 ];
                 let mut apart = vec!["6 qseqid sallseqid", "0"];
+                // The organism report of a taxid depends on the taxonomy database of the machine.
+                if options.is_empty() {
+                    written.push("18");
+                }
                 if titles == one_title {
                     written.push("6 qseqid sseqid stitle");
                 } else {
@@ -1571,6 +1586,45 @@ fn a_record_that_a_load_may_not_give_is_not_taken_for_one() {
                 }
             });
         }
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RVR3FQ N1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
+// `PRE_FETCH_SEQS_LIMIT=0`, `sr.py` of `h/lead140/RVR3FQ/probe`): the query finds H and then S,
+// whose id H's one line holds beside a name or after another id. NCBI's scope gives H's Bioseq for
+// both, and SAM with `SR` lists a Bioseq once a query: one `@SQ` line, H's (`AAQ00007.1`,
+// `NM_000005.1`). LOSAT wrote S's own record with a line of its own. Refused, as before.
+#[test]
+fn sam_with_sr_is_refused_where_the_record_of_a_sequence_is_not_told() {
+    let test = "sam_with_sr_is_refused_where_the_record_of_a_sequence_is_not_told";
+    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &variables) {
+        return;
+    }
+    let [one, two] = [11, 12].map(|seed| drawn(true, seed));
+    let changed = (one.iter().enumerate()).map(|(at, &letter)| match (at % 20, letter) {
+        (1, b'A') => b'C',
+        (1, _) => b'A',
+        _ => letter,
+    });
+    let sequence: Vec<u8> = changed.chain(two.iter().copied()).collect();
+    let other = [one.clone(), drawn(true, 13)].concat();
+    let queries = [("lcl|q1 plain", one)];
+    let subjects = [("gb|AAQ00007.1| same", sequence)];
+    for holder in [
+        "gi|5|gb|AAQ00007.1|LOC7 same",
+        "ref|NM_000005.1||gb|AAQ00007.1| same",
+    ] {
+        let holders = [(holder, other.clone())];
+        let databases = [(&subjects[..], &[][..]), (&holders[..], &[][..])];
+        let options = ["-task", "blastn", "-dust", "no"];
+        one_query_batches("blastn", &queries, &databases, &options, |argv| {
+            for formats in [&["17 SR"][..], &["17 SR", "6 qseqid evalue"][..]] {
+                let formats: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+                let refused = search_refusing(argv, &formats).0;
+                assert!(refused.is_err(), "{holder}: {formats:?}");
+            }
+        });
     }
 }
 

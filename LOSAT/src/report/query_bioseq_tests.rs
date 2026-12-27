@@ -2461,23 +2461,30 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     assert_eq!(title_effect(&stitle, &two), None);
     assert!(title_effect(&spec("6 qseqid salltitles"), &two).is_some());
     assert_eq!(title_effect(&spec("6 qseqid staxids"), &two), None);
-    // Under a positive list the titles and the fields of several lines count as apart.
-    let listed = |fields: &crate::report::tabular::TabularSpec| {
+    let fields = [
+        ("sacc stitle staxid", false),
+        ("staxids slen sgi", false),
+        ("salltitles", true),
+        ("sallgi", true),
+    ]
+    .map(|(fields, shows)| (spec(&format!("6 qseqid {fields}")), shows));
+    // Under a positive list the organism report alone counts as apart, where a taxonomy database is
+    // found: the tables read nothing of the list's Seq-aligns (review RVR3FQ N2).
+    let listed = |writer, listed| {
         FoundWriters {
             program: Program::Blastn,
-            writers: vec![table(fields)],
+            writers: vec![writer],
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
             split: false,
         }
-        .held_effect((&one, &two), (false, false, false, false), true, &|| alike)
+        .held_effect((&one, &two), (false, true, false, false), listed, &|| alike)
     };
-    for fields in ["stitle", "salltitles", "staxids", "sallgi"] {
-        assert!(listed(&spec(&format!("6 qseqid {fields}"))).is_some());
-    }
-    for fields in ["sacc", "slen", "evalue sseq", "staxid", "sgi"] {
-        assert_eq!(listed(&spec(&format!("6 qseqid {fields}"))), None);
+    assert_eq!(listed(FoundWriter::TaxReport, false), None);
+    assert!(listed(FoundWriter::TaxReport, true).is_some());
+    for (fields, shows) in &fields {
+        assert_eq!(listed(table(fields), true).is_some(), *shows);
     }
     // Of a record of one line of the same accession (`pir||AB12` for `pir|AB12|`: `AB12` for both)
     // `sallacc` is the same and `sallseqid` not; SAM lists it as another subject with `SR`.
@@ -2512,29 +2519,21 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     assert_eq!(weak_effect(table(&sallseqid), false), Some(TABLE_EFFECT));
     assert_eq!(weak_effect(sam(false), false), None);
     assert_eq!(weak_effect(sam(true), false), Some(SAM_EFFECT));
-    // So it lists a holder of the Seq-align id whose line has another handle of the same name, not
-    // one whose line holds the id itself.
-    let reference_effect = |held: &ParsedSubject, reference| {
+    // Whether a sequence has an `@SQ` line there is not told by the records that stand in its place
+    // (review RVR3FQ N1): they are not compared for one record.
+    let apart_always = |writer| {
         FoundWriters {
             program: Program::Blastn,
-            writers: vec![sam(reference)],
+            writers: vec![table(&sallacc), writer],
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
             split: false,
         }
-        .held_effect(
-            (&stored, held),
-            (false, false, false, false),
-            false,
-            &|| alike,
-        )
+        .writes_records_apart()
     };
-    let shown = |record: &ParsedSubject| ParsedSubject::shown_by(record, 0, &stored).unwrap();
-    assert_eq!(reference_effect(&shown(&weak), false), None);
-    assert_eq!(reference_effect(&shown(&weak), true), Some(SAM_EFFECT));
-    let same = db_record(&[("pir|AB12|", "another", None)]);
-    assert_eq!(reference_effect(&shown(&same), true), None);
+    assert!(apart_always(sam(true)) && apart_always(FoundWriter::Pairwise));
+    assert!(!apart_always(sam(false)) && !apart_always(FoundWriter::Annots));
     // SAM names the sequence by the record's id with a version where its own has none (review
     // RV_R3FI H1: `gb|AF123456.1|` for `gb|AF123456|`).
     let versions = ["gb|AF123456|", "gb|AF123456.1|"].map(|id| db_record(&[(id, "one", None)]));

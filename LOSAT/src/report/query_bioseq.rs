@@ -2242,7 +2242,7 @@ impl FoundWriters<'_> {
     /// query of the reporting batch that an earlier batch's query hides
     /// ([`hidden_find_of_the_batch`]): `held` its record, `found` its letters compared over all the
     /// pair's HSPs. `listed`: the database has a positive list, whose Seq-aligns name the lines that
-    /// the titles, the fields of several lines and the organism report read (`use_this_seqid`):
+    /// the organism report reads (`use_this_seqid`, taxFormat.cpp:939-1012; no table reads them):
     /// they count as apart.
     pub(crate) fn held_effect(
         &self,
@@ -2297,22 +2297,17 @@ impl FoundWriters<'_> {
             ]
             .map(|same| same && !generated),
             sam_name: sam_name(subject.sam_id_found_as(held)) != sam_name(subject.sam_id()),
-            other_id: held.alignment_id() != subject.alignment_id()
-                || sam_handles_differ(subject.sam_id(), subject.sam_id_found_as(held)),
+            other_id: held.alignment_id() != subject.alignment_id(),
             gi: held.tabular_gi() != subject.tabular_gi(),
-            all_gis: listed || !all_same(|held, own| held.gi == own.gi),
+            all_gis: !all_same(|held, own| held.gi == own.gi),
             titles: [
-                listed
-                    || held.is_record()
+                held.is_record()
                     || subject.is_record()
                     || held.first_title() != subject.first_title(),
-                listed
-                    || held.is_record()
-                    || subject.is_record()
-                    || titles(held) != titles(subject),
+                held.is_record() || subject.is_record() || titles(held) != titles(subject),
             ],
-            all_taxids: listed || taxids(held) != taxids(subject),
-            all_names: listed || taxids(held) != taxids(subject),
+            all_taxids: taxids(held) != taxids(subject),
+            all_names: taxids(held) != taxids(subject),
             tax_lines: listed
                 || [held, subject]
                     .iter()
@@ -2322,9 +2317,12 @@ impl FoundWriters<'_> {
         self.found_effect(shows, 1, (taxdb, minus), found)
     }
 
-    /// Whether a report of the run shows every other record in a sequence's place apart
-    /// (`found_effect`: the pairwise, query-anchored and structured reports, BLAST XML and the
-    /// `-subject` archive), so that no comparison is needed.
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+    /// Whether a report of the run may show another record in a sequence's place apart whatever the
+    /// records are (`found_effect`: the pairwise, query-anchored and structured reports, BLAST XML
+    /// and the `-subject` archive; SAM with `SR`, whose `@SQ` line of a sequence depends on whether
+    /// the query listed the scope's Bioseq before, for another sequence), so that no comparison of
+    /// the records answers it.
     pub(crate) fn writes_records_apart(&self) -> bool {
         self.writers.iter().any(|writer| match writer {
             FoundWriter::Pairwise
@@ -2332,10 +2330,8 @@ impl FoundWriters<'_> {
             | FoundWriter::Xml
             | FoundWriter::Structured
             | FoundWriter::SubjectArchive => true,
-            FoundWriter::Table(_)
-            | FoundWriter::TaxReport
-            | FoundWriter::Sam { .. }
-            | FoundWriter::Annots => false,
+            FoundWriter::Sam { reference, .. } => *reference,
+            FoundWriter::Table(_) | FoundWriter::TaxReport | FoundWriter::Annots => false,
         })
     }
 
@@ -3020,10 +3016,8 @@ pub(crate) struct FoundShows {
     /// (`ParsedSubject::sam_id_found_as`; not a query found by a generated id, which has that id
     /// alone).
     pub sam_name: bool,
-    /// The record's Seq-id is another than the sequence's Seq-align id, whose handle finds it, or
-    /// SAM names it by an id of another handle (`sam_handles_differ`; a holder's record has the
-    /// Seq-align id): SAM with `SR` writes an `@SQ` line for each (a query found by a generated id
-    /// has that id).
+    /// The record's Seq-id is another than the sequence's Seq-align id, whose handle finds it: SAM
+    /// with `SR` writes an `@SQ` line for each (a query found by a generated id has that id).
     pub other_id: bool,
     /// The record's `sgi` is not the sequence's (a found query's is `0`, as that of a sequence
     /// whose Seq-align id is a local id).
@@ -3041,22 +3035,6 @@ pub(crate) struct FoundShows {
     /// The record's lines in the organism report are not the sequence's, where one of the two has
     /// a taxid (for a found query, `taxid` tells).
     pub tax_lines: bool,
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
-/// Whether SAM's `@SQ` list holds the references `own` and `found` as two (`CSAM_Headers` keeps
-/// their `CSeq_id_Handle`s: `pir|ABCDE|` and `pir||ABCDE`, both named `ABCDE`); two ids without a
-/// handle of their own count as two.
-fn sam_handles_differ(
-    own: &crate::seqid::model::ParsedSeqId,
-    found: &crate::seqid::model::ParsedSeqId,
-) -> bool {
-    if own == found {
-        return false;
-    }
-    let mut handles = crate::seqid::relation::HandleSet::default();
-    handles.insert(own);
-    handles.insert(found) != Some(false)
 }
 
 impl FoundShows {

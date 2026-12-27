@@ -1017,11 +1017,11 @@ fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0],
+            (&keys(&[0]), &own),
             true,
-            &hits,
-            GivenRows::of(config, &first),
-            &titles,
+            &by_key(&hits),
+            GivenRows::of(config, &by_key(&first)),
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -1835,6 +1835,7 @@ fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_
             None,
             &[Some(Arc::new(record))],
             &[title],
+            FoundRecords::default(),
             None,
             None,
             0,

@@ -45,10 +45,7 @@ wkfl3_k2lenr_0	-archive in/wkfl3_k2lenr.asn -outfmt 0
 wkfl3_k2lenr_16	-archive in/wkfl3_k2lenr.asn -outfmt 16
 wkfl3_k2lenOG_0	-archive in/wkfl3_k2lenOG.asn -outfmt 0
 wkfl3_k2lenOG_16	-archive in/wkfl3_k2lenOG.asn -outfmt 16
-# -subject Bioseqs of object 2 that a report shows the same (idhS2: other further Seq-ids; eqhS2: equal ones): whichever NCBI takes, the bytes are these.
-wkfl3_idhS2_14_6_0	-archive in/wkfl3_idhS2_14_6.asn -outfmt 0
-wkfl3_idhS2_14_6_6	-archive in/wkfl3_idhS2_14_6.asn -outfmt 6
-wkfl3_idhS2_14_6_7	-archive in/wkfl3_idhS2_14_6.asn -outfmt 7
+# -subject Bioseqs of object 2 with the same Seq-ids, descriptors, length and letters (eqhS2): whichever NCBI takes, the bytes are these. (idhS2, whose further Seq-ids differ, is among the refusals below.)
 wkfl3_eqhS2_14_6_0	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 0
 wkfl3_eqhS2_14_6_6	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 6
 wkfl3_eqhS2_14_6_7	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 7
@@ -121,6 +118,10 @@ wkfl3_c3l_6	-archive in/wkfl3_c3l.asn -outfmt 6
 wkfl3_c3lb_6	-archive in/wkfl3_c3lb.asn -outfmt 6
 wkfl3_c11l_11	-archive in/wkfl3_c11l.asn -outfmt 11
 wkfl3_c11m_11	-archive in/wkfl3_c11m.asn -outfmt 11
+# idhS2: the two holders differ only in a further Seq-id, which no report shows but which decides what a later lookup by it finds (decision D111-1).
+wkfl3_idhS2_14_6_0	-archive in/wkfl3_idhS2_14_6.asn -outfmt 0
+wkfl3_idhS2_14_6_6	-archive in/wkfl3_idhS2_14_6.asn -outfmt 6
+wkfl3_idhS2_14_6_7	-archive in/wkfl3_idhS2_14_6.asn -outfmt 7
 # Rows wkfl3_own_l_0 to wkfl3_m10b_0: the cells of review 9 of PR #2021 (agent R9-ROWS, ad-RG-F3-111, 2026-12-27). NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s111/r9/rows/freeze.py. Archives: tmp/s111/rwk9/cells (made by its tools/), in the layout of NCBI's text writer. c1ap = the cell c1a with the default prefetch. The rows of c4a, c4c, c4h, c1ap, c3l and c3lb that were frozen here stand among the refusals above: further settings changed NCBI's pick. _15p0 = PRE_FETCH_SEQS_LIMIT=0.
 wkfl3_own_l_0	-archive in/wkfl3_own_l.asn -outfmt 0
 wkfl3_own_l_6	-archive in/wkfl3_own_l.asn -outfmt 6

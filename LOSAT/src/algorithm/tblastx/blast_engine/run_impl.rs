@@ -3060,7 +3060,12 @@ fn write_tblastx_outputs(
                 |q_idx| crate::report::pairwise::SectionRows::Tblastx {
                     query_length: run.query_bioseq_length(q_idx, run.queries[q_idx].seq().len()),
                 },
-                (&rows, &subject_titles, &database.reported.parsed),
+                (
+                    &rows,
+                    &subject_titles,
+                    &database.reported.parsed,
+                    Some(loads),
+                ),
                 |q_idx| run.queries[q_idx].seq_loc_believed(),
                 run.args.app().name(),
             )?;

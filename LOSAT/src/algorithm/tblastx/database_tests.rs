@@ -313,7 +313,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
 
 // Line WPUB SORT22 (review 3 of #2167, B2 and S7): TBLASTX's walk gives one report per query of
 // the call, a query without hits one without entries, so that the number by which the writer asks
-// a query-anchored section's rows (`report::pairwise`'s `SectionRows`: the call's query index)
+// a query-anchored section's rows (`report::pairwise`'s `HitRows`: the call's query index)
 // names that query's report, as BLASTP's, BLASTN's and TBLASTN's walks do. `ids/nsort_so` holds
 // gb|JHT00001.1| (0) and the held gb|JHT00001| (1); the call's queries are [q0 without hits, q1,
 // q2], each with hits on both, one batch each: q0's and q1's prefetch (0 and 2 Seq-aligns at

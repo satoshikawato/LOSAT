@@ -1392,3 +1392,47 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
+// Line WPUB, review 11 B3 (row `db.sortjoin.blastx.found.sp2.0`): NCBI names a hit by its first
+// Seq-align once `-sorthsps` has sorted it. The hit of subjects 3 and 4, where the HSP of 4 sorts
+// first, is 4's, with the title of 4; where 3's stays first it is still 3's.
+#[test]
+fn a_hit_is_the_subject_s_whose_hsp_the_sort_puts_first() {
+    use super::super::hit_sort::{GivenScores, ReportSort};
+    let titles: Vec<Arc<[u8]>> = (0..5u8).map(|s_idx| Arc::from([b'a' + s_idx])).collect();
+    for (bits, named) in [([50.0, 90.0, 60.0], 4u32), ([90.0, 50.0, 60.0], 3)] {
+        let rows: Vec<PairwiseHit> = [3, 4, 4]
+            .iter()
+            .zip(bits)
+            .map(|(&s_idx, bit_score)| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    bit_score,
+                    ..report_hits()[0].hit.clone()
+                })
+            })
+            .collect();
+        let query_hits: Vec<_> = rows.iter().enumerate().collect();
+        let group = QueryGroup::sorted(
+            &query_hits,
+            &titles,
+            |previous, s_idx| (previous, s_idx) == (3, 4),
+            ReportSort {
+                hits: None,
+                hsps: Some(1),
+            },
+            (false, GivenScores::NONE),
+        )
+        .unwrap();
+        assert_eq!(group.subject_order, [named]);
+        assert_eq!(group.subject_hits[&named].len(), 3);
+        assert_eq!(group.subject_hits[&named][0].hit.s_idx, named);
+        assert_eq!(group.subject_hit_indices.len(), 1);
+        assert_eq!(group.subject_titles.len(), 1);
+        assert_eq!(
+            group.subject_titles[&named],
+            titles[named as usize].to_vec()
+        );
+    }
+}

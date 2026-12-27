@@ -3800,7 +3800,7 @@ fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
             sort,
             2,
             |_| SectionRows::Blastx,
-            (&rows, &titles, &parsed),
+            (&rows, &titles, &parsed, None),
             |_| None,
             "blastx",
         )
@@ -4039,4 +4039,51 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         " ".repeat(25),
     );
     assert_eq!(String::from_utf8(output).unwrap(), expected);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+// Line WPUB, review 11 B2 and S1 (rows `db.sortjoin.blastx.pf1.found.1`, `...tblastn.found.b1.1`):
+// a hit of two subjects of which the scope finds one as a query, read one by one. The other one's
+// HSPs are a row of their own, not the found query's, whichever subject the hit is; and the
+// query's own Bioseq is known where only the subject shown in the hit is found as it.
+#[test]
+fn a_hit_of_a_found_and_an_unfound_subject_has_two_rows() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    let ids = BelievedIds::new(generated_ids("Query_1"), SeqLocStrand::Unknown);
+    let query = Arc::new(ParsedSubject::of_record(&ids, b"q"));
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
+    let one_by_one = HitLoads::default();
+    let keys = |found: u32, subjects: &[u32], loads: Option<&HitLoads>| {
+        let hits: Vec<PairwiseHit> = (subjects.iter())
+            .map(|&s_idx| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let query_hits: Vec<_> = hits.iter().enumerate().collect();
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |_, _| true)
+                .unwrap();
+        let records = [((0, found), Arc::clone(&query))];
+        blastp_section_hsps(
+            1,
+            &group,
+            (&[None, None, None], FoundRecords::new(&records), loads),
+            |s_idx| s_idx == found,
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .subject_keys()
+    };
+    for loads in [None, Some(&one_by_one)] {
+        assert_eq!(keys(0, &[0, 1], loads), (vec![0, 1], Some(0)));
+        assert_eq!(keys(1, &[0, 1], loads), (vec![0, 1], Some(1)));
+        // Two that the scope does not find: the one it loads first gives both.
+        assert_eq!(keys(0, &[0, 1, 2], loads), (vec![0, 1, 1], Some(0)));
+        assert_eq!(keys(2, &[0, 1, 2], loads), (vec![0, 0, 2], Some(2)));
+    }
 }

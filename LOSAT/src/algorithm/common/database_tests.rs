@@ -934,7 +934,12 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
-        error.contains("database sequences 1 and 2 are in the hits of query 1"),
+        error.contains(
+            "database sequences 1 and 2 are in the hits of query 1 with only sequences between \
+             them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it \
+             takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as \
+             one hit, its tabular qcovs and qcovus count them as one) but are not copies"
+        ),
         "{error}"
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
@@ -942,10 +947,25 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
-            error.contains("database sequences 1 and 2 follow each other in the hits of query 1"),
+            error.contains(
+                "database sequences 1 and 2 follow each other in the hits of query 1 and have \
+                 Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports \
+                 show their alignments as one hit) but are not copies"
+            ),
             "{error}"
         );
     }
+    // The hit's first and its neighbour at once: every format that joins them.
+    let error = refused([(0, &first), (1, &bare), (2, &second)], BY_FIRST).unwrap_err();
+    assert!(
+        error.contains(
+            "database sequences 0 and 1 follow each other in the hits of query 1 and have \
+             Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 \
+             reports show their alignments as one hit, its tabular qcovs and qcovus count them as \
+             one) but are not copies"
+        ),
+        "{error}"
+    );
     for joined in [BY_FIRST, BY_PREVIOUS] {
         assert_eq!(
             refused([(2, &second), (0, &first), (1, &held)], joined),

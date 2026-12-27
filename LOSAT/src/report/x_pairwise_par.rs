@@ -142,6 +142,13 @@ pub(crate) struct HeadingPlace {
     pub(crate) continued: bool,
 }
 
+/// The title of subject `s_idx` in the report's `subject_titles`.
+fn title_of(subject_titles: &[Arc<[u8]>], s_idx: u32) -> Vec<u8> {
+    subject_titles
+        .get(s_idx as usize)
+        .map_or_else(Vec::new, |title| title.to_vec())
+}
+
 impl<'h> QueryGroup<'h> {
     /// The group of `query_hits`; `None` for a query without hits. `joins(previous, s_idx)`:
     /// whether the hits of subject `s_idx`, whose first hit follows a hit of subject
@@ -170,12 +177,7 @@ impl<'h> QueryGroup<'h> {
         }
         let subject_titles: FxHashMap<u32, Vec<u8>> = subject_order
             .iter()
-            .map(|&s_idx| {
-                let title = subject_titles
-                    .get(s_idx as usize)
-                    .map_or(&b""[..], |title| title.as_ref());
-                (s_idx, title.to_vec())
-            })
+            .map(|&s_idx| (s_idx, title_of(subject_titles, s_idx)))
             .collect();
         Some(QueryGroup {
             subject_order,
@@ -285,7 +287,7 @@ impl<'h> QueryGroup<'h> {
         (tblastx, given): (bool, super::hit_sort::GivenScores<'_>),
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, &joins)?;
-        group.sort(sort, tblastx, given, &joins);
+        group.sort(sort, subject_titles, (tblastx, given), &joins);
         Some(group)
     }
 
@@ -297,14 +299,17 @@ impl<'h> QueryGroup<'h> {
     /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. A subject that the
     /// sort puts right after a subject whose hit shows its hits (`joins` of the own subjects of
     /// the two HSPs that then follow each other: copies of one record) is shown in that hit
-    /// (`SortedGroup::hits`). Nothing is done (or allocated) when `sort` sorts nothing. Each
+    /// (`SortedGroup::hits`). A hit is then the subject's whose HSP comes first in it, as NCBI
+    /// names it by its first Seq-align: another subject than before where the hit shows several
+    /// and an HSP of a later one sorts first (its title: `subject_titles`, as `new` reads them).
+    /// Nothing is done (or allocated) when `sort` sorts nothing. Each
     /// HSP's values are its row's with what an archive gives of it (`given`, by its index:
     /// `GivenScores::scores`).
     fn sort(
         &mut self,
         sort: super::hit_sort::ReportSort,
-        tblastx: bool,
-        given: super::hit_sort::GivenScores<'_>,
+        subject_titles: &[Arc<[u8]>],
+        (tblastx, given): (bool, super::hit_sort::GivenScores<'_>),
         joins: impl Fn(u32, u32) -> bool,
     ) {
         if !sort.sorts() {
@@ -347,7 +352,22 @@ impl<'h> QueryGroup<'h> {
                     .extend(indices);
                 self.subject_titles.remove(&joined);
             }
-            order.push(shown);
+            let first = (self.subject_hits.get(&shown))
+                .and_then(|hits| hits.first())
+                .map_or(shown, |hit| hit.hit.s_idx);
+            if first != shown {
+                // The HSPs of a subject are in one hit, so no other hit is `first`'s.
+                if let Some(hits) = self.subject_hits.remove(&shown) {
+                    self.subject_hits.insert(first, hits);
+                }
+                if let Some(indices) = self.subject_hit_indices.remove(&shown) {
+                    self.subject_hit_indices.insert(first, indices);
+                }
+                self.subject_titles.remove(&shown);
+                self.subject_titles
+                    .insert(first, title_of(subject_titles, first));
+            }
+            order.push(first);
         }
         self.subject_order = order;
     }

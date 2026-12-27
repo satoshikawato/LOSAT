@@ -5674,7 +5674,11 @@ fn archive_hsps(
         num_alignments,
         group,
         rows,
-        (parsed, crate::report::pairwise::FoundRecords::default()),
+        (
+            parsed,
+            crate::report::pairwise::FoundRecords::default(),
+            None,
+        ),
         is_query,
         strandless,
         FoundMolecules {
@@ -5768,7 +5772,11 @@ fn refuse_anchored_aborts(
             // An archive's `parsed` already holds the found query's record in a subject's place
             // (`SubjectSource::Query`, `ParsedSubject::of_record`), so no records overlay it
             // (`FoundRecords::default`, as the writers take).
-            (parsed, crate::report::pairwise::FoundRecords::default()),
+            (
+                parsed,
+                crate::report::pairwise::FoundRecords::default(),
+                None,
+            ),
             is_query,
             FoundMolecules {
                 query: Some(query_protein),

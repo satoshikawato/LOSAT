@@ -594,21 +594,22 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
     let length = |_: usize| 220_usize;
     // `pssm_read`: an earlier round's PSSM read the subject (the subject is in the inclusion set of
     // some round before, `IterationState::ever_found`).
-    let slen_read = |domain: Option<&str>,
-                     loads: &HitLoads,
-                     fields: &str,
-                     iteration: Option<u32>,
-                     pssm_read: &[bool]| {
+    let slen_of = |parsed: &[Option<Arc<ParsedSubject>>],
+                   domain: Option<&str>,
+                   loads: &HitLoads,
+                   fields: &str,
+                   iteration: Option<u32>,
+                   pssm_read: &[bool]| {
         let domain_db = domain.map(pdbchain);
         let caught = CaughtLength::of(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
-        let sets = earlier_sets(pssm_read, &parsed, &[0]);
+        let sets = earlier_sets(pssm_read, parsed, &[0]);
         let subjects = TabularSubjects::Database {
             ids: &ids,
             accessions: &[],
             ordinals: &[0],
             oids: crate::seqdb::OidMap::unrestricted(),
             titles: &titles,
-            parsed: &parsed,
+            parsed,
             sources: &[],
             length: &length,
             taxonomy: &[],
@@ -634,6 +635,13 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
+    };
+    let slen_read = |domain: Option<&str>,
+                     loads: &HitLoads,
+                     fields: &str,
+                     iteration: Option<u32>,
+                     pssm_read: &[bool]| {
+        slen_of(&parsed, domain, loads, fields, iteration, pssm_read)
     };
     let slen = |domain: Option<&str>, loads: &HitLoads, fields: &str, iteration: Option<u32>| {
         slen_read(domain, loads, fields, iteration, &[])
@@ -699,6 +707,26 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
         slen(domn, &unwalked, "6 qseqid sseqid slen", Some(2)),
         Ok(220)
     );
+    // `pdbonly`'s first record, of the same id, gives an empty handle: no prefetch and no PSSM
+    // loads a Bioseq for it, so the domain loader is asked first whatever ran before (NCBI BLAST+
+    // 2.17.0, `-db pdbonly -rpsdb pdbdualdomn`, prefetch on, rounds 1 and 2: 200).
+    let set = crate::algorithm::common::database::bioseq_lines(&pdbchain("pdbonly"), 0).unwrap();
+    let empty = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    let subject = empty[0].as_deref().unwrap();
+    assert!(subject.empty_handle() && !subject.bioseq_load_throws());
+    for (loads, iteration, read) in [
+        (&prefetched, None, false),
+        (&one_by_one, None, false),
+        (&prefetched, Some(2), true),
+        (&one_by_one, Some(2), true),
+        (&one_by_one, Some(3), false),
+    ] {
+        let length =
+            |domain: Option<&str>| slen_of(&empty, domain, loads, light, iteration, &[read]);
+        assert_eq!(length(domn), Ok(200), "{iteration:?} {read}");
+        assert_eq!(length(Some("pdbdualdom")), Ok(220), "{iteration:?} {read}");
+        assert_eq!(length(None), Ok(220), "{iteration:?} {read}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,836-877

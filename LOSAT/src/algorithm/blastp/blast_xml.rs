@@ -142,9 +142,9 @@ pub(crate) struct BlastpXml<'a> {
     /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`),
     /// in the XML2 and JSON documents: the domain database, whose data loader NCBI's scope asks
     /// before `-db`'s, and `-db`. The length of a `Hit` that the `catch` of its load writes (one
-    /// whose own load throws, `HitNames::of`, and one that a dropped query's report shows by the
-    /// catch's names, `SubjectNameCache::make_dropped`) is the domain database's where its lookup
-    /// gives a sequence for the Seq-align id (`SubjectNameCache::with_caught_domain`). `None` for
+    /// whose own load throws or gives an empty handle, `HitNames::of`, and one that a dropped
+    /// query's report shows by the catch's names, `SubjectNameCache::make_dropped`) is the domain
+    /// database's where its lookup gives a sequence for the Seq-align id (`SubjectNameCache::with_caught_domain`). `None` for
     /// outfmt 5, whose `catch` writes `Hit_len` 0 and reads no length, for the other programs,
     /// and for the reports of a domain section, whose call has no `DeltaRun`.
     pub caught_domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'a>>,

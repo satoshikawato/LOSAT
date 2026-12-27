@@ -124,7 +124,7 @@ pub struct SubjectNames {
     /// without a Seq-id (`of_parsed`). Outfmt 5 writes `Hit_len` 0.
     pub defline_thrown: bool,
     /// NCBI's scope gets no Bioseq for the database sequence
-    /// (`ParsedSubject::scope_finds_none`): the names are the `catch`'s (`of_unknown`), and so is
+    /// (`ParsedSubject::empty_handle`): the names are the `catch`'s (`of_unknown`), and so is
     /// each `Hsp` (`writer::write_caught_hsp`).
     pub unloaded: bool,
     /// The exception that NCBI's lookup of the database sequence's Seq-align id throws where its
@@ -132,11 +132,12 @@ pub struct SubjectNames {
     /// decides what the `Hit` is (`XmlHit::lookup_throws`).
     pub lookup_throws: Option<crate::ncbi_exception::NcbiException>,
     /// The length that the `Hit` of XML2 and JSON writes in place of the record's own
-    /// (`XmlHit::of`) where the `catch` of its load reads the length by the Seq-align id
-    /// (`of_caught_load`): that of the domain database's sequence that its lookup gives for the
-    /// id (deltablast's `-show_domain_hits`), else that of `-db`'s sequence that the lookup gives
-    /// where that is another sequence whose Bioseq's build throws
-    /// (`ParsedSubject::given_length`); `None` for the others.
+    /// (`XmlHit::of`) where NCBI reads the length by the Seq-align id without the Bioseq, after
+    /// the `catch` of the load (`of_caught_load`) or of an empty handle (`XmlSubjects::hit_names`,
+    /// `of_parsed`): that of the domain database's sequence that its lookup gives for the id
+    /// (deltablast's `-show_domain_hits`), else that of `-db`'s sequence that the lookup gives
+    /// where that is another sequence whose Bioseq's build throws or whose Bioseq the scope does
+    /// not get for the id (`ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
 }
 
@@ -260,11 +261,12 @@ impl SubjectNames {
     /// `Hit`, and `db.fqb.o3.dl.domn.pf0.it1.15` and `.16`, a `Hit` whose own load throws, NCBI
     /// BLAST+ 2.17.0: `len` 200, the domain database's, for the `Hit` of `pdb|1AB1|A`, whose
     /// record in `-db` is 220 long), else `-db`'s: that of the sequence that its lookup of the id
-    /// gives where that is another sequence whose Bioseq's build throws
-    /// (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of the OID that
-    /// `SeqidToOid` gives), else the record's own. The one form of the subject whose own load
-    /// throws (`of_thrown`) and of the subject that a dropped query's report ties to the query
-    /// (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`); `caught` is given where the
+    /// gives where that is another sequence whose Bioseq's build throws or whose Bioseq the scope
+    /// does not get for the id (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of
+    /// the OID that `SeqidToOid` gives), else the record's own. The one form of the subject whose
+    /// own load throws (`of_thrown`), of the subject whose Bioseq handle is empty
+    /// (`XmlSubjects::hit_names`) and of the subject that a dropped query's report ties to the
+    /// query (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`); `caught` is given where the
     /// writer reads the length (XML2 and JSON), and a length that LOSAT cannot tell is refused
     /// there (`program`'s words).
     fn of_caught_load(
@@ -488,8 +490,14 @@ impl SubjectNames {
     pub fn of_parsed(subject: &ParsedSubject, taxonomy: &[HitTaxonomy]) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
         // An empty Bioseq handle throws at the first read of the `Hit`: the `catch`'s names.
-        if subject.scope_finds_none() {
-            return Self::of_unloaded(subject.alignment_fasta());
+        // XML2 and JSON write the length that `GetSequenceLength` reads by the Seq-align id: that
+        // of the sequence the lookup gives (`ParsedSubject::given_length`; the record's own
+        // where it gives this one).
+        if subject.empty_handle() {
+            return SubjectNames {
+                given_length: subject.given_length(),
+                ..Self::of_unloaded(subject.alignment_fasta())
+            };
         }
         let mut descriptions = subject.hit_descriptions();
         let lineless = subject
@@ -734,8 +742,10 @@ impl XmlSubjects<'_> {
     }
 
     /// `names` of subject `s_idx` as its `Hit` shows them (`HitNames::of`, by the database's
-    /// `loads`, with the domain database's length `caught` of a caught `Hit`; the records of a
-    /// subject set are always loaded).
+    /// `loads`, with the domain database's length `caught` of a caught `Hit`: one whose load
+    /// throws, or one whose Bioseq handle is empty, `ParsedSubject::empty_handle`, whose length
+    /// NCBI's scope reads from the same loaders in the same order; the records of a subject set
+    /// are always loaded).
     pub fn hit_names(
         &self,
         s_idx: usize,
@@ -752,7 +762,12 @@ impl XmlSubjects<'_> {
                 parsed.get(s_idx).and_then(Option::as_deref),
                 caught,
                 program,
-                || self.names(s_idx, program),
+                || match parsed.get(s_idx).and_then(Option::as_deref) {
+                    Some(subject) if subject.empty_handle() => {
+                        SubjectNames::of_caught_load(subject, caught, program)
+                    }
+                    _ => self.names(s_idx, program),
+                },
             ),
         }
     }
@@ -826,9 +841,9 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The catch's names of the subjects that a dropped query's held report ties to it, by
     /// subject, made before the first byte (`make_dropped`).
     caught: std::collections::HashMap<usize, HitNames>,
-    /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes
-    /// first, its lookups opened once for the cache (`with_caught_domain`; `None`: the scope has
-    /// none, or the writer reads no length).
+    /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes,
+    /// or gives an empty handle, first, its lookups opened once for the cache
+    /// (`with_caught_domain`; `None`: the scope has none, or the writer reads no length).
     caught_length: Option<Box<dyn CaughtLengthRead + 's>>,
 }
 
@@ -867,9 +882,9 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     /// The cache whose names of a `Hit` that NCBI's `catch` writes with the length that
-    /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws,
-    /// `HitNames::of`, and one that a dropped query's report ties to the query, `make_dropped`)
-    /// carry the length of `domain`'s domain database where its lookup gives a sequence for the
+    /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws
+    /// or gives an empty handle, `HitNames::of`, and one that a dropped query's report ties to the
+    /// query, `make_dropped`) carry the length of `domain`'s domain database where its lookup gives a sequence for the
     /// Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
     /// XML2 and JSON documents alone, whose `catch` reads the length; outfmt 5's writes `Hit_len`
     /// 0).

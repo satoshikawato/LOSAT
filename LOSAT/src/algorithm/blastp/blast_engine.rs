@@ -15696,8 +15696,7 @@ fn report_call(
             &own_listing
         }
     };
-    let observer = &mut outputs.observer;
-    if let Some(observer) = observer.as_deref_mut() {
+    if let Some(observer) = outputs.observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
         }
@@ -15823,6 +15822,7 @@ fn report_call(
         (prefetched.answers.answers()[answer].by_other).then_some(answer)
     };
     let lead_posts = outputs.lead_posts(&query_posts, by_other_of);
+    let observer = &mut outputs.observer;
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).

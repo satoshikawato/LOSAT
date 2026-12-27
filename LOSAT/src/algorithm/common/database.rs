@@ -5713,8 +5713,8 @@ impl<'s> DisplayIdScope<'s> {
     /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
     /// query of an earlier or a later batch: each format writes that sequence as its command line
     /// alone (the description lines' scope does not hold the query, and outfmt 5 does not look a
-    /// display id up). Several queries of the run's scope, whose batches it does not tell, are looked up in
-    /// the reporting batch's scope alone where the batches keep their keys
+    /// display id up). Several queries of the run's scope, whose batches it does not tell, are
+    /// looked up in the reporting batch's scope alone where the batches keep their keys
     /// (`QueryScopes::with_batch_keys` beside outfmt 5): the description lines' own scope, as
     /// their command line alone (nothing where it finds none; review rv2011b M2 of line RG-KB).
     /// Without the keys such a find is refused in the words of both outcomes, which no call
@@ -6881,7 +6881,8 @@ impl<'d> ShownHolders<'d> {
     /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), a subject for whose id outfmt 5's scope kept another
     /// sequence than the query that it finds (`HitLoads::kept_instead`, asked before every other
-    /// answer), the lines of `holder_lines`, the light `slen` that a report of a batch without the prefetch reads where the sequences that may hold the Seq-align id
+    /// answer), the lines of `holder_lines`, the light `slen` that a report of a batch without the
+    /// prefetch reads where the sequences that may hold the Seq-align id
     /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
     /// letter case (`differs_in_case_only`),

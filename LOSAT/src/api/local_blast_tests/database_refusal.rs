@@ -892,7 +892,8 @@ fn an_earlier_batchs_query_of_the_same_accession_and_another_name_beside_outfmt_
 type Records<'a> = [(&'a str, Vec<u8>)];
 
 /// A `-db` search of `program`, each query a batch (the tests run it in a child with
-/// `BATCH_SIZE=1`): gives `judge` the command line with `options` of the queries `queries` (id and title, letters)
+/// `BATCH_SIZE=1`): gives `judge` the command line with `options` of the queries `queries` (id and
+/// title, letters)
 /// under `-parse_deflines` against the databases `databases`, each made of its sequences (as
 /// `queries`; a definition line's further lines after `\x01`) with `-parse_seqids` and the options
 /// of the second element.
@@ -1539,22 +1540,15 @@ fn a_sequence_that_outfmt_5_shows_as_a_query_alone_is_written_beside_it() {
     }
 }
 
-// Line RG-XT item X7-2g-R3, review RVR3FP O1, O2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
-// `PRE_FETCH_SEQS_LIMIT=0`, `line2.py` and `null.py` of `h/lead139/RVR3FP/probe`): the second query
-// finds the merged record H and then the sequence S, the others S alone. H holds S's id twice:
-// - in its first line, and weakly in its second, by which its own load puts it into the scope: NCBI
-//   writes `gb|AAQ00007|` for the first query and `gi|5|gb|AAQ00007.1|` for the second (`same` for
-//   both, the one title, which LOSAT writes);
-// - with the version, after a line without it, of which the loader builds the Bioseq: the scope
-//   finds none for S (`N/A`), where H's lookup comes first, and for the third query where it does not.
-// LOSAT took S's own record for all of them. Refused, as before; BLASTN writes the first table alone.
-#[test]
-fn a_record_that_a_load_may_not_give_is_not_taken_for_one() {
-    let test = "a_record_that_a_load_may_not_give_is_not_taken_for_one";
-    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
-    if !lib_child_support::in_child(module_path!(), test, &variables) {
-        return;
-    }
+/// Gives `judge`, for BLASTN and TBLASTX, the program and its command line (`one_query_batches`) of
+/// three queries against a merged record H of the definition lines `holder` and a sequence S of
+/// `subject`, each a database of its own, H's first where `holder_first`: the second query finds H
+/// and then S, the others S alone.
+fn holder_and_subject(
+    (holder, subject): (&str, &str),
+    holder_first: bool,
+    judge: impl Fn(&str, &[&str]),
+) {
     let [one, two, three] = [11, 12, 13].map(|seed| drawn(true, seed));
     let changed = (two.iter().enumerate()).map(|(at, &letter)| match (at % 20, letter) {
         (1, b'A') => b'C',
@@ -1562,63 +1556,114 @@ fn a_record_that_a_load_may_not_give_is_not_taken_for_one() {
         _ => letter,
     });
     let sequence: Vec<u8> = one.iter().copied().chain(changed).collect();
-    let merged = [two.clone(), three].concat();
+    let holders = [(holder, [two.clone(), three].concat())];
+    let subjects = [(subject, sequence)];
     let queries = [
         ("lcl|q1 plain", one.clone()),
         ("lcl|q2 plain", two),
         ("lcl|q3 plain", one),
     ];
-    let titles = "6 qseqid stitle";
-    for (holder, subject, holder_first, table) in [
-        (
-            "gb|AAQ00007| same\x01gi|5|gb|AAQ00007.1| same",
-            "gb|AAQ00007| same",
-            true,
-            "6 qseqid sseqid",
-        ),
-        (
-            "gb|AAQ00007| same\x01gb|AAQ00007.1| same",
-            "gb|AAQ00007.1| same",
-            true,
-            titles,
-        ),
-        (
-            "gb|AAQ00007| same\x01gi|5|gb|AAQ00007.1| same",
-            "gb|AAQ00007.1| same",
-            false,
-            titles,
-        ),
-    ] {
-        let holders = [(holder, merged.clone())];
-        let subjects = [(subject, sequence.clone())];
-        let mut databases = [(&holders[..], &[][..]), (&subjects[..], &[][..])];
-        if !holder_first {
-            databases.reverse();
-        }
-        for (program, options) in [
-            ("blastn", &["-task", "blastn", "-dust", "no"][..]),
-            ("tblastx", &["-seg", "no"][..]),
-        ] {
-            one_query_batches(program, &queries, &databases, options, |argv| {
-                let both = [(table, false), ("7 qseqid sseqid stitle", false)];
-                let refused = search_refusing(argv, &both).0;
-                assert!(refused.is_err(), "{program}: {subject}: {table}");
-                if program == "tblastx" {
-                    let refused = search_refusing(argv, &both[..1]).0;
-                    assert!(refused.is_err(), "{subject}: {table} alone");
-                }
-                if table != titles {
-                    let (written, report, _) = search_refusing(argv, &[(titles, false)]);
-                    assert_eq!(written, Ok(()), "{program}: {titles}");
-                    let report = String::from_utf8_lossy(&report[0]);
-                    for query in ["q1", "q2", "q3"] {
-                        assert!(report.contains(&format!("{query}\tsame\n")), "{report}");
-                    }
-                    assert!(report.lines().all(|row| row.ends_with("\tsame")));
-                }
-            });
-        }
+    let mut databases = [(&holders[..], &[][..]), (&subjects[..], &[][..])];
+    if !holder_first {
+        databases.reverse();
     }
+    for (program, options) in [
+        ("blastn", &["-task", "blastn", "-dust", "no"][..]),
+        ("tblastx", &["-seg", "no"][..]),
+    ] {
+        one_query_batches(program, &queries, &databases, options, |argv| {
+            judge(program, argv);
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RVR3FP O1, O2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
+// `PRE_FETCH_SEQS_LIMIT=0`, `line2.py` and `null.py` of `h/lead139/RVR3FP/probe`): the search of
+// `holder_and_subject`, whose H holds S's id twice:
+// - in its first line, and weakly in its second, by which its own load puts it into the scope: NCBI
+//   writes `gb|AAQ00007|` for the first query and `gi|5|gb|AAQ00007.1|` for the second (`same` for
+//   both, the one title, which LOSAT writes);
+// - with the version, after a line without it, of which the loader builds the Bioseq, S's database
+//   first: the scope finds S for the first query and none for the third (`N/A`).
+// LOSAT took S's own record for all of them. Refused, as before; BLASTN writes the table alone.
+#[test]
+fn a_record_that_a_load_may_not_give_is_not_taken_for_one() {
+    let test = "a_record_that_a_load_may_not_give_is_not_taken_for_one";
+    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &variables) {
+        return;
+    }
+    let holder = "gb|AAQ00007| same\x01gi|5|gb|AAQ00007.1| same";
+    let titles = "6 qseqid stitle";
+    for (subject, holder_first, table) in [
+        ("gb|AAQ00007| same", true, "6 qseqid sseqid"),
+        ("gb|AAQ00007.1| same", false, titles),
+    ] {
+        holder_and_subject((holder, subject), holder_first, |program, argv| {
+            let both = [(table, false), ("7 qseqid sseqid stitle", false)];
+            let refused = search_refusing(argv, &both).0;
+            assert!(refused.is_err(), "{program}: {subject}: {table}");
+            if program == "tblastx" {
+                let refused = search_refusing(argv, &both[..1]).0;
+                assert!(refused.is_err(), "{subject}: {table} alone");
+            }
+            if table != titles {
+                let (written, report, _) = search_refusing(argv, &[(titles, false)]);
+                assert_eq!(written, Ok(()), "{program}: {titles}");
+                let report = String::from_utf8_lossy(&report[0]);
+                for query in ["q1", "q2", "q3"] {
+                    assert!(report.contains(&format!("{query}\tsame\n")), "{report}");
+                }
+                assert!(report.lines().all(|row| row.ends_with("\tsame")));
+            }
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RVR3FS S2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
+// `PRE_FETCH_SEQS_LIMIT=0`, `t5.py` of `h/lead143/R3FS/probe`): the search of `holder_and_subject`
+// whose lookup of S's id gives H first, of whose first line, without that id, the loader builds the
+// Bioseq: the scope finds none for S in any batch. Every table writes the empty handle as NCBI does
+// (#2239; LOSAT refused it): `Unknown` and `N/A`, after H's row the title that H's left. Two tables of
+// one call are each as alone. Outfmt 5 refuses the second query, whose two hits follow each other with
+// matching ids, alone and beside a table.
+#[test]
+fn a_sequence_for_which_every_batchs_scope_finds_none_is_written_with_the_empty_handle() {
+    let test =
+        "a_sequence_for_which_every_batchs_scope_finds_none_is_written_with_the_empty_handle";
+    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &variables) {
+        return;
+    }
+    let holder = "gb|AAQ00007| same\x01gb|AAQ00007.1| same";
+    let titles = "6 qseqid stitle";
+    let ids = "7 qseqid sseqid stitle";
+    holder_and_subject((holder, "gb|AAQ00007.1| same"), true, |program, argv| {
+        for (table, expected) in [
+            (titles, &["q1\tN/A", "q2\tsame", "q3\tN/A"][..]),
+            (
+                ids,
+                &[
+                    "q1\tUnknown\tN/A",
+                    "q2\tgb|AAQ00007|\tsame",
+                    "q2\tUnknown\tsame",
+                    "q3\tUnknown\tN/A",
+                ],
+            ),
+        ] {
+            let (written, report, _) = search_refusing(argv, &[(table, false)]);
+            assert_eq!(written, Ok(()), "{program}: {table}");
+            let report = String::from_utf8_lossy(&report[0]);
+            let mut rows: Vec<&str> = report.lines().filter(|row| !row.starts_with('#')).collect();
+            // TBLASTX's HSPs of a pair show the same names.
+            rows.dedup();
+            assert_eq!(rows, expected, "{program}: {table}");
+            for formats in [[("5", true), (table, false)], [(table, false), ("5", true)]] {
+                assert_owned_formats_as_alone(argv, &formats);
+            }
+        }
+        assert_formats_as_alone(argv, &[(titles, false), (ids, false)]);
+    });
 }
 
 // Line RG-XT item X7-2g-R3, review RVR3FQ N1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,

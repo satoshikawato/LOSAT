@@ -11,7 +11,8 @@
 //! no format's check gives (K10's archive bail, K12's `PRE_FETCH_SEQS_LIMIT` reading, TX17's
 //! outfmt 17 of TBLASTX). Each failed on dev, whose calls refused or failed where each format
 //! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
-//! callers' owner runs the formats alone).
+//! callers' owner runs the formats alone), but for K8's finds by a Seq-id that `-parse_deflines`
+//! read, which they write or refuse as each format alone since #2258.
 
 use super::support::{search_called_to, search_owned};
 use crate::lib_child_support;
@@ -581,7 +582,10 @@ fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
 // the database sequence (BLASTX's and TBLASTN's outfmt 5 refuses it alone). Each format writes or
 // refuses as its command line alone, in every program (the kept tests of 4b703127e1 and the
 // generated id of 86bec36437, branch -2lk2: the formats of one batch's scope refused the find
-// beside outfmt 5, as the engines' own call still does, `support::assert_refused_beside_outfmt_5`).
+// beside outfmt 5). The engines' own call still refuses blastp's generated id
+// (`support::assert_refused_beside_outfmt_5`); the finds of the four other programs are each format's
+// as alone there too since #2258 (each program's test
+// `a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_leaves_each_format_as_alone`).
 #[test]
 fn a_find_of_an_earlier_batchs_query_beside_outfmt_5_is_each_formats_alone_k8() {
     let mut unlike = Vec::new();

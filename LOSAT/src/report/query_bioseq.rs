@@ -4539,8 +4539,8 @@ type ReportedSequence<'a> = (
 /// (`FoundWriters::search_reads`): the comparison of a query of the batch that an earlier batch's
 /// query hides ([`hidden_find_of_the_batch`]) with the sequence, where NCBI's weak rule may take
 /// that query or not. Apart too where NCBI's scope may get no Bioseq of the sequence for its id
-/// (`ParsedSubject::empty_handle`): the reports then write `Unknown` for it, not its record. Not asked of the earlier batch's query itself, which `check` always takes
-/// apart beside outfmt 5.
+/// (`ParsedSubject::empty_handle`): the reports then write `Unknown` for it, not its record. Not
+/// asked of the earlier batch's query itself, which `check` always takes apart beside outfmt 5.
 fn shown_apart(
     held: QueryRecordRef<'_>,
     (subject, ordinal, letters): ReportedSequence<'_>,

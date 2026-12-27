@@ -1998,9 +1998,8 @@ enum MergeOf {
     /// Bioseq).
     FoundSubject { protein: bool },
     /// The query's own Bioseq as a subject, of the molecule of its rows (`Hsps::has_own_bioseq`).
-    /// NCBI's mix keeps both rows of such an HSP on one sequence, and TBLASTX's, whose rows have
-    /// the width 3 and six frames, puts starts of two frames on one row there (`aln_mix` module
-    /// doc).
+    /// NCBI's mix keeps both rows of such an HSP on one sequence, and TBLASTX's can put a segment
+    /// there that reaches past the row's next start (`aln_mix` module doc).
     OwnBioseq,
 }
 
@@ -2137,9 +2136,9 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             }
             Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(Some(MergeStop::Throws)),
             // Every other end of a section with the query's own Bioseq (a `MergeFailure` that the
-            // arms above leave: TBLASTX's, whose rows of two frames share a row, and one that also
-            // has a subject's Bioseq of the other molecule): the writer's error, one text for this
-            // check and the writer.
+            // arms above leave: TBLASTX's, whose two rows share a sequence, and one that also has a
+            // subject's Bioseq of the other molecule): the writer's error, one text for this check
+            // and the writer.
             Err(error) => return Err(merge_error(hsps, error)),
         }
     }

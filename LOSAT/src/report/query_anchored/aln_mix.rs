@@ -35,6 +35,19 @@
 //! (`CAlnException`, which `DisplaySeqalign` does not catch) is `MixError::NcbiThrows`, with NCBI's
 //! exception (`X_MERGE_START_ITERATOR`, `BUILD_INFINITE_LOOP`).
 //!
+//! Such a TBLASTX merge can also take a segment length below zero (`MixError::NcbiWrapsLength`, line
+//! WQA item D63-sh1, #2271). The query's row holds the starts of one frame, the group's: every
+//! match is placed on it at its query start, the cuts step by whole letters, and the walk of the
+//! record's subject positions on it, of any frame, either meets a start that is there or throws
+//! (`X_MERGE_START_ITERATOR`). But where that walk meets a start it puts the HSP's segment in the
+//! place of the one there (alnmerger.cpp:753-771), whose length may differ, so the row can hold a
+//! segment that reaches past the row's next start. A later match that walks over it finds that
+//! start behind its own position, by whole letters: a distance `d` that 3 divides. NCBI's length
+//! there is (2^32 - `d`) / 3, rounded down, which takes the walk to 1 position before that start
+//! (2^32 leaves 1), and each later turn makes a segment of 1 / 3 = 0 letters at that place
+//! (alnmerger.cpp:656-686): NCBI never ends. (Only `d` with the remainder 1 would land on the start
+//! and go on, which takes a row with starts of two frames.) So the report is refused.
+//!
 //! A query whose Bioseq is not a protein (line PS, PS15b-2 fix 1): the PSSM query of the molecule
 //! `other` of psiblast, whose Dense-segs are those of a protein query and protein subjects, is a
 //! nucleotide sequence to the mix (`m_IsAA` is `IsProtein`), so its rows have the width 3 and the
@@ -282,10 +295,12 @@ pub(crate) enum MixError {
     /// `start_i` by the wrap's remainder: where that is not `start_i`'s own start, each later turn
     /// of the walk stores a segment of length 0 there and never moves (NCBI runs forever), else it
     /// goes on with lengths near 2^32. Neither is a checkable result, so it is an NCBI failure
-    /// (found by the random HSP sets of `super::tests_ps15b2`; no search of the corpora met it).
-    /// Only a section that mixes the widths gets there (module doc);
-    /// `super::write_unreadable_section`, `super::refuse_other_row_merge` and, for a found
-    /// subject, `super::merge_stop` refuse the report there.
+    /// (found by the random HSP sets of `super::tests_ps15b2`). Two kinds of sections get there
+    /// (module doc): one that mixes the widths, and TBLASTX's with the query's own Bioseq, where the
+    /// distance is of whole letters and NCBI runs forever (fixture row
+    /// `db.sh1ids.tblastx.own.s4.f1.reject`). `super::write_unreadable_section`,
+    /// `super::refuse_other_row_merge` and, for a found subject or the query's own Bioseq,
+    /// `super::merge_stop` refuse the report there.
     NcbiWrapsLength,
     /// NCBI's walk of a match over the starts of its first row (`Mix::place`, a new segment before
     /// `start_i`) never ends: `start_i` lies 1 or 2 positions after the walk's position on a row

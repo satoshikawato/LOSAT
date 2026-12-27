@@ -6080,14 +6080,14 @@ impl ListedTitles<'_> {
     /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked
     /// for do not write as NCBI, before any format is written: a subject that NCBI's formatters
     /// cannot find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0, 5,
-    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
-    /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
-    /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`; where a pairwise report, outfmt 0 to 4, or the description
-    /// table whose values the call hands over sorts the hits with `-sorthits` 1 to 4
-    /// (`shared::joined_order`), `sorted` gives a query's hits in that order, by rank, asked only
-    /// for a hit list that holds an empty handle, and an empty handle that the sort puts next to a
-    /// hit whose Seq-align id matches is refused too), and a
+    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each other in a hit list
+    /// with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written or the call hands over
+    /// the description table's values (`shared::joins_hits`), but for copies of one record, which
+    /// those reports show in one hit (`joined`, `shared::refuse_joined_hits`; where a pairwise
+    /// report, outfmt 0 to 4, or the description table whose values the call hands over sorts the
+    /// hits with `-sorthits` 1 to 4 (`shared::joined_order`), `sorted` gives a query's hits in
+    /// that order, by rank, asked only for a hit list that holds an empty handle, and an empty
+    /// handle that the sort puts next to a hit whose Seq-align id matches is refused too), and a
     /// word of a title made from the taxids that a table
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or

@@ -30,7 +30,7 @@
   wrote NCBI's `-outfmt 6` and `7` and the archive and failed in `-outfmt 0` alone, while the
   description table's values it gave were those of each sequence alone, not NCBI's one row, without
   a word; it stays refused until LOSAT joins such rows as NCBI does. A search that asks is also
-  refused as `-outfmt 0` is where `-sorthits` 1 to 4 puts a sequence that NCBI's reports show as
+  refused, as `-outfmt 0` is, where `-sorthits` 1 to 4 puts a sequence that NCBI's reports show as
   `Unknown` (its lookup of the id finds another sequence) next to one whose id matches it. The row
   is empty (`None`) where the search was not asked and where NCBI's table has no row for the
   subject. In the PHI-BLAST round, `QueryHits::subjects()` / `QueryHits.subjects()` now give a

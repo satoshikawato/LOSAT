@@ -6469,9 +6469,10 @@ pub(crate) struct ParsedShown {
     /// ids and title.
     pub(crate) structured: bool,
     /// The formats that show the alignments of following hits whose Seq-align ids match as one
-    /// hit, outfmt 0, 5 and 13 to 16, and the tabular formats that count their coverage as one,
-    /// with `qcovs` or `qcovus` (`TabularNeeds::joins_subjects`; `refuse_joined_hits`). The
-    /// coverage groups the Seq-aligns by their ids without reading a Bioseq
+    /// hit, outfmt 0, 5 and 13 to 16, the values of the description table handed over
+    /// (`joins_hits`), and the tabular formats that count their coverage as one, with `qcovs` or
+    /// `qcovus` (`TabularNeeds::joins_subjects`; `refuse_joined_hits`). The coverage groups
+    /// the Seq-aligns by their ids without reading a Bioseq
     /// (`CBlastFormatUtil::InsertSubjectScores`).
     pub(crate) joined: bool,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).

@@ -188,9 +188,11 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
 // (c++/src/algo/blast/api/prelim_stage.cpp:142-188); the batches of one call share one pool
 // (`utils::threading::HeldPool`, line LIB-SESSION PR A).
 /// The batches of one call at 2 threads build one pool, on one pool thread, which ends with the
-/// iterator, also where the caller drops it before its last batch; at 1 thread they build no
-/// pool and start no thread. Each call's records are `run_collect`'s. In a child process of its
-/// own (`BATCH_SIZE=1`: a batch per query), which counts the process's pools and pool threads.
+/// last batch or a batch that fails, while the caller still holds the iterator, and with the
+/// iterator where the caller drops it before its last batch; the call's database goes with its
+/// last batch too. At 1 thread the batches build no pool and start no thread. Each call's records
+/// are `run_collect`'s. In a child process of its own (`BATCH_SIZE=1`: a batch per query), which
+/// counts the process's pools and pool threads.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
@@ -216,10 +218,12 @@ fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
     for (threads, built) in [("1", 0), ("2", 1)] {
         let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
         let before = counts();
-        let batches = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
-        let batches: Vec<Batch> = batches.map(Result::unwrap).collect();
+        let mut iterator = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
+        let batches: Vec<Batch> = iterator.by_ref().take(4).map(Result::unwrap).collect();
         assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
+        // The iterator lives, and no `next` has said that the batches ended.
         let after = counts();
+        assert!(iterator.next().is_none(), "{threads} threads: four batches");
         assert_eq!(
             after[0] - before[0],
             built,
@@ -243,4 +247,23 @@ fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
     assert_eq!(counts()[2], 1, "the pool thread runs between batches");
     drop(batches);
     assert_eq!(counts()[2], 0, "the pool thread ended with the iterator");
+    // A batch that fails (no subject).
+    let mut batches = run_batches(&search, Inputs::new(&query, &[])).unwrap();
+    assert!(batches.next().unwrap().is_err());
+    assert_eq!(counts()[2], 0, "the pool thread ended with the failure");
+    assert!(batches.next().is_none());
+    // The database: held between the batches, closed after the last.
+    let db = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5/phd_utf8");
+    let db = db.to_str().unwrap();
+    for threads in ["1", "2"] {
+        let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
+        let mut batches = run_batches(&search, Inputs::database(&query[..2], db)).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            batches.next().unwrap().unwrap();
+            held.push(batches.start.databases().blastp.holds_database());
+        }
+        assert_eq!(held, [true, false], "{threads} threads");
+        assert!(batches.next().is_none());
+    }
 }

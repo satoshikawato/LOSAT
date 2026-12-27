@@ -315,3 +315,54 @@ fn a_held_pools_call_from_a_rayon_worker_fails_as_a_search() {
     assert_eq!(call, search);
     assert!(call.contains("already registered Rayon worker"), "{call}");
 }
+
+// No NCBI counterpart (scheduling only; `HeldPool`, `MainDiag`).
+/// A pool thread whose pool could not be built (here a count that no pool takes, so no other thread
+/// starts) serves its calls without one, each on its own stream.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn a_pool_thread_without_its_pool_reads_each_calls_stream() {
+    use crate::ncbi_exception::{main_diag_failbit, MainDiag};
+    let too_many = rayon::max_num_threads() + 1;
+    let mut held = HeldPool::new(too_many, "test");
+    held.thread = PoolThread::start(too_many, "test");
+    assert!(held.thread.is_some());
+    let failed: std::sync::Arc<MainDiag> = Default::default();
+    failed.fail();
+    let sound: std::sync::Arc<MainDiag> = Default::default();
+    let read = [&failed, &sound, &failed].map(|diag| {
+        held.handle(Some(diag.clone()))
+            .run(|| (main_diag_failbit(), run_pool(too_many).is_some()))
+            .unwrap()
+    });
+    assert_eq!(read, [(true, false), (false, false), (true, false)]);
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`).
+/// `end` joins the pool thread, and the pool that the next call starts is another.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn an_ended_pool_has_no_thread() {
+    let mut held = HeldPool::new(2, "test");
+    let before = held.handle(None).run(|| search_pool_here(2)).unwrap();
+    held.end();
+    assert!(held.thread.is_none());
+    let after = held.handle(None).run(|| search_pool_here(2)).unwrap();
+    assert_ne!(before.1, after.1, "another pool thread");
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`).
+/// In a process forked from the pool's (here the pool of another process id) a call fails without
+/// waiting, and the end of the pool waits for no thread. `python/tests/test_batches.py` forks one.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn a_forked_process_neither_waits_for_the_pool_nor_joins_it() {
+    let mut held = HeldPool::new(2, "test");
+    held.handle(None).run(|| ()).unwrap();
+    let thread = held.thread.as_mut().expect("the pool thread");
+    thread.process = thread.process.wrapping_add(1);
+    let error = held.handle(None).run(|| ()).unwrap_err().to_string();
+    assert!(error.contains("this process was forked"), "{error}");
+    // The pool thread waits for its next call: a join would not return.
+    drop(held);
+}

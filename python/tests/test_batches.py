@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import _thread
 import itertools
+import os
+import signal
+import sys
 import threading
 import time
 
 import pytest
 from conftest import CASES, FASTA, fasta
-from pylosat import Batch, Search, Sequences
+from pylosat import Batch, LosatError, Search, Sequences
 
 
 def inputs(pair: tuple[str, str]) -> tuple[Sequences, Sequences]:
@@ -53,6 +56,37 @@ def test_a_caller_stops_by_leaving_the_loop(many_batches):
     assert isinstance(first, Batch)
     assert first.query_indices.stop < batches.query_count
     del batches
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="forks this process")
+@pytest.mark.filterwarnings("ignore:.*fork:DeprecationWarning")
+def test_a_forked_process_does_not_go_on_with_the_batches(many_batches):
+    batches = Search("blastp", num_threads=2).batches(*inputs(many_batches))
+    first = next(batches)
+    child = os.fork()
+    if child == 0:
+        # The search's threads are the parent's: the step fails instead of waiting for them, and
+        # the copy goes without them.
+        status = 1
+        try:
+            next(batches)
+        except LosatError as error:
+            status = 0 if "this process was forked" in str(error) else 2
+            del batches
+        finally:
+            os._exit(status)
+    ended, status = 0, 0
+    deadline = time.monotonic() + 60
+    while not ended and time.monotonic() < deadline:
+        ended, status = os.waitpid(child, os.WNOHANG)
+        time.sleep(0.01)
+    if not ended:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+    assert ended, "the forked process waits"
+    assert os.waitstatus_to_exitcode(status) == 0
+    # The parent goes on.
+    assert next(batches).query_indices.start == first.query_indices.stop
 
 
 def test_a_batch_that_fails_ends_the_search():

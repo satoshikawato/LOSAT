@@ -3034,6 +3034,8 @@ fn search_all(
         }
         Ok(())
     })?;
+    // No search follows: what the run writes from here on comes from `outcomes`.
+    drop(databases);
     // A run that fails: stream 3 is the CLI's standard error for the argv up to its error, which
     // is the run's error and not stream 3's: the warnings of the argv's own search alone, which the
     // CLI's run of the argv writes, not those of a search before it, which writes formats that the

@@ -167,9 +167,6 @@ where
                 #[cfg(test)]
                 POOLS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 report_pool(program, requested, pool.current_num_threads());
-                // The workers run for the caller's run: they post to its diagnostic stream
-                // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
-                adopt_diag(&pool, crate::ncbi_exception::MainDiag::current());
                 let search = SearchPool {
                     requested: &requested,
                     pool: Some(&pool),
@@ -184,6 +181,9 @@ where
         // on this caller below. body lives until its loop and all scoped children
         // have returned; failed construction never starts slot zero.
         let callback = unsafe { CallerCallback::new(&mut body) };
+        // The workers run for the caller's run: they post to its diagnostic stream
+        // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
+        let diag = crate::ncbi_exception::MainDiag::current();
         std::thread::scope(|scope| -> Result<()> {
             let mut caller = None;
             let pool = rayon::ThreadPoolBuilder::new()
@@ -194,6 +194,8 @@ where
                     if index == 0 {
                         // SAFETY: slot zero is run only by the owning caller.
                         unsafe { callback.call() };
+                    } else {
+                        crate::ncbi_exception::MainDiag::adopt(diag.clone());
                     }
                 })
                 .exit_handler(|_index| {
@@ -347,15 +349,22 @@ pub(crate) static POOL_THREADS: [std::sync::atomic::AtomicUsize; 2] = [
 
 // No NCBI counterpart (scheduling only): the threads of a pool take the diagnostic stream of the
 // run whose work they do, as `MainDiag::adopt` says.
-/// Every thread of `pool` (its slot zero too) takes `diag`, the diagnostic stream of the run whose
-/// work the pool does next: at the start of a pool's one search (`with_search_pool`), and at the
-/// start of each call that a held pool serves (`HeldPool`).
+/// The threads of a held pool take `diag`, the diagnostic stream of the call that it serves next,
+/// after its first (`serve`): every thread of `pool`, the calling one (its slot zero) too; the
+/// calling thread alone where the pool could not be built. The workers of a new pool take the
+/// stream as they start (`with_search_pool`), so that no search waits for them.
 #[cfg(feature = "parallel")]
 fn adopt_diag(
-    pool: &rayon::ThreadPool,
-    diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
+    pool: Option<&rayon::ThreadPool>,
+    diag: &Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
 ) {
-    pool.broadcast(|_| crate::ncbi_exception::MainDiag::adopt(diag.clone()));
+    use crate::ncbi_exception::MainDiag;
+    match pool {
+        Some(pool) => {
+            pool.broadcast(|_| MainDiag::adopt(diag.clone()));
+        }
+        None => MainDiag::adopt(diag.clone()),
+    }
 }
 
 // No NCBI counterpart: NCBI's search makes its preliminary stage's threads for each query batch
@@ -372,8 +381,10 @@ fn adopt_diag(
 /// ([`PoolHandle::run`]): every search of every call finds that one pool, as the searches of one
 /// `with_run_pool` find it, and the pool's threads take each call's diagnostic stream at the
 /// call's start. With 1 thread, or a build without threads, it holds no pool and no thread, and
-/// each call runs on its caller's thread. Dropping it ends the pool thread and joins it, after
-/// the pool's workers. WebAssembly: each call runs on its caller's thread and each of its searches
+/// each call runs on its caller's thread. [`HeldPool::end`], or dropping it, ends the pool thread
+/// and joins it, after the pool's workers. The threads belong to the process that started them: in
+/// a process forked from it, which has none of them, a call fails and the end joins nothing.
+/// WebAssembly: each call runs on its caller's thread and each of its searches
 /// makes its own pool there, since only the main thread can start threads (the WASI thread hosts
 /// give a thread a `thread-spawn` that fails, `tests/wasi_thread_host.js`), so the pool thread
 /// could not start the pool's.
@@ -418,6 +429,17 @@ impl HeldPool {
             diag,
             #[cfg(feature = "parallel")]
             jobs: self.thread.as_ref().and_then(|thread| thread.jobs.clone()),
+            #[cfg(feature = "parallel")]
+            forked: self.thread.as_ref().is_some_and(PoolThread::forked),
+        }
+    }
+
+    /// Ends the pool thread and the pool's workers, and joins them, as dropping the pool does: for
+    /// an owner that lives on after its last call.
+    pub(crate) fn end(&mut self) {
+        #[cfg(feature = "parallel")]
+        {
+            self.thread = None;
         }
     }
 }
@@ -435,12 +457,16 @@ struct PoolThread {
     /// sender is dropped.
     jobs: Option<std::sync::mpsc::Sender<HandedWork>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The process that started the thread (`PoolThread::forked`).
+    process: u32,
 }
 
 #[cfg(feature = "parallel")]
 impl PoolThread {
-    /// The pool thread, started: it serves the calls of its pool (`serve`) inside
-    /// `with_run_pool`, until its pool ends. `None` where the thread does not start.
+    /// The pool thread, started: it waits for its first call, takes that call's diagnostic
+    /// stream, which the workers of the pool that it then builds take from it as they start
+    /// (`with_search_pool`), and serves the calls (`serve`) inside `with_run_pool`, until its pool
+    /// ends. `None` where the thread does not start.
     fn start(requested: usize, program: &'static str) -> Option<PoolThread> {
         let (jobs, calls) = std::sync::mpsc::channel::<HandedWork>();
         let thread = std::thread::Builder::new()
@@ -448,19 +474,37 @@ impl PoolThread {
             .spawn(move || {
                 #[cfg(test)]
                 let _live = LiveThread::start();
-                with_run_pool(requested, program, || serve(&calls, requested));
+                let Ok(first) = calls.recv() else {
+                    return;
+                };
+                adopt_diag(None, &first.diag);
+                with_run_pool(requested, program, || serve(first, &calls, requested));
             })
             .ok()?;
         Some(PoolThread {
             jobs: Some(jobs),
             thread: Some(thread),
+            process: crate::utils::process_id::process_id(),
         })
+    }
+
+    /// Whether this process is one forked from the process that started the thread: it has a copy
+    /// of the pool's memory, but none of its threads.
+    fn forked(&self) -> bool {
+        self.process != crate::utils::process_id::process_id()
     }
 }
 
 #[cfg(feature = "parallel")]
 impl Drop for PoolThread {
     fn drop(&mut self) {
+        if self.forked() {
+            // Nothing to end or to join here (`PoolThread::forked`). The handles are left as they
+            // are: the channel's lock may have been copied while the pool thread held it, and the
+            // thread's handle names a thread that this process does not have.
+            std::mem::forget((self.jobs.take(), self.thread.take()));
+            return;
+        }
         // No call runs: `PoolHandle::run` returns after its call, and the handle's sender is
         // dropped with it. The loop of calls ends, `with_run_pool` joins the pool's workers, and
         // the thread returns.
@@ -492,16 +536,18 @@ impl Drop for LiveThread {
     }
 }
 
-/// The pool thread's loop: each call, one after the other, with the pool's threads on the
-/// call's diagnostic stream, until the pool ends.
+/// The pool thread's loop: the call `first`, whose diagnostic stream the pool's threads took as
+/// they started (`PoolThread::start`), then each of `calls`, one after the other, with the pool's
+/// threads on the call's stream, until the pool ends.
 #[cfg(feature = "parallel")]
-fn serve(calls: &std::sync::mpsc::Receiver<HandedWork>, requested: usize) {
+fn serve(first: HandedWork, calls: &std::sync::mpsc::Receiver<HandedWork>, requested: usize) {
+    // SAFETY: each hand-off is received once and called once, here or below, before it is
+    // dropped, right after its call (see `PoolHandle::run`).
+    unsafe { first.call() };
+    drop(first);
     for work in calls {
-        if let Some(pool) = run_pool(requested) {
-            adopt_diag(pool, work.diag.clone());
-        }
-        // SAFETY: each hand-off is received once and called once, here, before it is dropped
-        // at the end of this iteration (see `PoolHandle::run`).
+        adopt_diag(run_pool(requested), &work.diag);
+        // SAFETY: as `first`'s; `work` is dropped at the end of this iteration.
         unsafe { work.call() };
     }
 }
@@ -512,6 +558,9 @@ pub(crate) struct PoolHandle {
     diag: Option<std::sync::Arc<crate::ncbi_exception::MainDiag>>,
     #[cfg(feature = "parallel")]
     jobs: Option<std::sync::mpsc::Sender<HandedWork>>,
+    /// Whether the pool thread runs in another process (`PoolThread::forked`).
+    #[cfg(feature = "parallel")]
+    forked: bool,
 }
 
 impl PoolHandle {
@@ -519,7 +568,8 @@ impl PoolHandle {
     /// Runs `work` where the handle says, and returns its value after it has ended: on the pool
     /// thread, where it searches on the held pool, while this thread waits; a panic of `work`
     /// resumes here, and the pool serves the next call. A call from inside a Rayon worker fails
-    /// as a search's `with_search_pool` fails there.
+    /// as a search's `with_search_pool` fails there, and one in a process forked from the pool's
+    /// fails too, where it would wait forever for a thread that the process does not have.
     pub(crate) fn run<F, R>(self, work: F) -> Result<R>
     where
         F: FnOnce() -> R + Send,
@@ -527,6 +577,10 @@ impl PoolHandle {
     {
         #[cfg(feature = "parallel")]
         if let Some(jobs) = self.jobs {
+            ensure!(
+                !self.forked,
+                "the search started its threads before this process was forked: a forked process cannot go on with it"
+            );
             ensure!(
                 rayon::current_thread_index().is_none(),
                 "cannot start a search from an already registered Rayon worker"

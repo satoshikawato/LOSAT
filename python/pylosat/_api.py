@@ -438,6 +438,11 @@ class Batches(Iterator[Batch]):
     `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
     call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
     error.diagnostics_bytes`. The GIL is released while a batch runs.
+
+    Between two steps the search keeps its database open and, with `num_threads` 2 or more, its
+    threads, until the last batch, a failure or the end of this object. A process forked between two
+    steps (`os.fork`, `multiprocessing`'s `fork`) does not have the threads and should not use its copy
+    of this object: with `num_threads` 2 or more a step there raises `LosatError`.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:

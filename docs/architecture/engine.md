@@ -444,6 +444,11 @@ into the NCBI order" ("Program and target boundaries").
   With `N = 1` no pool is built and the work runs on the calling thread.
 - `x_with_search_pool_local` keeps one pool across a loop of query batches, and `with_run_pool`
   keeps one pool across the searches of a run (the library and the Web adapter).
+- `HeldPool` keeps one pool across the batches of a `run_batches` call, which returns to its caller
+  between two batches. A thread of its own (the pool thread, slot zero of the pool) runs
+  `with_run_pool`, and each batch is handed to it while the caller waits. The threads end after the
+  last batch, or when the caller drops the iterator. With `N = 1` there is no such thread and the
+  batches run on the caller's thread; in WebAssembly they run there too, each with its own pool.
 - The code receives a `&SearchPool` and runs parallel work inside `pool.install(..)`, after
   checking `pool.enabled()`. Free rayon calls (`rayon::scope`, `in_place_scope`, `broadcast`,
   `spawn`) run on the pool of the calling worker; outside a worker they would start rayon's global

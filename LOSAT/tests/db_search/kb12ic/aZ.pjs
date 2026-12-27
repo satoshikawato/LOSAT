@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aZ",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aZ.faa",
+  "number-of-letters": 20,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T13:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 268,
+  "bytes-to-cache": 102,
+  "files": [
+    "aZ.phr",
+    "aZ.pin",
+    "aZ.pog",
+    "aZ.psd",
+    "aZ.psi",
+    "aZ.psq"
+  ]
+}

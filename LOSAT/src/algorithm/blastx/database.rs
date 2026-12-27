@@ -1060,12 +1060,22 @@ impl ReportedSubjects {
             walk: walk.filter(|_| reads || prefetched),
             ..ReportedSubjects::default()
         };
+        // Whether the pairwise reports that the run makes show a subject (`shared::rank_read` of
+        // the batch, the one answer of what the programs' reports show, `shared::RankReads`; line
+        // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
+        // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
+        // run.
+        let pairwise_shows = |oid: usize| {
+            reports
+                && pairwise
+                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
+        };
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
             let source = sources.remove(&oid).unwrap_or_default();
-            if reports && pairwise && shown && !parsed.contains_key(&oid) {
+            if shown && !parsed.contains_key(&oid) && pairwise_shows(oid) {
                 shared::check_shown_protein_title(
                     &title,
                     || database.db.oid(ordinal),
@@ -1114,7 +1124,7 @@ impl ReportedSubjects {
                         database.program,
                     )?;
                 }
-                if reports && pairwise {
+                if pairwise_shows(oid) {
                     shared::check_pairwise_parsed(
                         subject,
                         loads.load(oid),
@@ -1437,7 +1447,7 @@ impl ReportedSubjects {
                             .filter(|list| super::report::reads_list(list, gapped, rows))
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
-                        &self.loads,
+                        self.loads.merged(),
                         joins_copies,
                         ends_on_throw,
                     ),
@@ -1445,7 +1455,9 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
-                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
+                // A subject that the scope finds as a query is read as the others: the reports
+                // write the found query only where that read writes no text (`SeenRun::loads_found`
+                // of `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
@@ -1812,7 +1824,7 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
+    /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
@@ -1821,9 +1833,19 @@ impl ReportedSubjects {
         if self.seen.is_empty() {
             return None;
         }
-        self.seen
-            .numbered_from(self.seen_first)
-            .of(ordinal, *self.ordinals.get(rank)?)
+        self.reported_finds().of(ordinal, rank)
+    }
+
+    /// The finds of the reader batch's queries, numbered as the call's
+    /// (`FoundShown::numbered_from`), of the reported sequences by rank: the one owner of what
+    /// the reports write for a sequence that the scope finds or describes as a query
+    /// (`report::pairwise::ReportedFinds`, line RG item X7-3).
+    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
+        crate::report::pairwise::ReportedFinds::new(
+            self.seen.numbered_from(self.seen_first),
+            Some(&self.ordinals),
+            &self.parsed,
+        )
     }
 
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none).

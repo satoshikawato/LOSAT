@@ -569,8 +569,10 @@ impl SubjectPasses<'_> {
         sink: &mut M,
     ) -> Result<()> {
         // What the preliminary search of every subject and chunk of the batch reads besides
-        // `PrelimBatch`: its lookup tables (`ScanBatch`), built once for the pass.
-        let scan = ScanBatch::new(self.prelim_batch, lookup_tables);
+        // `PrelimBatch`: its lookup tables (`ScanBatch`) and the bound of its seeds, built once for
+        // the pass.
+        let seed_bound = ScanBatch::seed_bound_of(self.prelim_batch, lookup_tables);
+        let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
                 self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
@@ -848,13 +850,6 @@ impl SubjectPasses<'_> {
                         }
                         by_query.into_values().rev().collect()
                     },
-                    // EXPERIMENT (LOSAT_X_BNQGANY): the parallel traceback hands out the
-                    // sequences with the most kept HSPs first where the batch's gapped stages
-                    // run per query (`x_qgroup_batch`: with `use_parallel` only under
-                    // LOSAT_X_BNQGANY and LOSAT_X_QGROUPPAR's gate, where `subject_env` marks
-                    // its reach).
-                    &|kept: &Vec<PrelimHit>| kept.len(),
-                    self.trace_batch.x_qgroup_batch,
                 )?;
                 // The final HSPs of the listed sequences in the order of their ordinal ids, as
                 // the subject set's traceback saves those of its subjects

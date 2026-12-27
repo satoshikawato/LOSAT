@@ -846,12 +846,13 @@ fn load_nonasc_expected(name: &str) -> (Vec<u8>, Vec<u8>, i32) {
     (out, err, rc)
 }
 
-/// Runs a `losat <subcommand>` with clean environment and `<RUN>` substitution against `root`,
-/// optionally wrapped by an executable prefix (such as `["taskset", "-c", "0"]`).
+/// Runs a `losat <subcommand>` with clean environment (plus `vars`) and `<RUN>` substitution
+/// against `root`, optionally wrapped by an executable prefix (such as `["taskset", "-c", "0"]`).
 fn run_losat_sub_prefixed(
     root: &Path,
     dir: &Path,
     prefix: &[&str],
+    vars: &[(&str, &str)],
     sub: &str,
     args: &[&str],
 ) -> (Vec<u8>, Vec<u8>, i32) {
@@ -876,7 +877,8 @@ fn run_losat_sub_prefixed(
     empty_home(&mut sub_cmd, &home);
     sub_cmd
         .env("NCBI_CONFIG_PATH", &home)
-        .env("BLAST_USAGE_REPORT", "false");
+        .env("BLAST_USAGE_REPORT", "false")
+        .envs(vars.iter().copied());
     if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
         sub_cmd.env("LOSAT_BLASTX_WORKER_LOG", log);
     }
@@ -890,7 +892,7 @@ fn run_losat_sub_prefixed(
 
 /// Runs a `losat <subcommand>` with clean environment and `<RUN>` substitution against `root`.
 fn run_losat_sub(root: &Path, dir: &Path, sub: &str, args: &[&str]) -> (Vec<u8>, Vec<u8>, i32) {
-    run_losat_sub_prefixed(root, dir, &[], sub, args)
+    run_losat_sub_prefixed(root, dir, &[], &[], sub, args)
 }
 
 /// Cross-program parity for non-ascending index offsets (`d_p4_nonasc_seq`, `d_p4_nonasc_hdr`,
@@ -1348,8 +1350,14 @@ fn nonasc_cross_program_parity() {
         ] {
             let mut args = base.to_vec();
             args.extend_from_slice(extra);
-            let got =
-                run_losat_sub_prefixed(&root, &d_seq, &["taskset", "-c", "0"], "blastp", &args);
+            let got = run_losat_sub_prefixed(
+                &root,
+                &d_seq,
+                &["taskset", "-c", "0"],
+                &[],
+                "blastp",
+                &args,
+            );
             let want = load_nonasc_expected(name);
             assert_eq!(got, want, "{name} under taskset -c 0");
         }
@@ -4151,8 +4159,35 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// `<label>.refusal`.
 #[test]
 fn descending_ambiguity_runs_parity() {
+    let (threads, ran) = pf_rows_parity("pf-descend", &[], |_| true);
+    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
+    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
+}
+
+/// `pf_rows.tsv`'s blastn rows again with every sequence that is not damaged traced on the ranges
+/// of its kept HSPs (`LOSAT_X_BNTBRANGEMIN=0`: the fixtures are shorter than the default's 1 Mi
+/// bases): the same NCBI results and refusals. A damaged sequence (runs that descend, or ambiguity
+/// data read past) takes the per-list path there as at the default, and the ranges decode the runs
+/// already read (`x_nucleotide_blastna_ranges_of`). NCBI's pad of the ranges stays (no
+/// `LOSAT_X_BNTBRANGEPAD`): the per-list path traces on NCBI's slices, which the pad would move.
+#[test]
+fn descending_ambiguity_runs_parity_on_ranges() {
+    let vars = [("LOSAT_X_BNTBRANGEMIN", "0")];
+    let (threads, ran) = pf_rows_parity("pf-descend-ranges", &vars, |program| program == "blastn");
+    assert_eq!(threads.len(), 141, "pf_rows.tsv blastn rows");
+    assert_rows_ran("descending_ambiguity_runs_parity_on_ranges", ran, &threads);
+}
+
+/// Runs the rows of `pf_rows.tsv` whose program `take` accepts, with `vars` set, in a scratch
+/// copy `scratch_name` of the fixtures, against NCBI's frozen results or the row's refusal.
+/// Returns the thread counts of the rows taken and the number that ran.
+fn pf_rows_parity(
+    scratch_name: &str,
+    vars: &[(&str, &str)],
+    take: fn(&str) -> bool,
+) -> (Vec<i64>, usize) {
     let base = fixtures().join("nonasc_xprog");
-    let root = scratch("pf-descend");
+    let root = scratch(scratch_name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
@@ -4165,6 +4200,9 @@ fn descending_ambiguity_runs_parity() {
         let [label, directory, count, program, args @ ..] = fields.as_slice() else {
             panic!("pf_rows.tsv: {line}");
         };
+        if !take(program) {
+            continue;
+        }
         let count: i64 = count.parse().unwrap();
         threads.push(count);
         // A `_refuse_` row has no NCBI results: NCBI reads past its data there (and so does
@@ -4178,7 +4216,7 @@ fn descending_ambiguity_runs_parity() {
         if !run.exists() {
             copy_tree(&base.join(directory), &run);
         }
-        let got = run_losat_sub(&root, &run, program, args);
+        let got = run_losat_sub_prefixed(&root, &run, &[], vars, program, args);
         if let Some(ncbi) = &ncbi {
             assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
         } else {
@@ -4193,7 +4231,6 @@ fn descending_ambiguity_runs_parity() {
         }
         ran += 1;
     }
-    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
-    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
+    (threads, ran)
 }

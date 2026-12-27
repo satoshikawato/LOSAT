@@ -644,7 +644,11 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // when a file was removed, as NCBI writes it. The RPS and LMDB files are removed by the name as
 // given, as NCBI removes them (`b\db.rps` in the working directory on Unix). The volumes of the
 // working directory that NCBI's removal takes for those an alias file names are kept too
-// (PD-LOSAT-NCBI-DEFECTS exception #2199-2, `delete_blast_db`). The files kept are absent to the
+// (PD-LOSAT-NCBI-DEFECTS exception #2199-2, `delete_blast_db`), and so are the files that NCBI's
+// restart of a volume missing there and beside its alias file finds along `BLASTDB` or the
+// registry's entry outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #2342,
+// `delete_blast_db`): the old alias file and the volumes beside it go, so a new database of one
+// volume is not hidden behind the old alias file. The files kept are absent to the
 // run's later look-ups of the name, as they are to NCBI's run (`create_alias_file`'s open); none
 // of them is a file the run writes ([`SearchPath::without_files`], `OutputFolder::removal`).
 /// `s_DeleteMakeprofileDb`: the RPS files of a database of the name (each extension of the

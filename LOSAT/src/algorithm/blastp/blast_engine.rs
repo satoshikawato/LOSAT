@@ -6865,8 +6865,9 @@ fn resolve_for_formats(
     }
     first.num_descriptions = shared.num_descriptions;
     first.num_alignments = shared.num_alignments;
-    // How the archives share the search of the call's first format at rounds, which the round
-    // driver checks or stops whatever their refusal (`BlastpArgs::archive_share`).
+    // How the archives share the search of the call's first format where it makes a PSSM of its
+    // subjects: checked at each round's boundary or stopped before the search, whatever their
+    // refusal (`BlastpArgs::archive_share`).
     first.archive_share = args.archive_share(&numbers);
     Ok(first)
 }
@@ -8253,6 +8254,13 @@ fn search_after_formatter(
             // one's run alone ended (`ReportOutputs::end_if_all_failed`; review RV2H-2 N8).
             outputs.end_if_all_failed()?;
         }
+    }
+    // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
+    // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
+    // is written, so that they write nothing of it: the caller runs them alone (`api::alone`), or
+    // the call fails where an archive fails it.
+    if args.archive_share == Some(crate::algorithm::blastp::args::ArchiveShare::Alone) {
+        psi_round::stop_archives(outputs, |_| true)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
     // psiblast's rounds of FASTA queries (`-num_iterations` other than 1): the round driver,

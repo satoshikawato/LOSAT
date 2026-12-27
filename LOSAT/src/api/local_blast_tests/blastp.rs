@@ -2171,7 +2171,8 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
 // write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8`, `.11`,
 // `db.hlb.bp.o2.b1.8` and `.11`, NCBI BLAST+ 2.17.0's bytes). A guard: the call did so before too,
 // for its checks go by each format's own reads (merge review a, sx S1). BLASTP's BLAST XML (outfmt
-// 5), whose scope NCBI's formatter keeps for the run, is written beside outfmt 0 as alone.
+// 5), whose scope NCBI's formatter keeps for the run, is written beside outfmt 0 as alone;
+// PSIBLAST cuts the hit lists of the two apart (`BlastpApp::list_cut`), so they share no search.
 #[test]
 fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
     let test = "the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids";
@@ -2189,7 +2190,11 @@ fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
             "-db",
             database.as_str(),
         ];
-        for formats in [["0", "8"], ["0", "11"], ["8", "0"], ["0", "5"]] {
+        let mut calls = vec![["0", "8"], ["0", "11"], ["8", "0"]];
+        if program == "blastp" {
+            calls.push(["0", "5"]);
+        }
+        for formats in calls {
             assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
         }
     }

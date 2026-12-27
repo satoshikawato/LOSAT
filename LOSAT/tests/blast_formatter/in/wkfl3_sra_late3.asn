@@ -20,7 +20,8 @@ Blast4-archive ::= {
               repr raw,
               mol aa,
               length 105,
-              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQD
+NLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
             }
           }
         }
@@ -40,7 +41,8 @@ Blast4-archive ::= {
             repr raw,
             mol aa,
             length 105,
-            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLWERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
           }
         },
         {
@@ -57,18 +59,15 @@ Blast4-archive ::= {
             repr raw,
             mol aa,
             length 105,
-            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLWEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLWEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
           }
         }
       },
       algorithm-options {
         {
           name "EvalueThreshold",
-          value cutoff e-value {
-            1,
-            10,
-            1
-          }
+          value cutoff e-value { 1, 10, 1 }
         },
         {
           name "MaskAtHash",
@@ -125,19 +124,11 @@ Blast4-archive ::= {
           },
           {
             id str "e_value",
-            value real {
-              334949016056841,
-              10,
-              -89
-            }
+            value real { 334949016056841, 10, -89 }
           },
           {
             id str "bit_score",
-            value real {
-              20452681218115,
-              10,
-              -11
-            }
+            value real { 20452681218115, 10, -11 }
           },
           {
             id str "num_ident",
@@ -153,11 +144,7 @@ Blast4-archive ::= {
           },
           {
             id str "hsp_percent_coverage",
-            value real {
-              1,
-              10,
-              2
-            }
+            value real { 1, 10, 2 }
           }
         },
         segs denseg {
@@ -200,19 +187,11 @@ Blast4-archive ::= {
           },
           {
             id str "e_value",
-            value real {
-              334949016056841,
-              10,
-              -89
-            }
+            value real { 334949016056841, 10, -89 }
           },
           {
             id str "bit_score",
-            value real {
-              20452681218115,
-              10,
-              -11
-            }
+            value real { 20452681218115, 10, -11 }
           },
           {
             id str "num_ident",
@@ -228,11 +207,7 @@ Blast4-archive ::= {
           },
           {
             id str "hsp_percent_coverage",
-            value real {
-              1,
-              10,
-              2
-            }
+            value real { 1, 10, 2 }
           }
         },
         segs denseg {
@@ -275,19 +250,11 @@ Blast4-archive ::= {
           },
           {
             id str "e_value",
-            value real {
-              334949016056841,
-              10,
-              -89
-            }
+            value real { 334949016056841, 10, -89 }
           },
           {
             id str "bit_score",
-            value real {
-              20452681218115,
-              10,
-              -11
-            }
+            value real { 20452681218115, 10, -11 }
           },
           {
             id str "num_ident",
@@ -303,11 +270,7 @@ Blast4-archive ::= {
           },
           {
             id str "hsp_percent_coverage",
-            value real {
-              1,
-              10,
-              2
-            }
+            value real { 1, 10, 2 }
           }
         },
         segs denseg {

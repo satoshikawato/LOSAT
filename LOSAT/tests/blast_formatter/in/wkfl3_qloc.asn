@@ -48,11 +48,7 @@ SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
       algorithm-options {
         {
           name "EvalueThreshold",
-          value cutoff e-value {
-            1,
-            10,
-            1
-          }
+          value cutoff e-value { 1, 10, 1 }
         },
         {
           name "MaskAtHash",
@@ -177,11 +173,7 @@ SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
       algorithm-options {
         {
           name "EvalueThreshold",
-          value cutoff e-value {
-            1,
-            10,
-            1
-          }
+          value cutoff e-value { 1, 10, 1 }
         },
         {
           name "MaskAtHash",

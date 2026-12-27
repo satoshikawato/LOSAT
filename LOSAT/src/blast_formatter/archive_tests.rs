@@ -2008,8 +2008,11 @@ fn the_fixture_archives_bioseqs_and_seq_aligns_expand_to_themselves() {
         assert_eq!(compact.len(), kept.len(), "{}", path.display());
         for (at, value) in kept.iter().enumerate() {
             let (ty, expanded) = compact.get(at).expect("a value kept");
+            // A real that is not a number (bit_nan.asn) equals none; its text is compared.
             assert!(
-                ty == value.ty && expanded == *value.value,
+                ty == value.ty
+                    && (expanded == *value.value
+                        || format!("{expanded:?}") == format!("{:?}", value.value)),
                 "{} value {at}",
                 path.display()
             );

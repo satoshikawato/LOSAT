@@ -1973,7 +1973,9 @@ fn setup_subjects(
 /// one at `at` (the id that `FindBestChoice` with `BestRank` picks): the first added that holds
 /// the id's handle, whatever place the id has in it, itself where no earlier one does. `added`
 /// holds the first Bioseq of each handle before `at`; the ones after it are never found, as the
-/// one at `at` holds the id.
+/// one at `at` holds the id. An id without a handle here (a `giim` id, `handle_key`) names no
+/// Bioseq of `added`: a sequence whose best id it is, is read from itself, where NCBI's scope
+/// finds none and ends the run (`Cannot resolve gim|5: unknown`, exit status 3).
 fn found_subject<'a>(
     added: &mut FxHashMap<HandleKey, usize>,
     bioseqs: &[Bioseq<'a>],

@@ -4,4 +4,7 @@
   singular forms, in outfmt 6, 7 and 10) and the organism report (outfmt 18, with `-html` too) now
   show, in each batch, the organism of the record that batch writes, instead of refusing the run
   (frozen NCBI BLAST+ 2.17.0 rows `db.hlb.ps.o2t.*`, `db.hlb.ps.o2tr.q12.nm`,
-  `db.hlb.ps.phi.o2t.*` and `db.hlb.bp.o2t.*`).
+  `db.hlb.ps.phi.o2t.*` and `db.hlb.bp.o2t.*`). With the default
+  prefetch too, the same reports of blastp (two or more query batches) and psiblast no longer refuse
+  a sequence that is `Unknown` in one batch and written with a record in a later one (rows
+  `db.hlb.bp.pv6*` and `db.hlb.ps.pv6*`).

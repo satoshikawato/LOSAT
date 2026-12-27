@@ -30,12 +30,9 @@
   LOSAT still refuses this in `-outfmt 17`. It also refuses a run where the sequence is `Unknown`
   in one query batch and written as itself in a later one: `tblastn` with `-outfmt 0` to `4`,
   `13` to `16`, `18` and every table; `tblastx` with `-outfmt 13` to `16`, `18` and every table;
-  `blastp` with `-outfmt 13` to `16`, `18` and tables with a taxonomy name (`ssciname`,
-  `scomname`, `sblastname`, `sskingdom` and their plural fields); `psiblast` with `-outfmt 18` and
-  those tables in a run of one iteration, and with `13` to `16` where `-num_iterations` is above 1;
-  `deltablast` with `-outfmt 13` to `16`. So `-outfmt 18` refuses such runs in `tblastn`,
-  `tblastx`, `blastp` and `psiblast` with one iteration, where v0.2.0 could write a wrong
-  report without a message. `psiblast` and `deltablast` also still refuse a sequence written as
+  `blastp` with `-outfmt 13` to `16`; `psiblast` with `-outfmt 13` to `16` where
+  `-num_iterations` is above 1; `deltablast` with `-outfmt 13` to `16`. So `-outfmt 18` refuses
+  such runs in `tblastn` and `tblastx`, where v0.2.0 could write a wrong report without a message. `psiblast` and `deltablast` also still refuse a sequence written as
   itself where the taxonomy database is damaged and only one of the two sequences' records asks
   for what is damaged.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment

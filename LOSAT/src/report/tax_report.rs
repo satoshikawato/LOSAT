@@ -404,10 +404,11 @@ pub trait TaxSubjects {
 }
 
 /// The record that NCBI's scope of a query's batch finds in a subject's place (`SeenSubjects`):
-/// a query's Bioseq (`report::query_bioseq`), or the record of another database sequence that the
-/// reports of that batch only write for the subject, whose Seq-align id it holds (a batch holder,
-/// line DBID hlb: `blast_engine::report_prep::HeldLetters::batch_holder`), with its definition
-/// lines as the report shows them (`ParsedSubject::tax_deflines`).
+/// a query's Bioseq (`report::query_bioseq`), or the record that the reports of that batch only
+/// write for the subject, whose Seq-align id it holds (a batch holder, line DBID hlb:
+/// `blast_engine::report_prep::HeldLetters::batch_holder`), with its definition lines as the
+/// report shows them (`ParsedSubject::tax_deflines`): another database sequence's record, or the
+/// subject's own where only an earlier batch's load registered it (the lookup alone fails).
 #[derive(Clone, Copy)]
 pub enum SeenRecord<'q> {
     Found(&'q crate::report::shown_bioseq::FoundBioseq),
@@ -494,8 +495,9 @@ impl HolderTaxLines {
 /// (`SeenRecords::of`). A query's Bioseq: such a subject's one line is the query record's
 /// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw. A batch holder: its
 /// lines are the holder's; the batch's scope already holds it (its own read earlier in the batch
-/// loaded it, and the subject's Seq-align id matches it weakly), so the subject's read finds it and
-/// reads its definition lines (`Step::Read`); that read throws where every load that looks a
+/// loaded it, and the subject's Seq-align id matches it weakly), or an earlier batch's load
+/// registered the subject's own record under its id, so the subject's read finds it and reads its
+/// definition lines (`Step::Read`); that read throws where every load that looks a
 /// positive taxid up throws and the holder's does, and meets a line without a Seq-id where the
 /// holder's walk does. Either way its Seq-align id, which `same` compares, and its name in LOSAT's
 /// refusals are its own (taxFormat.cpp:989-993 compares the Seq-aligns' ids), and so are the keys

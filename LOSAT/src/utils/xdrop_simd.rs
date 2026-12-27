@@ -3494,6 +3494,7 @@ mod kernel {
 
     // No NCBI counterpart: the kernel of `align_body32` for one trace layout (`NIB`: four-bit
     // codes, `LOSAT_X_DPNIBBLE`).
+    // Keep in step with `align_body_rows` and `xdrop_rows!` (x_xdrop_rows.rs).
     #[inline(always)]
     unsafe fn align_body32_rows<const TB: bool, const NIB: bool>(
         q: &RowSeq<'_>,

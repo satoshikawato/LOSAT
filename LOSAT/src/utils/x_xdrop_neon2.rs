@@ -362,7 +362,8 @@ struct Row {
 // The strict comparisons retain diagonal, column, row priority and keep gap
 // extensions on ties. A new best updates the threshold only for later lanes.
 // Each register pair keeps its running best and carry in a single register.
-// The row gap is item 2 of the file header, `hpm` item 3. Returns (drop mask, script).
+// The row gap is item 2 of the file header; `hpm` clears the first lane's diagonal (lanes of
+// `.0`). Returns (drop mask, script).
 // SAFETY: the enclosing NEON loop reserves a padded row and supplies the lane mask.
 macro_rules! neon_block {
     (

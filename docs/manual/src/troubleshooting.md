@@ -17,7 +17,7 @@ The pre-built Linux archive requires glibc 2.34 or later (for example, Rocky Lin
 Use one of these alternatives instead of the release archive ([System requirements](installation.md#system-requirements) gives the glibc version that Bioconda and `pylosat` need):
 
 - Install `losat` from [Bioconda](installation.md#bioconda).
-- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later and a linker ([Build from source](installation.md#build-from-source)).
+- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later (not 1.97.0) and a linker ([Build from source](installation.md#build-from-source)).
 - With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command. The system Python of the three systems above is older: see [Python older than 3.10](#python-older-than-310).
 
 ### Alpine Linux: `sh: losat: not found`

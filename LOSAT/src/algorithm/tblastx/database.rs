@@ -171,6 +171,7 @@ impl TblastxDatabase {
             name,
             list,
             mask,
+            crate::seqdb::SearchProfiles::None,
             diagnostics,
             app.name(),
             app.ncbi_name(),
@@ -702,7 +703,7 @@ pub(crate) fn read_ordinals(
         None => shared::one_by_one_query_reads(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),
-            loads,
+            loads.merged(),
             joins_copies,
             false,
         )
@@ -713,14 +714,14 @@ pub(crate) fn read_ordinals(
 }
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by
-/// ordinal id) reads (`QueryGroup::read_order` of the rows' hits as the writer reads them,
-/// `reading`; a subject with parsed Seq-ids, `parsed` of its key, joins the hit before as the
-/// writer joins it, `db_subject::joins_in_hit`;
-/// the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
+/// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
+/// of the rows' hits as the writer reads them, `reading`; a subject with parsed Seq-ids, `parsed`
+/// of its key, joins the hit before as the writer joins it, `db_subject::joins_in_hit`; the
+/// rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
 /// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
 /// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
-/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`
-/// and `hit_loads`, and of a `-subject` record by its index
+/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`,
+/// `hit_loads` and `refuse_joined_hits`, and of a `-subject` record by its index
 /// (`blast_engine::run_impl::write_tblastx_outputs`'s reads of the records).
 pub(crate) fn pairwise_read_order<'h, 'p>(
     ordered: impl IntoIterator<Item = &'h TblastxHsp>,
@@ -1259,7 +1260,14 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(
+        &shown,
+        prefetch_format(formats),
+        limit,
+        crate::report::hit_sort::ReportSort::default(),
+    )
+    .titles
+        == shared::TitleReads::Prefetched
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1269,12 +1277,18 @@ pub(crate) fn titles_prefetched(
 /// `queries` queries, numbered from 0) of a run of the first format `format` prefetches
 /// (`shared::BatchPrefetch::of`): `spans` are the
 /// queries of each batch, whose Seq-aligns `seq_aligns_of` counts and whose prefetch fails where
-/// one of their subjects' lookup throws on the id (`titles`). The one producer of the prefetch
-/// that the reports' loads read (`hit_loads`; `reported_subjects`; `run_impl`'s reads of a batch,
-/// one batch with `spans` empty).
+/// one of their subjects' lookup throws on the id (`titles`) and the batch's scope does not find
+/// it as a query (`seen`, numbered as the hits' query index;
+/// `shared::BatchPrefetch::prefetch_fails_in`). The one producer of the prefetch that the reports'
+/// loads read (`hit_loads`; `reported_subjects`; `run_impl`'s reads of a batch, one batch with
+/// `spans` empty).
 pub(crate) fn batches_prefetch(
     format: shared::PrefetchFormat,
-    (ordered, titles): (&[TblastxHsp], &DatabaseTitles),
+    (ordered, titles, seen): (
+        &[TblastxHsp],
+        &DatabaseTitles,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
     queries: usize,
     spans: &[std::ops::Range<usize>],
 ) -> shared::BatchPrefetch {
@@ -1284,11 +1298,13 @@ pub(crate) fn batches_prefetch(
         0,
         spans,
         |span| seq_aligns_of(query_hits(ordered, span)),
-        |span| {
-            shared::BatchPrefetch::prefetch_fails_among(
-                query_hits(ordered, span)
+        |span: std::ops::Range<usize>| {
+            shared::BatchPrefetch::prefetch_fails_in(
+                query_hits(ordered, span.clone())
                     .iter()
-                    .map(|hsp| titled_parsed(titles, hsp.hit.s_idx as usize)),
+                    .map(|hsp| (hsp.hit.s_idx, titled_parsed(titles, hsp.hit.s_idx as usize))),
+                std::convert::identity,
+                (seen, span),
             )
         },
     )
@@ -1298,11 +1314,13 @@ pub(crate) fn batches_prefetch(
 /// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches
 /// prefetch the subjects for the first format, as NCBI's prefetch asks it (`prefetch_format`), at
 /// the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
-/// review 3 of line RG-KB item 9b-2, R3-L2).
+/// review 3 of line RG-KB item 9b-2, R3-L2); a pairwise report sorts the hits by the run's `sort`
+/// (`ParsedShown::sorted_pairwise`; the titles alone read none, `titles_prefetched`).
 pub(crate) fn parsed_shown(
     formats: &[super::report::TblastxOutputFormat],
     prefetch_format: shared::PrefetchFormat,
     limit: Option<i32>,
+    sort: crate::report::hit_sort::ReportSort,
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
@@ -1315,6 +1333,7 @@ pub(crate) fn parsed_shown(
         ),
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats.iter().any(|format| format.is_structured_xml()),
         joined: pairwise
             || formats
@@ -1477,7 +1496,7 @@ pub(crate) fn reported_subjects(
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
     ordinals.dedup();
-    let prefetch = batches_prefetch(format, (ordered, titles), queries, spans);
+    let prefetch = batches_prefetch(format, (ordered, titles, seen), queries, spans);
     // What the batches read of each subject (`prefetch`: a batch whose Seq-aligns outnumber a
     // positive `PRE_FETCH_SEQS_LIMIT` reads nothing of them before its reports, which read them
     // one by one; `shared::BatchReads::shown`); where the prefetch fails, the batch writes
@@ -1721,12 +1740,22 @@ pub(crate) fn reported_subjects(
                 .map(|hsp| hsp.hit.s_idx)
                 .collect();
             ranks.dedup();
+            // A pairwise report that sorts the hits reads them in the order of its sort
+            // (`pairwise_read_order`, by rank).
+            let sorted = || -> Result<_> {
+                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                    pairwise_read_order(
+                        &ordered[start..end],
+                        |rank| parsed.get(rank).and_then(Option::as_deref),
+                        reading,
+                    )
+                }))
+            };
             shared::refuse_joined_hits(
                 q_idx as usize,
-                ranks.iter().map(|&rank| {
-                    let subject = parsed[rank as usize].as_deref()?;
-                    Some((ordinals[rank as usize], subject))
-                }),
+                ranks.iter().map(|&rank| rank as usize),
+                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                sorted,
                 database.db.oid_map(),
                 database.program,
             )?;

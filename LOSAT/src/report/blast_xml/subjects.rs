@@ -117,7 +117,7 @@ pub struct SubjectNames {
     /// without a Seq-id (`of_parsed`). Outfmt 5 writes `Hit_len` 0.
     pub defline_thrown: bool,
     /// NCBI's scope gets no Bioseq for the database sequence
-    /// (`ParsedSubject::scope_finds_none`): the names are the `catch`'s (`of_unknown`), and so is
+    /// (`ParsedSubject::empty_handle`): the names are the `catch`'s (`of_unknown`), and so is
     /// each `Hsp` (`writer::write_caught_hsp`).
     pub unloaded: bool,
     /// The exception that NCBI's lookup of the database sequence's Seq-align id throws where its
@@ -126,7 +126,8 @@ pub struct SubjectNames {
     pub lookup_throws: Option<crate::ncbi_exception::NcbiException>,
     /// The length that the `Hit` of XML2 and JSON writes in place of the record's own
     /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
-    /// Bioseq's build throws (`of_thrown`, `ParsedSubject::given_length`); `None` for the others.
+    /// Bioseq's build throws (`of_thrown`) or the scope gets no Bioseq of it for the id
+    /// (`of_parsed`; `ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
 }
 
@@ -440,8 +441,14 @@ impl SubjectNames {
     pub fn of_parsed(subject: &ParsedSubject, taxonomy: &[HitTaxonomy]) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
         // An empty Bioseq handle throws at the first read of the `Hit`: the `catch`'s names.
-        if subject.scope_finds_none() {
-            return Self::of_unloaded(subject.alignment_fasta());
+        // XML2 and JSON write the length that `GetSequenceLength` reads by the Seq-align id: that
+        // of the sequence the lookup gives (`ParsedSubject::given_length`; the record's own
+        // where it gives this one).
+        if subject.empty_handle() {
+            return SubjectNames {
+                given_length: subject.given_length(),
+                ..Self::of_unloaded(subject.alignment_fasta())
+            };
         }
         let mut descriptions = subject.hit_descriptions();
         let lineless = subject

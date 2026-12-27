@@ -88,12 +88,16 @@ mod blastn_query_scan_par;
 mod blastn_query_stream;
 #[path = "../blastn_report_stream.rs"]
 mod blastn_report_stream;
+#[path = "../blastn_seed_bound.rs"]
+mod blastn_seed_bound;
 #[path = "../blastn_seed_piece.rs"]
 mod blastn_seed_piece;
 #[path = "../blastn_sort_in_place.rs"]
 mod blastn_sort_in_place;
 #[path = "../blastn_strand.rs"]
 mod blastn_strand;
+#[path = "../blastn_subject_pack_par.rs"]
+mod blastn_subject_pack_par;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]

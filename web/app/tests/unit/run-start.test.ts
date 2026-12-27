@@ -49,8 +49,8 @@ import {
   RUN_FILES_STREAM,
   type AbiExports,
   type FileLoader,
-  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
+import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
 
 /** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
 function words(argv: string): string[] {

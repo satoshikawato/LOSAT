@@ -415,7 +415,7 @@ fn bioseq_values(ids: &[&[&str]]) -> Vec<crate::report::serial::asn_types::Value
     titled_bioseq_values(&bioseqs)
 }
 
-/// The values of one Bioseq for each list of Seq-ids, its descriptors and its four letters (in
+/// The values of one Bioseq for each list of Seq-ids, its descriptors and its letters (in
 /// the archive's text).
 fn titled_bioseq_values(
     bioseqs: &[(&[&str], &str, &str)],
@@ -429,9 +429,10 @@ fn titled_bioseq_values(
             format!("descr {{ {descr} }}, ")
         };
         let text = format!(
-            "Bioseq ::= {{ id {{ {} }}, {descr}inst {{ repr raw, mol na, length 4, seq-data \
-             iupacna \"{letters}\" }} }}",
-            ids.join(", ")
+            "Bioseq ::= {{ id {{ {} }}, {descr}inst {{ repr raw, mol na, length {}, \
+             seq-data iupacna \"{letters}\" }} }}",
+            ids.join(", "),
+            letters.len()
         );
         let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
         assert!(posts.is_empty(), "{posts:?}");
@@ -701,6 +702,79 @@ fn an_error_object_adds_the_queries_of_the_object_before_it_again() {
     store.add(&[]);
     store.readd();
     assert_eq!(store.starts, [0, 1, 1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1473-1486, 1629-1635
+/// Review 9 M-1, cells `c4a` and `c1a` (NCBI BLAST+ 2.17.0 rc 0; the length changes with the
+/// heap's settings): of an id that two objects hold, the `catch` shows the length that the whole
+/// first data source gives, here by address, not that of the Bioseq that a lookup touched there.
+#[test]
+fn the_length_of_a_conflict_is_the_whole_first_data_sources() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let [v, w, x] = ["local str \"V\"", "local str \"W\"", "local str \"X\""];
+    let values = titled_bioseq_values(&[
+        (&[w, x], "", "ACGT"),
+        (&[v, x], "", "ACGTACGT"),
+        (&[x], "", "ACGT"),
+    ]);
+    let [a, b, own] = [0, 1, 2].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
+    let [id_v, id_x] = [b, own].map(|bioseq| bioseq.ids().next().unwrap());
+    let mut store = EarlierStore::default();
+    store.add(&[a, b]);
+    let (found, _) = store.found([id_v, id_x], []);
+    let (earlier, loaders) = (found.queries(&[]), LoaderRun::default());
+    let (own, touched) = ([own], TouchedBioseqs::default());
+    let sources = ScopeSources::new(&store, &earlier, (&own, 2), &loaders, [], touched);
+    let touching = sources.look_up(&OwnKeys::of(id_v), id_v);
+    assert_eq!(touching, Some(SourceFinds::One(QueryPick::One(1))));
+    let keys = OwnKeys::of(id_x);
+    let [first, _] = sources.single_finds(&keys, id_x);
+    assert_eq!(first, Some((1, SourcePick::One(1))));
+    let conflict = SourceFinds::Conflict {
+        first: 0,
+        by_address: true,
+    };
+    assert_eq!(sources.later_finds(&keys, id_x), Some(conflict));
+    let (ids, kept) = (ScopeIds::default(), KeptAnswers::default());
+    let scope = QueryScope::new(Some(&sources), &ids, &kept, true);
+    assert!(scope.query_lookup(Some(id_x), None).shown().is_err());
+    assert!(scope.query_lookup(None, Some(id_x)).conflicted);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
+/// Review 9 M-9, cells `m9a` and `f_l82_142_min` (NCBI BLAST+ 2.17.0 rc 0, twice): the lookup of
+/// a held report's `-subject` location asks the later objects' query Bioseqs before the two
+/// copies of the `-subject` Bioseqs, and reads what the scope bound its handle to.
+#[test]
+fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    use crate::seqid::relation::Finds;
+    let [w, x, y] = ["local str \"W\"", "local str \"X\"", "local str \"Y\""];
+    let values = bioseq_values(&[&[w, x], &[x], &[y]]);
+    let [own, id_x, id_y] = [0, 1, 2].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
+    let [id_x, id_y] = [id_x, id_y].map(|bioseq| bioseq.ids().next().unwrap());
+    let store = EarlierStore::default();
+    let (earlier, loaders) = (EarlierQueries::default(), LoaderRun::default());
+    let (own, touched) = ([own], TouchedBioseqs::default());
+    let sources = ScopeSources::new(&store, &earlier, (&own, 0), &loaders, [], touched);
+    let (ids, mut bindings) = (ScopeIds::default(), ScopeBindings::default());
+    let unbound = KeptAnswers::default();
+    let scope = QueryScope::new(Some(&sources), &ids, &unbound, true);
+    assert!(!scope.query_lookup(None, Some(id_x)).conflicted);
+    assert!(scope.query_lookup(None, Some(id_y)).conflicted);
+    assert_eq!(scope.answer(id_y), None);
+    let binds = bindings.single_binds([id_x, id_y], &scope);
+    bindings.bind(binds);
+    let key = ScopeHandle::of(id_y).unwrap();
+    bindings.answers.keep(&key, &Ok(Some(Finds::One(1))));
+    let scope = QueryScope::new(Some(&sources), &ids, &bindings.answers, true);
+    let bound = FlushedQuery::Query(SourceFinds::One(QueryPick::One(0)));
+    assert_eq!(scope.answer(id_x), Some(bound));
+    assert_eq!(scope.answer(id_y), Some(FlushedQuery::Subject(Some(1))));
+    assert!(!scope.query_lookup(None, Some(id_y)).conflicted);
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:

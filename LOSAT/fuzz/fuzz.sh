@@ -29,11 +29,13 @@ unpack)
     command=$1
     shift
     export RUSTC_BOOTSTRAP=1
-    export RUSTFLAGS="--cfg losat_fuzz ${RUSTFLAGS:-}"
+    # The search code that no target reaches is dead code in this build.
+    export RUSTFLAGS="--cfg losat_fuzz -Adead_code -Aunused_imports ${RUSTFLAGS:-}"
     case "$command" in
-    # The prebuilt cargo-fuzz is a musl program and would build for its own target.
+    # The prebuilt cargo-fuzz is a musl program and would build for its own target. Without
+    # --strip-dead-code cargo-fuzz has rustc generate code for every function of LOSAT.
     build | check | run | tmin | cmin | coverage)
-        set -- --target x86_64-unknown-linux-gnu --codegen-units 16 "$@"
+        set -- --target x86_64-unknown-linux-gnu --codegen-units 16 --strip-dead-code "$@"
         ;;
     esac
     exec cargo fuzz "$command" --fuzz-dir "$fuzz" "$@"

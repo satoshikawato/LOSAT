@@ -45,10 +45,10 @@ doc = false
 bench = false
 
 # Fast code with the checks of a debug build (cargo-fuzz builds in release), and a small build: no
-# LTO, line tables only.
+# LTO (`false` would still run it over the codegen units of a crate), line tables only.
 [profile.release]
 opt-level = 3
-lto = false
+lto = "off"
 codegen-units = 16
 debug = "line-tables-only"
 debug-assertions = true

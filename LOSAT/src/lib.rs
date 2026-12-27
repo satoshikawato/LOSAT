@@ -54,7 +54,13 @@ pub(crate) mod report;
 pub(crate) mod stats;
 
 // NCBI api/, blastinput/ and core/ layers.
+#[cfg(not(losat_fuzz))]
 pub mod api;
+// The fuzz targets' build exports `fuzz_entry` alone (as `main_entry`, `write_reach_report` and
+// `web_adapter` below): rustc generates code for what a crate exports, so the readers' targets
+// would otherwise hold every search.
+#[cfg(losat_fuzz)]
+pub(crate) mod api;
 pub(crate) mod blastinput;
 pub(crate) mod core;
 // NCBI objtools/blast/seqdb_reader (CSeqDB): reader of BLAST database volumes.
@@ -130,12 +136,14 @@ pub(crate) mod web_v1_argv;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:332-349: shared string-valued filtering arguments.
 pub(crate) mod cli;
 // The body of the `losat` binary (`src/main.rs`): the one item of this crate that the binary names.
+#[cfg(not(losat_fuzz))]
 #[doc(hidden)]
 pub use cli::main_entry::main_entry;
 // No NCBI counterpart: the sides that the conditional switches took (`LOSAT_X_REACH`), written
 // into its directory. The command line writes them at a run's end (`utils::xexit::write`); a
 // process that searches through `api` writes none, so the tests of a switch whose rule only the
 // library's calls reach (LOSAT_X_PSIARCH: several formats of one call) write them with this.
+#[cfg(not(losat_fuzz))]
 #[doc(hidden)]
 pub use utils::xreach::write_report as write_reach_report;
 
@@ -144,6 +152,7 @@ mod record;
 
 // The engine items that LOSAT Web's adapter (`web/adapter`) names: one hidden façade, outside the
 // public API (web_adapter.rs).
+#[cfg(not(losat_fuzz))]
 #[doc(hidden)]
 pub mod web_adapter;
 

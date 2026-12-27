@@ -1937,3 +1937,72 @@ fn an_id_that_no_bioseq_holds_gives_its_hsp_no_letters() {
         );
     }
 }
+
+/// An archive of one query and three hits whose first and last are one `-subject` Bioseq of the ids
+/// `lcl|AbC1` and `gb|AB000013.1|`, the last by the id `third`; the query a Bioseq of the request,
+/// or a location on a fourth `-subject` Bioseq (`located`).
+fn one_bioseq_in_two_hits(third: &str, located: bool) -> Vec<u8> {
+    let text = String::from_utf8(archive_of("d75_lcs")).unwrap();
+    let subject = |ids: &str, letters: &str| {
+        let letters = letters.repeat(70);
+        format!(
+            "{{ id {{ {ids} }}, inst {{ repr raw, mol dna, length 280, \
+             seq-data ncbi2na '{letters}'H }} }}"
+        )
+    };
+    let subjects = [
+        subject(
+            "local str \"AbC1\", genbank { accession \"AB000013\", version 1 }",
+            "1B",
+        ),
+        subject("local str \"other\"", "27"),
+        subject("local str \"Query_1\"", "E4"),
+    ]
+    .join(", ");
+    let queries = text.find("queries bioseq-set").unwrap();
+    let database = "subject database \"in/db/d75_lc\"";
+    let at = text.find(database).unwrap();
+    let queries = if located {
+        "queries seq-loc-list { whole local str \"Query_1\" },\n"
+    } else {
+        &text[queries..at]
+    };
+    let head = &text[..text.find("queries bioseq-set").unwrap()];
+    let results = text[at + database.len()..].replace("local str \"abc1\"", third);
+    format!("{head}{queries}subject sequences {{ {subjects} }}{results}").into_bytes()
+}
+
+/// With query locations on the `-subject` Bioseqs the order of all lookups decides which Bioseq a
+/// shared id finds (`OwnHandleFinds::locations`), so two reports that a request of query Bioseqs
+/// writes are refused: one Bioseq in two hits of which the query-anchored report shows one
+/// (`hits_as_shown`), and one under two texts of one Seq-id handle with `SR` (`Slots::slot_of`).
+#[test]
+fn query_locations_refuse_one_bioseq_in_two_hits_or_under_two_names() {
+    let anchored = [
+        "-outfmt",
+        "1",
+        "-num_descriptions",
+        "1",
+        "-num_alignments",
+        "1",
+    ];
+    let accession = "genbank { accession \"AB000013\", version 1 }";
+    for (third, words, refusal) in [
+        (
+            accession,
+            &anchored[..],
+            "a query with one subject Bioseq in two hits",
+        ),
+        (
+            "local str \"abc1\"",
+            &["-outfmt", "17 SR"][..],
+            "a subject named by two Seq-ids with the subjects as the references (SR)",
+        ),
+    ] {
+        let (status, _, err) = run_on(&one_bioseq_in_two_hits(third, false), words);
+        assert_eq!(status, 0, "{words:?} {err}");
+        let (status, _, err) = run_on(&one_bioseq_in_two_hits(third, true), words);
+        assert_eq!(status, 1, "{words:?} {err}");
+        assert!(err.contains(refusal), "{words:?} {err}");
+    }
+}

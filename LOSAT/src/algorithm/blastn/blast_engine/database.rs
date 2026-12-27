@@ -1373,7 +1373,8 @@ fn block_subject<'a>(
 /// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
 /// Whether the block stopped at a negative length is returned; the first read error ends the block.
 /// The one loop over a block's sequences, for one thread, the rounds and the window
-/// (`x_db_stream.rs`): a function of its own keeps the registers of its callers out of the loop.
+/// (`x_db_stream.rs`). The compiler decides on inlining it: `#[inline(never)]` cost 7 instructions
+/// per sequence.
 fn search_block<T, R>(
     database: &BlastnDatabase,
     range: BlockRange,

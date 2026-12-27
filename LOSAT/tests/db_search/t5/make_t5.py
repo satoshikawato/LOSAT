@@ -858,7 +858,7 @@ def thr_main():
     `BATCH_SIZE=1`: `thr_qm` (`lcl|qc` hd0 and the first 70 letters of hd1, then x001 hd1: qc's report does not find
     x001, x001's does), `thr_qyr` (`thr_qy` reversed) and `thr_qr` (`thr_q` reversed); `thr_qbig` (x001 hd1, 100
     fillers of 120 letters, `lcl|qb` hd1: two batches at blastp's default batch size, x001 in the first, qb in the
-    second)."""
+    second). `thr_nqyr.fna` (`thr_nqy` reversed; line RG-KB, PR #2070, review rv115)."""
     here = os.path.join("tests", "db_search", "t5")
     (p0, p1, _), (_, n1, _) = header_letters()
     fillers = [(f"lcl|f{at:03} filler", lcg_protein(1000 + at)) for at in range(100)]
@@ -871,6 +871,7 @@ def thr_main():
         "thr_qd.faa": [("gb|DUP00005.1| dup query", p0), ("lcl|qb query B", p0)],
         "thr_nq.fna": [("lcl|qa query A", n1[:60]), ("gnl|PIG|x001 other query", n1)],
         "thr_nqy.fna": [("lcl|qb query B", n1), ("gnl|PIG|x001 other query", n1)],
+        "thr_nqyr.fna": [("gnl|PIG|x001 other query", n1), ("lcl|qb query B", n1)],
         "thr_qm.faa": [("lcl|qc chimera", p0 + p1[:70]), ("gnl|PIG|x001 other query", p1)],
         "thr_qyr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qb query B", p1)],
         "thr_qr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qa query A", p0)],

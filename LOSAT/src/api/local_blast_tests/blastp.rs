@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
@@ -16,6 +15,7 @@ use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
+use crate::lib_child_support;
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";

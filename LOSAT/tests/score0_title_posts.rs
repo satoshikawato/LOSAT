@@ -35,6 +35,7 @@ struct Case {
     outfmt: &'static str,
     environment: &'static [(&'static str, &'static str)],
     subjects: Vec<(String, &'static str)>,
+    /// The letters of the records `Q1`, `Q2`, ..., or a whole record (`>` first).
     queries: Vec<String>,
 }
 
@@ -122,7 +123,10 @@ impl Case {
         let query = dir.join("q.fa");
         let mut text = String::new();
         for (i, letters) in self.queries.iter().enumerate() {
-            text.push_str(&format!(">Q{}\n{letters}\n", i + 1));
+            match letters.starts_with('>') {
+                true => text.push_str(letters),
+                false => text.push_str(&format!(">Q{}\n{letters}\n", i + 1)),
+            }
         }
         std::fs::write(&query, text).unwrap();
         query
@@ -1103,6 +1107,19 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         let name = format!("found_title_{program}");
         check_two_volumes(&name, &case, &second, rows, (0, 17, "zeroQ?QZP"), None);
     }
+    // The query has the Seq-align id of a subject of two ids, not its display id.
+    let id = "gi|123|gb|AAA00001.1|";
+    let case = Case {
+        program: "blastx",
+        options: SCOPED_TBLASTN.1,
+        outfmt: "6 qseqid",
+        environment: &[],
+        subjects: vec![own("x0 f", "GG"), own(&format!("{id} zeroQZQZP"), "GG")],
+        queries: vec![format!(">gi|123\n{genes}\n")],
+    };
+    let second = [own("y0 f", "GG"), own(&format!("{id} cleanD"), protein)];
+    let posts = (0, 17, "zeroQ?QZP");
+    check_two_volumes("found_gi_blastx", &case, &second, &["gi|123"], posts, None);
 }
 
 // Q2's batch loads nothing of its `dup`, whose lookup gives x257 of x1's slot, so x1's title posts

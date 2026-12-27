@@ -2878,3 +2878,95 @@ fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
         }
     }
 }
+
+// Review 3 of PR #2201, G3 (exit 0 -> 1 at the defaults): a sequence whose Seq-align id gives
+// another sequence of an earlier volume (`Q1` in both), reported under `-parse_deflines` by the
+// query Q1x, whose scope finds no query for the id, so that the other sequence is loaded, and by
+// the query Q1, whose scope finds Q1 itself, so that nothing is loaded. In two blocks, in either
+// order, each block asks its own queries' scopes (`BlastpDatabase::finds_after_calls`) and writes
+// the rows of NCBI BLAST+ 2.17.0 (run 2026-12-27), as the search of all queries does.
+#[test]
+fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
+    let dir = test_dir("g3");
+    for (volume, records) in [
+        (
+            "v0",
+            ">x0 f\nGG\n>x1 clean\nGGGGGSGGGGKKIHGLDDDG\n>Q1 cleanC\nGG\n",
+        ),
+        ("v1", ">y0 f\nGG\n>Q1 cleanD\nHCDWNNHCWKDE\n"),
+    ] {
+        let input = write_file(&dir, &format!("{volume}.faa"), records);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        let _files = run_files(&mut command);
+        let made = command
+            .args(["makeblastdb", "-dbtype", "prot", "-parse_seqids"])
+            .args(["-blastdb_version", "4", "-in"])
+            .arg(&input)
+            .arg("-out")
+            .arg(dir.join(volume))
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            made.status.success(),
+            "makeblastdb: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
+    let db = format!("{} {}", dir.join("v0").display(), dir.join("v1").display());
+    let db = [OsStr::new("-db"), OsStr::new(&db)];
+    let mut state = 0x2201_0003_u64;
+    let filler: String = (0..70)
+        .map(|n| format!(">f{n}\n{}\n", random_protein(&mut state, 1000)))
+        .collect();
+    let [other, own] = ["Q1x", "Q1"].map(|id| format!(">{id}\nHCDWNNHCWKDE\n"));
+    let titles = "6 qseqid sseqid evalue stitle";
+    let rows = [
+        (
+            titles,
+            "Q1x\tQ1\t6.33e-09\tcleanC\n",
+            "Q1\tQ1\t6.33e-09\tN/A\n",
+        ),
+        (
+            "6",
+            "Q1x\tQ1\t0.000\t12\t12\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
+            "Q1\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
+        ),
+    ];
+    for own_last in [true, false] {
+        let order = |a: &str, b: &str, between: &str| match own_last {
+            true => format!("{a}{between}{b}"),
+            false => format!("{b}{between}{a}"),
+        };
+        let query = write_file(
+            &dir,
+            &format!("q{own_last}.faa"),
+            &order(&other, &own, &filler),
+        );
+        for (spec, other_row, own_row) in rows {
+            let mut args = outfmt(spec).to_vec();
+            args.extend(["-parse_deflines", "-seg", "no"].map(OsString::from));
+            for (vars, blocks) in [
+                (&[][..], true),
+                (&[("LOSAT_X_BPQBLOCK", "1")][..], true),
+                (&[SWITCH_OFF][..], false),
+            ] {
+                let run = blastp(&query, &db, 1, vars, &os(&args));
+                let what = format!("own query last: {own_last}, outfmt {spec}, {vars:?}");
+                assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
+                assert_eq!(run.stderr, "", "{what}");
+                assert_eq!(
+                    String::from_utf8_lossy(&run.stdout),
+                    order(other_row, own_row, ""),
+                    "{what}"
+                );
+                assert_eq!(
+                    run.searches > 1,
+                    blocks,
+                    "{what}: {} searches",
+                    run.searches
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

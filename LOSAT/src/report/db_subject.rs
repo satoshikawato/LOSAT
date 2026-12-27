@@ -857,17 +857,14 @@ impl<'k> HeldId<'k> {
 
 /// The keys of a subject's Seq-align id ([`ScopeWalk`]): its handle, the keys of the ids that
 /// NCBI's scope takes for it (`defline_set::scope_keys`) and matches weakly
-/// (`id_scope::weak_keys`), and its place in `CSeq_id_Handle`'s order (`order`,
-/// `mask_handle_order` of `mask_handle_packed`; handles of the same place but different keys are
-/// ordered by their info's address, which LOSAT does not know). `packs`: whether an accession alone
-/// that it finds is packed. It finds one by the accession only (a name finds ids with a name), so
-/// this is whether its own accession packs, asked here once and not of each id that a scope holds.
+/// (`id_scope::weak_keys`). `packs`: whether an accession alone that it finds is packed. It finds
+/// one by the accession only (a name finds ids with a name), so this is whether its own accession
+/// packs, asked here once and not of each id that a scope holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdKeys {
     handle: Option<HandleKey>,
     scope: Vec<u64>,
     weak: Vec<u64>,
-    order: u64,
     packs: bool,
 }
 
@@ -882,7 +879,6 @@ impl IdKeys {
             handle: handle_key(id),
             scope,
             weak,
-            order: mask_handle_order(mask_handle_packed(id)),
             packs: id.textseq().is_none_or(|text| {
                 (text.accession.as_ref()).is_some_and(|accession| {
                     crate::seqid::mask_handle::textseq_packed_split(accession).is_some()
@@ -1633,9 +1629,9 @@ struct IdMatch {
 
 impl IdMatch {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880 (`x_GetSeqMatch`)
-    /// What the scope gives of the ids `ids` that match one Seq-align id (`keys`), and whether it surely
-    /// holds one of them (not only a failed prefetch's load): the sequence of the id at which its
-    /// walk of the matching ids ends (`relation::weak_match_ends_of`: the highest version of one
+    /// What the scope gives of the ids `ids` that match one Seq-align id (`keys`), and whether it
+    /// surely holds one of them (not only a failed prefetch's load): the sequence of the id at which
+    /// its walk of the matching ids ends (`relation::weak_match_ends_of`: the highest version of one
     /// tree, an unpacked id, as one with a name, after a packed one). `Unknown` where the walk may
     /// end at ids that give other sequences: where the addresses of the ids' records order them
     /// (`gb|X.1|` and `ref|X.1|`), or as the failed prefetch loaded.

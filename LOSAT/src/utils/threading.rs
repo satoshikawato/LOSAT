@@ -1348,7 +1348,7 @@ impl<'a> XHelpers<'a> {
         }
     }
 
-    /// The tests' helpers whose `top_up` takes nothing (only `push` gives them a token).
+    /// The tests' helpers whose `top_up` takes nothing (only `force` gives them a token).
     #[cfg(test)]
     pub(crate) fn held(idle: &'a XIdle) -> Self {
         let mut helpers = XHelpers::new(idle);

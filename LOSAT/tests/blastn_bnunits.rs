@@ -925,3 +925,36 @@ fn the_claim_takes_the_chunks_after_a_full_batch() {
     let (masked, _) = check(&search, &[2], None, 2);
     assert!(masked != unmasked, "the masks change nothing");
 }
+
+/// A chunk whose gapped loop takes its initial hits in more than one piece
+/// (`prelim_hsp_list::x_give_back_hits`: 65,536 at a time): a query of 30 copies of a 200-letter
+/// unit and a subject of 2,300, each copy followed by 50 pseudo-random letters, so that every pair
+/// of copies is an HSP of its own (69,000, which the report's lines show). Catches a hit lost, read
+/// twice or taken out of order where one piece ends and the next begins.
+#[test]
+fn more_initial_hits_than_the_gapped_loop_takes_at_once() {
+    let mut state: u32 = 2_026;
+    let mut random = |n: usize| -> String {
+        (0..n)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12345) & 0x7fff_ffff;
+                b"ACGT"[((state >> 16) & 3) as usize] as char
+            })
+            .collect()
+    };
+    let unit = random(200);
+    let mut copies = |n: usize| -> String { (0..n).map(|_| unit.clone() + &random(50)).collect() };
+    let (query, subject) = (
+        subject_file(&[("copies30", copies(30))]),
+        subject_file(&[("copies2300", copies(2_300))]),
+    );
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &["-task", "megablast", "-dust", "no"],
+        env: &[],
+    };
+    let (expected, _) = check_unclaimed(&search, &[2], Some(1), 1);
+    let lines = expected.iter().filter(|&&byte| byte == b'\n').count();
+    assert!(lines > 65_536, "{lines} HSPs");
+}

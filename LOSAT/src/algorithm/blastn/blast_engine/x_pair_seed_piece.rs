@@ -334,6 +334,18 @@ pub(super) struct Store {
 }
 
 impl Store {
+    /// The tests' way to a store that holds memory, and to what it holds.
+    #[cfg(test)]
+    pub(super) fn room_for_test(&mut self) {
+        self.seeds.reserve(1_000);
+        self.pos.reserve(1_000);
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity_for_test(&self) -> usize {
+        self.seeds.capacity() + self.pos.capacity()
+    }
+
     /// The regions of `slots` slots of `len` seeds each (the buffers allocated anew when they
     /// are too small).
     #[allow(clippy::type_complexity)]

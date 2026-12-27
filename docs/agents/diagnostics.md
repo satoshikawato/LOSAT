@@ -1836,7 +1836,8 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
+  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and as the merge of the
+  folded strips fills them (`x_pair_seed_part.rs`, also with `LOSAT_X_BNUNITS=0`), and the
   scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
   default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
@@ -2083,16 +2084,16 @@ Rebuilding less:
   new hits it spawns a helper job only for a thread idle in the batch's count (`XIdle`, one token per job), and none
   while a source has an item to claim (`XUnits::to_claim`: a subject whose chunks are not all claimed, or the pass's
   window while it is neither full nor done). A helper stays on one loop: it evaluates the hits it claims there and
-  waits while none is open, until the loop ends (then it takes the open loop with the most hits left, or its job ends)
-  or until a source has an item (its job ends before the next hit, and its thread goes back to claim). The owner
+  waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
+  thread goes back to its own work or to claim; another loop gets it by an offer of its own). The owner
   evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
   The board keeps one scratch per thread of the pool, used by whichever loop that thread evaluates. BLASTX's
   composition redo uses the same board with helpers that go from loop to loop per match, as before. With `=0`, and on
   one thread, the helpers are as before (`utils::xahead::with_helpers`: one per scratch, held to the loop's end).
   Memory: a stage's scratch goes back to the batch's free scratches without the partitions' long hit and key lists and
   without the pieces' seeds, the merged list of initial hits is a mapped buffer (`LOSAT_X_BNMAPPED`), and the gapped
-  loop of a claimed chunk gives the pages of its initial hits back as it has read them, so a chunk that waits for its
-  merge holds its hit list alone.
+  loop over a chunk's whole list (not the per-query lists of `LOSAT_X_QGROUPPAR`) gives the pages of its initial hits
+  back as it has read them where they are more than 65,536, so a chunk that waits for its merge holds its hit list alone.
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
   from the start, from a later point or not at all, the disc stages from a later point that took the chains instead of
@@ -5958,7 +5959,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_PAIRPARFOLD=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`) blastn, where the strips paths of PAIRPAR (one-hit fold: megablast, blastn) and
   `LOSAT_X_PAIRPARDISC` (two-hit fold: dc-megablast) run, on a pool of 2+ threads: the diagonal-hash fold
   of the chunk is split by bucket (`bucket % P`, one partition per thread) over the owner and up to `threads - 1`
-  jobs (one per token of an idle thread, `LOSAT_X_BNUNITS`) of an `in_place_scope` (`blastn/blast_engine/x_pair_seed_part.rs`). A chunk's scan is cut into 64 x
+  jobs (one per offer of a claimant or token of an idle thread, `LOSAT_X_BNUNITS`) of an `in_place_scope` (`blastn/blast_engine/x_pair_seed_part.rs`). A chunk's scan is cut into 64 x
   max(threads, 4) strips (the one-hit fold since perf/bn-few-subj, before 8 x max(threads, 4): with a long chunk
   those strips of seeds held a quarter of its seeds; see `LOSAT_X_BNFEWSUBJ`). Each participant scans the
   next strip when it lies within `2 x threads` strips of the slowest partition, cuts its seeds by

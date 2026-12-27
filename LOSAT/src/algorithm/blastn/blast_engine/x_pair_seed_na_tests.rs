@@ -451,6 +451,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         let index = QueryContextIndex::new(&contexts, false);
         let score_matrix = build_blastna_matrix(1, -3);
         let nucl_score_table = build_nucl_score_table(1, -3);
+        // (the bound that the search passes, LOSAT_X_BNSEEDBOUND)
+        let bound = SeedBound::new(word_length, &score_matrix);
         for (li, (seq_ranges, masked)) in range_layouts(rng.next(), s_len).iter().enumerate() {
             let masked = *masked;
             let levels = (case + li) % 2 == 1;
@@ -479,6 +481,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 use_array_indexing: false,
                 window_size: 0,
                 scan_range: 0,
+                seed_bound: bound.as_ref(),
                 diagnostics: false,
                 helpers: None,
                 timing: None,

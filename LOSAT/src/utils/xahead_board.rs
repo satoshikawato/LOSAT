@@ -41,8 +41,9 @@
 //!   chunk or a subject, which is shared without loss; a value made ahead may be dropped).
 //! - The job stays on one loop (`Ahead::x_work_until`) with one count and one scratch: it claims
 //!   the ring's indexes without the board's lock and waits where none is open, until the loop ends
-//!   (then it takes the open loop with the most indexes left, else it ends) or there is something
-//!   to claim (then it ends, and its thread is back in the loop it came from, which claims).
+//!   or there is something to claim. Then the job ends, and its thread is back in the loop it came
+//!   from, which claims or takes the next job of the pool; it is idle for another loop's offer only
+//!   when it finds neither.
 //! - The owner evaluates only its own loop's indexes while it waits.
 //!
 //! Both:
@@ -70,9 +71,6 @@ pub(crate) trait XAheadQueue: Send + Sync {
     fn open_count(&self) -> usize;
     /// Total indexes of the loop not yet claimed.
     fn remaining(&self) -> usize;
-    /// Whether the loop's owner is done with it (`Finish`, blastn's loops; `x_pick_loop` asks it).
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    fn x_ended(&self) -> bool;
 }
 
 impl<R: Send> XAheadQueue for Ahead<R> {
@@ -82,11 +80,6 @@ impl<R: Send> XAheadQueue for Ahead<R> {
 
     fn remaining(&self) -> usize {
         Ahead::remaining(self)
-    }
-
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    fn x_ended(&self) -> bool {
-        self.x_finished()
     }
 }
 
@@ -142,18 +135,14 @@ impl XAheadSet {
 
     /// Runs one step of this loop if it is still open; catches any panic for the owner.
     fn try_step(&self) -> bool {
-        self.x_try_step().unwrap_or(false)
-    }
-
-    /// `try_step`, with what the step returned (`None`: the loop was closed, or the step
-    /// panicked).
-    fn x_try_step(&self) -> Option<bool> {
-        let _active = self.try_enter()?;
+        let Some(_active) = self.try_enter() else {
+            return false;
+        };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: `_active` keeps `XAheadGuard::drop` from returning until this call ends.
             unsafe { (*self.step)() }
         })) {
-            Ok(ran) => Some(ran),
+            Ok(ran) => ran,
             Err(payload) => {
                 // Close this set immediately so `run_one` never re-selects a panicking closure
                 // (even if the panic occurred before `claim()` advanced the cursor).
@@ -162,7 +151,7 @@ impl XAheadSet {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(payload);
-                None
+                false
             }
         }
     }
@@ -536,7 +525,10 @@ impl<W: Send + 'static> XAheadBoard<W> {
 
     /// Spawns a helper job on the current Rayon pool for each idle thread that `idle` gives a token
     /// of, at most `open` (the loop's indexes opened and not claimed) and `threads - 1`. A job
-    /// starts on the loop `home`.
+    /// is one stay on the loop `home` and never goes on with another loop: its thread may have
+    /// work of its own that no source of `to_claim` knows (the rest of a parallel iterator over a
+    /// database's listed sequences, the hand-over of its subject), and an open loop's owner offers
+    /// again when it opens new indexes.
     #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
     fn x_offer(self: &Arc<Self>, idle: &Arc<XIdle>, home: &Arc<XAheadSet>, open: usize) {
         // (closed: a helper's evaluation panicked)
@@ -550,41 +542,17 @@ impl<W: Send + 'static> XAheadBoard<W> {
             };
             #[cfg(test)]
             self.x_jobs.fetch_add(1, Ordering::SeqCst);
-            let (board, home) = (Arc::clone(self), Arc::clone(home));
-            rayon::spawn(move || promise.run(|| board.x_help_loops(home)));
+            let home = Arc::clone(home);
+            rayon::spawn(move || {
+                promise.run(|| {
+                    home.try_step();
+                });
+            });
             spawned = true;
         }
         if spawned {
             crate::utils::threading::x_flow_wake();
         }
-    }
-
-    /// A helper job's run: its stay on `home`, then, as long as a loop ended (not: something can be
-    /// claimed), on the open loop with the most indexes left.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    fn x_help_loops(&self, home: Arc<XAheadSet>) {
-        let mut next = Some(home);
-        while let Some(set) = next {
-            if set.x_try_step() == Some(false) {
-                return;
-            }
-            next = self.x_pick_loop();
-        }
-    }
-
-    /// The open loop with the most indexes left, if one has any (a loop whose owner is done, and is
-    /// about to take it off the board, is not open).
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    fn x_pick_loop(&self) -> Option<Arc<XAheadSet>> {
-        let sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
-        sets.iter()
-            .filter(|set| {
-                !set.closing.load(Ordering::Acquire)
-                    && !set.queue().x_ended()
-                    && set.queue().remaining() > 0
-            })
-            .max_by_key(|set| set.queue().remaining())
-            .cloned()
     }
 }
 

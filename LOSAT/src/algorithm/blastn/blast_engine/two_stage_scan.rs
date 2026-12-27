@@ -41,7 +41,7 @@
 use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
-use super::x_bnunits::{ScanHook, ScanPoint, Split};
+use super::x_bnunits::{x_scan_segments, ScanHook, ScanPoint, Split};
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,

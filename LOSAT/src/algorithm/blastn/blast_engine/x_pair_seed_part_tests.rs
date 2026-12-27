@@ -1724,6 +1724,7 @@ fn a_scratch_goes_back_without_its_long_lists() {
         st.out.hit_keys.resize(hits * 5, 0);
         held.parts.push(st);
     }
+    held.store.room_for_test();
     drop(held);
     let free = lock(&folds.0);
     let kept = |p: usize| {
@@ -1732,6 +1733,7 @@ fn a_scratch_goes_back_without_its_long_lists() {
     };
     assert_eq!(kept(0), (0, 0), "the long lists");
     assert!(kept(1).0 >= 100 && kept(1).1 >= 500, "the short lists");
+    assert_eq!(free[0].store.capacity_for_test(), 0, "the pieces' seeds");
 }
 
 // Stage D2c: the helpers that join a stage while it runs (`Late`, through `run_participants` and

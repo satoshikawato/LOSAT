@@ -507,8 +507,10 @@ fn run_loop_helper_leaves_when_something_can_be_claimed() {
 
 // No NCBI counterpart (scheduling only): the end of a loop waits for the index a helper is at (its
 // frame is the loop's) and ends a helper's wait at an empty window, on a pool of two threads; the
-// helper then goes on with another open loop of the board, in the same job. A guard that waited for
-// a helper which only the loop's end lets go would hang here.
+// helper's job then ends beside another open loop of the board (its thread is idle; that loop's own
+// offer spawns the job that helps it). A guard that waited for a helper which only the loop's end
+// lets go would hang here; a helper that went on from loop to loop would keep its thread from the
+// work it has in the pool.
 #[test]
 fn run_loop_end_waits_for_a_running_index_and_frees_a_waiting_helper() {
     within_a_minute(|| {
@@ -554,7 +556,7 @@ fn run_loop_end_waits_for_a_running_index_and_frees_a_waiting_helper() {
                 &|| false,
                 &|| loops.make(),
                 &compute,
-                |_offer| {
+                |offer_outer| {
                     loops.board.x_run_loop(
                         &inner,
                         &loops.idle,
@@ -568,12 +570,15 @@ fn run_loop_end_waits_for_a_running_index_and_frees_a_waiting_helper() {
                             outer.announce(0, 4, |_| true);
                         },
                     );
-                    wait_for(|| outer.counts().0 == 4, "the helper on the outer loop");
+                    wait_for(|| loops.idle.idle() == 1, "the inner loop's helper gone");
+                    assert_eq!((outer.counts().0, loops.jobs()), (0, 1));
+                    offer_outer();
+                    wait_for(|| outer.counts().0 == 4, "a helper on the outer loop");
                 },
             )
         });
         loops.wait_for_no_helper(2);
-        assert_eq!(loops.jobs(), 1);
+        assert_eq!(loops.jobs(), 2);
         assert_eq!(loops.made.load(Ordering::SeqCst), 1);
     });
 }

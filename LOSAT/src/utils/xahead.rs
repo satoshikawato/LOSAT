@@ -404,15 +404,6 @@ impl<R> Ahead<R> {
         true
     }
 
-    // No NCBI counterpart (scheduling only): whether the owner is done (`finish`).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(crate) fn x_finished(&self) -> bool {
-        self.finished.load(Ordering::Acquire)
-    }
-
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3918-3919
     /// The tree test said "contained", so NCBI does not call the aligner for this index. The
     /// owner withdraws the index from the helpers.

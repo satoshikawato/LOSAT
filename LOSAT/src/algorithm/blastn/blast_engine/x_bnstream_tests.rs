@@ -1113,3 +1113,48 @@ fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
     assert_eq!(ahead.counts().0, 2);
     wait_for(|| units.idle().idle() == 3, "every guard and token back");
 }
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::wake_for_items`): the thread that hands results over wakes
+// the sleeping threads once for a run of results, where the run ends or half the window is open,
+// and in a window with a bound again when a hand-over lowers the bytes that filled it meanwhile.
+// Catches a wake per item (the wakes of 28,000 short subjects were a cost of their own) and a run
+// whose end wakes nobody.
+#[test]
+fn a_run_of_results_wakes_the_sleepers_once() {
+    let store = |shared: &Window<'_, usize>, items: std::ops::Range<usize>| {
+        for i in items {
+            *shared.slots[i % shared.window].lock().unwrap() = Some(i);
+            shared.ready[i % shared.window].store(true, Ordering::SeqCst);
+        }
+    };
+    let hand = |shared: &Window<'_, usize>, each: &mut (dyn FnMut(usize, usize) + Send)| {
+        let before = shared.wakes.0.load(Ordering::SeqCst);
+        shared.hand_over_ready(&std::sync::Mutex::new(each));
+        shared.wakes.0.load(Ordering::SeqCst) - before
+    };
+    // 8 of 20 items claimed, a window of 8: full.
+    let shared = Window::new(20, 8, false, None);
+    shared.next.0.store(8, Ordering::SeqCst);
+    let mut handed = Vec::new();
+    store(&shared, 0..3);
+    assert_eq!(hand(&shared, &mut |i, _| handed.push(i)), 1, "a run of 3");
+    store(&shared, 3..8);
+    assert_eq!(hand(&shared, &mut |i, _| handed.push(i)), 1, "a run of 5");
+    assert_eq!(handed, (0..8).collect::<Vec<_>>());
+
+    // 4 items claimed; past 2 an item needs the waiting bytes at 10 or fewer. Item 0's hand-over
+    // stands for a search that adds bytes after the wake, item 1's lowers them.
+    let bytes = AtomicUsize::new(0);
+    let bound = WaitingBound {
+        floor: 2,
+        waiting_bytes: &bytes,
+        max_bytes: 10,
+    };
+    let shared = Window::new(20, 8, false, Some(bound));
+    shared.next.0.store(4, Ordering::SeqCst);
+    store(&shared, 0..2);
+    let wakes = hand(&shared, &mut |i, _| {
+        bytes.store(if i == 0 { 100 } else { 0 }, Ordering::SeqCst);
+    });
+    assert_eq!(wakes, 2, "the bytes went down again");
+}

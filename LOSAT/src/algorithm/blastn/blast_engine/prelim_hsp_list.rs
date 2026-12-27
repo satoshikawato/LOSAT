@@ -29,11 +29,13 @@ use super::x_greedy_prelim::{GreedyPrelim, XPrelimSubject};
 use super::{
     blastn_trace, context_query, extend_gapped_heuristic_with_scratch,
     purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits, sort_prelim_hits_by_score,
-    x_bn_sort_in_place, x_number_hits, x_qgroup_par, x_sort_chunk_hits, x_sort_ungapped_hits,
-    BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch, IndexMethod, PrelimHit,
-    QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
+    x_bn_mapped, x_bn_sort_in_place, x_number_hits, x_qgroup_par, x_sort_chunk_hits,
+    x_sort_ungapped_hits, BlastIntervalTree, FastaRecord, GapAlignScratch, GreedyAlignScratch,
+    IndexMethod, PrelimHit, QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch,
+    COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
+use crate::utils::x_mapped::{x_is_mapped, x_reserve_mapped, x_return_unused};
 use std::sync::atomic::AtomicU64;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
@@ -446,7 +448,7 @@ pub(super) fn gapped_score_list(
                 }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3886-4090 (no per-HSP logging)
-            if verbose && (first + idx) % 100 == 0 {
+            if verbose && (first + idx).is_multiple_of(100) {
                 crate::report::ostream::diag_line!(
                     "[INFO] Gapped extension: {}/{}",
                     first + idx,
@@ -834,9 +836,11 @@ const X_GAPPED_PIECE: usize = (2 << 20) / size_of::<UngappedHit>();
 /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): calls `run` on the list `hits` in order, at most
 /// `piece` hits at a time, with the place in the list of the first of them, and gives the memory of
 /// the hits back as they are taken: the list is turned round, so that its next hits are its last
-/// ones, which a buffer of one piece takes, and the list shrinks by them. While a chunk's gapped
-/// loop runs (seconds on a chunk of 5 Mb with a million hits, 40 MB) it so holds what it has still
-/// to read, half of the list on average. A list of one piece is run where it is. The hits are
+/// ones, which a buffer of one piece takes, and the pages they lay on go back (`x_return_unused`;
+/// a list that glibc does not map shrinks by them). Both buffers are mapped where glibc would else
+/// raise its mmap threshold at their free and keep later ones resident (`utils/x_mapped.rs`).
+/// While a chunk's gapped loop runs (seconds on a chunk of 5 Mb with a million hits, 40 MB) it so
+/// holds what it has still to read, half of the list on average. A list of one piece is run where it is. The hits are
 /// those of the whole list in its order, so the loop, whose state (the tree, the list it fills)
 /// goes on from piece to piece, does the same.
 pub(super) fn x_give_back_hits(
@@ -849,17 +853,30 @@ pub(super) fn x_give_back_hits(
         return;
     }
     hits.reverse();
-    let mut taken: Vec<UngappedHit> = Vec::with_capacity(piece);
+    let mapped = x_bn_mapped() && x_is_mapped(hits.capacity() * size_of::<UngappedHit>());
+    let mut taken: Vec<UngappedHit> = Vec::new();
+    if mapped {
+        x_reserve_mapped(&mut taken, piece);
+    } else {
+        taken.reserve_exact(piece);
+    }
     let mut first = 0;
     while !hits.is_empty() {
         let left = hits.len().saturating_sub(piece);
         taken.clear();
         taken.extend(hits[left..].iter().rev());
         hits.truncate(left);
-        hits.shrink_to_fit();
+        if mapped {
+            // (the read hits lie past the list's length, inside its block)
+            let read = hits.spare_capacity_mut();
+            x_return_unused(read.as_ptr().cast(), taken.len() * size_of::<UngappedHit>());
+        } else {
+            hits.shrink_to_fit();
+        }
         run(&taken, first);
         first += taken.len();
     }
+    *hits = Vec::new();
 }
 
 /// The gapped HSP list of one subject chunk, from its initial hits in score order: the gapped loop

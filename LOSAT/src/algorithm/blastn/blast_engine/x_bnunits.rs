@@ -81,8 +81,8 @@
 //! the count of the sources, `XSource`: a subject whose chunks are not all claimed,
 //! `x_claim_chunks`, and the pass's window while it is neither full nor done, `x_bnstream`). A
 //! helper stays on one loop, counted helping, and evaluates the indexes it claims there, waiting
-//! while none is open, until the loop ends (then it takes another open loop, or its job ends) or
-//! until a source has an item (its job ends: the thread is back in the pass's loop, the claims'
+//! while none is open, until the loop ends or
+//! until a source has an item (then its job ends: the thread is back in the pass's loop, the claims'
 //! loop or the pool that ran the job, which looks for work before it sleeps, so no wakeup is lost;
 //! a source read a moment late costs time only). The owner never waits for a helper to start (an
 //! index nobody took it evaluates itself), and while a helper produces the index it needs it

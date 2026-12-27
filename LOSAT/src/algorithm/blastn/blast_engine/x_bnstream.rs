@@ -90,8 +90,8 @@ struct Window<'a, R> {
     failed: AtomicBool,
     /// LOSAT_X_BNHANDANY: a thread holds the hand-over (`hand_over_ready`).
     handing: Padded<AtomicBool>,
-    /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item
-    /// handed over, a hand-over that lowered the waiting bytes, a failed search).
+    /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item to
+    /// claim or none left, `wake_for_items`, or a failed search).
     wakes: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: the threads in `sleep`, and their count.
     sleepers: Padded<AtomicUsize>,
@@ -254,7 +254,9 @@ impl<'a, R> Window<'a, R> {
     /// LOSAT_X_BNHANDANY: called by the thread that holds the hand-over after each of its steps:
     /// wakes the threads that sleep because they found no item to claim (`Claim::Full`), where
     /// they have one now, or none is left and they leave. `woken` is the item at which it woke them
-    /// last: while that is still the next item, no thread has looked and gone back to sleep since.
+    /// last: while that is still the next item, no thread has looked and gone back to sleep since,
+    /// but in a window with a bound, where a search may have added the bytes that sent a thread
+    /// back to sleep (there it wakes them again).
     ///
     /// While the next result is there too, the hand-over goes on at once and opens the next item
     /// in a moment, so the threads are woken once for the run (or at half a window), not all of
@@ -268,7 +270,9 @@ impl<'a, R> Window<'a, R> {
         let next = self.next.0.load(Ordering::SeqCst);
         // Only the holder moves `handed`.
         let handed = self.handed.0.load(Ordering::SeqCst);
-        if *woken == Some(next) || (next < self.n && !self.has_room(next, handed)) {
+        if (self.bound.is_none() && *woken == Some(next))
+            || (next < self.n && !self.has_room(next, handed))
+        {
             return;
         }
         let open = (handed + self.window).saturating_sub(next);

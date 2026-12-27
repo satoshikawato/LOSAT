@@ -112,8 +112,8 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) window_size: usize,
     pub(in super::super) scan_range: usize,
     pub(in super::super) diagnostics: bool,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads that help the stage
-    /// (`Inputs::helpers`).
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the offers of the subject's claimants and the
+    /// tokens of the idle threads that help the stage (`Inputs::helpers`).
     pub(in super::super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START`, the whole

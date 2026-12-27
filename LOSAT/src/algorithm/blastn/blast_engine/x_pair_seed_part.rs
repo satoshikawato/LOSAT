@@ -584,8 +584,9 @@ pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
     pub(super) parts: usize,
     pub(super) latest: Option<i32>,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads that help the stage
-    /// (`Inputs::helpers`): one participant job per token (`run_participants`).
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the offers of the subject's claimants and the
+    /// tokens of the idle threads that help the stage (`Inputs::helpers`): one participant job for
+    /// each (`run_participants`).
     pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
 }
 
@@ -1649,14 +1650,14 @@ impl<'s, 'h, P: Fn(usize, &dyn Fn(usize)) + Sync> Late<'s, 'h, P> {
         let mut joined = 0usize;
         while joined < left {
             let h = self.seats.load(Ordering::Relaxed);
-            if h >= self.threads {
-                self.helpers.close();
-                break;
-            }
-            if !self.helpers.late() {
+            if h >= self.threads || !self.helpers.late() {
                 break;
             }
             self.seats.store(h + 1, Ordering::Relaxed);
+            if h + 1 >= self.threads {
+                // (the last seat: no claimant offers itself in vain)
+                self.helpers.close();
+            }
             self.spawn(scope, h);
             joined += 1;
         }

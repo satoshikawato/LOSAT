@@ -2675,6 +2675,18 @@ fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
             assert_eq!(hits.capacity(), 0, "{n} hits: the list's memory");
         }
     }
+    // A mapped list, whose read pages go back to the system piece by piece: none of a hit that is
+    // still to be read.
+    let list = x_sort_test_hits(50_000, &contexts, 31, true);
+    let expected = x_sort_test_fields(&list);
+    let mut hits = Vec::new();
+    crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+    hits.extend_from_slice(&list);
+    let mut seen = Vec::new();
+    prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, _| {
+        seen.extend(x_sort_test_fields(taken));
+    });
+    assert!(seen == expected, "a mapped list: the order");
 }
 
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound

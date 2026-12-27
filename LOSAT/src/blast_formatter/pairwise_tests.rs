@@ -1887,6 +1887,11 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
         .collect::<Vec<_>>();
     let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
+    // The report of `-num_descriptions 0` reads the lines for the heading alone.
+    let lines = LinesRead {
+        heading: true,
+        ..LinesRead::default()
+    };
     let mut records = BioseqRecords::of(
         &sources,
         &scope,
@@ -1894,7 +1899,15 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
         false,
         false,
         PAIRWISE_FORMATS,
-        TitlesRead::Shown(&[true, true]),
+        TitlesRead::Shown {
+            shown: &[true, true],
+            reads_lines: true,
+            lines: &|_| lines,
+            ids: ShownIds {
+                links: None,
+                show_gis: false,
+            },
+        },
     )
     .expect("records");
     let mut heading = |at: usize| {

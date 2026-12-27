@@ -2776,12 +2776,11 @@ fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
         write_subject_alignments_part(
             &mut out,
             None,
-            (0, AlignIds::NONE),
-            &parsed,
-            b"s1 subject one",
+            &|s_idx| SubjectHeading::Record(RecordTitle::of(b"s1 subject one", &parsed, s_idx)),
             false,
-            hits,
-            &[0, 1][..hits.len()],
+            (&parsed, None),
+            AlignIds::NONE,
+            (hits, &[0, 1][..hits.len()]),
             0..hits.len(),
             html,
             &mut crate::report::query_warnings::ReportHooks::new(

@@ -1017,7 +1017,7 @@ fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            (&crate::report::db_subject::HitLoads::default(), 0),
             None,
         )
         .map_err(|error| (error, out.len()))

@@ -998,57 +998,59 @@ pub(super) fn render(
                         )
                     });
                     // Of the queries `queries`, whose reports write the records `parsed`.
-                    let refuse =
-                        |queries: std::ops::Range<usize>, parsed: &[Option<Arc<ParsedSubject>>]| {
-                            crate::algorithm::common::database::refuse_described_lines(
-                                query_records.len(),
-                                |q_idx| match queries.contains(&q_idx) {
-                                    true => reported_ranks(q_idx),
-                                    false => Vec::new(),
-                                },
-                                |q_idx| Ok(described(view, q_idx)),
-                                parsed,
-                                |rank| reported.loads.load(rank as usize),
-                                oid_of,
-                                false,
-                                program,
-                            )?;
-                            crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-                                queries.clone(),
-                                reported_ranks,
-                                |q_idx| {
-                                    let ranks = described(view, q_idx);
-                                    if found.is_empty() {
-                                        return Ok(ranks);
-                                    }
-                                    // The reports write the found query's record or title in a
-                                    // subject's place (`found`, line RG item X7-3), checked here as a
-                                    // shown title (`check_shown_parsed_subject`, as BLASTX's and
-                                    // BLASTP's, with the database's molecule: a found record reads its
-                                    // own, a protein query's, and a described subject's heading stays
-                                    // the nucleotide sequence's, line RG-KB X7-3 PR-D review D2b); a
-                                    // sequence whose record is a holder's, in every batch
-                                    // (`ReportedFinds::holds_other`) or in this query's
-                                    // (`scoped_records`), stays refused (line DBID hr2dl D-6, as every
-                                    // program's).
-                                    crate::algorithm::common::database::pairwise_unshown_ranks(
-                                        ranks,
-                                        |rank| {
-                                            finds.holds_other(rank as usize)
-                                                || scoped_records.record(q_idx, rank).is_some()
-                                        },
-                                        |rank| found.record(q_idx, rank).map(|record| &**record),
-                                        (false, false),
-                                        oid_of,
-                                        program,
-                                    )
-                                },
-                                parsed,
-                                oid_of,
-                                (shown_scopes, batches),
-                                program,
-                            )
-                        };
+                    let refuse = |queries: std::ops::Range<usize>,
+                                  parsed: &[Option<
+                        Arc<crate::report::db_subject::ParsedSubject>,
+                    >]| {
+                        crate::algorithm::common::database::refuse_described_lines(
+                            query_records.len(),
+                            |q_idx| match queries.contains(&q_idx) {
+                                true => reported_ranks(q_idx),
+                                false => Vec::new(),
+                            },
+                            |q_idx| Ok(described(view, q_idx)),
+                            parsed,
+                            |rank| reported.loads.load(rank as usize),
+                            oid_of,
+                            false,
+                            program,
+                        )?;
+                        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+                            queries.clone(),
+                            reported_ranks,
+                            |q_idx| {
+                                let ranks = described(view, q_idx);
+                                if found.is_empty() {
+                                    return Ok(ranks);
+                                }
+                                // The reports write the found query's record or title in a
+                                // subject's place (`found`, line RG item X7-3), checked here as a
+                                // shown title (`check_shown_parsed_subject`, as BLASTX's and
+                                // BLASTP's, with the database's molecule: a found record reads its
+                                // own, a protein query's, and a described subject's heading stays
+                                // the nucleotide sequence's, line RG-KB X7-3 PR-D review D2b); a
+                                // sequence whose record is a holder's, in every batch
+                                // (`ReportedFinds::holds_other`) or in this query's
+                                // (`scoped_records`), stays refused (line DBID hr2dl D-6, as every
+                                // program's).
+                                crate::algorithm::common::database::pairwise_unshown_ranks(
+                                    ranks,
+                                    |rank| {
+                                        finds.holds_other(rank as usize)
+                                            || scoped_records.record(q_idx, rank).is_some()
+                                    },
+                                    |rank| found.record(q_idx, rank).map(|record| &**record),
+                                    (false, false),
+                                    oid_of,
+                                    program,
+                                )
+                            },
+                            parsed,
+                            oid_of,
+                            (shown_scopes, batches),
+                            program,
+                        )
+                    };
                     // One record of each subject in every report, else each query's own places
                     // (`scoped_records`; as BLASTP's `held_records`).
                     if scoped_records.is_empty() {

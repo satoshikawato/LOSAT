@@ -936,7 +936,7 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
 fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
     let test = "tblastn_tables_write_each_query_batchs_record_of_a_subject";
     let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
-    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
     let argv = [
@@ -984,7 +984,7 @@ fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
 fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
     let test = "tblastn_library_records_of_a_query_batchs_holder_are_the_holders";
     let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
-    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
     let query_name = "tests/db_search/multidb/pq_12.faa";

@@ -1512,7 +1512,7 @@ where
                         let block = PrelimBlock { range, sequences };
                         let mut kept = Vec::new();
                         for i in 0..block.sequences.len() {
-                            let ordinal = range.first_ordinal + i as u32;
+                            let ordinal = block.range.first_ordinal + i as u32;
                             let subject = block_subject(&block, i)
                                 .map_err(|error| search_read_error(error, program))?;
                             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
@@ -1618,7 +1618,7 @@ where
         let stopped = sequences.stopped_at_negative();
         let block = PrelimBlock { range, sequences };
         for i in 0..block.sequences.len() {
-            let ordinal = range.first_ordinal + i as u32;
+            let ordinal = block.range.first_ordinal + i as u32;
             let subject =
                 block_subject(&block, i).map_err(|error| search_read_error(error, program))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432

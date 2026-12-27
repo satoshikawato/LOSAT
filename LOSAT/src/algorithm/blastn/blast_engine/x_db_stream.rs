@@ -263,7 +263,7 @@ where
         let block = PrelimBlock { range, sequences };
         let mut kept = Vec::new();
         for j in 0..block.sequences.len() {
-            let ordinal = range.first_ordinal + j as u32;
+            let ordinal = block.range.first_ordinal + j as u32;
             let subject =
                 block_subject(&block, j).map_err(|error| search_read_error(error, program))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432

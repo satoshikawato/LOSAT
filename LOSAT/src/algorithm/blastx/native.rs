@@ -851,8 +851,7 @@ fn run_inner(
     .with_held(held.as_ref())
     .with_earlier_records(earlier, query_stream.around)
     .with_subject_finds(id_scope.as_deref(), subject_records.as_ref(), &run_refusals);
-    // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`; under
-    // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
+    // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let asks = ReportedAsks::of(&options);
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,

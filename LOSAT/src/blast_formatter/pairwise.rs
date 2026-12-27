@@ -2563,7 +2563,7 @@ fn plan_std_align(
 /// The parsed subject of a run (or of a Bioseq joined in a run's hit, `JoinedBioseqs`) of the
 /// source `shown` whose first Seq-align's subject id is `id`: the source's, but for a source that
 /// no Bioseq holds (`scope_finds_none`) whose parsed id is another text of `id` (`lcl|nowhere` of
-/// `lcl|NOWHERE`, one `FoundKey`), the subject of `id` alone: NCBI's description line and its
+/// `lcl|NOWHERE`, one `UnresolvedKey`), the subject of `id` alone: NCBI's description line and its
 /// line in place of an alignment name each Seq-align's own id (showalign.cpp:1976-1981).
 #[inline]
 fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {

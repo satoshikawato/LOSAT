@@ -307,16 +307,99 @@ fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
         version: Some(version),
         ..Default::default()
     };
-    let gb = FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
+    let gb = ScopeHandle::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
     // One handle without case, and one for GenBank, EMBL and DDBJ where the accession packs.
     assert!(gb.is_some());
-    assert!(gb == FoundKey::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
-    assert!(gb == FoundKey::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
-    assert!(gb != FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
-    assert!(gb != FoundKey::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
+    assert!(gb == ScopeHandle::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
+    assert!(gb == ScopeHandle::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
+    assert!(gb != ScopeHandle::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
+    assert!(gb != ScopeHandle::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
     // No record: a Textseq-id with neither accession nor name gets a new handle on every call.
     let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
-    assert!(FoundKey::of(&nameless).is_none());
+    assert!(ScopeHandle::of(&nameless).is_none());
+    // A local tag's number and its string are two handles; a string's case is not told. The key of
+    // an id that no place holds takes the two forms for one.
+    let number = ParsedSeqId::Local(ObjectId::Id(5));
+    let string = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    assert!(ScopeHandle::of(&number) != ScopeHandle::of(&string(b"5")));
+    assert!(ScopeHandle::of(&string(b"Q5")) == ScopeHandle::of(&string(b"q5")));
+    assert!(UnresolvedKey::of(&number).is_some());
+    assert!(UnresolvedKey::of(&number) == UnresolvedKey::of(&string(b"5")));
+    assert!(UnresolvedKey::of(&nameless).is_none());
+}
+
+/// Review round 9 M-5 of line RG-F3 item WKF-L3 (cell `c10`): what the scope found for a row's
+/// query id is kept by the id's handle, so of the query Bioseqs `lcl|5` and `lcl|"5"` the rows of
+/// each id find its own, whichever a row asked before; and a database loader's map keeps the OID
+/// of a load for the handles that it registered alone.
+#[test]
+fn a_local_number_and_its_string_are_two_handles_of_the_memos() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str| {
+        format!(
+            "seq {{ id {{ local {id} }}, inst {{ repr raw, mol aa, length 3, \
+             seq-data ncbieaa \"MKV\" }} }}"
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+        seq("id 5"),
+        seq("str \"5\"")
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries = [0, 1].map(|at| {
+        let bioseq = set
+            .field(member::bioseq_set::SEQ_SET)
+            .item(at)
+            .unwrap()
+            .choice()
+            .1;
+        QueryEntry::new(Bioseq::of(bioseq), true)
+    });
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: true,
+        format,
+    };
+    let number = ParsedSeqId::Local(ObjectId::Id(5));
+    let string = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
+    let scope = ScopeBioseqs::new(&queries, &[], &loaders, false);
+    for (rows, found) in [
+        ([&number, &string, &number], [0, 1, 0]),
+        ([&string, &number, &string], [1, 0, 1]),
+    ] {
+        let mut lookups = QueryLookups::new();
+        let mut subjects = Subjects::default();
+        assert_eq!(
+            rows.map(|id| {
+                scope
+                    .row_query(id, &mut lookups, &inputs, &mut subjects)
+                    .unwrap()
+            }),
+            found
+        );
+    }
+
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    loaders.note_load_in(&database, 4, [&string]);
+    loaders.next_object();
+    assert_eq!(
+        loaders.resolve_in(&database, &string, Some(3), format).ok(),
+        Some(Some(4))
+    );
+    assert_eq!(
+        loaders.resolve_in(&database, &number, Some(3), format).ok(),
+        Some(None)
+    );
 }
 
 #[test]

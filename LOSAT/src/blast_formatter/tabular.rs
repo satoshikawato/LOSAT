@@ -623,8 +623,8 @@ enum ScopeSequence {
     /// for).
     Database { ordinal: u32, line: usize },
     /// A query location's Seq-id that no place holds and NCBI asks no server for
-    /// (`asks_no_server`), by the key of NCBI's Seq-id handle ([`FoundKey`]).
-    Unresolved(FoundKey),
+    /// (`asks_no_server`), by its [`UnresolvedKey`].
+    Unresolved(UnresolvedKey),
 }
 
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
@@ -907,7 +907,8 @@ impl<'r> QueryEntry<'r> {
                     .map_or(0, |subject| subject.bioseq_line()),
             },
             QuerySequence::Unresolved => ScopeSequence::Unresolved(
-                FoundKey::of(&self.located_ids[0]).expect("a local or SRA Seq-id has a handle key"),
+                UnresolvedKey::of(&self.located_ids[0])
+                    .expect("a local or SRA Seq-id has a handle key"),
             ),
         }
     }
@@ -2415,7 +2416,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         }
         lookups.key_buf.clear();
-        let keyed = write_found_key(id, &mut lookups.key_buf);
+        let keyed = write_handle_key(id, &mut lookups.key_buf);
         if keyed {
             if let Some(&at) = lookups.found.get(lookups.key_buf.as_slice()) {
                 lookups.last_found = Some((id.clone(), at));
@@ -2473,7 +2474,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         };
         if keyed {
             // `key_buf` still holds the key written above (only this method writes it).
-            lookups.found.insert(FoundKey(lookups.key_buf.clone()), at);
+            lookups
+                .found
+                .insert(ScopeHandle(lookups.key_buf.clone()), at);
             lookups.last_found = Some((id.clone(), at));
         }
         Ok(at)
@@ -2873,76 +2876,52 @@ enum LoadedFrom {
     Row(usize),
 }
 
-/// Writes the [`FoundKey`] bytes of `id` into `out` (`0` + `handle_superset_key` for a local id,
-/// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
-/// key (a Textseq-id with neither accession nor name, or a `giim` id).
-fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
-    match id {
-        ParsedSeqId::Local(_) => {
-            out.push(0);
-            crate::seqid::defline_set::handle_superset_key(id, out);
-            true
-        }
-        _ => {
-            out.push(1);
-            matches!(mask_handle_key_into(id, out), Ok(true))
-        }
-    }
-}
-
-/// Whether `FoundKey::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither accession
-/// nor name, each of which gets a fresh handle in NCBI BLAST+).
-fn may_lack_found_key(id: &ParsedSeqId) -> bool {
+/// Whether `ScopeHandle::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither
+/// accession nor name, each of which gets a fresh handle in NCBI BLAST+).
+fn may_lack_handle_key(id: &ParsedSeqId) -> bool {
     matches!(id, ParsedSeqId::Giim(_))
         || id
             .textseq()
             .is_some_and(|text| text.accession.is_none() && text.name.is_none())
 }
 
-/// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): a
-/// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
-/// number are one handle), another id by its handle's key (`mask_handle_key`: without case, and
-/// one for `gb|X.1|` and `emb|X.1|` where the accession packs).
+/// The key of a Seq-id that no place holds, of a query location or a subject
+/// (`ScopeSequence::Unresolved`): its handle's ([`ScopeHandle`]), but for a local id, whose number
+/// and string of it are one key (`defline_set::handle_superset_key`). It names a sequence that the
+/// scope does not have, not what the scope keeps for a handle: the own keys of `row_ids`, which
+/// find a row's query location, join `lcl|5` and `lcl|"5"` too, so two such locations are one
+/// query here, where two of them would be several for a row's query id.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct FoundKey(Vec<u8>);
+struct UnresolvedKey(Vec<u8>);
 
-impl Borrow<[u8]> for FoundKey {
-    fn borrow(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl FoundKey {
-    /// The key of `id`; `None` for an id of which the scope keeps no record that a later id
-    /// finds: one that `mask_handle_key` cannot key (a Textseq-id with neither accession nor
-    /// name, a new handle on every call; a giim id, whose handle depends on the giim ids made
-    /// before it), so its lookup is made again.
-    pub(super) fn of(id: &ParsedSeqId) -> Option<Self> {
+impl UnresolvedKey {
+    /// The key of `id`; `None` where [`ScopeHandle::of`] is.
+    fn of(id: &ParsedSeqId) -> Option<Self> {
         let mut key = Vec::new();
-        write_found_key(id, &mut key).then_some(Self(key))
-    }
-
-    /// The tree and upper-case accession of the handle where its id is a text Seq-id whose
-    /// handle is not packed (`mask_handle::unpacked_accession`) of one of the trees `trees` (bit
-    /// `1 << tree`).
-    fn unpacked_accession(&self, trees: u32) -> Option<(u8, Box<[u8]>)> {
-        let (1, key) = self.0.split_first()? else {
-            return None;
+        let keyed = match id {
+            ParsedSeqId::Local(_) => {
+                // A byte that no [`ScopeHandle`] begins with.
+                key.push(0);
+                crate::seqid::defline_set::handle_superset_key(id, &mut key);
+                true
+            }
+            _ => write_handle_key(id, &mut key),
         };
-        let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(key)?;
-        (trees & (1 << tree) != 0)
-            .then(|| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+        keyed.then_some(Self(key))
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1998-2058
-/// The key of NCBI's `CSeq_id_Handle` of a Seq-id, by which XML2/JSON's one scope keeps what a
-/// lookup bound (`structured::ScopeBindings`): a local id by its tag, `id 5` apart from
-/// `str "5"` (two handles, `m_ById` and `m_ByStr`, which only `FindMatch` links; a string
-/// without case), another id by [`FoundKey`]'s bytes (`mask_handle_key`). `FoundKey` takes a
-/// local tag of a number and its string for one, as its readers' lookups do (line RG-F3 item
-/// WKF-L3, review 8 M-1, cell `PC_15`, NCBI BLAST+ 2.17.0 rc 0, twice: the prefetch's binding of
-/// `lcl|"5"` leaves `lcl|5` unbound, and its lookup conflicts).
+/// The key of NCBI's `CSeq_id_Handle` of a Seq-id, by which NCBI keeps what a lookup found: its
+/// scope for a row's query and subject ids (`QueryLookups::found`, `QueryLookups::subject_found`)
+/// and for XML2/JSON's binds (`structured::ScopeBindings`), and the database loader's map of
+/// OIDs ([`LoaderRun`]). A local id by its tag, `id 5` apart from `str "5"` (two handles,
+/// `m_ById` and `m_ByStr`, which only `FindMatch` links; a string without case), another id by
+/// its handle's key (`mask_handle_key`: without case, and one for `gb|X.1|` and `emb|X.1|` where
+/// the accession packs). So a lookup of `lcl|5` is not answered by what `lcl|"5"` found, but made
+/// (line RG-F3 item WKF-L3, review 8 M-1, cell `PC_15`, NCBI BLAST+ 2.17.0 rc 0, twice: the
+/// prefetch's binding of `lcl|"5"` leaves `lcl|5` unbound, and its lookup conflicts; review 9
+/// M-5: a row's query ids).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ScopeHandle(Vec<u8>);
 
@@ -2961,22 +2940,41 @@ impl std::ops::Deref for ScopeHandle {
 }
 
 impl ScopeHandle {
-    /// The key of `id`'s handle; `None` where [`FoundKey::of`] is.
+    /// The key of `id`'s handle; `None` for an id of which the scope keeps no record that a later
+    /// id finds: one that `mask_handle_key` cannot key (a Textseq-id with neither accession nor
+    /// name, a new handle on every call; a giim id, whose handle depends on the giim ids made
+    /// before it), so its lookup is made again.
     pub(super) fn of(id: &ParsedSeqId) -> Option<Self> {
         let mut key = Vec::new();
         write_handle_key(id, &mut key).then_some(Self(key))
     }
+
+    /// The tree and upper-case accession of the handle where its id is a text Seq-id whose
+    /// handle is not packed (`mask_handle::unpacked_accession`) of one of the trees `trees` (bit
+    /// `1 << tree`).
+    fn unpacked_accession(&self, trees: u32) -> Option<(u8, Box<[u8]>)> {
+        let (1, key) = self.0.split_first()? else {
+            return None;
+        };
+        let (tree, accession) = crate::seqid::mask_handle::unpacked_accession_of_key(key)?;
+        (trees & (1 << tree) != 0)
+            .then(|| (tree, accession.to_ascii_uppercase().into_boxed_slice()))
+    }
 }
 
-/// Writes the [`ScopeHandle`] bytes of `id` into `out` (a local id's own, [`FoundKey`]'s of
-/// another id); returns `false` where [`write_found_key`] does.
+/// Writes the [`ScopeHandle`] bytes of `id` into `out` (a local id's by `write_local_handle_key`,
+/// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
+/// key (a Textseq-id with neither accession nor name, or a `giim` id).
 fn write_handle_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
     match id {
         ParsedSeqId::Local(tag) => {
             write_local_handle_key(tag, out);
             true
         }
-        _ => write_found_key(id, out),
+        _ => {
+            out.push(1);
+            matches!(mask_handle_key_into(id, out), Ok(true))
+        }
     }
 }
 
@@ -3304,9 +3302,9 @@ struct LoaderState {
     /// Distinct `(database name, is_protein)` loaders seen in this run, indexed by slot.
     databases: Vec<LoaderDatabase>,
     /// Handles registered by earlier objects' loads, indexed by database slot.
-    earlier: Vec<FxHashMap<FoundKey, u32>>,
+    earlier: Vec<FxHashMap<ScopeHandle, u32>>,
     /// Distinct keyed handles and count of unkeyed handles held by each database slot's map.
-    handles: Vec<(FxHashSet<FoundKey>, usize)>,
+    handles: Vec<(FxHashSet<ScopeHandle>, usize)>,
     /// One id per alternative of each packed GenBank/EMBL/DDBJ family met by earlier objects' loads.
     families: FxHashMap<PackedGenbankFamily, Vec<ParsedSeqId>>,
     /// Database sequences loaded by the current object, in load order.
@@ -3315,7 +3313,7 @@ struct LoaderState {
     pending_handles: Vec<(usize, ParsedSeqId)>,
     /// Packed GenBank/EMBL/DDBJ ids met by the current object.
     pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
-    /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
+    /// Reusable buffer for [`write_handle_key`] lookups in `earlier`.
     key_buf: Vec<u8>,
     /// Whether the lookups now are of a hit that NCBI's report does not look up
     /// (`LoaderRun::unregistered`): they register no handle.
@@ -3338,7 +3336,7 @@ impl LoaderState {
         at
     }
 
-    fn note_handle_slot(&mut self, slot: usize, key: Option<FoundKey>) {
+    fn note_handle_slot(&mut self, slot: usize, key: Option<ScopeHandle>) {
         let (keyed, unkeyed) = &mut self.handles[slot];
         match key {
             Some(key) => {
@@ -3363,7 +3361,7 @@ impl LoaderState {
             return false;
         }
         let mut seen_oids: FxHashSet<u32> = FxHashSet::default();
-        let mut extra_keys: FxHashSet<FoundKey> = FxHashSet::default();
+        let mut extra_keys: FxHashSet<ScopeHandle> = FxHashSet::default();
         for (load_slot, oid, load) in &self.pending_loads {
             if *load_slot != slot || !seen_oids.insert(*oid) {
                 continue;
@@ -3373,7 +3371,7 @@ impl LoaderState {
                 if reached {
                     return;
                 }
-                match FoundKey::of(id) {
+                match ScopeHandle::of(id) {
                     Some(key) => {
                         if !keyed.contains(&key) && extra_keys.insert(key) {
                             total += 1;
@@ -3401,7 +3399,7 @@ impl LoaderState {
         }
         let pending_handles = std::mem::take(&mut self.pending_handles);
         for (slot, id) in pending_handles {
-            let key = FoundKey::of(&id);
+            let key = ScopeHandle::of(&id);
             self.note_handle_slot(slot, key);
         }
         let pending_loads = std::mem::take(&mut self.pending_loads);
@@ -3414,7 +3412,7 @@ impl LoaderState {
                 continue;
             }
             load.visit_ids(|id| {
-                let key = FoundKey::of(id);
+                let key = ScopeHandle::of(id);
                 self.note_handle_slot(slot, key.clone());
                 if let Some(key) = key {
                     self.earlier[slot].insert(key, oid);
@@ -3599,13 +3597,13 @@ impl LoaderRun {
         let mut state = self.state.borrow_mut();
         let slot = state.slot(name, protein);
         if state.earlier[slot].is_empty() {
-            if (found.is_some() || may_lack_found_key(id)) && !state.unread {
+            if (found.is_some() || may_lack_handle_key(id)) && !state.unread {
                 state.pending_handles.push((slot, id.clone()));
             }
             return Ok(None);
         }
         state.key_buf.clear();
-        if !write_found_key(id, &mut state.key_buf) {
+        if !write_handle_key(id, &mut state.key_buf) {
             if !state.unread {
                 state.note_handle_slot(slot, None);
             }
@@ -3615,7 +3613,7 @@ impl LoaderRun {
         let Some(registered) = registered else {
             // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
             if found.is_some() && !state.unread {
-                let key = FoundKey(state.key_buf.clone());
+                let key = ScopeHandle(state.key_buf.clone());
                 state.note_handle_slot(slot, Some(key));
             }
             return Ok(None);
@@ -3734,16 +3732,16 @@ fn add_alternative(ids: &mut Vec<ParsedSeqId>, id: ParsedSeqId) {
 /// prefetch or at its row, and each row's query that the database's loader gives), the query
 /// found for each row's query id, and the rows' queries that no query is.
 pub(super) struct QueryLookups<'r> {
-    /// The query found for each row's query id, by the id's handle (`FoundKey`).
-    found: FxHashMap<FoundKey, usize>,
+    /// The query found for each row's query id, by the id's handle ([`ScopeHandle`]).
+    found: FxHashMap<ScopeHandle, usize>,
     /// Most recently resolved keyed row query id (consecutive rows of the same query).
     last_found: Option<(ParsedSeqId, usize)>,
-    /// Reusable buffer for [`write_found_key`] lookups.
+    /// Reusable buffer for [`write_handle_key`] lookups.
     key_buf: Vec<u8>,
     /// The subject index that each Seq-align subject id found (`Subjects::keys`), by the id's
     /// handle: the scope's record of the ids that the subjects' loads resolved, which a row's
     /// query id of the same handle finds before any sequence loaded (`database`).
-    subject_found: FxHashMap<FoundKey, usize>,
+    subject_found: FxHashMap<ScopeHandle, usize>,
     /// How many of the object's Seq-align subject ids (`Subjects::keys`) `subject_found` has seen.
     subject_keys: usize,
     /// The database sequences loaded, in order, with where their ids are.
@@ -3951,7 +3949,7 @@ impl<'r> QueryLookups<'r> {
         }
         self.subjects = subjects.sources.len();
         for (id, at) in &subjects.keys[self.subject_keys..] {
-            if let Some(key) = FoundKey::of(id) {
+            if let Some(key) = ScopeHandle::of(id) {
                 self.subject_found.entry(key).or_insert(*at);
             }
         }
@@ -3983,7 +3981,7 @@ impl<'r> QueryLookups<'r> {
         let make = |source: &SubjectSource| {
             database_query(db, source, inputs.taxdb, inputs.believe, inputs.format)
         };
-        let resolved = FoundKey::of(id)
+        let resolved = ScopeHandle::of(id)
             .and_then(|key| self.subject_found.get(&key))
             .filter(|&&at| matches!(subjects.sources[at], SubjectSource::Database { .. }));
         let loaded = match resolved {
@@ -4218,7 +4216,7 @@ impl SubjectSource {
     /// sequence holds (the caller's lookups): [`SubjectSource::NoBioseq`] where NCBI asks no
     /// server for it (`asks_no_server`), `None` where it asks NCBI's servers.
     fn no_bioseq(id: &ParsedSeqId) -> Option<SubjectSource> {
-        (asks_no_server(id) && FoundKey::of(id).is_some())
+        (asks_no_server(id) && UnresolvedKey::of(id).is_some())
             .then(|| SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()))))
     }
 
@@ -4240,7 +4238,7 @@ impl SubjectSource {
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
             SubjectSource::NoBioseq(subject) => ScopeSequence::Unresolved(
-                FoundKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
+                UnresolvedKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
             ),
         }
     }

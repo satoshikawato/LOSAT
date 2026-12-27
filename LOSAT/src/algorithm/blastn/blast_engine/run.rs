@@ -600,6 +600,13 @@ impl SeqRanges {
 
     /// The soft ranges `start_idx..start_idx + count` of the subject in the chunk's coordinates,
     /// clipped to the chunk, in `scratch`.
+    ///
+    /// NCBI clips the right end of the last range only. An inverted stored mask (start after end)
+    /// can put another one across the chunk's end; a search that would scan a word there is refused
+    /// (`blastinput::db_mask::first_past_scan`). Each is cut to the letters of the bytes that the
+    /// chunk's readers hold (`SubjectChunk::packed_range`), which their unchecked reads rely on: it
+    /// takes no word from a search that is not refused, and in the subject's last chunk nothing, as
+    /// its ranges end inside the last stored byte (`core::subject_split::clip_to_packed`).
     #[inline(never)]
     fn cut_soft_ranges<'a>(
         soft_ranges: &[(i32, i32)],
@@ -617,8 +624,9 @@ impl SeqRanges {
             scratch.reserve(count.saturating_sub(scratch.capacity()));
         }
         let end_idx = start.saturating_add(count);
+        let held = (chunk_length / COMPRESSION_RATIO as i32 + 1) * COMPRESSION_RATIO as i32;
         for &(left, right) in soft_ranges[start..end_idx].iter() {
-            scratch.push((left - chunk_offset, right - chunk_offset));
+            scratch.push((left - chunk_offset, (right - chunk_offset).min(held)));
         }
         if let Some(first) = scratch.first_mut() {
             if first.0 < 0 {
@@ -648,55 +656,29 @@ impl SubjectChunk {
     /// The packed letters that the search of this chunk reads, cut from its subject's packed
     /// letters (4 letters per byte, the count in the last byte): from the byte of the
     /// chunk's first letter (`offset`, a multiple of 4) through the byte that holds letter
-    /// `offset + reach`, or to the subject's stored end where that comes first. NCBI hands the
+    /// `offset + length`, or to the subject's stored end where that comes first. NCBI hands the
     /// chunk to its readers as the subject's packed sequence from the chunk's first byte, with the
-    /// chunk's length as the subject's length; the cut is what its readers reach from there. Every
-    /// one of them is bounded by the chunk's length or by the right end of a range of `ranges` (the
-    /// chunk's ranges, in its offsets; `&[]` for a word finder that reads no range); `reach` is the
-    /// larger of the length and those ends. The `+ 1` byte is the one that holds letter
-    /// `offset + reach`, the first after them: the right extension of a small-NA word ending there
-    /// reads it and takes 0 of its letters (`SmallNaWord::extend_aligned_one_byte`, extension.rs),
-    /// the scans' whole rounds read it where it is there (bounded by the slice's length, its
-    /// letters shifted out: `x_whole_rounds`). For the subject's last chunk the byte is the stored
-    /// last byte, so the cut is the whole tail as before. A range of a chunk ends past it only for
-    /// stored `-db_soft_mask` masks. In a subject of one chunk, whose ranges are not cut, and in a
-    /// longer one's last chunk it can end past the sequence, inside its last stored byte
-    /// (`core::subject_split::clip_to_packed`), which the cut holds. Before that an inverted mask
-    /// (start after end) can put one across the chunk's end, as `cut_soft_ranges` clips the last
-    /// range only; a search that would scan it is refused (`blastinput::db_mask::first_past_scan`),
-    /// and the cut would hold its letters too. A hard range is its chunk.
+    /// chunk's length as the subject's length; the cut is what its readers reach from there. The
+    /// `+ 1` byte is the one that holds letter `offset + length`, the first after the chunk: the
+    /// right extension of a small-NA word ending there reads it and takes 0 of its letters
+    /// (`SmallNaWord::extend_aligned_one_byte`, extension.rs), the scans' whole rounds read it where
+    /// it is there (bounded by the slice's length, its letters shifted out: `x_whole_rounds`). For
+    /// the subject's last chunk the byte is the stored last byte, so the cut is the whole tail.
+    ///
+    /// A soft range ends past its chunk only for stored `-db_soft_mask` masks. In a subject's last
+    /// chunk it can end past the sequence, inside its last stored byte
+    /// (`core::subject_split::clip_to_packed`), and in a chunk before that no further than this cut
+    /// (`SeqRanges::cut_soft_ranges`). A hard range is its chunk.
     ///
     /// Returned as the stored bytes `[start, end)` of the subject (`stored`: its number of stored
     /// bytes, or the end of those held). A debug build cuts every chunk's letters to it
     /// (`PrelimSubject::chunk_packed`), which proves the bound for the reads of a deferred database
-    /// sequence, which end there (`letters_end`, `database::StageWindow::refill`).
+    /// sequence, which end there (`database::StageWindow::refill`).
     #[inline(always)]
-    fn packed_range(&self, stored: usize, ranges: &[(i32, i32)]) -> (usize, usize) {
-        let reach = ranges.iter().fold(self.length, |reach, &(_, right)| {
-            reach.max(right.max(0) as usize)
-        });
+    fn packed_range(&self, stored: usize) -> (usize, usize) {
         let start = self.offset / COMPRESSION_RATIO;
-        let end = ((self.offset + reach) / COMPRESSION_RATIO + 1).min(stored);
+        let end = ((self.offset + self.length) / COMPRESSION_RATIO + 1).min(stored);
         (start, end)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
-    /// The letter `offset + reach` of `packed_range` for this chunk's own ranges, in the subject's
-    /// offsets, from the subject's soft ranges without a cut of them: the ends of the chunk's soft
-    /// ranges but the last, which `cut_soft_ranges` clips to the chunk.
-    fn letters_end(&self, soft_ranges: &[(i32, i32)]) -> usize {
-        let inner = match self.seq_ranges {
-            SeqRanges::Inline { .. } => &[],
-            SeqRanges::SoftRangesFull => soft_ranges,
-            SeqRanges::SoftRangesSlice { start_idx, count } => {
-                &soft_ranges[start_idx..start_idx + count.saturating_sub(1)]
-            }
-        };
-        inner
-            .iter()
-            .fold(self.offset + self.length, |end, &(_, right)| {
-                end.max(right.max(0) as usize)
-            })
     }
 }
 

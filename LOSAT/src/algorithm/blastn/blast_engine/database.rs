@@ -286,7 +286,7 @@ pub(super) struct StageWindow<'s> {
 }
 
 impl StageWindow<'_> {
-    /// The bytes at hand with those that the search of `chunk` reads (`SubjectChunk::letters_end`),
+    /// The bytes at hand with those that the search of `chunk` reads (`SubjectChunk::packed_range`),
     /// read where they are not. `None` when their read fails (the block's error,
     /// `StageBlock::record`). `window`: a deferred sequence's.
     #[cold]
@@ -294,12 +294,10 @@ impl StageWindow<'_> {
     pub(super) fn refill<'s>(
         window: &'s mut Option<Self>,
         chunk: &super::SubjectChunk,
-        soft_ranges: &[(i32, i32)],
     ) -> Option<StageLetters<'s>> {
         let window = window.as_mut().expect("a deferred sequence's window");
-        let from = chunk.offset / super::COMPRESSION_RATIO;
-        let to = chunk.letters_end(soft_ranges) / super::COMPRESSION_RATIO + 1;
-        window.x_held(from, to.min(window.block.deferred().stored))
+        let (from, to) = chunk.packed_range(window.block.deferred().stored);
+        window.x_held(from, to)
     }
 
     /// The bytes at hand that hold the stored bytes `[from, to)` (`from < to`, `to` <= their

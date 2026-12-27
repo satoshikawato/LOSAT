@@ -707,7 +707,7 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     subject_scratch.prelim_hits.clear();
     subject_scratch.ungapped_hits.clear();
     // The index's seeds and their extensions read only letters below the chunk's length.
-    let s_seq_packed = subject.chunk_packed(chunk, &[]);
+    let s_seq_packed = subject.chunk_packed(chunk);
     let found = match subject.hard_index {
         // A hard chunk is scanned from its residual (`next_hard_chunk`).
         Some(placed) => {

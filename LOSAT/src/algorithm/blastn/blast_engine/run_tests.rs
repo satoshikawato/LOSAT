@@ -2915,10 +2915,8 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
 // No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed_range` hands a chunk
 // the bytes from that of its first letter through that of the letter after its last, or to the
-// subject's stored end where that comes first, and further only for a range that ends past the
-// chunk: chunks at offsets 0 to 60 of every length 1 to 64 ending anywhere modulo 4, in subjects
-// stored with NCBI's last byte (`length / 4 + 1` bytes) and without it (`length.div_ceil(4)`), and
-// ranges inside the chunk, ending past it or negative.
+// subject's stored end where that comes first: chunks at offsets 0 to 60 of every length 1 to 64 ending anywhere modulo 4, in subjects
+// stored with NCBI's last byte (`length / 4 + 1` bytes) and without it (`length.div_ceil(4)`).
 #[test]
 fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
     let chunk = |offset: usize, length: usize| SubjectChunk {
@@ -2941,7 +2939,7 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
                 for length in 1..=64usize.min(subject_length - offset) {
                     let end = offset + length;
                     let chunk = chunk(offset, length);
-                    let (from, to) = chunk.packed_range(full.len(), &[]);
+                    let (from, to) = chunk.packed_range(full.len());
                     assert_eq!(
                         from,
                         offset / COMPRESSION_RATIO,
@@ -2964,21 +2962,6 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
                     if end == subject_length && stored == subject_length / COMPRESSION_RATIO + 1 {
                         assert_eq!(to, stored);
                     }
-                    // Ranges inside the chunk (as the chunk loop gives them) cut no further; a
-                    // negative right end counts as 0.
-                    let inside = [(0, (length / 2) as i32), (length as i32 - 1, length as i32)];
-                    assert_eq!(chunk.packed_range(full.len(), &inside), (from, to));
-                    assert_eq!(chunk.packed_range(full.len(), &[(-8, -4)]), (from, to));
-                    // A range that ends past the chunk (an inverted stored soft mask across its
-                    // end) reaches the byte after that end.
-                    let past = offset + length + 9;
-                    if past <= subject_length {
-                        let ranges = [(0, past as i32 - offset as i32), (2, 1)];
-                        assert_eq!(
-                            chunk.packed_range(full.len(), &ranges),
-                            (from, (past / COMPRESSION_RATIO + 1).min(stored))
-                        );
-                    }
                     checked += 1;
                 }
             }
@@ -2988,12 +2971,12 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
-// No NCBI counterpart (where a deferred sequence's reads end): `SubjectChunk::letters_end` is the
-// letter that `SubjectChunk::packed_range` takes from the chunk's cut ranges, for every chunk of
-// subjects with sorted soft ranges and with the ranges of an inverted stored mask, which end past
-// the first chunk.
+// No NCBI counterpart (the bytes that a chunk's readers hold): every range that
+// `SeqRanges::cut_soft_ranges` gives a chunk ends in the letters of `SubjectChunk::packed_range`,
+// with sorted soft ranges, which it cuts as NCBI does, and with the ranges of inverted stored masks,
+// which end past a chunk.
 #[test]
-fn a_chunk_s_letters_end_where_its_cut_ranges_do() {
+fn a_chunk_s_cut_ranges_end_in_its_packed_letters() {
     let length = 12_000_003usize;
     let end = length as i32;
     let sorted: Vec<(i32, i32)> = (0..end / 1000)
@@ -3001,7 +2984,6 @@ fn a_chunk_s_letters_end_where_its_cut_ranges_do() {
         .collect();
     let mut past = 0usize;
     for ranges in [
-        Vec::new(),
         vec![(0, end)],
         sorted,
         vec![(0, 6_000_001), (4_900_000, end)],
@@ -3011,34 +2993,43 @@ fn a_chunk_s_letters_end_where_its_cut_ranges_do() {
             (4_999_999, 5_000_100),
             (5_000_050, end),
         ],
+        // The last chunk: a range that ends at the end of the last stored byte.
+        vec![(0, end + 1), (11_900_000, end)],
     ] {
-        let masked = !ranges.is_empty();
         let mut split = SubjectSplitState::new(length, ranges);
         let mut chunks = 0usize;
         loop {
-            let chunk = match split.next_chunk(masked, DBSEQ_CHUNK_OVERLAP) {
+            let chunk = match split.next_chunk(true, DBSEQ_CHUNK_OVERLAP) {
                 SubjectChunkStatus::Ok(chunk) => chunk,
                 SubjectChunkStatus::NoRange => continue,
                 SubjectChunkStatus::Done => break,
             };
             chunks += 1;
             let mut scratch = Vec::new();
-            let cut = chunk.seq_ranges.as_slice(
-                &split.soft_ranges,
-                &mut scratch,
-                chunk.offset as i32,
-                chunk.length as i32,
-            );
-            let letters_end = chunk.letters_end(&split.soft_ranges);
-            assert_eq!(
-                chunk.packed_range(usize::MAX, cut).1,
-                letters_end / COMPRESSION_RATIO + 1
-            );
-            past += usize::from(letters_end > chunk.offset + chunk.length);
+            let (offset, chunk_length) = (chunk.offset as i32, chunk.length as i32);
+            let cut =
+                chunk
+                    .seq_ranges
+                    .as_slice(&split.soft_ranges, &mut scratch, offset, chunk_length);
+            let held = (chunk.packed_range(usize::MAX).1 * COMPRESSION_RATIO) as i32 - offset;
+            assert!(cut.iter().all(|&(_, right)| right <= held));
+            assert!(cut.last().is_some_and(|&(_, right)| right <= chunk_length));
+            let SeqRanges::SoftRangesSlice { start_idx, count } = chunk.seq_ranges else {
+                panic!("a masked chunk of a long subject has a slice of its ranges");
+            };
+            let stored = &split.soft_ranges[start_idx..start_idx + count];
+            for (&(_, cut), &(_, right)) in cut.iter().zip(&stored[..count - 1]) {
+                assert_eq!(cut, (right - offset).min(held));
+                past += usize::from(right - offset > held);
+            }
+            if chunk.offset + chunk.length == length {
+                let inner = &stored[..count - 1];
+                assert!(inner.iter().all(|&(_, right)| right - offset <= held));
+            }
         }
         assert!(chunks >= 3);
     }
-    assert!(past >= 2, "{past} chunks with a range past their end");
+    assert!(past >= 2, "{past} ranges past their chunk's bytes");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2876-2881

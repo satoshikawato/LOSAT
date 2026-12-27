@@ -171,7 +171,7 @@ fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
             super::super::SubjectChunkStatus::Done => break,
         };
         chunks += 1;
-        let (from, to) = chunk.packed_range(stored, &[]);
+        let (from, to) = chunk.packed_range(stored);
         let bytes = subject.packed.bytes(from, to, &mut window);
         for (place, &byte) in out[from..to].iter_mut().zip(bytes?) {
             assert!(

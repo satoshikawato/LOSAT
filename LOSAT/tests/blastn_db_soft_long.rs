@@ -221,7 +221,7 @@ fn a_range_past_the_sequence_reads_its_last_byte_by_chunks() {
     std::fs::create_dir_all(&dir).unwrap();
     write_inputs(&dir, REPLACED_MASK);
     let db = make_long(&dir);
-    // `past`: the sequence's last 55 letters with the 28th changed, and AA: a word of 28 letters,
+    // `past`: the sequence's last 55 letters with the 29th changed, and AA: a word of 28 letters,
     // and one that ends two letters past the sequence (two hits on one diagonal for the soft
     // search's window). `end`: the last 100 letters.
     let fasta = std::fs::read_to_string(dir.join("long.fna")).unwrap();

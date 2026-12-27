@@ -886,8 +886,8 @@ fn seed_of_pair<O: SeedOut>(
                 // SAFETY: s_idx = s_off / COMPRESSION_RATIO with `s_off < s_range` (`s_off +
                 // (ext_to - ext_left) <= s_range`, tested above); `s_range` is the right end of a
                 // range of the chunk, whose letters the chunk's slice holds
-                // (`SubjectChunk::packed_range` reaches its ranges' ends), so byte `(s_range - 1) /
-                // 4` is in it.
+                // (`SeqRanges::cut_soft_ranges` cuts them to `SubjectChunk::packed_range`), so byte
+                // `(s_range - 1) / 4` is in it.
                 let s_byte = unsafe { *search_seq_packed.get_unchecked(s_idx) };
                 let s_base = (s_byte << (2 * (s_off % COMPRESSION_RATIO))) >> 6;
                 // SAFETY: q_right is bounded by the outer-sentinel query buffer.

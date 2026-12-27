@@ -485,14 +485,14 @@ pub(super) struct PrelimSubject<'a> {
 impl<'a> PrelimSubject<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
     /// The packed letters from the first of `chunk` on, as NCBI hands them to its readers. A debug
-    /// build cuts them to what the readers reach (`SubjectChunk::packed_range`, with the chunk's
-    /// ranges `ranges`), so that a read past it fails there: a deferred sequence holds no more.
+    /// build cuts them to what the readers reach (`SubjectChunk::packed_range`), so
+    /// that a read past it fails there: a deferred sequence holds no more.
     #[inline(always)]
-    pub(super) fn chunk_packed(&self, chunk: &SubjectChunk, ranges: &[(i32, i32)]) -> &'a [u8] {
+    pub(super) fn chunk_packed(&self, chunk: &SubjectChunk) -> &'a [u8] {
         let packed = &self.s_seq_packed_full[chunk.offset / COMPRESSION_RATIO - self.packed_from..];
         if cfg!(debug_assertions) {
             let held = self.packed_from + self.s_seq_packed_full.len();
-            let (from, to) = chunk.packed_range(held, ranges);
+            let (from, to) = chunk.packed_range(held);
             return &packed[..to - from];
         }
         packed
@@ -578,7 +578,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     );
     let subject_masked = chunk.masked;
 
-    let s_seq_packed = subject.chunk_packed(chunk, subject_seq_ranges);
+    let s_seq_packed = subject.chunk_packed(chunk);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     // (`scan.debug_enabled`: BLEMIR_DEBUG or LOSAT_DEBUG_BLASTN.)
@@ -1288,8 +1288,6 @@ pub(super) fn collect_subject_prelim<
         ..
     } = subject;
     let mut combined_prelim_hits: Vec<PrelimHit> = Vec::new();
-    // Only the ranges of a soft-masked subject reach past their chunk (`SubjectChunk::letters_end`).
-    let soft_masked = subject_masked && !HARD;
     // The bytes at hand of a deferred sequence: none yet, so its first chunk's are read.
     let mut window = if DEFERRED {
         deferred.map(StageBlock::x_window)
@@ -1395,8 +1393,8 @@ pub(super) fn collect_subject_prelim<
                 let soft_ranges = split_state.soft_ranges.as_slice();
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
-                        if DEFERRED && !held.has_chunk(chunk, soft_masked, soft_ranges) {
-                            match StageWindow::refill(&mut window, chunk, soft_ranges) {
+                        if DEFERRED && !held.has_chunk(chunk) {
+                            match StageWindow::refill(&mut window, chunk) {
                                 Some(letters) => held = HeldLetters::new(subject, letters),
                                 None => return Vec::new(),
                             }
@@ -1554,8 +1552,8 @@ pub(super) fn collect_subject_prelim<
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500
                     crate::utils::threading::report_stage("blastn", "subject_chunks", 1, false);
                     let soft_ranges = split_state.soft_ranges.as_slice();
-                    if DEFERRED && !held.has_chunk(&chunk, soft_masked, soft_ranges) {
-                        match StageWindow::refill(&mut window, &chunk, soft_ranges) {
+                    if DEFERRED && !held.has_chunk(&chunk) {
+                        match StageWindow::refill(&mut window, &chunk) {
                             Some(letters) => held = HeldLetters::new(subject, letters),
                             None => return Vec::new(),
                         }
@@ -1624,7 +1622,6 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     mut keep: impl FnMut((usize, usize, Vec<PrelimHit>)),
 ) {
     let (gap_scratch, subject_scratch) = state;
-    let soft_masked = subject.subject_masked && !HARD;
     let mut window = if DEFERRED {
         deferred.map(StageBlock::x_window)
     } else {
@@ -1632,8 +1629,8 @@ fn search_job<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bool>(
     };
     let mut held = HeldLetters::none(subject);
     for chunk in job {
-        if DEFERRED && !held.has_chunk(chunk, soft_masked, soft_ranges) {
-            match StageWindow::refill(&mut window, chunk, soft_ranges) {
+        if DEFERRED && !held.has_chunk(chunk) {
+            match StageWindow::refill(&mut window, chunk) {
                 Some(letters) => held = HeldLetters::new(subject, letters),
                 None => break,
             }
@@ -1657,7 +1654,7 @@ struct HeldLetters<'a> {
     subject: PrelimSubject<'a>,
     /// The first letter held.
     from: usize,
-    /// A chunk whose letters end below this one (`SubjectChunk::letters_end`) is held:
+    /// A chunk that ends below this letter is held:
     /// `SubjectChunk::packed_range` ends at the held bytes' end or before it.
     end: usize,
 }
@@ -1690,21 +1687,11 @@ impl<'a> HeldLetters<'a> {
         }
     }
 
-    /// Whether the letters that the search of `chunk` reads are held; `soft_masked`: its ranges can
-    /// end past it. True after every refill for the chunk.
+    /// Whether the letters that the search of `chunk` reads are held. True after every refill for
+    /// the chunk.
     #[inline(always)]
-    fn has_chunk(
-        &self,
-        chunk: &SubjectChunk,
-        soft_masked: bool,
-        soft_ranges: &[(i32, i32)],
-    ) -> bool {
-        let end = if soft_masked {
-            chunk.letters_end(soft_ranges)
-        } else {
-            chunk.offset + chunk.length
-        };
-        end < self.end && self.from <= chunk.offset
+    fn has_chunk(&self, chunk: &SubjectChunk) -> bool {
+        chunk.offset + chunk.length < self.end && self.from <= chunk.offset
     }
 }
 

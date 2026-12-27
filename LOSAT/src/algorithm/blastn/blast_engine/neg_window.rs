@@ -549,7 +549,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         chunk.offset as i32,
         s_len as i32,
     );
-    let s_seq_packed = subject.chunk_packed(chunk, subject_seq_ranges);
+    let s_seq_packed = subject.chunk_packed(chunk);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,109-157
     // The table: the array of the query block's length plus the window (a power of 2, which

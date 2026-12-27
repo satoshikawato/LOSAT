@@ -2176,18 +2176,20 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         &self,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        self.queries_holding_at(id, None)
+        self.queries_holding_at(&self.id_entry(id), id, None)
     }
 
-    /// `queries_holding` of a lookup that sees the handles as they were at the moment `moment`
-    /// (`handles_now` then; `None`: now).
+    /// `queries_holding` of `id`, whose entry the caller read (`entry`, [`Self::id_entry`]), in a
+    /// lookup that sees the handles as they were at the moment `moment` (`handles_now` then;
+    /// `None`: now).
     fn queries_holding_at(
         &self,
+        entry: &IdEntry,
         id: &ParsedSeqId,
         moment: Option<u32>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         self.with_blockers_at(moment, |blockers| {
-            self.queries_holding_keys(&self.id_entry(id), id, blockers)
+            self.queries_holding_keys(entry, id, blockers)
         })
     }
 
@@ -2436,7 +2438,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> Option<Finds> {
         // A miss needs `-subject` Bioseqs, which a run with a database has none of: several,
         // which the callers refuse.
-        subject_side(self.queries_holding_at(subject.display_other_id()?, moment))
+        let id = subject.display_other_id()?;
+        subject_side(self.queries_holding_at(&self.id_entry(id), id, moment))
             .unwrap_or(Some(Finds::Several))
     }
 
@@ -2563,8 +2566,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.note_handles([id]);
         let refuse = |miss: SubjectMiss| refused_in(inputs.format, &miss.words());
         let entry = self.entry_of(id, number);
-        let held = self.with_blockers(|blockers| self.queries_holding_keys(&entry, id, blockers));
-        let found = match held {
+        let found = match self.queries_holding_at(&entry, id, None) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
             // A located run's query id that two copies of the `-subject` Bioseqs hold: none of the

@@ -549,6 +549,51 @@ fn a_line_of_a_receiver_alone_that_equals_one_of_every_formats_run_is_no_copy() 
     assert_marked_receivers_as_alone(&argv, &formats);
 }
 
+// Where the call's first format ended in its run alone, the text of a format that the shared search
+// served holds that search's common lines (`LaterPosts::alone`), also those written after the first
+// format's stop. BLASTX's outfmt 6 stops in the second query batch, and the shared search goes on with
+// outfmt 5 and 11: the reader's warning of the third batch's hyphen is in no line of outfmt 6's run,
+// which is the call's diagnostics.
+#[test]
+fn a_served_format_has_the_common_lines_after_the_first_formats_stop() {
+    use super::support::{call_with_receivers_as_alone, search_called};
+    let stopping = stopping_blastx("after_stop");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt0");
+    let stops = super::support::read_records(&fixture.join("x2g_c0054_q.fna")).remove(0);
+    // 10,002 letters fill a batch: the first, and the second after the query that outfmt 6 stops at.
+    let filler = vec![b'N'; 10_002];
+    let queries: [(&str, &[u8]); 4] = [
+        ("q0", &filler),
+        ("q1", stops.seq()),
+        ("q2", &filler),
+        ("q3", b"ACGT-ACGTTGCAAGGCTTACCGATCGGAT"),
+    ];
+    let queries = TempFasta::new("after_stop.fna", &queries);
+    let paths = [&queries, &stopping.subject].map(|file| file.0.display().to_string());
+    let mut argv = vec![
+        "losat", "blastx", "-query", &paths[0], "-subject", &paths[1],
+    ];
+    argv.extend(stopping.extra);
+    let hyphens = |posts: &[u8]| {
+        String::from_utf8_lossy(posts)
+            .matches("Hyphens are invalid")
+            .count()
+    };
+    for (outfmt, warnings) in [("6", 0), ("5", 1), ("11", 1)] {
+        let alone = search_called(&argv, &[(outfmt, false)], false, None, None);
+        assert_eq!(hyphens(&alone.posts), warnings, "outfmt {outfmt} alone");
+    }
+    for formats in [
+        &[("6", true), ("5", true)][..],
+        &[("6", true), ("11", true)],
+    ] {
+        let (called, later) = call_with_receivers_as_alone(&argv, formats);
+        assert_eq!(hyphens(&called.posts), 0, "{formats:?}: the diagnostics");
+        assert_eq!(hyphens(&later[1]), 1, "{formats:?}: the served format");
+        assert!(called.received[1].alone.is_some(), "{formats:?}");
+    }
+}
+
 /// A BLASTX search whose first query record has no residues and whose second query gives an HSP
 /// of length 0 (`tests/fasta/outfmt0/x2g_c0054`, line RG's item X2g): outfmt 6, 7 and 0 stop at
 /// it, after the warning of the first query, and outfmt 5 goes on.

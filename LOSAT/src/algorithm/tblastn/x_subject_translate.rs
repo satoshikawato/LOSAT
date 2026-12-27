@@ -434,9 +434,9 @@ pub(super) fn x_kept_residues() -> usize {
 /// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
 /// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
 /// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer:
-/// a kept plan's is of their own size, as NCBI's `malloc` gives, and a thread's has the capacity
-/// `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its length
-/// (`x_frame_buffer` for a packed subject's).
+/// a kept plan's is of their own size, as NCBI's `malloc` gives, and a thread's of the next power of
+/// two, at most `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its
+/// length (`x_frame_buffer` for a packed subject's).
 fn x_plan_buffers(
     own: bool,
     frames: &XFrames,
@@ -456,10 +456,14 @@ fn x_plan_buffers(
         return buffers;
     }
     if residues.capacity() < length {
-        // A thread's buffer is taken once, with room for the longest plan it can hold: one that grows
-        // from plan to plan leaves holes in the heap. The pages beyond its plans are not touched.
+        // A thread's buffer grows to a power of two: one that grew to the length of each longer plan
+        // would leave a hole in the heap each time. The bytes beyond its plans are not touched.
         residues.clear();
-        residues.reserve_exact(if own { X_JOINED_BYTES } else { length });
+        residues.reserve_exact(if own {
+            length.next_power_of_two().min(X_JOINED_BYTES)
+        } else {
+            length
+        });
     }
     residues.resize(length, 0);
     buffers

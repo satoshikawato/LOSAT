@@ -6457,10 +6457,12 @@ Scheduling (each value computed by one thread with the original function; order 
 - TBNFRAMEREUSE (graduated 2026-10-27, in the set since 2026-10-22 (#340), added 2026-10-19 with `TBNKEEPFEW`; no
   variable; always on; `tblastn/x_subject_translate.rs` `x_plan_buffers`, `x_drop_buffers`) tblastn (speed): a subject plan made for one use (one the search does
   not keep) gives its buffers (the residues of its six frames and its units) when it is dropped to the next
-  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set: a buffer of
-  1.5 MiB for the residues (a subject of 786 kb; six frames of up to 256 KiB until they became one buffer, #2374), taken
-  once, whose pages beyond the longest plan are not touched (one that grew from plan to plan left holes in the heap: 40
-  proteins against 60 sequences of 480-800 kb at 4 threads, about 1.3 MB more), and at most 1.5 MiB of units; the frames of a longer subject are not kept. Before, every plan allocated and
+  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
+  1.5 MiB of residues (a subject of 786 kb; six frames of 256 KiB until they became one buffer, #2374) and at most
+  1.5 MiB of units. The buffer of the residues grows to a power of two (at most 1.5 MiB): one that grew to the length
+  of each longer plan left holes in the heap (peak anonymous memory of 40 proteins against 60 sequences of 480-800 kb,
+  `-subject`, 4 threads, glibc 2.39: 26.7 MB, 25.4 before #2374), and one of 1.5 MiB from the start made searches of
+  short subjects larger; the frames of a longer subject are not kept. Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
   lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that

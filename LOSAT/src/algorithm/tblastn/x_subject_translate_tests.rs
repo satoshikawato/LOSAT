@@ -784,9 +784,11 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
     let long = letters(b"ACGTACGTACGTacgtn", 5_000, 7);
     let first = packed(&long, 1, true).unwrap();
     let at = first.buffers.residues.as_ptr();
-    assert_eq!(first.buffers.residues.capacity(), X_JOINED_BYTES);
+    // Of the next power of two: 10,008 bytes of residues.
+    let capacity = 16_384;
+    assert_eq!(first.buffers.residues.capacity(), capacity);
     drop(first);
-    assert_eq!(x_kept_residues(), X_JOINED_BYTES);
+    assert_eq!(x_kept_residues(), capacity);
     let mut kept_plans = Vec::new();
     for (length, seed) in (0..=200).chain([1_001, 9_002, 60_000]).zip(8u64..) {
         let subject = letters(b"ACGTMRSVWYHKDBN-acgtmrsvwyhkdbn", length, seed);
@@ -804,10 +806,7 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         assert_eq!(units.capacity(), units.len(), "{length} bases");
         assert!(residues.as_ptr() != at || residues.is_empty());
         let before = x_kept_residues();
-        assert_eq!(
-            before, X_JOINED_BYTES,
-            "a kept plan leaves the thread's set"
-        );
+        assert!(before >= capacity, "a kept plan leaves the thread's set");
         if length % 2 == 0 {
             kept_plans.push(kept);
         } else {
@@ -817,18 +816,27 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         let own = packed(&subject, 4, true);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
         assert_eq!(x_plan_difference(&own, &reference), None, "{length} bases");
-        assert_eq!(own.as_ref().unwrap().buffers.residues.as_ptr(), at);
+        if length <= 5_000 {
+            assert_eq!(own.as_ref().unwrap().buffers.residues.as_ptr(), at);
+        }
         drop(own);
-        assert_eq!(x_kept_residues(), before);
+        assert_eq!(
+            x_kept_residues(),
+            match length {
+                60_000 => 131_072,
+                9_002 => 32_768,
+                _ => capacity,
+            }
+        );
     }
 }
 
 // No NCBI counterpart: test of the bounds of the buffers' capacity; it does not change any value
 // NCBI computes.
-// The residues of up to `X_JOINED_BYTES` are one buffer, which the thread takes once, with that
-// capacity, and keeps between two plans for one use, also through a plan without residues and a
-// longer one, whose frames have a buffer of their own size each and are freed; of the units it
-// keeps up to as many bytes. A plan a search keeps has its own.
+// The residues of up to `X_JOINED_BYTES` are one buffer, which the thread takes with a power of two
+// as its capacity, at most `X_JOINED_BYTES`, and keeps between two plans for one use, also through
+// a plan without residues and a longer one, whose frames have a buffer of their own size each and
+// are freed; of the units it keeps up to as many bytes. A plan a search keeps has its own.
 #[test]
 fn c5_the_kept_buffers_are_bounded() {
     // The plan of a subject of `length` bases made and dropped: where its joined residues were.
@@ -855,8 +863,17 @@ fn c5_the_kept_buffers_are_bounded() {
     let longest = 786_428;
     let bytes = |length| XFrames::of(length).residue_bytes();
     assert!(bytes(longest) <= X_JOINED_BYTES && bytes(longest + 1) > X_JOINED_BYTES);
-    let first = next(300);
-    assert_eq!(x_kept_residues(), X_JOINED_BYTES);
+    for (length, capacity) in [
+        (300, 1_024),
+        (512, 2_048),
+        (400, 2_048),
+        (524_000, 1 << 20),
+        (525_000, X_JOINED_BYTES),
+    ] {
+        next(length);
+        assert_eq!(x_kept_residues(), capacity, "{length} bases");
+    }
+    let first = next(longest);
     // A long plan right after a short one, and one whose frames are mapped (1 MiB or more).
     for length in [longest, 300, longest + 1, 0, 3_200_000, longest] {
         assert_eq!(next(length), first, "{length} bases");

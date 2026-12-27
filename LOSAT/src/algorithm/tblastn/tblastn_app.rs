@@ -2268,7 +2268,7 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
-            .with_subject_types(subjects)
+            .with_subject_types(subjects.iter().map(FastaRecord::believed))
             .with_record_finds(!has_database, false, false)
             .with_batch_starts(
                 has_database

@@ -6819,11 +6819,7 @@ fn resolve_for_formats(
     // format reads them); the hit list size is the search's and must be one.
     let counts: Vec<crate::blastinput::report_counts::ReportCounts> = resolved_formats
         .iter()
-        .map(|resolved| crate::blastinput::report_counts::ReportCounts {
-            hitlist_size: resolved.max_target_seqs,
-            num_descriptions: resolved.num_descriptions,
-            num_alignments: resolved.num_alignments,
-        })
+        .map(ResolvedBlastpArgs::report_counts)
         .collect();
     let numbers: Vec<i32> = outputs
         .formats
@@ -7996,7 +7992,7 @@ fn blastp_query_scopes(
     )
     .map(|scopes| {
         scopes
-            .with_subject_types(subjects)
+            .with_subject_types(subjects.iter().map(FastaRecord::believed))
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(args.query_range)
@@ -8011,7 +8007,7 @@ fn blastp_query_scopes(
                 crate::blastinput::query_batch::outfmts_look_records_up(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
-                args.report_counts.describes_every_hit()
+                args.report_counts().describes_every_hit()
                     && outputs.formats.iter().all(|format| {
                         crate::blastinput::app::parse_formatting_string(format.outfmt)
                             .is_ok_and(|choice| choice.number <= 4)
@@ -8424,8 +8420,9 @@ fn search_batches_read(
             batches,
         };
         let search = (&args, subjects, subject_source, subject_label);
+        let formats = kept_finds::CallFormats::of(outputs);
         return crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
-            kept_finds::told_record_finds(search, &run, &reader.record_finds, outputs, pool)
+            kept_finds::told_record_finds(search, &run, &reader.record_finds, &formats, pool)
         })
         .map(Some);
     }

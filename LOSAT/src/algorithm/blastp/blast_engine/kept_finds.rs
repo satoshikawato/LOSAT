@@ -291,7 +291,7 @@ impl Settling<'_> {
     ) -> Result<SearchedCall<'static>> {
         let source = BlastpSubjectSource::Database(self.database);
         let search = (self.args, self.subjects, source, self.subject_label);
-        search_together(search, together, outputs, pool)
+        search_together(search, together, &CallFormats::of(outputs), pool)
     }
 
     /// The finds that the reports of `run` tell of the batches of the queries `homes`, whose hits
@@ -368,11 +368,27 @@ type SearchOf<'r> = (
     &'r str,
 );
 
-/// The search `search` of the batches `together` for the formats of `outputs`, without a report.
+/// The `-outfmt` values of a call, which a search of its batches without a report takes, apart from
+/// the call's outputs, which the threads of a pool do not share.
+pub(super) struct CallFormats<'f> {
+    outfmts: Vec<&'f [u8]>,
+    other_outfmts: &'f [&'f str],
+}
+
+impl<'f> CallFormats<'f> {
+    pub(super) fn of(outputs: &ReportOutputs<'f>) -> Self {
+        Self {
+            outfmts: outputs.formats.iter().map(|format| format.outfmt).collect(),
+            other_outfmts: outputs.other_outfmts,
+        }
+    }
+}
+
+/// The search `search` of the batches `together` for the formats `formats`, without a report.
 fn search_together(
     (args, subjects, source, subject_label): SearchOf<'_>,
     together: &Together,
-    outputs: &ReportOutputs<'_>,
+    formats: &CallFormats<'_>,
     pool: &SearchPool<'_>,
 ) -> Result<SearchedCall<'static>> {
     let records = together.records.as_slice();
@@ -386,12 +402,12 @@ fn search_together(
         ..BlastpReports::prelim_only(true)
     };
     let mut unread: Vec<std::io::Sink> = Vec::new();
-    unread.resize_with(outputs.formats.len(), std::io::sink);
+    unread.resize_with(formats.outfmts.len(), std::io::sink);
     let mut unread_posts = std::io::sink();
     let mut silent = ReportOutputs {
-        formats: (outputs.formats.iter().zip(&mut unread))
-            .map(|(format, sink)| FormatOutput {
-                outfmt: format.outfmt,
+        formats: (formats.outfmts.iter().zip(&mut unread))
+            .map(|(&outfmt, sink)| FormatOutput {
+                outfmt,
                 sink: OutputSink::Writer(sink),
                 refusal: FormatRefusal::default(),
             })
@@ -400,7 +416,7 @@ fn search_together(
         later_warnings: None,
         hits: None,
         observer: None,
-        other_outfmts: outputs.other_outfmts,
+        other_outfmts: formats.other_outfmts,
         html_posts: None,
     };
     let call = search_call(
@@ -428,7 +444,7 @@ pub(super) fn told_record_finds(
     (args, subjects, source, subject_label): SearchOf<'_>,
     run: &RunQueries<'_>,
     expected: &[RecordFind],
-    outputs: &ReportOutputs<'_>,
+    formats: &CallFormats<'_>,
     pool: &SearchPool<'_>,
 ) -> Result<SettledRun> {
     let settled = |tells: &dyn Fn(&RecordFind) -> bool| SettledRun {
@@ -443,7 +459,7 @@ pub(super) fn told_record_finds(
     }
     let together = Together::of((run, run), (0, usize::MAX), args.query_batch_size()?);
     let search = (args, subjects, source, subject_label);
-    let Ok(call) = search_together(search, &together, outputs, pool) else {
+    let Ok(call) = search_together(search, &together, formats, pool) else {
         // The run's own search fails so, or its check refuses a find that no report tells.
         return Ok(settled(&|_| true));
     };

@@ -446,7 +446,7 @@ fn run_scopes(
     };
     Some(
         QueryScopes::new(QueryScopeSpan::Run, program_name(search))
-            .with_subject_types(inputs.subject)
+            .with_subject_types(inputs.subject.iter().map(FastaRecord::believed))
             .with_query_range(query_range_of(command))
             .with_strand(strand)
             .with_query_masks(query_masks),

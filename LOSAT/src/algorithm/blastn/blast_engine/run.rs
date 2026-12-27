@@ -9432,7 +9432,7 @@ fn blastn_query_scopes(
     })
     .map(|scopes| {
         scopes
-            .with_subject_types(subjects.unwrap_or_default())
+            .with_subject_types(subjects.into_iter().flatten().map(FastaRecord::believed))
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)

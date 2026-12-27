@@ -3229,7 +3229,8 @@ fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
             [] => Vec::new(),
             fasta => parsed_records(fasta),
         };
-        let mut scopes = QueryScopes::new(span, program).with_subject_types(&subjects);
+        let mut scopes = QueryScopes::new(span, program)
+            .with_subject_types(subjects.iter().map(|subject| subject.believed()));
         read(&mut scopes, batches)
     };
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);

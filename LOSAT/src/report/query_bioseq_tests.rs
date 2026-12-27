@@ -344,7 +344,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
             false,
             (OfSeveral::FirstAdded, NoteTo::Notes),
         )
-        .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
+        .map(|_| seen.described_query(0, 4).map(FoundBioseq::length))
     };
     // The skipped record comes first (before the searched query): its Bioseq.
     assert_eq!(described(0, 1), Ok(Some(5)));
@@ -396,7 +396,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
             false,
             (OfSeveral::FirstAdded, NoteTo::Notes),
         )
-        .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
+        .map(|_| seen.described_query(0, 4).map(FoundBioseq::length))
     };
     assert_eq!(described(1), Ok(Some(160)));
     assert_eq!(described(0), Err(NotNoted::NoHolder));
@@ -493,7 +493,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
             false,
             (OfSeveral::FirstAdded, NoteTo::Notes),
         )
-        .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
+        .map(|_| seen.described_query(1, 4).map(FoundBioseq::length))
     };
     assert_eq!(described(none), Ok(Some(160)));
     assert_eq!(described(later), Err(NotNoted::NoHolder));
@@ -3811,7 +3811,8 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (records(&queries), &no_skipped),
                 true,
                 (OfSeveral::FirstAdded, NoteTo::Notes),
-            ),
+            )
+            .map(|_| ()),
             noted,
             "{query}"
         );
@@ -9440,7 +9441,7 @@ fn check_of_subject_record(
     let subjects = read(format!(">{subject} s\nACGTT\n").as_bytes());
     let queries = read(fasta);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
-        .with_subject_types(&subjects)
+        .with_subject_types(subjects.iter().map(|subject| subject.believed()))
         .with_record_finds(true, true, false);
     (scopes.add_batch(&queries, &vec![false; queries.len()], 0)).unwrap();
     let ids = subjects[0].believed().unwrap();

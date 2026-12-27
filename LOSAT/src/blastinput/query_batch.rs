@@ -3504,12 +3504,15 @@ impl QueryScopes {
         }
     }
 
-    /// With the Seq-ids of the `-subject` records `records`, which NCBI's scope holds before the
-    /// first query (`types`).
-    pub(crate) fn with_subject_types(mut self, records: &[FastaRecord]) -> Self {
+    /// With the Seq-ids `subjects` of the `-subject` records (`None`: a record without ids of its
+    /// own), which NCBI's scope holds before the first query (`types`).
+    pub(crate) fn with_subject_types<'r>(
+        mut self,
+        subjects: impl IntoIterator<Item = Option<&'r BelievedIds>>,
+    ) -> Self {
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
-        for believed in records.iter().filter_map(FastaRecord::believed) {
+        for believed in subjects.into_iter().flatten() {
             types.note(&believed.ids);
         }
         self

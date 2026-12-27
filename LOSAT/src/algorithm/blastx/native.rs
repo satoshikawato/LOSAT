@@ -475,7 +475,7 @@ fn run_inner(
         .map(|scopes| {
             scopes
                 .named(program.refusal)
-                .with_subject_types(&subjects)
+                .with_subject_types(subjects.iter().map(FastaRecord::believed))
                 .with_query_range(query_range)
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,

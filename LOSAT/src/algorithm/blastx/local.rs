@@ -419,7 +419,7 @@ fn scan_xml_titles(
     query_range: Option<SequenceRange>,
     batch_size: usize,
     keep_whole: bool,
-    (subject_set, subjects): (bool, &[fasta_reader::FastaRecord]),
+    (subject_set, subjects): (bool, &[FastaRecord]),
     (batch_starts, batch_keys): (bool, bool),
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
@@ -446,7 +446,7 @@ fn scan_xml_titles(
             None => scopes,
         };
         scopes
-            .with_subject_types(subjects)
+            .with_subject_types(subjects.iter().map(FastaRecord::believed))
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -867,7 +867,7 @@ fn write_run(
                 Some(options) => scopes.named(options.app.name()),
                 None => scopes,
             }
-            .with_subject_types(subjects)
+            .with_subject_types(subjects.iter().map(FastaRecord::believed))
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)

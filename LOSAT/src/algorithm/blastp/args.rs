@@ -880,6 +880,15 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
+    /// The numbers that the reports use.
+    pub(crate) fn report_counts(&self) -> crate::blastinput::report_counts::ReportCounts {
+        crate::blastinput::report_counts::ReportCounts {
+            hitlist_size: self.max_target_seqs,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+        }
+    }
+
     /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
     /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
     pub(crate) fn program_name(&self) -> &'static str {

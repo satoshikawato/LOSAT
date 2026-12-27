@@ -878,13 +878,14 @@ impl<'n> OutputFolder<'n> {
     /// leaves them. The working directory's volumes that NCBI takes for them are removed where they
     /// are the output's own (`db`, `db.00` in this folder), as NCBI removes them; not where
     /// `GetCwd` does not read the working directory (NCBI looks for them in the root folder,
-    /// `/db.pin`). With no volume passed over and no local copy no folder is compared.
+    /// `/db.pin`). With no volume passed over and no local copy no folder is compared (but for a
+    /// name that NCBI's look-up splits, below).
     ///
     /// Of a database at the output's own path whose name NCBI's look-up splits
     /// ([`is_split_name`]), which NCBI's removal does not find, the old database's own files are
-    /// removed (exception #2199): its alias file and its volumes (`db`, `db.00`) in this folder. A
-    /// volume or alias file of another name or in another folder is neither removed nor taken for
-    /// absent: NCBI leaves it.
+    /// removed (exception #2199): in this folder its alias file and its volumes, `db` or `db.00`,
+    /// `db.01` and so on, numbered from 00 without a gap ([`own_names`]). A volume or alias file of
+    /// another name or in another folder is neither removed nor taken for absent: NCBI leaves it.
     pub(crate) fn removal(
         &mut self,
         listed: OldDbFiles,
@@ -898,20 +899,21 @@ impl<'n> OutputFolder<'n> {
             mut restarted,
         } = listed;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
-        if is_split_name(self.name) {
-            let name = fix_delimiters(self.name);
-            let own = base_name(&name);
+        let own = is_split_name(self.name)
+            .then(|| own_names(self.name, [&files, &restarted], &local_copies));
+        if let Some(own) = &own {
+            let is_own = |name: &[u8]| own.iter().any(|own| own == name);
             for (volumes, alias_files) in [&mut files, &mut restarted] {
                 volumes.retain(|volume| {
                     if self.holds(volume) {
-                        is_volume_of(base_name(volume), own)
+                        is_own(base_name(volume))
                     } else {
                         outside
                     }
                 });
                 alias_files.retain(|file| {
                     if self.holds(file) {
-                        remove_extn(base_name(file)) == own
+                        is_own(path_base_name(file))
                     } else {
                         outside
                     }
@@ -923,10 +925,12 @@ impl<'n> OutputFolder<'n> {
             }
         }
         for local in &local_copies {
-            if !dir_name(local).is_empty()
-                && is_volume_of(base_name(local), base_name(&fix_delimiters(self.name)))
-                && self.holds(local)
-            {
+            let volume = base_name(local);
+            let is_own = match &own {
+                Some(own) => own.iter().any(|own| own == volume),
+                None => is_volume_of(volume, base_name(&fix_delimiters(self.name))),
+            };
+            if is_own && !dir_name(local).is_empty() && self.holds(local) {
                 push_unique(&mut files.0, local.clone());
             }
         }
@@ -991,6 +995,30 @@ fn is_volume_of(volume: &[u8], name: &[u8]) -> bool {
                 .strip_prefix(b".")
                 .is_some_and(|number| number.len() >= 2 && number.iter().all(u8::is_ascii_digit))
     })
+}
+
+/// The names of the own files of the database `name` among the files `listed` and the working
+/// directory's volumes `local_copies`: its own name, and those of its volumes, which the writer
+/// numbers from 00 without a gap (`db.2024` without the volumes before it is another database).
+fn own_names(name: &[u8], listed: [&DbFiles; 2], local_copies: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let name = fix_delimiters(name);
+    let name = base_name(&name);
+    let is_listed = |own: &[u8]| {
+        local_copies.iter().any(|local| base_name(local) == own)
+            || listed.iter().any(|(volumes, alias_files)| {
+                volumes.iter().any(|volume| base_name(volume) == own)
+                    || alias_files.iter().any(|file| path_base_name(file) == own)
+            })
+    };
+    let mut own = vec![name.to_vec()];
+    for index in 0u32.. {
+        let volume = [name, format!(".{index:02}").as_bytes()].concat();
+        if !is_listed(&volume) {
+            break;
+        }
+        own.push(volume);
+    }
+    own
 }
 
 /// Where [`SearchPath::find_db`] found a database name, which it hands to its caller's `take`

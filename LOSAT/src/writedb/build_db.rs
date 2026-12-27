@@ -446,7 +446,8 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   the new files are written over or beside them (an old alias file then
 //   hides the new database), and makeblastdb ends with exit status 2 when it
 //   opens its result. LOSAT removes the whole existing database of that path
-//   and the build ends with status 0. A space typed in `-out` itself is
+//   (its own files, not another database that its alias file names:
+//   `OutputFolder::removal`) and the build ends with status 0. A space typed in `-out` itself is
 //   refused at makeblastdb's option check, by NCBI and by LOSAT, before
 //   anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
@@ -458,7 +459,8 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   database's files there (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the
 //   run's later look-ups (of the name, and makeblastdb's open of an input
 //   database) take them for absent, as NCBI's run finds them gone
-//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
+//   (`OutputFolder::removal`; not the open of an input where NCBI's look-up
+//   splits the output's name, whose removal takes nothing); a volume that is there only is NCBI's, found, so
 //   the alias file that names it and the volumes beside it are removed.
 // * A volume that an alias file names and that is neither in the current
 //   directory nor beside the alias file NCBI's look-up restarts along the

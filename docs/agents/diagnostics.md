@@ -1488,12 +1488,13 @@ Rebuilding less:
   each, as every frame had before, those of 1 MiB or more of a packed subject a mapping (glibc) or, in a `-db` search, an
   idle buffer of `utils::x_mapped::X_BYTES`. Beside them is one list of units, of which a masked one
   holds its scan ranges. A plan a search keeps has buffers of its own and dropping it frees them (a
-  mapped frame goes to `X_BYTES` in a `-db` search); a plan made for one use takes its thread's kept
+  packed subject's frame of 1 MiB or more goes to `X_BYTES` in a `-db` search); a plan made for one use takes its thread's kept
   buffers (`TBNFRAMEREUSE`).
-  A kept plan's buffer of 128 KiB or more is mapped (glibc; `x_kept_buffer`), so that its memory goes
-  back to the system when its page is replaced: from the heap such buffers left holes (2,400 proteins
-  against 600 sequences, 8 of them of 0.8-3.1 Mb, `-db`, 4 threads, max RSS, medians of 12 runs: 90.6
-  MB, 83.9 before #2374; lib test `c5_large_buffers_of_kept_plans_are_mapped`).
+  A kept plan's other buffers of 128 KiB or more are mapped too (64-bit glibc; `x_kept_buffer`), so
+  that their memory goes back to the system when their page is replaced: from the heap they left holes
+  (2,400 proteins against 1,030 sequences, 31 of them of 700 kb, `-db`, 4 threads, peak anonymous
+  memory, medians of 8 runs of one build: 101 MB from the heap, 67 MB mapped; lib test
+  `c5_large_buffers_of_kept_plans_are_mapped`).
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,

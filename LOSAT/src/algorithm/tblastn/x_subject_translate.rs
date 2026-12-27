@@ -478,17 +478,25 @@ fn x_plan_buffers(
 /// a block until the free of a mapped one raises its threshold (`DEFAULT_MMAP_THRESHOLD`).
 const X_MAPPED_KEPT: usize = 128 << 10;
 
-/// A buffer of `length` bytes, zeros, of a plan the search keeps, of that size. Where glibc allocates,
-/// one of `X_MAPPED_KEPT` bytes or more is mapped whatever glibc's threshold is by then, so that its
-/// pages go back to the system when its page of the ring is replaced; from the heap, such a buffer can
-/// leave a hole that stays resident. It is reserved above the threshold's ceiling
-/// (`x_unthresholded_capacity`) and shrunk in place to its size before a byte is written.
+/// A buffer of `length` bytes, zeros, of a plan the search keeps, of that size. With 64-bit glibc, one
+/// of `X_MAPPED_KEPT` bytes or more is mapped whatever the threshold is by then (unless an arena has a
+/// free chunk above its ceiling), so that its memory goes back to the system when its page of the ring
+/// is replaced; from the heap, such a buffer can leave a hole that stays resident. It is reserved above
+/// the ceiling (`x_unthresholded_capacity`) and shrunk in place to its size before a byte is written;
+/// its free can raise the threshold to that size, as any mapped block's does. Where the address space
+/// has no room for the reservation (`ulimit -v`) it is a plain buffer.
 fn x_kept_buffer(length: usize) -> Vec<u8> {
     use crate::utils::x_mapped::{x_unthresholded_capacity, X_MAPPED_ALLOCATOR};
     if !X_MAPPED_ALLOCATOR || length < X_MAPPED_KEPT {
         return vec![0; length];
     }
-    let mut buffer = Vec::with_capacity(x_unthresholded_capacity(length, 1));
+    let mut buffer = Vec::new();
+    if buffer
+        .try_reserve_exact(x_unthresholded_capacity(length, 1))
+        .is_err()
+    {
+        return vec![0; length];
+    }
     buffer.shrink_to(length);
     buffer.resize(length, 0);
     buffer

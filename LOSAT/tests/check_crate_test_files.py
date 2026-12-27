@@ -35,11 +35,12 @@ that a test `include!`s) is never read by `cargo build`, by the build with which
 verifies the package, or by docs.rs, so packaging it only adds size: on 2026-11-20 the 118 such
 files were 0.58 MiB of the 7.84 MiB crate. `exclude` in LOSAT/Cargo.toml leaves them out by their
 names (`*_tests.rs`, `tests.rs`, `tests_*.rs`, a `*_tests/` directory) and names the few others.
-`losat_fuzz` is the cfg of the fuzz targets' build (LOSAT/fuzz; build.rs), which no other build
-sets: an item under it is out of a normal build as one under `test` is.
+`losat_fuzz` is the cfg of the fuzz targets' build (LOSAT/fuzz), which no other build sets:
+an item under it is out of a normal build as one under `test` is.
 A file that a crate root reaches outside an item under `#[cfg(test)]`, `#[cfg(losat_fuzz)]`,
-`#[cfg(any(test, losat_fuzz))]` or `#[cfg(all(test, ...))]` is read by the build; a file reached only from such items, or only from a test target, is a test
-file. The check fails, naming the file and the `exclude` pattern to change,
+`#[cfg(any(test, losat_fuzz))]` or `#[cfg(all(test, ...))]` is read by the build; a file reached
+only from such items, or only from a test target, is a test file. The check fails, naming the
+file and the `exclude` pattern to change,
 - when the build reads a file that is not packaged (an `exclude` pattern matches it, or it lies
   outside the package): the published crate would not build;
 - when a `.rs` file that only tests reach is packaged: name it as above, or add its path to
@@ -70,6 +71,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from check_program_edges import cfg_requires_test  # noqa: E402  (a sibling checker: one cfg(test) reader)
 
 CRATE = "LOSAT"  # the `losat` package (check_inline_test_modules.py reads its packaged sources)
 FIX_TEST = ("name it <name>_tests.rs, tests.rs or tests_<name>.rs, or put it in a <name>_tests/ "
@@ -334,32 +339,6 @@ def after_attributes(masked: str, i: int) -> int:
         i = closing(masked, i + 1, "[", "]") + 1
 
 
-def split_args(text: str) -> list[str]:
-    args, depth, current = [], 0, ""
-    for c in text:
-        depth += (c == "(") - (c == ")")
-        if c == "," and depth == 0:
-            args.append(current)
-            current = ""
-        else:
-            current += c
-    return args + [current]
-
-
-def test_only(predicate: str) -> bool:
-    """Whether a `cfg(...)` predicate holds only in a test build or in the build of the fuzz targets:
-    `test`, `losat_fuzz`, `all(...)` with such an argument, or `any(...)` of such arguments only."""
-    predicate = re.sub(r"\s+", "", predicate)
-    if predicate in ("test", "losat_fuzz"):
-        return True
-    if predicate.startswith("any(") and predicate.endswith(")"):
-        args = [arg for arg in split_args(predicate[4:-1]) if arg]
-        return bool(args) and all(test_only(arg) for arg in args)
-    if predicate.startswith("all(") and predicate.endswith(")"):
-        return any(test_only(arg) for arg in split_args(predicate[4:-1]))
-    return False
-
-
 @dataclass(frozen=True)
 class Edge:
     kind: str  # "mod" or "include"
@@ -385,7 +364,7 @@ def edges(text: str) -> tuple[list[Edge], int]:
     gated = []
     for m in CFG_RE.finditer(masked):
         paren = m.end() - 1
-        if not test_only(masked[paren + 1:closing(masked, paren, "(", ")")]):
+        if not cfg_requires_test("".join(masked[paren + 1:closing(masked, paren, "(", ")")].split())):
             continue
         if m.group(1):  # `#![cfg(test)]` gates the enclosing inline module, or the file
             around = [(o, c) for o, c, _ in inline if o < m.start() < c]

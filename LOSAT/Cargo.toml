@@ -231,6 +231,12 @@ opt-level = 1
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose
 # uses `#[expect(lint, reason = "...")]` at that item instead of an entry here.
 
+[lints.rust]
+# The entry points of the fuzz targets (`fuzz_entry`): LOSAT/fuzz/fuzz.sh passes this cfg to rustc;
+# no other build sets it. Not `cfg(fuzzing)`, which cargo-fuzz sets for every crate of a build, so
+# also for `losat` below a crate that its user fuzzes.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(losat_fuzz)"] }
+
 [lints.clippy]
 # NCBI's C functions are ported argument by argument (e.g. Blast_SemiGappedAlign,
 # blast_gapalign.c), so a reviewer reads the Rust call next to the C one.

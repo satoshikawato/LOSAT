@@ -165,7 +165,7 @@ mod wasm_guard_cells {
         WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }
 
-// The entry points of the fuzz targets (`LOSAT/fuzz`), only in their build (build.rs). No NCBI
+// The entry points of the fuzz targets (`LOSAT/fuzz`), only in their build (Cargo.toml, `[lints.rust]`). No NCBI
 // counterpart: test plumbing.
 #[cfg(losat_fuzz)]
 #[doc(hidden)]

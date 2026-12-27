@@ -2887,6 +2887,18 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "names a protein sequence where the program or the subjects call for a nucleotide",
     },
+    // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
+    // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):
+    // NCBI's merge crashes (exit 139 after the version line); LOSAT refuses before the object's
+    // first byte (before, its writer refused after q1's description table).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbd7_bx_fo_1",
+        kind: "MergeFoundSubject",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "(it reads that subject's rows as nucleotide rows there, and crashes)",
+    },
     // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
     // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
     // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a
@@ -2993,9 +3005,10 @@ impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
     /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, the query-anchored
-    /// merge's refusals of a query row of the other molecule, `MergeQueryRow`, and of a PSSM query
-    /// of the molecule other, `MergePssmOther`, and BLASTX's refusal of a section whose merge NCBI
-    /// frees a segment in, `AnchoredFree`), which no message of another kind has.
+    /// merge's refusals of a query row of the other molecule, `MergeQueryRow`, of a subject found
+    /// of the other molecule, `MergeFoundSubject`, and of a PSSM query of the molecule other,
+    /// `MergePssmOther`, and BLASTX's refusal of a section whose merge NCBI frees a segment in,
+    /// `AnchoredFree`), which no message of another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             // `report::pairwise::unported_anchored_free`, the search's words.
@@ -3018,6 +3031,11 @@ impl RefusedRow {
                 "-outfmt 1 to 4 with a query id that names a ",
                 " sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
+            ),
+            "MergeFoundSubject" => (
+                "-outfmt 1 to 4 with a subject whose Seq-id names a ",
+                " query or database sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+                 cannot merge the query's alignments",
             ),
             "MergePssmOther" => (
                 "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \

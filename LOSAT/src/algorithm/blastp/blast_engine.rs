@@ -15595,6 +15595,7 @@ fn report_call(
     // (`query_posts` below).
     let mut pssm_posts_before: Vec<crate::report::diag_log::Posts> = Vec::new();
     if let Some(files) = psiblast_pssms.as_mut() {
+        prefetched.lead_pssm_messages(outputs, files);
         let queries = query_warning_lines.len();
         for (query, posts) in files.take_read_warnings() {
             let before = if query + 1 < queries {
@@ -16093,7 +16094,7 @@ fn report_call(
     });
     if output_result.is_ok() || ended_by_load {
         if psiblast_pssms.is_some() {
-            prefetched.add_pssm_texts(outputs);
+            prefetched.add_pssm_messages(outputs);
         }
         pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }

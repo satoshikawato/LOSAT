@@ -12,8 +12,8 @@ use super::support::{
     assert_once_per_process_warning_as_alone, assert_receivers_as_alone, assert_refusals_as_alone,
     assert_refused_beside_outfmt_5, assert_tabular_ranges, db_search_volumes, field,
     fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
-    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
-    Run, TempFasta,
+    run_formats_with, search_called, search_refusing, search_refusing_posts, temp_path,
+    with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2334,7 +2334,7 @@ fn assert_pssm_texts_as_alone(text: &str) {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
 // The loads of the database sequences for psiblast's next PSSM post the text of a damaged
 // taxonomy database where the format's reports loaded none before: that is a line of the runs of
-// the formats of that throw answer, not of every format's (`ReportedPrefetch::add_pssm_texts`).
+// the formats of that throw answer, not of every format's (`ReportedPrefetch::add_pssm_messages`).
 // `taxdb.bti` with a wrong magic number, whose text comes once per process.
 #[test]
 fn a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads() {
@@ -2459,6 +2459,9 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 // The PSSM of the last round that psiblast saves: the lines of its reads are each format's own too.
 // (deltablast's run has one format and no receiver: `api::Program::parse` does not admit it.)
+// `lcl|Query_1` is in lda and ldq: after outfmt 8's and 9's reports, whose batch does not
+// prefetch, each round's PSSM reads the shorter of the two and warns, after outfmt 6's not (NCBI
+// BLAST+ 2.17.0, two runs: 1, 1 and 0 lines after one round, 2, 2 and 0 after two).
 #[test]
 fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";
@@ -2469,18 +2472,42 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let path = file.0.display().to_string();
     let multi = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
     let mut written = 0;
-    for (query, database) in [
-        ("tests/db_search/multidb/mix2_q.faa", multi.as_str()),
-        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi"),
+    for (query, database, unread) in [
+        ("tests/db_search/multidb/mix2_q.faa", multi.as_str(), 1),
+        ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi", 0),
     ] {
-        for rounds in ["1", "2"] {
+        for (rounds, made) in [("1", 1), ("2", 2)] {
             let mut argv = vec!["losat", "psiblast", "-query", query, "-db", database];
             argv.extend_from_slice(&["-evalue", "1e-10", "-num_iterations", rounds]);
             argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
-            for formats in [["8", "6"], ["8", "9"]] {
+            for formats in [
+                &[("8", false), ("6", true)][..],
+                &[("8", false), ("9", true)],
+                &[("6", true), ("8", false)],
+                &[("8", false), ("6", true), ("9", true)],
+            ] {
                 eprintln!("{database} {rounds} {formats:?}");
-                let (_, later) = assert_receivers_as_alone(&argv, &formats);
+                let (_, later) = assert_marked_receivers_as_alone(&argv, formats);
                 written += usize::from(!later[1].is_empty());
+                for (&(outfmt, _), receiver) in formats.iter().zip(&later) {
+                    let warned = String::from_utf8_lossy(receiver)
+                        .matches("Failed to retrieve sequence lcl|Query_1\n")
+                        .count();
+                    let expected = if outfmt == "6" { 0 } else { unread * made };
+                    assert_eq!(warned, expected, "{argv:?}, {formats:?}: outfmt {outfmt}");
+                }
+                // The call's diagnostics hold those of the first written format, also where a
+                // format before it failed alone.
+                let mut receivers = vec![Vec::new(); formats.len()];
+                let posts = search_called(&argv, formats, false, Some(&mut receivers), None).posts;
+                let posted = String::from_utf8_lossy(&posts)
+                    .matches("Failed to retrieve sequence lcl|Query_1\n")
+                    .count();
+                assert_eq!(
+                    posted,
+                    unread * made,
+                    "{argv:?}, {formats:?}: the diagnostics"
+                );
             }
         }
     }

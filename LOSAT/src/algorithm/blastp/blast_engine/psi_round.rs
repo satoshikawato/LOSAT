@@ -4713,7 +4713,7 @@ pub(super) struct NextPssm {
 // answered those reads, before any report is written.
 /// What a call needs to make its PSSMs once its walk of the loads answered their reads
 /// (`make`): `-out_pssm`'s Seq-aligns by query (`files`, `psiblast_pssm_aligns`; `None` where the
-/// call makes no files, or takes those made before a PSSM's stop, `BlastpReports::stopped_pssms`),
+/// call makes no files),
 /// the round's next PSSM before its reads (`next`, `round_outcome`; `None` where it makes none),
 /// the subjects' letters and keys (`SubjectKeys` without the reads, which `make` takes), and
 /// whether the call makes a PSSM (`made`: `-out_pssm`'s, also one that stopped, or the round's
@@ -4733,7 +4733,8 @@ impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
     /// `ListedTitles::pssm_holds`, and `found`, the query Bioseqs that NCBI's scope finds for the
     /// subjects, `SubjectKeys::found`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is
-    /// the call's error; `passes` whether NCBI's run passes a query's report,
+    /// the call's error; not where it holds those made before a PSSM's stop,
+    /// `BlastpReports::stopped_pssms`; `passes` whether NCBI's run passes a query's report,
     /// `HitLoads::passes`), and the round's next PSSM into its outcome
     /// (`RoundOutcome::next`, with its read warnings, `next_warnings`, and for a call whose archive
     /// shares the search the reads that make it, `archive_keys`), of the round `io`, with the
@@ -4757,7 +4758,7 @@ impl PssmMaking<'_> {
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = self.keys(database, reads, None, FoundReads::of(args, found));
-        if let (Some(aligns), Some(request)) = (&self.files, args.psi_pssm.as_ref()) {
+        if let (Some(aligns), Some(request), None) = (&self.files, &args.psi_pssm, &files) {
             *files = Some(super::psiblast_pssms(
                 args,
                 request,
@@ -4780,6 +4781,47 @@ impl PssmMaking<'_> {
             }
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+    /// What NCBI writes while it makes the PSSMs of `-out_pssm` (`files`; none without them) in
+    /// the run of a throw answer whose reads give what `reads`, `held` and `found` say (`make`'s
+    /// and `make_apart`'s): by query whose report that run passes (`passes`), the warnings of the
+    /// reads with the texts `texts` of its loads (`report_prep::PssmLoadTexts`). The files hold
+    /// the lead walk's alone (`PssmFiles::add_read_warnings`).
+    pub(super) fn file_messages(
+        &self,
+        args: &ResolvedBlastpArgs,
+        database: Option<&super::database::BlastpDatabase>,
+        (reads, held, found): (
+            &super::database::PssmReads,
+            Option<&super::database::PssmHeld>,
+            crate::report::query_bioseq::FoundFrom<'_>,
+        ),
+        passes: &dyn Fn(usize) -> bool,
+        texts: &[(usize, Vec<(u32, Vec<u8>)>)],
+    ) -> Result<Vec<(usize, crate::algorithm::psiblast::pssm::PssmReadMessages)>> {
+        let keys = self.keys(database, reads, held, FoundReads::of(args, found));
+        let mut texts = texts.iter().peekable();
+        let mut by_query = Vec::new();
+        for (query, aligns) in
+            (self.files.iter().flatten().enumerate()).take_while(|&(query, _)| passes(query))
+        {
+            let mut messages = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+            if let Some(aligns) = aligns {
+                let subject = |s_idx: u32| keys.letters(self.shown_subjects, query, s_idx);
+                let unread = aligns.unread(args.inclusion_ethresh, &subject)?;
+                let program = args.app.ncbi_name();
+                keys.unread_warnings(program, &unread, self.shown_subjects, &mut messages);
+            }
+            if let Some((_, loads)) = texts.next_if(|&&(of, _)| of == query) {
+                messages.add_load_texts(loads.iter().cloned());
+            }
+            if !messages.is_empty() {
+                by_query.push((query, messages));
+            }
+        }
+        Ok(by_query)
     }
 
     /// The keys of the call's subjects whose PSSM reads give what `reads`, `held` and `found` say

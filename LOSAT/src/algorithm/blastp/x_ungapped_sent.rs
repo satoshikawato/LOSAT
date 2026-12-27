@@ -1,9 +1,11 @@
 //! EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit ungapped extension (`s_BlastAaExtendTwoHit`
 //! with the `s_BlastAaExtendLeft` / `s_BlastAaExtendRight` walks), inlined into the candidate
 //! closure of the fused seed loops of every lookup table (the table of single letters of blastp,
-//! either width, and the compressed tables of blastp-fast and `-word_size` 5 to 7:
-//! `blast_engine/prelim_kernel.rs` `x_candidate_sent!`), with walks that the sentinels stop
-//! instead of a bound.
+//! either width, and the compressed tables of blastp-fast and `-word_size` 5 to 7) and of the
+//! scans of ranges (`-lcase_masking` subjects with lower case, database sequences with
+//! `-db_soft_mask` masks, and `-db_hard_mask` sequences whose masks overlap:
+//! `x_soft_subject::x_scan_two_hit_ranges`; `blast_engine/prelim_kernel.rs`
+//! `x_candidate_sent!`), with walks that the sentinels stop instead of a bound.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 (the walks) and
 //! 1089-1155 (`s_BlastAaExtendTwoHit`), as in `x_ungapped_fast.rs`, whose byte
@@ -47,8 +49,9 @@
 //!   stop position of the reference, which left its loop at `i = n`. Steps before `n` read the
 //!   same bytes as the reference (a sentinel among them stops both, as in `x_ungapped_fast.rs`).
 //! * The word loop is the reference's loop of `word_size` steps in its order (for word size 3, the
-//!   default, an instance with the length as a constant, [`two_hit_of`]), which also keeps what the
-//!   left walk needs of the word's sums (below), and the walks take two steps per loop.
+//!   default, the fused loops take an instance with the length as a constant, [`two_hit_of`]),
+//!   which also keeps what the left walk needs of the word's sums (below), and the walks take two
+//!   steps per loop.
 //! * The score and the step are one `i64` key (item SC2e): after step `i` (from 0) of a walk the
 //!   key is `score << 32 - (i + 1)`, before the first step `maxscore << 32`, and a step adds the
 //!   matrix's key `(t << 32) - 1` ([`KeyTable`]). With `0 < i + 1 < 2^32` (a walk ends at a
@@ -403,11 +406,11 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// sequences are `query[1..query.len() - TAIL + 1]` and the same of `subject` (`TAIL` 2: blastp's
 /// query block and `subject_raw`, without the last sentinel; 1: BLASTX's six-frame query and
 /// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp's
-/// instance [`two_hit_of`] takes only 3, the default, its other word sizes reading it at run
-/// time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's instance its own,
-/// and a const `W` makes the word loop's length the instance's, chosen once per subject by the
-/// caller (never per candidate); beside the word loop only the check that the word fits and the
-/// word's second reading (`word_and_left`) take `W` (the module comment of
+/// instance [`two_hit_of`] takes only 3, the default, its other word sizes and its scans of ranges
+/// reading it at run time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's
+/// instance its own, and a const `W` makes the word loop's length the instance's, chosen once per
+/// subject by the caller (never per candidate); beside the word loop only the check that the word
+/// fits and the word's second reading (`word_and_left`) take `W` (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.

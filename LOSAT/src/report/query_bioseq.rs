@@ -876,14 +876,7 @@ impl FoundShown {
         let Named::Database(oid) = named else {
             return;
         };
-        let refused = crate::algorithm::common::database::refuse_id_of_a_query(
-            subject,
-            oid,
-            Some(found),
-            program,
-            None,
-        );
-        if let Err(refusal) = refused {
+        if let Err(refusal) = refuse_found(subject, oid, found, program, None) {
             let refusal: Arc<str> = refusal.to_string().into();
             self.note_in(to, refusal, |notes, refusal| {
                 notes.own_unsure.insert(pair, refusal);
@@ -4486,16 +4479,28 @@ pub(crate) fn check(
                 Some(Err(NotNoted::Untitled(reason))) => Some(untitled_effect(reason)),
                 _ => None,
             };
-            crate::algorithm::common::database::refuse_id_of_a_query(
-                subject,
-                oid,
-                Some(found),
-                program,
-                effect.as_deref(),
-            )
+            refuse_found(subject, oid, found, program, effect.as_deref())
         }
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+/// LOSAT's refusal of the database sequence `subject` (its OID `oid`) that the scope finds as a query
+/// by its Seq-align id (`found`), where NCBI does `effect` with it.
+fn refuse_found(
+    subject: &ParsedSubject,
+    oid: impl Fn() -> crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    program: &str,
+    effect: Option<&str>,
+) -> anyhow::Result<()> {
+    crate::algorithm::common::database::refuse_id_of_a_query(
+        subject,
+        oid,
+        Some(found),
+        program,
+        effect,
+    )
 }
 
 /// LOSAT's refusal of a reported `-subject` record (`named`) that `find` finds several queries of

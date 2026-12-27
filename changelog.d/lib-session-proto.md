@@ -2,7 +2,7 @@
   `Search.batches`, the output formats that need a search of their own (`-num_alignments` with formats
   0 and 6, for example) and the searches of an archive read that one opening, where each opened the
   database again. The batches of a call also share one thread pool of `-num_threads` threads, which ends
-  with the iterator. The reports do not change.
+  with the last batch.
 - losat library and pylosat: what `losat` writes once per run about a damaged taxonomy database when it opens the files (a wrong
   magic number, a wrong number of entries) now comes once per `run_batches` or `Search.batches` call, not
   with every batch.

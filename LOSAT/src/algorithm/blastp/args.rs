@@ -29,9 +29,10 @@ pub enum ListCut {
     BeforePssm,
 }
 
-/// How psiblast's archives (outfmt 11) take part, at rounds, in a search whose first format is
-/// another (`BlastpArgs::archive_share`, LOSAT_X_PSIARCH): that format's reads of the subjects
-/// make each next round's PSSM, which can differ from the archive's own run.
+/// How psiblast's archives (outfmt 11) take part in a search whose first format is another and
+/// which makes a PSSM of its subjects (`BlastpArgs::archive_share`, LOSAT_X_PSIARCH): that format's
+/// reads make each next round's PSSM, and the one that is saved after the last, which can differ
+/// from the archive's own run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveShare {
     /// The rule of `BlastpArgs::archive_joins` holds: the archives share the search while each
@@ -787,8 +788,8 @@ pub struct ResolvedBlastpArgs {
     pub outfmt: std::ffi::OsString,
     /// The run's BLAST archive (outfmt 11), shared by the blocks and batches of the run.
     pub archive: Option<crate::report::archive::ArchiveHandle>,
-    /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format at
-    /// rounds (`BlastpArgs::archive_share` of the call's formats, set by the engine with them):
+    /// LOSAT_X_PSIARCH: how the archives of the call share the search of its first format where
+    /// it makes a PSSM (`BlastpArgs::archive_share` of the call's formats, set by the engine):
     /// the round driver checks their reads at each round boundary (`ArchiveShare::Checked`,
     /// `blast_engine::archive_reads`) or stops them before round 1 (`ArchiveShare::Alone`).
     pub archive_share: Option<ArchiveShare>,
@@ -1162,9 +1163,9 @@ impl BlastpArgs {
     /// are not a term: the search writes them once, and the archive's run alone none. `-subject`
     /// rounds share round 1 and the archive fails alone at round 2 (NCBI's `Empty reference for
     /// CSearchDatabase.`). The archive after the organism report (outfmt 18), whose search keeps
-    /// the lists as the archive's does, is in that search whatever the rule; at rounds where the
-    /// rule refuses, it stops before round 1 and the caller runs it alone (`archive_share`,
-    /// `ArchiveShare::Alone`).
+    /// the lists as the archive's does, is in that search whatever the rule; where the rule
+    /// refuses a search that makes a PSSM of its subjects, it stops before round 1 and the caller
+    /// runs it alone (`archive_share`, `ArchiveShare::Alone`).
     ///
     /// Records the side taken while the switch is on (`x_reach!`).
     pub fn archive_joins(&self) -> bool {
@@ -1173,7 +1174,7 @@ impl BlastpArgs {
 
     /// The decision of `archive_joins` while the switch is on (psiblast): `Some(true)` where the
     /// archive may share a search whose first format is another, `Some(false)` where it keeps a
-    /// search of its own (or, in the organism report's search at rounds, runs alone after it,
+    /// search of its own (or, in the organism report's search, runs alone after it,
     /// `archive_share`); `None` with the switch off and for the other apps, whose archive keeps
     /// the search of its cut (`BlastpApp::list_cut`). Records the side taken (`x_reach!`).
     pub fn archive_join(&self) -> Option<bool> {
@@ -1186,8 +1187,8 @@ impl BlastpArgs {
     }
 
     /// How the archives (outfmt 11) of one search of the formats `numbers` (in the order in which
-    /// it writes them) share it at rounds, where its first format is not an archive and the search
-    /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
+    /// it writes them) share it, where its first format is not an archive and the search makes a
+    /// PSSM of its subjects (`makes_subjects_pssm`): under the rule of `archive_joins` (asked last, so that
     /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
     /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
     /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
@@ -1204,20 +1205,22 @@ impl BlastpArgs {
             .first()
             .is_some_and(|&first| first != ARCHIVE_FORMAT)
             && numbers.contains(&ARCHIVE_FORMAT)
-            && self.archive_has_rounds();
+            && self.makes_subjects_pssm();
         match shares.then(|| self.archive_join()).flatten()? {
             true => Some(ArchiveShare::Checked),
             false => Some(ArchiveShare::Alone),
         }
     }
 
-    /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
-    /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
-    /// (`api::alone`), and keeps `FailsCall` for one round.
-    pub fn archive_has_rounds(&self) -> bool {
+    /// Whether the search can make a PSSM of its subjects' reads: rounds after the first
+    /// (`-num_iterations` other than 1; with `-in_pssm` the driver of the rounds runs one round
+    /// too), or one round of FASTA queries that saves its PSSM (`PsiblastPssmOptions::request`).
+    /// The archive that shares it then gets `FailsAlone` (`api::alone`), and keeps `FailsCall`
+    /// for one round that makes none.
+    pub fn makes_subjects_pssm(&self) -> bool {
         self.psiblast_pssm
             .as_ref()
-            .is_some_and(|pssm| pssm.rounds.is_some())
+            .is_some_and(|pssm| pssm.rounds.is_some() || pssm.request().is_some())
     }
 
     /// The rule of `archive_joins` for a psiblast search.

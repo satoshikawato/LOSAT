@@ -146,7 +146,9 @@
 //!   writes them, with the argv's names: `-save_each_pssm` numbers them over the call, and over
 //!   the batches of [`run_batches`] as over the command line's run; a call of [`run`](run()) or
 //!   [`run_collect`] whose formats take two searches and that writes them is refused (outfmt 11
-//!   after a tabular or pairwise format shares that format's search at more than one round).
+//!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
+//!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
+//!   PSSM or alignment query against subject records).
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:
 //!   [`Inputs::pssm`] and [`Inputs::pssm_database`] name the file, which the search reads; its one
 //!   query is the PSSM's sequence, query 0 of the results, in one batch of [`run_batches`].

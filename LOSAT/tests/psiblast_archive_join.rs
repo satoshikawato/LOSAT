@@ -899,6 +899,7 @@ const ROUNDS: [Rounds; 74] = [
         ],
         formats: &["18", "11"],
         pssm_files: &["-out_ascii_pssm"],
+        reach: (false, true),
         ..APART
     },
     Rounds {

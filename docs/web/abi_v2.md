@@ -387,9 +387,10 @@ the WASI imports.
   stream 13 (since version 19, §5) has the hit list size of the formats above 4 and joins the tabular search, after
   6 and 7. In `psiblast` it joins it where `LOSAT_X_PSIARCH`'s rule lets the archive share the search of the formats
   before it (`BlastpArgs::archive_joins` in `LOSAT/src/algorithm/blastp/args.rs`, at any number of rounds: no
-  `-phi_pattern`, not one round with `-save_pssm_after_last_round`, not `-subject` with `-in_pssm` or `-in_msa`) and the argv's own `-outfmt` is not 18; else it keeps `psiblast`'s uncut
+  `-phi_pattern`, not one round of a FASTA query with `-save_pssm_after_last_round`, not `-subject` with `-in_pssm`
+  or `-in_msa`) and the argv's own `-outfmt` is not 18; else it keeps `psiblast`'s uncut
   lists, as `-outfmt 11` does, in the search of the argv's own `-outfmt 18` (whose lists are uncut too) or in a search
-  of its own. At rounds, an archive that shares a search stops where its own run may differ from it (or, in the search
+  of its own. Where the search makes a PSSM of its subjects, an archive that shares it stops where its own run may differ from it (or, in the search
   of `-outfmt 18` where the rule refuses, before round 1: `BlastpArgs::archive_share`), and its run alone writes the
   rest of it after that search (`api::alone`'s `joined_ends` and `rerun_archives`; line WUX's D-M2097-2, 2026-12-17).
   Without

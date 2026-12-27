@@ -851,31 +851,39 @@ fn the_archive_joins_without_patterns_or_one_rounds_pssm() {
 }
 
 // A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::alone`) where the
-// search runs rounds after the first, and keeps failing the call at one round
-// (`BlastpArgs::archive_has_rounds`).
+// search makes a PSSM of its subjects (rounds after the first, or one round that saves its PSSM),
+// and keeps failing the call at one round that makes none (`BlastpArgs::makes_subjects_pssm`).
 #[test]
-fn the_archive_has_rounds_where_the_search_runs_more_than_one() {
-    fn has_rounds(extra: &[&str]) -> bool {
+fn a_search_makes_a_pssm_of_its_subjects_at_rounds_or_where_it_saves_one() {
+    fn makes_pssm(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
         argv.extend_from_slice(extra);
         match crate::cli::try_parse_from(argv).unwrap().command {
             crate::cli::Commands::Psiblast(args) => {
-                args.into_blastp_args().unwrap().archive_has_rounds()
+                args.into_blastp_args().unwrap().makes_subjects_pssm()
             }
             command => panic!("not psiblast: {command:?}"),
         }
     }
-    assert!(!has_rounds(&[]));
-    assert!(!has_rounds(&["-num_iterations", "1"]));
-    assert!(has_rounds(&["-num_iterations", "2"]));
-    assert!(has_rounds(&[
+    assert!(!makes_pssm(&[]));
+    assert!(!makes_pssm(&["-num_iterations", "1"]));
+    assert!(makes_pssm(&["-num_iterations", "2"]));
+    assert!(makes_pssm(&[
         "-num_iterations",
         "3",
         "-max_target_seqs",
         "2"
     ]));
     // Until convergence.
-    assert!(has_rounds(&["-num_iterations", "0"]));
+    assert!(makes_pssm(&["-num_iterations", "0"]));
+    // One round's PSSM, where it is saved.
+    let file = ["-out_ascii_pssm", "p.txt"];
+    assert!(!makes_pssm(&file));
+    assert!(makes_pssm(&[
+        file[0],
+        file[1],
+        "-save_pssm_after_last_round"
+    ]));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496 (cited at

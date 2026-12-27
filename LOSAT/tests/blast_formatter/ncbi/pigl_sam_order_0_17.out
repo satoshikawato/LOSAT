@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:162
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/pig_sam_order.asn -outfmt 17 	PN:blastn
+AAB00012.1	0	Query_1	1	255	88M6H	*	0	0	*	*	AS:i:171	EV:f:6.93757e-43	NM:i:0	PI:f:98.86	BS:f:155.474
+PIG:abc	0	Query_1	85	255	78M16H	*	0	0	*	*	AS:i:156	EV:f:4.37808e-39	NM:i:0	PI:f:100.00	BS:f:141.949

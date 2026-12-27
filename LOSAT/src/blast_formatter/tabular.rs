@@ -1004,10 +1004,10 @@ fn repeated_bioseq(
 /// its key is held (`found_by_handle_alone`: a patent's other number); else those that `id` matches
 /// weakly by an id that the exact rule of the pair takes (`relation::loaded_find`), and of several
 /// the one that the scope takes among the handles found (`relation::weak_match_choice`: an accession
-/// without a version finds its highest version, as the archive lists it, line DBID item s7wk-a11), a handle's Bioseq being the first
-/// added of its holders, of which equal copies are one (`scope_index`); several where that choice
-/// is not sure. A `pir` or `prf` accession alone
-/// that packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
+/// without a version finds its highest version, as the archive lists it, line DBID item s7wk-a11),
+/// a handle's Bioseq being the first added of its holders, of which equal copies are one
+/// (`scope_index`); several where that choice is not sure. A `pir` or `prf` accession alone that
+/// packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
 /// no handle of the name's tree holds an unpacked accession of its prefix at the lookup (line
 /// RG-F3 item WKF): NCBI's own archive carries such an id (its `-subject` run lists a record
 /// `lcl|AB12|gb||AB12` in the place of a later `pir|AB12|`), and its blast_formatter finds that
@@ -1178,8 +1178,8 @@ impl TiedSubjects {
 /// the best. So the first added is found in the `-subject` Bioseqs' own scope, and in the
 /// formatter's scope where that was filled in the same order ([`TiedSubjects::FirstAdded`]).
 /// Where memory addresses gave the order ([`TiedSubjects::ByAddress`]), the first added stands
-/// for all only where a report shows the same of each ([`same_shown`]); else `Finds::Several`,
-/// which the readers refuse.
+/// for all only where no later lookup and no report tells them apart ([`same_shown`]); else
+/// `Finds::Several`, which the readers refuse.
 ///
 /// Where some of `others` that are not equal to `first` have no title descriptor,
 /// [`SubjectMiss::UntitledTie`] with those: the lookup binds the Seq-id to `first`, and where
@@ -1213,24 +1213,20 @@ fn first_added(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:155-193
-/// Whether every report shows the same of two `-subject` Bioseqs: what a query's report shows
-/// ([`same_report`]: id, title, length and letters), the ids that the other reports take (the
-/// best of each rank and the GI), and the descriptors (every title, the binary definition lines).
-/// Any other Seq-id may differ: no report shows it.
+/// Whether every report shows the same of two `-subject` Bioseqs that hold one Seq-id, and every
+/// lookup after it finds the same: all their Seq-ids are equal, in order, and their descriptors
+/// (every title, the binary definition lines) and what a query's report shows ([`same_report`]:
+/// title, length and letters). A Seq-id that only one of them holds tells them apart though no
+/// report shows it: a later lookup by an id that matches it finds that Bioseq before any other
+/// where the scope found it before, so its bytes follow the address too (cells `c3l` and `c3lb` of
+/// line RG-F3 item WKF-L3 review 9 M-2, NCBI BLAST+ 2.17.0 rc 0, whose output changes with the
+/// allocator's settings; decision D111-1). Their annotations may differ: no report shows them.
 fn same_shown<'r>(one: Bioseq<'r>, other: Bioseq<'r>) -> bool {
-    use crate::seqid::rank::{find_best, text_score};
-    let ids = |bioseq: Bioseq<'r>| {
-        [
-            find_best(bioseq.ids(), text_score),
-            bioseq.best_id(),
-            bioseq.ids().find(|id| matches!(id, ParsedSeqId::Gi(_))),
-        ]
-    };
     let descriptors = |bioseq: Bioseq<'r>| {
         let descriptors = bioseq.value().get(member::bioseq::DESCR);
         descriptors.map(|descriptors| descriptors.value)
     };
-    ids(one) == ids(other) && descriptors(one) == descriptors(other) && same_report(one, other)
+    one.ids().eq(other.ids()) && descriptors(one) == descriptors(other) && same_report(one, other)
 }
 
 /// Why [`subject_finds`] gives no answer, its words made where a caller refuses ([`Self::words`]).
@@ -1240,12 +1236,12 @@ pub(super) enum SubjectMiss {
     Unsure,
     /// The first added (`first`, its position) of `-subject` Bioseqs that are not equal and hold
     /// the Seq-id, whose later holders `untitled` have no title descriptor ([`first_added`]; in
-    /// an object of [`TiedSubjects::ByAddress`] only where a report shows the same of each): a
-    /// row's subject lookup takes `first` and notes `untitled`, whose titles are refused where
-    /// they are made ([`ScopeBioseqs::row_subjects_holding`]), in a run whose queries' lookup did
-    /// not take a query location's Bioseq for the id (`ScopeBioseqs::subjects_holding`); the
-    /// lookup of an outfmt 7 header's subject refuses it ([`subject_untitled_tie`]); the others
-    /// take `first` ([`Self::taken`]).
+    /// an object of [`TiedSubjects::ByAddress`] only where [`same_shown`]): a row's subject lookup
+    /// takes `first` and notes `untitled`, whose titles are refused where they are made
+    /// ([`ScopeBioseqs::row_subjects_holding`]), in a run whose queries' lookup did not take a query
+    /// location's Bioseq for the id (`ScopeBioseqs::subjects_holding`); the lookup of an outfmt 7
+    /// header's subject refuses it ([`subject_untitled_tie`]); the others take `first`
+    /// ([`Self::taken`]).
     UntitledTie { first: usize, untitled: Vec<usize> },
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969

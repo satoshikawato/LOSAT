@@ -1596,21 +1596,26 @@ fn the_only_holder_of_a_subject_ids_key_is_not_taken_before_a_better_match() {
 // NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
 /// Decision D110-2 of line RG-F3 item WKF-L3: of `-subject` Bioseqs that are not equal and hold a
 /// Seq-id, object 1's scope finds the first added; that of an object 2..N, whose order is that of
-/// memory addresses, the first added only where a report shows the same of each (they differ in
-/// a second Seq-id that is not the best and no GI), else several.
+/// memory addresses, the first added only where nothing tells them apart but their annotations,
+/// else several: another second Seq-id, which no report shows, decides what a later lookup finds
+/// (decision D111-1; review 9 M-2, cells `c3l` and `c3lb`, whose output at NCBI changes with the
+/// allocator's settings).
 #[test]
 fn a_later_objects_tie_is_the_first_added_only_where_a_report_shows_the_same() {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     use crate::seqid::parse::seq_id_from_text;
-    let seq = |second: &str, descr: &str, letters: &str| {
+    let annotated = |second: &str, descr: &str, letters: &str, annot: &str| {
         format!(
             "seq {{ id {{ genbank {{ accession \"AB000001\", version 1 }}{second} }}, \
              descr {{ {descr} }}, inst {{ repr raw, mol aa, length {}, \
-             seq-data ncbieaa \"{letters}\" }} }}",
+             seq-data ncbieaa \"{letters}\" }}{annot} }}",
             letters.len()
         )
     };
+    let seq = |second: &str, descr: &str, letters: &str| annotated(second, descr, letters, "");
+    let annot =
+        ", annot { { data ftable { { data comment NULL, location whole local str \"b\" } } } }";
     let title = "title \"s\"";
     let seqs = [
         seq("", title, "MKVL"),
@@ -1620,7 +1625,10 @@ fn a_later_objects_tie_is_the_first_added_only_where_a_report_shows_the_same() {
         seq("", title, "MKVA"),
         seq(", gi 7", title, "MKVL"),
         seq("", "comment \"no title\"", "MKVL"),
-        seq(", local str \"b\"", "comment \"no title\"", "MKVL"),
+        annotated("", title, "MKVL", annot),
+        annotated("", "comment \"no title\"", "MKVL", annot),
+        seq(", local str \"b\", local str \"c\"", title, "MKVL"),
+        seq(", local str \"c\", local str \"b\"", title, "MKVL"),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1657,23 +1665,27 @@ fn a_later_objects_tie_is_the_first_added_only_where_a_report_shows_the_same() {
             untitled: vec![1],
         })
     };
-    // Another title, length, letter or GI, or no title descriptor.
-    for other in 2..=6 {
+    // Another second Seq-id, title, length, letter or GI, or no title descriptor.
+    for other in 1..=6 {
         let tie = [0, other];
         let first = if other == 6 { untitled() } else { one() };
         assert_eq!(finds(&tie, TiedSubjects::FirstAdded), first, "{other}");
         let several = Ok(Some(Finds::Several));
         assert_eq!(finds(&tie, TiedSubjects::ByAddress), several, "{other}");
         // One that differs among others that do not.
-        let three = [0, 1, other];
+        let three = [0, 7, other];
         assert_eq!(finds(&three, TiedSubjects::ByAddress), several, "{other}");
     }
-    // Another second Seq-id alone; the first added again (an equal Bioseq is no tie).
+    // The same Seq-ids in another order.
+    assert_eq!(finds(&[9, 10], TiedSubjects::FirstAdded), one());
+    let several = Ok(Some(Finds::Several));
+    assert_eq!(finds(&[9, 10], TiedSubjects::ByAddress), several);
+    // Other annotations alone; the first added again (an equal Bioseq is no tie).
     for tied in [TiedSubjects::FirstAdded, TiedSubjects::ByAddress] {
-        assert_eq!(finds(&[0, 1], tied), one());
-        assert_eq!(finds(&[1, 0], tied), one());
+        assert_eq!(finds(&[0, 7], tied), one());
+        assert_eq!(finds(&[7, 0], tied), one());
         assert_eq!(finds(&[2, 2], tied), one());
-        assert_eq!(finds(&[6, 7], tied), untitled());
+        assert_eq!(finds(&[6, 8], tied), untitled());
     }
     // The run's first object, then the one after it.
     let loaders = LoaderRun::default();

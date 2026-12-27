@@ -999,7 +999,7 @@ pub fn alone_command_error(text: String) -> anyhow::Error {
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
 // pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
 pub use crate::api::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, AlonePosts,
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, LaterPosts, OutputSink,

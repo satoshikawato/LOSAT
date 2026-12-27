@@ -783,6 +783,60 @@ fn the_first_lines_format_after_one_of_a_line_apart_notes_what_the_diagnostics_h
     assert_eq!(written(true, false), of(""), "no receivers");
 }
 
+// A line apart of a query's rounds writes its lead's lines to its receiver alone, as the call's
+// diagnostics are the first line's: the receiver notes none of them as a copy
+// (`LaterPosts::copied`), and keeps the notes of the lines written before the line and after it
+// (review of PR #2426, L1).
+#[test]
+fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, LaterPosts, OutputSink};
+    use std::io::Write as _;
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let mut later = vec![LaterPosts::default(); 2];
+    let formats = [&b"8"[..], b"6"].map(|outfmt| FormatOutput {
+        outfmt,
+        sink: OutputSink::Stdout,
+        refusal: FormatRefusal::FailsAlone,
+    });
+    let mut outputs = ReportOutputs {
+        formats: formats.into(),
+        diagnostics: &mut diagnostics,
+        later_warnings: Some(&mut later[..]),
+        hits: None,
+        observer: None,
+        other_outfmts: &[],
+        html_posts: None,
+    };
+    let report = |outputs: &mut ReportOutputs<'_>, line: &[u8]| {
+        let lead = outputs.lead().expect("a written format");
+        let later_search = outputs.later_search();
+        let shared_posts = std::cell::Cell::new(false);
+        let (mut stderr, _) = outputs.formats[lead]
+            .later_receivers(&mut outputs.later_warnings, lead, later_search, true)
+            .stderr(
+                &mut *outputs.diagnostics,
+                (false, None),
+                &shared_posts,
+                None,
+            );
+        stderr.write_all(line).unwrap();
+    };
+    report(&mut outputs, b"round 1\n");
+    // Each format's line apart of the other's, then the first line again.
+    for (masked, line) in [([1], &b"apart 8\n"[..]), ([0], b"apart 6\n")] {
+        let mask = LineMask::apply(&mut outputs, &masked, true);
+        report(&mut outputs, line);
+        mask.restore(&mut outputs);
+    }
+    report(&mut outputs, b"end\n");
+    drop(outputs);
+    assert_eq!(diagnostics, b"round 1\nend\n");
+    assert_eq!(later[0].own, b"round 1\napart 8\nend\n");
+    assert_eq!(later[0].copies().collect::<Vec<_>>().concat(), diagnostics);
+    assert_eq!(later[1].own, b"apart 6\n");
+    assert!(later[1].copied.is_empty());
+}
+
 // Line RG item X7-2h PR 2, lead item b2p (option B1); lead ruling of 2026-12-17 04:54 (known
 // difference K-6, for v0.2.1): the run hands one held report of the XML2 and JSON documents from
 // call to call (`HeldCarries::take_held_hits`), which the next call's walk loads, so an XML2 or

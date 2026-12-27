@@ -407,7 +407,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// adapter's searches. The reports go to `<path>.<n>` (outfmt 13 and 14 as the command line's
 /// `-out`, with their side files next to it), the error of each format that failed alone to
 /// `<path>.<n>.refused`, and each format's receiver (`ReportOutputs::later_warnings`) to
-/// `<path>.<n>.posts` (`LaterPosts::own`) and, where it has them (`LaterPosts::alone`), to
+/// `<path>.<n>.posts` (`LaterPosts::own`), the lines of it that the diagnostics hold too to
+/// `<path>.<n>.copied` (`LaterPosts::copies`) and, where it has them (`LaterPosts::alone`), to
 /// `<path>.<n>.rerun` (`whole`) and `<path>.<n>.rerun_posts` (`own`). The call's error is the
 /// run's, also in `<path>.error` (`<path>.silent` marks a run that ended without a post).
 fn web_call(

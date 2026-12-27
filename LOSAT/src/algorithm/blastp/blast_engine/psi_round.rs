@@ -3441,9 +3441,12 @@ struct RoundLine {
 
 /// The formats of a call that the running line of a query's rounds does not write
 /// (`RoundLine`), each marked for the line's calls (`FormatRefusal::OtherLine`, which every writer
-/// skips and which keeps the format's place: the first format of the call decides who writes the
-/// queries' warnings, `ReportOutputs::first_writes_query_warnings`, in every line), and for a line
-/// apart its diagnostics and the library's records of the call (its hit
+/// skips and which keeps the format's place, `FormatRefusal::first_live`: each line's lead, the
+/// first format that it writes, decides who writes the queries' warnings in it,
+/// `ReportOutputs::first_writes_query_warnings`), and for a line
+/// apart its diagnostics, the receivers' notes of the lines that those hold too
+/// (`LaterPosts::copied`: the line's go to its formats' receivers alone) and the library's records
+/// of the call (its hit
 /// list, `ReportOutputs::hits`, and the rounds, HSP numbers, places and statistics of
 /// `ReportOutputs::observer`), which are the first line's run's, as the records of a call are
 /// those of its first format's run (`api::run_collect`; the archive's own search, which runs
@@ -3452,6 +3455,8 @@ struct RoundLine {
 struct LineMask<'o> {
     saved: Vec<(usize, crate::api::local_blast::FormatRefusal)>,
     diagnostics: Option<&'o mut (dyn std::io::Write + Send)>,
+    /// By receiver, its notes before a line apart; none without receivers.
+    copied: Vec<Vec<std::ops::Range<usize>>>,
     records: Option<RecordsTaken<'o>>,
 }
 
@@ -3478,10 +3483,15 @@ impl<'o> LineMask<'o> {
             let none: &'o mut (dyn std::io::Write + Send) = Box::leak(Box::new(std::io::sink()));
             std::mem::replace(&mut outputs.diagnostics, none)
         });
+        let copied = (outputs.later_warnings.as_deref_mut().into_iter().flatten())
+            .filter(|_| apart)
+            .map(|receiver| std::mem::take(&mut receiver.copied))
+            .collect();
         let records = apart.then(|| (outputs.hits.take(), outputs.observer.take()));
         Self {
             saved,
             diagnostics,
+            copied,
             records,
         }
     }
@@ -3493,6 +3503,10 @@ impl<'o> LineMask<'o> {
         }
         if let Some(diagnostics) = self.diagnostics {
             outputs.diagnostics = diagnostics;
+        }
+        let receivers = outputs.later_warnings.as_deref_mut().into_iter().flatten();
+        for (receiver, copied) in receivers.zip(self.copied) {
+            receiver.copied = copied;
         }
         if let Some((hits, observer)) = self.records {
             outputs.hits = hits;

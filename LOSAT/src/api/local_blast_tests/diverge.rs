@@ -1249,3 +1249,86 @@ fn a_served_format_after_a_first_that_ends_alone_has_its_own_lines_once() {
     );
     assert_eq!(ended_alone(&argv, &["6", "8", "0"], false), [true; 3]);
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// BLASTP's formats of both answers of NCBI's `s_PreFetchSeqs` in one call (outfmt 0, 5 and 6
+/// prefetch; 8 and 11 do not) over a database whose stored titles hold a byte outside ' '..'~': each
+/// format's text has the (803.7) posts of its own run's reads of the titles, those of the
+/// prefetch's loads too. Each answer's formats alone read them as LOSAT writes, so each answer's
+/// check passed, and the call, which reads the titles once for all its formats, wrote the posts of
+/// the Seq-aligns' reads only (review of PR #2426, M1: 49 for outfmt 0, 7 for outfmt 6). The counts
+/// are NCBI BLAST+ 2.17.0's for each format alone.
+#[test]
+fn formats_of_both_prefetch_answers_have_their_own_title_posts() {
+    let argv = [
+        "losat",
+        "blastp",
+        "-db",
+        "tests/db_search/tchar/tc_p",
+        "-query",
+        "tests/db_search/tchar/tc_q2.faa",
+    ];
+    let count = |posts: &[u8]| String::from_utf8_lossy(posts).matches("(803.7)").count();
+    let ncbi = [("0", 56), ("5", 28), ("6", 14), ("8", 7), ("11", 7)];
+    let runs = alone(&argv, &ncbi.map(|(outfmt, _)| outfmt));
+    for ((outfmt, posts), (_, run)) in ncbi.into_iter().zip(&runs) {
+        assert_eq!(count(run), posts, "outfmt {outfmt} alone");
+    }
+    let calls: [&[&str]; 10] = [
+        &["0", "8"],
+        &["6", "8"],
+        &["5", "11"],
+        &["8", "6"],
+        &["8", "0"],
+        &["11", "0"],
+        &["0", "6", "8"],
+        &["8", "11", "0"],
+        &["6", "8", "11", "0"],
+        // One prefetch answer: one check of the call's titles, as before.
+        &["8", "11"],
+    ];
+    let mut unlike = Vec::new();
+    for outfmts in calls {
+        // The library's form: the call's diagnostics are its first format's run's.
+        let formats: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, false)).collect();
+        let called = search_owned(&argv, &formats, false, None, None);
+        let first = ncbi.iter().find(|(outfmt, _)| *outfmt == outfmts[0]);
+        let expected = first.expect("a counted format").1;
+        if called.result.is_err() || count(&called.posts) != expected {
+            unlike.push(format!(
+                "{outfmts:?}: {:?}, {} posts, NCBI {expected}",
+                called.result,
+                count(&called.posts)
+            ));
+        }
+        unlike.extend(owned_unlike_alone(&argv, outfmts, &[true, false]));
+    }
+    assert_alike(unlike);
+    // With receivers: each format's text is its run alone's, in both forms of LOSAT Web's searches.
+    for outfmts in calls {
+        for web in [true, false] {
+            let served = outfmts == ["8", "11"];
+            assert_eq!(
+                ended_alone(&argv, outfmts, web),
+                vec![!served; outfmts.len()],
+                "{outfmts:?}: texts of a run alone"
+            );
+        }
+    }
+}
+
+/// As [`formats_of_both_prefetch_answers_have_their_own_title_posts`] where one answer's formats
+/// refuse the title alone (a database of parsed Seq-ids, `tc_ps_p`): outfmt 6 fails as alone, and
+/// outfmt 8 and 11 have the posts of their own runs.
+#[test]
+fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
+    for query in ["tc_q1.faa", "tc_q2.faa"] {
+        let query = format!("tests/db_search/tchar/{query}");
+        let db = "tests/db_search/tchar/tc_ps_p";
+        let argv = ["losat", "blastp", "-db", db, "-query", query.as_str()];
+        for outfmts in [&["8", "6"][..], &["8", "6", "11"], &["11", "0", "8"]] {
+            ended_alone(&argv, outfmts, true);
+            ended_alone(&argv, outfmts, false);
+        }
+    }
+}

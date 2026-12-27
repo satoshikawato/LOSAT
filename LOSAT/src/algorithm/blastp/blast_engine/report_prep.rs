@@ -1985,7 +1985,7 @@ pub(super) fn prefetch_reported_subjects(
         let span = (other.stop.clone()).filter(|span| walks[answer].prefetches(span.start))?;
         Some(other_stop_error(prep, span, &ranks_of))
     };
-    let (shown_records, answer_records) = check_call_reports(
+    let ((shown_records, answer_records), title_reads) = check_call_reports(
         prep,
         (&|by_other| reads_of(by_other).1, title_reads),
         (&answers, &walks, &stop_error_of),
@@ -3932,7 +3932,9 @@ pub(super) fn subject_reads(
 /// ended it before, the writer ends those formats at that report). The PSSM's refusal comes after
 /// those (NCBI reads the PSSM after the round's reports), where a format stays. Returns too what
 /// the run reads of each rank by answer, for the pairwise reports' checks of their shown titles
-/// (`check_answer_reports`, `AnswerRecords::reads_of`).
+/// (`check_answer_reports`, `AnswerRecords::reads_of`), and how the reports of the formats that
+/// stay read the titles (`call_title_reads`): one reading for the call, whose posts it writes
+/// (`call_title_posts`), so the titles of the formats of several answers are checked by it too.
 fn check_call_reports<'r>(
     prep: &ReportPrep<'_, '_>,
     (lists_of, title_reads): (
@@ -3947,7 +3949,10 @@ fn check_call_reports<'r>(
     (domain, scope_next): (Option<&DomainRecords>, Option<&database::BlastpDatabase>),
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
-) -> Result<(database::ShownRecords, AnswerRecords)> {
+) -> Result<(
+    (database::ShownRecords, AnswerRecords),
+    crate::algorithm::common::database::TitleReads,
+)> {
     // The PSSMs, of the lead walk (the first answer that has a format that still stays: a call's
     // first format's, or in the later rounds of formats apart, `RoundOutcome::apart`, theirs),
     // whose reads come after the round's reports (`make_pssms`); a read that LOSAT does not make
@@ -3965,9 +3970,9 @@ fn check_call_reports<'r>(
         format_plans,
         ..
     } = *prep;
-    if listed_titles.is_none() {
-        return Ok(Default::default());
-    }
+    let Some(titles) = listed_titles.as_ref() else {
+        return Ok((Default::default(), title_reads));
+    };
     use crate::report::query_bioseq::FormatRefusals;
     let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
     // The `-outfmt` values of the call's formats, read where a check is of some of them only.
@@ -4017,6 +4022,31 @@ fn check_call_reports<'r>(
             }
         },
     )?;
+    // The titles as the formats that stay read them in one call.
+    let title_reads = if (0..refusals.len()).any(|format| refusals.refused(format)) {
+        let read_outfmts = prep.read_outfmts();
+        let live = live_outfmts(&read_outfmts, &*refusals);
+        call_title_reads(args, live, prep.batch_prefetch.limit())
+    } else {
+        title_reads
+    };
+    // Each answer's check read the titles as its own formats do. The call writes the posts of one
+    // reading of them (`call_title_posts`), so where formats of several answers stay, their titles
+    // are checked as the call reads them too, as with one answer: a refusal is the call's error,
+    // after which each format ends in its run alone (`api::alone`).
+    if walked.len() > 1
+        && prep
+            .database
+            .is_some_and(|database| database.seqdb().replaced_titles())
+    {
+        for (answer, records) in &walked {
+            let by_other = answers.answers()[*answer].by_other;
+            let batches = prep.answer_batches(by_other).batches;
+            let lists = (lists_of(by_other), title_reads);
+            check_answer_titles(prep, titles, lists, (&walks[*answer], batches))?;
+            check_holder_titles(prep, records, title_reads, (domain, scope_next))?;
+        }
+    }
     // The throw answers that still stay and whose next round's PSSM reads other letters than the
     // lead walk's (`PssmApart`): the PSSM of each set of the same reads for its formats, whose
     // later rounds search it apart (`RoundOutcome::apart`); where the answer's reads refuse, its
@@ -4047,7 +4077,7 @@ fn check_call_reports<'r>(
     // alone before it.
     match pssm_refusal {
         Some(refusal) if stays => Err(refusal),
-        _ => Ok((shown, answer_records)),
+        _ => Ok(((shown, answer_records), title_reads)),
     }
 }
 
@@ -4368,23 +4398,8 @@ fn check_answer_reports(
     } = *prep;
     let titles = listed_titles.as_ref().expect("the checks of listed titles");
     let db = database.expect("listed titles are a database's");
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
-    // The titles that the reports read, as NCBI's run reads each subject (`shared::RunReads` of
-    // the answer's walk and batches, the one form of TBLASTN's, TBLASTX's, BLASTP's and psiblast's
-    // checks; line RG-XT item X7-2h-U12, review RVU12A F2): NCBI's application ends at the report
-    // whose load throws, and reads nothing of a subject that only the reports after it report, and
-    // its Seq-aligns alone of one that no load reads.
-    let mut run_reads = crate::algorithm::common::database::RunReads::new(
-        hit_loads,
-        batches,
-        batch_ranges,
-        |rank: usize| rank,
-        titles.ranks(),
-    );
-    titles.check_reported_titles(db, reported_lists, title_reads, |rank| {
-        run_reads.of(rank, || database::report_pairs(reported_lists))
-    })?;
+    let lists = (reported_lists, title_reads);
+    let run_reads = check_answer_titles(prep, titles, lists, (hit_loads, batches))?;
     // The same reads, for the shown titles that the pairwise reports check apart, each format's
     // (`blast_engine::check_pairwise_shown_titles`; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in
     // BLASTP and psiblast): made where the call has such a format.
@@ -4453,28 +4468,65 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
-    // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
-    // sequence's from the domain database.
-    let scoped = shown_records
-        .scoped
-        .iter()
-        .map(|(rank, _, bioseq)| (rank, bioseq));
-    for (rank, bioseq) in shown_records
-        .call
-        .iter()
-        .map(|(rank, bioseq)| (rank, bioseq))
-        .chain(scoped)
-    {
+    check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
+    refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
+    Ok((shown_records, rank_reads))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+// `db_subject::RunLoads`)
+/// LOSAT's refusal of the listed titles `titles` that the reports `reported_lists` read as
+/// `title_reads`, as NCBI's run reads each subject (`shared::RunReads` of the answer's walk and
+/// batches, the one form of TBLASTN's, TBLASTX's, BLASTP's and psiblast's checks; line RG-XT item
+/// X7-2h-U12, review RVU12A F2): NCBI's application ends at the report whose load throws, and
+/// reads nothing of a subject that only the reports after it report, and its Seq-aligns alone of
+/// one that no load reads. Returns those reads. Asked with the title reads of an answer's own
+/// formats (`check_answer_reports`), and with the call's (`check_call_reports`).
+fn check_answer_titles<'r>(
+    prep: &ReportPrep<'r, '_>,
+    titles: &database::ListedTitles<'_>,
+    (reported_lists, title_reads): (
+        &[Option<BlastpHitList>],
+        crate::algorithm::common::database::TitleReads,
+    ),
+    (hit_loads, batches): (&'r crate::report::db_subject::HitLoads, &'r BatchPrefetch),
+) -> Result<crate::algorithm::common::database::RunReads<'r, fn(usize) -> usize>> {
+    let db = prep.database.expect("listed titles are a database's");
+    let mut run_reads = crate::algorithm::common::database::RunReads::new(
+        hit_loads,
+        batches,
+        prep.batch_ranges,
+        (|rank| rank) as fn(usize) -> usize,
+        titles.ranks(),
+    );
+    titles.check_reported_titles(db, reported_lists, title_reads, |rank| {
+        run_reads.of(rank, || database::report_pairs(reported_lists))
+    })?;
+    Ok(run_reads)
+}
+
+/// [`check_answer_titles`] of the titles of the holders `records`, which the reports write in
+/// their subjects' places: read as the subjects' own, a domain sequence's from the domain database
+/// (`domain`, `scope_next`: `DomainRecords::database_of`).
+fn check_holder_titles(
+    prep: &ReportPrep<'_, '_>,
+    records: &database::ShownRecords,
+    title_reads: crate::algorithm::common::database::TitleReads,
+    (domain, scope_next): (Option<&DomainRecords>, Option<&database::BlastpDatabase>),
+) -> Result<()> {
+    let db = prep.database.expect("listed titles are a database's");
+    let scoped = (records.scoped.iter()).map(|(rank, _, bioseq)| (rank, bioseq));
+    let call = records.call.iter().map(|(rank, bioseq)| (rank, bioseq));
+    for (rank, bioseq) in call.chain(scoped) {
         crate::algorithm::common::database::check_reported_title(
             DomainRecords::database_of(domain, *rank, (db, scope_next)).seqdb(),
             bioseq.ordinal(),
             bioseq.record.replaced_title_bytes(),
             title_reads,
-            args.app.name(),
+            prep.args.app.name(),
         )?;
     }
-    refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
-    Ok((shown_records, rank_reads))
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

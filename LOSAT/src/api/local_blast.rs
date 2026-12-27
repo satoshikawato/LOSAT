@@ -1067,6 +1067,33 @@ impl LaterPosts {
     }
 }
 
+/// The lines of `written`, what a call's shared search wrote for its diagnostics, that the run of
+/// every format writes, in their order: without those that one format's run writes there
+/// (`copies`: those that its formats' reports wrote there, which their receivers noted,
+/// `LaterPosts::copies`; in LOSAT Web's adapter also its first format's formatting handler's), each
+/// line as many times as `written` holds it beyond them. A line of a report that went to its
+/// receiver alone is not among them, so a common line that equals it stays. The one owner of that
+/// rule, for the runs alone (`api::alone`) and LOSAT Web's stream 3 (`Diagnostics::shared` of
+/// web/adapter).
+pub fn common_lines<'w, 'c>(
+    written: &'w [u8],
+    copies: impl IntoIterator<Item = &'c [u8]>,
+) -> Vec<&'w [u8]> {
+    let mut own: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
+    for line in (copies.into_iter()).flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\n')) {
+        *own.entry(line).or_default() += 1;
+    }
+    (written.split_inclusive(|&byte| byte == b'\n'))
+        .filter(|line| match own.get_mut(line).filter(|count| **count > 0) {
+            Some(count) => {
+                *count -= 1;
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
 /// The whole standard error of a format's run (`LaterPosts::alone`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AlonePosts {

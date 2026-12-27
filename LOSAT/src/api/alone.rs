@@ -50,8 +50,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::local_blast::{
-    AlonePosts, FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex,
-    LaterPosts, OutputSink, PhiOccurrence, ReportOutputs, ReportedSubject,
+    common_lines, AlonePosts, FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink,
+    HspIndex, LaterPosts, OutputSink, PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
@@ -1431,7 +1431,7 @@ impl<'a> ReportOutputs<'a> {
                 &held.held.bytes,
             ]
             .concat();
-            common_lines(&written, receivers.iter().flat_map(LaterPosts::copies))
+            common_lines(&written, receivers.iter().flat_map(LaterPosts::copies)).concat()
         } else {
             Vec::new()
         };
@@ -1651,26 +1651,6 @@ impl CallPlace {
 /// `anyhow::Error` that holds it moves).
 fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
     (error as *const dyn std::error::Error).cast::<()>() as usize
-}
-
-/// The lines of `written`, what the shared search of a call wrote for its diagnostics, that the run
-/// of every format writes: without those that its formats' reports wrote there, which their
-/// receivers noted (`copies`, `LaterPosts::copies`), each line as many times as `written` holds it
-/// beyond them. A line of a report that went to its receiver alone is not among them, so a common
-/// line that equals it stays.
-fn common_lines<'c>(written: &'c [u8], copies: impl Iterator<Item = &'c [u8]>) -> Vec<u8> {
-    let mut own: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
-    for line in copies.flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\n')) {
-        *own.entry(line).or_default() += 1;
-    }
-    let mut common = Vec::new();
-    for line in written.split_inclusive(|&byte| byte == b'\n') {
-        match own.get_mut(line).filter(|count| **count > 0) {
-            Some(count) => *count -= 1,
-            None => common.extend_from_slice(line),
-        }
-    }
-    common
 }
 
 /// The posts of `later` (a later search's diagnostics, `ReportOutputs::search_apart`) that do

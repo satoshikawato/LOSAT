@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope, AlonePosts,
     ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
@@ -3413,21 +3413,16 @@ impl<'t> Diagnostics<'t> {
     /// search's warnings `warnings` without the lines of its first format's formatting handler,
     /// `handler`, and those that its formats' reports wrote there, which their receivers note as
     /// copies (`copied`, `LaterPosts::copies` of every format), each line as many times as `warnings` holds it
-    /// beyond them (`ReportOutputs::later_warnings`; line WQA's walk F2, plan C', 2026-12-24).
+    /// beyond them (`common_lines`, `ReportOutputs::later_warnings`; line WQA's walk F2, plan C', 2026-12-24).
     fn shared<'c>(
         warnings: &'t [u8],
         handler: &'c [u8],
         copied: impl IntoIterator<Item = &'c [u8]>,
     ) -> LineCounts<'t> {
         let mut shared = LineCounts::new();
-        for line in warnings.split_inclusive(|&byte| byte == b'\n') {
+        let one_formats = std::iter::once(handler).chain(copied);
+        for line in common_lines(warnings, one_formats) {
             *shared.entry(line).or_default() += 1;
-        }
-        let written = std::iter::once(handler).chain(copied);
-        for line in written.flat_map(|text| text.split_inclusive(|&byte| byte == b'\n')) {
-            if let Some(count) = shared.get_mut(line) {
-                *count = count.saturating_sub(1);
-            }
         }
         shared
     }

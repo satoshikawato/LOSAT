@@ -29,7 +29,7 @@ use crate::cli::NativeError;
 use crate::core::subject_split::HardSplitState;
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
-use crate::seqdb::{MaskAlgorithm, NameMaskError, SeqDb, SeqDbError};
+use crate::seqdb::{MaskAlgorithm, MaskChoice, NameMaskError, SeqDb, SeqDbError};
 use crate::utils::os_bytes::os_str_bytes;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2342-2356
@@ -120,6 +120,14 @@ impl FilteringAlgorithm {
             Err(_) => FilteringAlgorithm::Name(text.to_vec()),
         }
     }
+
+    /// The algorithm as the database looks it up.
+    pub(crate) fn choice(&self) -> MaskChoice<'_> {
+        match self {
+            FilteringAlgorithm::Id(id) => MaskChoice::Id(*id),
+            FilteringAlgorithm::Name(name) => MaskChoice::Name(name),
+        }
+    }
 }
 
 /// The masking of a search as the formatter resolved it (`DbMaskOption::resolve_id`,
@@ -197,11 +205,11 @@ impl DbMaskOption {
         app: &str,
         warning: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<Option<(i32, Option<Vec<u8>>)>> {
-        let (id, key) = match &self.algorithm {
-            FilteringAlgorithm::Id(id) => (Some(*id), None),
+        let (table, key) = match &self.algorithm {
+            FilteringAlgorithm::Id(_) => (None, None),
             FilteringAlgorithm::Name(name) => {
-                let id = match db.mask_algorithms() {
-                    Ok(algorithms) => algorithms.id_of(name).ok(),
+                let table = match db.mask_algorithms() {
+                    Ok(algorithms) => Some(algorithms),
                     // NCBI catches its `CSeqDBException` and answers -1.
                     Err(error) if error.ncbi_message().is_some() => None,
                     Err(error) => {
@@ -210,10 +218,10 @@ impl DbMaskOption {
                         ))
                     }
                 };
-                (id, Some(name.clone()))
+                (table, Some(name.clone()))
             }
         };
-        let Some(id) = id.filter(|&id| id != -1) else {
+        let Some(id) = self.algorithm.choice().id_in(table) else {
             let mut line = format!("Warning: [{app}] Subject mask not found in ").into_bytes();
             line.extend_from_slice(db_name);
             line.extend_from_slice(b", proceeding without subject masking.\n");

@@ -4,6 +4,9 @@
   Where LOSAT refuses a sequence that a later block of queries reports, the reports of the blocks
   before are now written before the error
   ([database search](docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md)).
-- psiblast with one round (`-num_iterations 1`), more than 50,000 query letters and `-outfmt` 13, 14,
-  15 or 16 no longer ends with "the held report keeps 1 Hits where NCBI makes 0 with 0 answers" when
-  its last query has a hit: the report is written whole, as NCBI BLAST+ writes it.
+- psiblast with one round (`-num_iterations 1`) searches a database with parsed Seq-ids in the same
+  blocks of queries, but not in `-outfmt` 13, 14, 15 and 16.
+- psiblast with one round, more than 50,000 query letters and `-outfmt` 13, 14, 15 or 16 against a
+  database made without `-parse_seqids` no longer ends with "the held report keeps 1 Hits where NCBI
+  makes 0 with 0 answers" when its last query has a hit: the report is written whole, as NCBI BLAST+
+  writes it.

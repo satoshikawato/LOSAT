@@ -1896,7 +1896,9 @@ fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
         )
     };
     let (none, plus) = (Strand::Unknown, Strand::Plus);
-    // BLASTX: the group is the minus frame of the row's high end, 92 in a record of 120.
+    // BLASTX: the group is the hit's frame +3, the plus frame of the row's start (that of a row
+    // of strand plus; a strandless row's is the minus frame of its high end, 92 in a record of
+    // 120, that `HspStrands::strandless_query` gives it after).
     let blastx = hit((12, 11), (759, 790), vec![Sub(27), Del(2), Sub(3)]);
     assert_eq!(
         rebuilt(&blastx, Some((3, 120)), None),
@@ -1904,7 +1906,7 @@ fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
             vec![11, 758, -1, 785, 2, 787],
             vec![27, 2, 3],
             vec![plus, none, plus, none, plus, none],
-            (false, false, -2),
+            (false, false, 3),
         )
     );
     // TBLASTN: a subject row of the same order.

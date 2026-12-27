@@ -3101,11 +3101,11 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
                 // One row per HSP; the probe marks the row without changing its bytes.
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.begin(hsp_index);
-                }
                 if thrown {
+                    if let Some(probe) = probe.as_mut() {
+                        writer.flush()?;
+                        probe.begin(hsp_index);
+                    }
                     rows.write_thrown_default(
                         writer,
                         query_id,
@@ -3174,28 +3174,25 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 );
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
-                crate::report::outfmt6::write_hit_fields_bytes(
-                    writer,
-                    query_id,
-                    // The default fields' subject is `saccver`.
-                    subject_id.accession_version,
-                    hsp.identity,
-                    hsp.num_ident,
-                    counts.length,
-                    hsp.mismatch,
-                    counts.gap_opens,
-                    hsp.q_start,
-                    q_end,
-                    hsp.s_start,
-                    s_end,
-                    hsp.e_value,
-                    hsp.bit_score,
-                    &config,
-                )?;
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.end(hsp_index);
-                }
+                let marks = probe.as_deref_mut().map(|probe| (probe, hsp_index));
+                crate::report::outfmt6::write_hit_row(writer, marks, &config, || {
+                    crate::report::outfmt6::HitFields {
+                        query_id,
+                        // The default fields' subject is `saccver`.
+                        subject_id: subject_id.accession_version,
+                        identity: hsp.identity,
+                        num_ident: hsp.num_ident,
+                        length: counts.length,
+                        mismatch: hsp.mismatch,
+                        gapopen: counts.gap_opens,
+                        q_start: hsp.q_start,
+                        q_end,
+                        s_start: hsp.s_start,
+                        s_end,
+                        e_value: hsp.e_value,
+                        bit_score: hsp.bit_score,
+                    }
+                })?;
                 hsp_index += 1;
             }
         }
@@ -6261,10 +6258,9 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`api::alone::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`ReportOutputs::alone_stop_errors`)
-/// before the archive ends, so that the error archive of a call that fails with it is that
-/// error's.
+/// batches' prefetch stops where the call's first format goes on fails with LOSAT's refusal of
+/// that stop, which in a call of several formats of the library or LOSAT Web diverges the format
+/// (`run_local_database_call`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
@@ -6302,14 +6298,13 @@ pub fn run_local_database(
     )
 }
 
-/// [`run_local_database`] of the call's formats together. A later format whose error is its run
-/// alone's (`api::alone::AloneStop`) gets the error of its search alone
-/// (`ReportOutputs::alone_stop_errors`), of the call's arguments as the call's search left them:
-/// they are copied only for such a format (PLAN_X72H rule 4 of line RG-XT X7-2h: a call of
-/// several formats copied them before its search). Every field that the call's search sets in them
-/// (the task's case, the archive's handle, the database handler's writes, the matrix's search
-/// path) the search alone sets again before it reads it, so the copy searches as the arguments
-/// given to the call do.
+/// [`run_local_database`] of the call's formats together. A later format whose batches prefetch
+/// by the other answer and stop where the call's first format goes on fails with LOSAT's refusal
+/// of that stop (`report_prep::other_stop_error`); in a call of several formats of the library
+/// or LOSAT Web the refusal diverges the format, and its run alone gives its error
+/// (`ReportOutputs::search_formats_alone`, line RG-XT X7-2h unit U1b: the one owner of a format's
+/// run alone, which took over `alone_stop_errors`). The call's arguments are not copied for it
+/// (PLAN_X72H rule 4).
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6348,14 +6343,7 @@ fn run_local_database_call(
         archive.as_ref(),
         no_query,
         |mut args, outputs| {
-            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
-            // The search alone of such a format makes no strategy file: the call's is the call's
-            // (`run_records`).
-            outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
-                let mut own = args.clone();
-                own.strategy = None;
-                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
-            })
+            search_database(&mut args, query_records, query_end, &settings, outputs)
         },
     )
 }
@@ -6877,8 +6865,9 @@ fn resolve_for_formats(
     }
     first.num_descriptions = shared.num_descriptions;
     first.num_alignments = shared.num_alignments;
-    // How the archives share the search of the call's first format at rounds, which the round
-    // driver checks or stops whatever their refusal (`BlastpArgs::archive_share`).
+    // How the archives share the search of the call's first format where it makes a PSSM of its
+    // subjects: checked at each round's boundary or stopped before the search, whatever their
+    // refusal (`BlastpArgs::archive_share`).
     first.archive_share = args.archive_share(&numbers);
     Ok(first)
 }
@@ -7047,6 +7036,19 @@ fn psiblast_stop_at_invalid_query(
     let Some(batch) = first_stop else {
         return batches;
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+    // The search's read of a sequence file that cannot be opened follows its first request of
+    // OIDs, which builds the OID list (`SeqDb::set_up_search_oid_list`; the stop's writer puts the
+    // alias files' lines before its error); the setup's read of OID 0 and a chunk's stop come
+    // before the request (probes of line DBID dlz-alias-sl).
+    let search_read = read_stop
+        && split_stop.is_none()
+        && read_failure
+            .as_ref()
+            .is_some_and(|failure| !failure.precedes_setup_checks());
+    if let (true, Some(database)) = (search_read, database) {
+        database.seqdb().set_up_search_oid_list();
+    }
     let (input_start, searched_start) = batches.starts[batch];
     let span = batches.searched_span(searched_start);
     let query_length = searched_queries[searched_start].seq().len();
@@ -8031,6 +8033,9 @@ fn write_prolog(
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
     // LOSAT's refusals of the set-up below and before those of a query batch or its report.
     for format in outputs.formats.iter() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(spec) = super::tabular::custom_tabular_spec(format.outfmt, args.app)
             .filter(|spec| spec.checks_taxdb())
         {
@@ -8249,6 +8254,13 @@ fn search_after_formatter(
             // one's run alone ended (`ReportOutputs::end_if_all_failed`; review RV2H-2 N8).
             outputs.end_if_all_failed()?;
         }
+    }
+    // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
+    // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
+    // is written, so that they write nothing of it: the caller runs them alone (`api::alone`), or
+    // the call fails where an archive fails it.
+    if args.archive_share == Some(crate::algorithm::blastp::args::ArchiveShare::Alone) {
+        psi_round::stop_archives(outputs, |_| true)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
     // psiblast's rounds of FASTA queries (`-num_iterations` other than 1): the round driver,
@@ -8927,11 +8939,25 @@ fn search_after_formatter(
         write_reports_without_queries(&args, subject_source, subject_label, outputs)?;
     }
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
-    // (released after the reports of the batches before, or written alone), its error.
+    // (released after the reports of the batches before, or written alone), the lines of the
+    // database's OID list where the batch's search made its first request of OIDs before its
+    // failure (psiblast's read of a sequence file, `psiblast_stop_at_invalid_query`; none for the
+    // other stops), its error.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    // rpsblast's batch whose set-up fails (`QueryBatches::stop_batch`, its queries all without
+    // letters, or the query splitter's environment) opens the database for its RPS search first:
+    // its lines where that open builds the OID list, the first batch or a later one (NCBI 2.17.0,
+    // probes `e3e`, `e3ae`, `e3c` of O4-9 and O4-10 of line RG-F3).
     if let Some((warnings, error)) = batches.stop {
         write_batch_messages(&args, outputs, (Some(warnings.as_slice()), &error))?;
-        let stop_batch = batches.stop_batch.is_some();
-        write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
+        if let Some(database) = database {
+            database
+                .failed_batch_posts(
+                    args.domain_formatter.is_some(),
+                    batches.stop_batch.is_some(),
+                )
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         return Err(error);
     }
     Ok(())
@@ -8975,7 +9001,8 @@ fn open_database_at_formatter(
 /// What `search_after_formatter` writes before the error of the batch that fails the run after the
 /// reports of the batches before it (`failure`, the batch's searched queries ending at
 /// `failed_end`): the batch's reader messages `messages` and its request's posts
-/// (`write_batch_messages`, which ends the call where its formats have all failed alone), then
+/// (`write_batch_messages`, which ends the call where its formats have all failed alone), the
+/// lines of the OID list builds that the batch made (`BlastpDatabase::failed_batch_posts`), then
 /// NCBI's posts of the batch's reads.
 fn write_failed_batch(
     args: &ResolvedBlastpArgs,
@@ -8986,6 +9013,11 @@ fn write_failed_batch(
     failure: &crate::blastinput::app::ErrorAfterBatchReports,
 ) -> Result<()> {
     write_batch_messages(args, outputs, (Some(messages), &failure.error))?;
+    if let Some(database) = database {
+        database
+            .failed_batch_posts(args.domain_formatter.is_some(), true)
+            .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
     // NCBI's warning of its first read of a UTF8String header, where the failed batch
     // made it (before its failure; a batch before posted its own in its reports), then
     // the posts of the titles that its Seq-aligns read before the failure, then those of
@@ -9009,28 +9041,6 @@ fn write_failed_batch(
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-    }
-    Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
-/// rpsblast's batch whose set-up fails (`stop_batch`: `QueryBatches::stop_batch`, its queries all
-/// without letters, or the query splitter's environment) opens the database for its RPS search
-/// first: its lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
-/// the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and O4-10 of
-/// line RG-F3).
-fn write_rps_stop_posts(
-    args: &ResolvedBlastpArgs,
-    database: Option<&database::BlastpDatabase>,
-    stop_batch: bool,
-    diagnostics: &mut dyn Write,
-) -> Result<()> {
-    if let Some(database) = database.filter(|database| {
-        stop_batch && args.domain_formatter.is_none() && database.rps_units().is_some()
-    }) {
-        crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
-            .start
-            .write(diagnostics, args.archive.as_ref())?;
     }
     Ok(())
 }
@@ -9266,7 +9276,9 @@ fn x_query_block_plan(
         // first block that holds a valid query makes it, and `run_one_block` writes it as the
         // search of all queries does (review D of line RG D1a-4, SF1; line RG item bp-SF1).
         BlastpSubjectSource::Database(database) => {
-            if database.num_sequences() == 0 {
+            if database.num_sequences() == 0
+                || kinds.contains(&XBlockReport::Xml2) && x_handed_on_loads(args, database)
+            {
                 return None;
             }
         }
@@ -9283,6 +9295,19 @@ fn x_query_block_plan(
         blocks,
         query_batches,
     ))
+}
+
+/// Whether the `Hit`s of a report that one block of the block search would hand on to the next load
+/// something that the blocks do not follow: psiblast's one round holds each query's XML2 or JSON
+/// report until the next query's result ([`report_prep::holds_reports`]), so NCBI makes a block's
+/// last report after the prefetch of the next block's first batch, and its `Hit`s then load
+/// sequences by their parsed Seq-ids and look taxids up in a taxonomy database. A block's walk
+/// ends before that prefetch, its record of the loads does not hold them, and the search again of a
+/// failed block does not undo them. Such a run is one search of all queries, whose one walk
+/// holds these loads; without parsed Seq-ids and a taxonomy database a `Hit` loads nothing that
+/// another load changes.
+fn x_handed_on_loads(args: &ResolvedBlastpArgs, database: &database::BlastpDatabase) -> bool {
+    report_prep::holds_reports(args) && (database.parsed_seqids() || database.taxdb_found())
 }
 
 // No NCBI counterpart: the end of the block search at a failed batch of a block
@@ -10339,7 +10364,8 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 /// `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0 prolog's
 /// `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for a run that stops at
 /// its first query batch, the prologs that come with the first report, written and flushed: the
-/// start of the XML2 and JSON documents.
+/// start of the XML2 and JSON documents. A format that failed alone before (the `-db` list's sums)
+/// has none, as its run alone ended there.
 fn write_pairwise_prologs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
@@ -10355,6 +10381,9 @@ fn write_pairwise_prologs(
         )
     });
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if blastp_pairwise_view_of(number).is_some() {
             if !before_search {
@@ -10448,6 +10477,10 @@ fn write_reports_without_queries(
         )
     });
     for format in outputs.formats.iter_mut() {
+        // A format that failed alone before writes nothing more (`FormatRefusal`).
+        if format.refusal.refused() {
+            continue;
+        }
         // A Seq-annot format writes nothing without a query. BLAST XML writes the epilog's end
         // of line alone: `m_Outfile` gets `m_BlastXMLIncremental->m_SerialXmlEnd` and `endl`, with the
         // end of the document empty (blast_format.cpp:2242-2243).
@@ -10687,7 +10720,19 @@ fn preliminary_search_error(
         if let Some(first_batch_messages) = reports.reader_warnings.first() {
             outputs.diagnostics.write_all(first_batch_messages)?;
         }
-        write_request_posts(args, &mut *outputs.diagnostics)
+        write_request_posts(args, &mut *outputs.diagnostics)?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+        // The lines of the database's OID list where the failed search's first request of OIDs
+        // built it (`SeqDb::start_search_scan`; a read of the search that fails, none for a
+        // failure of the set-up before), or of RPS-BLAST's opening of the database for the batch,
+        // which comes before it reads its files: after the request's posts, before the error
+        // (probes of line DBID dlz-alias-sl).
+        if let Some(database) = subject_source.database() {
+            database
+                .failed_batch_posts(args.domain_formatter.is_some(), true)
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        Ok(())
     })();
     match written {
         Ok(()) => crate::blastinput::app::engine_error(text),
@@ -11297,10 +11342,19 @@ fn reports_then_batch_error(
         return error;
     }
     let messages = reports.reader_warnings.get(searched_end).map(Vec::as_slice);
-    if let Err(ended) = write_batch_messages(args, outputs, (messages, &error)) {
-        return ended;
+    let written = write_batch_messages(args, outputs, (messages, &error)).and_then(|()| {
+        // The lines of the OID list builds that the failed batch made, as `write_failed_batch`.
+        if let Some(database) = subject_source.database() {
+            database
+                .failed_batch_posts(args.domain_formatter.is_some(), true)
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        Ok(())
+    });
+    match written {
+        Ok(()) => error,
+        Err(ended) => ended,
     }
-    error
 }
 
 /// The query records of a run (`records`), the input records of one batch among them
@@ -14682,7 +14736,6 @@ fn search_final<'a>(
         ref args,
         ref requested_formats,
         ref query_batches,
-        rps_multi_volume,
         ref phi_call,
         timing_enabled,
         ref mut hit_lists,
@@ -14690,13 +14743,7 @@ fn search_final<'a>(
         ..
     } = searched;
     let final_traceback_start = blastp_timing_start(timing_enabled);
-    traceback::finish_hit_lists(
-        args,
-        hit_lists,
-        prelim_hitlist_size,
-        rps_multi_volume,
-        sorts_results,
-    );
+    traceback::finish_hit_lists(args, hit_lists, prelim_hitlist_size, sorts_results);
     // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
     // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
     // also under a negative list). psiblast's lists are cut to the preliminary size here; the

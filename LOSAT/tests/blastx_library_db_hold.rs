@@ -424,13 +424,29 @@ fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
 fn a_library_call_with_several_formats_holds_them_all() {
     use losat::api::{read_inputs, run, validate, Inputs, Program};
     // The call runs in this process: with one of the variables that the other tests clear for
-    // their runs, its batches or its database's taxonomy are not those of this test.
-    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
-        let name = name.to_string_lossy();
-        name.starts_with("NCBI")
-            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
-    }) {
-        eprintln!("skipped: {} is set", name.to_string_lossy());
+    // their runs, its batches or its database's taxonomy are not those of this test, so it then
+    // runs in a child process without them (until 2026-12-27 it passed without a run).
+    let set: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("NCBI")
+                || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+        })
+        .collect();
+    if !set.is_empty() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        for name in &set {
+            child.env_remove(name);
+        }
+        let test = "a_library_call_with_several_formats_holds_them_all";
+        let child = child.arg(test).output().unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
         return;
     }
     let mut filler = String::from(NO_HIT);

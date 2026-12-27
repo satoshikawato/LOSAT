@@ -197,7 +197,10 @@
 //!   The framing state that outlives a report (the count of documents written, whether the start
 //!   was written, the held document) moves from block to block (`Xml2Carry`, taken from a block's
 //!   document and put into the next block's, `BlastpReports::xml2_carries`); the epilog flag is
-//!   the last block's, as for outfmt 5. The refusals before the first byte are those of outfmt 5
+//!   the last block's, as for outfmt 5. psiblast's one round, which holds its reports with `-db` too,
+//!   takes the blocks only against a database without parsed Seq-ids and without a taxonomy database
+//!   (`x_handed_on_loads`: NCBI loads a held report's `Hit`s after the next batch's prefetch). The
+//!   refusals before the first byte are those of outfmt 5
 //!   (the same `x_block_xml_run_allowed` and `x_block_xml_subjects_allowed`; with `-db` the
 //!   block's own reported subjects, as for outfmt 5) and the taxid and taxonomy database ones of
 //!   the two formats, which each block's call makes for the taxids of the subjects it reports

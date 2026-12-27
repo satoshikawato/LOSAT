@@ -662,10 +662,11 @@ pub(super) struct CallReads<'a> {
     /// after a report whose load ends the run.
     titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
-    /// prefetch stops (`stop_titles`); or LOSAT's refusal of the failed batch's title reads or of
-    /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
-    /// the batch (`take_title_posts`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), all of them where its
+    /// prefetch stops (`stop_titles`), or all of them and its loads' where it fails after they
+    /// were read (`fail_titles`); or LOSAT's refusal of the failed batch's title reads or of
+    /// their posts (`titles`, `fail_titles`), held as `titled` holds a batch's: raised where the
+    /// run reaches the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// The run's prefetch, with what the call's reports read of the subjects (`titles`).
     prefetch: RunPrefetch,
@@ -749,6 +750,34 @@ impl<'a> CallReads<'a> {
                 Ok(posts)
             }
         }
+    }
+
+    /// The batch of the queries from `failed` (its first query; `None`: no batch of the run
+    /// failed) failed after its Seq-aligns read their titles (the crash of its loads or of a
+    /// title's source, LOSAT's held refusal, the prefetch environment's error): the posts of those
+    /// titles and of its loads are the failed batch's, written with its messages before its error
+    /// (`write_failed`, the search's `failed_batch_end`), as NCBI makes them after the reports of
+    /// the batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
+    /// reaches it, `take_title_posts`, which the search asks after this). (They went after the
+    /// last reported query's posts, where the BLAST archive of a call of several formats saved
+    /// them as the messages of its last batch's archive, which the archive alone does not: line
+    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
+    /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
+    /// Returns `failed`.
+    pub(super) fn fail_titles(&self, failed: Option<usize>) -> Option<usize> {
+        let first = failed?;
+        let mut titled = self
+            .titled
+            .lock()
+            .expect("the title posts are not poisoned");
+        if let Some(index) = titled.iter().position(|(at, _)| *at == first) {
+            let posts = titled.remove(index).1.and_then(shared::TitlePosts::joined);
+            *self
+                .failed_titled
+                .lock()
+                .expect("the title posts are not poisoned") = Some((first, posts));
+        }
+        failed
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
@@ -989,10 +1018,15 @@ impl<'a> CallReads<'a> {
         )
     }
 
-    /// Writes NCBI's warning of that read to `diagnostics` (and the archive's messages) where the
-    /// failed batch of the queries `range` made it with its Seq-aligns, before the failure: after
-    /// the batch's reader messages and request posts; then the posts of the titles that those
-    /// Seq-aligns read before the failure (`titles`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// Writes to `diagnostics` (and the archive's messages), after the failed batch's reader
+    /// messages and request posts: the lines of the database's OID list where the batch of the
+    /// queries `range` built it before its failure, at its search's first request of OIDs
+    /// (`tblastn_app::request_search_oids`) or at a read of a header
+    /// (`common::database::failed_search_posts`; none for a set-up error; probes of line DBID
+    /// dlz-alias-sl); NCBI's warning of that read where the batch made it with its Seq-aligns,
+    /// before the failure; then the posts of the titles that those Seq-aligns read before the
+    /// failure (`titles`).
     pub(super) fn write_failed(
         &self,
         range: &std::ops::Range<usize>,
@@ -1000,6 +1034,10 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
+        if let Some(db) = db {
+            crate::algorithm::common::database::failed_search_posts(db)
+                .write(diagnostics, archive)?;
+        }
         // tblastn writes its archive without calling the prefetch (`PrefetchFormat::reads_at`).
         if let Some(posts) = self
             .utf8

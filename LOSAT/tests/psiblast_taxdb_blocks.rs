@@ -177,49 +177,171 @@ fn take_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The searches, exit status, messages and `-out` files (outfmt 13 and 14 with their side files) of
+/// `run`, which wrote into `dir`.
+fn answer(
+    run: Output,
+    dir: &std::path::Path,
+) -> (usize, (Option<i32>, String, Vec<(String, Vec<u8>)>)) {
+    (
+        searches(&run),
+        (run.status.code(), messages(&run), take_files(dir)),
+    )
+}
+
 // psiblast's one round holds the report of a query until the next query's result, the last one
 // until the epilog, in outfmt 13 to 16 (`report::blast_xml2::records::reports_held`): a block hands
 // its last report on to the next block, and the last block's call makes its own at the epilog.
 // Review 4 of PR #2201, H0: the last block handed it on too, and the run ended with "the held
-// report keeps 1 Hits where NCBI makes 0 with 0 answers", with parsed Seq-ids (`tm_psi`,
-// `tm_psi_c150`) and without (`tm_psi_u`). The last query of `tm_psi_qb.faa` and
-// `tm_psi_qbig.faa` has hits, that of `tm_psi_q.faa` weak ones; the 366 queries of the second are
-// two blocks of the default size.
+// report keeps 1 Hits where NCBI makes 0 with 0 answers". `tm_psi_u` has no parsed Seq-ids, and no
+// taxonomy database is on `BLASTDB`. The last query of `tm_psi_qb.faa` and `tm_psi_qbig.faa` has
+// hits, that of `tm_psi_q.faa` weak ones; the 366 queries of the second are two blocks of the
+// default size.
 #[test]
 fn blocks_make_the_last_held_report_of_one_round_at_the_epilog() {
     let home = home("held");
     let dir = std::path::Path::new(&home).join("out");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("o");
-    let cases = [
-        ("tm_psi", "tm_psi_qb.faa", "1", 2),
-        ("tm_psi", "tm_psi_q.faa", "1", 3),
-        ("tm_psi_u", "tm_psi_qb.faa", "1", 2),
-        ("tm_psi_u", "tm_psi_q.faa", "1", 3),
-        ("tm_psi_c150", "tm_psi_qbig.faa", "50000", 2),
-    ];
-    for (db, query, block, blocks) in cases {
+    for (query, block, blocks) in [
+        ("tm_psi_qb.faa", "1", 2),
+        ("tm_psi_q.faa", "1", 3),
+        ("tm_psi_qbig.faa", "50000", 2),
+    ] {
         for outfmt in ["13", "14", "15", "16"] {
             let args = ["-outfmt", outfmt, "-out", out.to_str().unwrap()];
-            let label = format!("{db} {query} outfmt {outfmt}");
-            let reference = psiblast_of(db, query, "good", "0", &args, &home);
-            let reference_files = take_files(&dir);
-            let run = psiblast_of(db, query, "good", block, &args, &home);
-            let files = take_files(&dir);
+            let label = format!("{query} outfmt {outfmt}");
+            let run = |block| answer(psiblast(query, "none", block, &args, &home), &dir);
+            let (one, reference) = run("0");
+            let (several, written) = run(block);
+            assert_eq!(reference.0, Some(0), "{label}: {}", reference.1);
+            assert_eq!((one, several), (1, blocks), "{label}: the searches");
+            assert!(
+                reference.2.iter().any(|(_, bytes)| !bytes.is_empty()) && written == reference,
+                "{label}: rc {:?} {}",
+                written.0,
+                written.1
+            );
+        }
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A database of three sequences with parsed Seq-ids made with `losat makeblastdb` in `dir`: the
+/// id `J1` is that of the second and also of the third, whose first id is `s1`; with its queries of
+/// one letter each: `O` finds the second, `B` the third and `N` none.
+fn shared_id_database(dir: &std::path::Path, order: &str) -> (String, String) {
+    let (second, third) = ("HCDWNNHCWKDE", "MFPYWMRFYHQW");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let (fasta, db, query) = (path("s.fa"), path("s"), path(&format!("{order}.fa")));
+    std::fs::write(
+        &fasta,
+        format!(">y0 f\nGG\n>J1 cleanD\n{second}\n>s1 cleanS\u{1}J1 cleanC\n{third}\n"),
+    )
+    .unwrap();
+    let records: String = order
+        .chars()
+        .enumerate()
+        .map(|(at, letter)| {
+            let letters = match letter {
+                'O' => second,
+                'B' => third,
+                _ => "GGGGGGGGGGGG",
+            };
+            format!(">K{}\n{letters}\n", at + 1)
+        })
+        .collect();
+    std::fs::write(&query, records).unwrap();
+    let made = Command::new(BIN)
+        .args(["makeblastdb", "-dbtype", "prot", "-parse_seqids"])
+        .args(["-in", &fasta, "-out", &db])
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(made.status.success(), "{}", messages(&made));
+    (db, query)
+}
+
+// Review 5 of PR #2201, J1 to J4: where the `Hit`s of the report that a block would hand on load
+// sequences by parsed Seq-ids or look taxids up, NCBI makes them after the prefetch of the next
+// block's first batch, which no block knows, and in blocks LOSAT lost reports (a taxonomy lookup
+// that fails, `btd_empty`), wrote another holder of an id (`BNO` with `PRE_FETCH_SEQS_LIMIT=0`) or
+// refused what NCBI writes (`OB`). Such a run is one search of all queries (`x_handed_on_loads`);
+// another format of the same run is searched in blocks.
+#[test]
+fn a_held_report_that_loads_is_made_by_one_search() {
+    let home = home("loads");
+    let dir = std::path::Path::new(&home).join("out");
+    let made = std::path::Path::new(&home).join("made");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&made).unwrap();
+    let out = dir.join("o");
+    for (db, taxdb) in [
+        ("tm_psi", "good"),
+        ("tm_psi", "none"),
+        ("tm_psi", "btd_empty"),
+        ("tm_psi_u", "good"),
+        ("tm_psi_u", "btd_empty"),
+    ] {
+        for (outfmt, blocks) in [("13", 1), ("14", 1), ("15", 1), ("16", 1), ("5", 3)] {
+            let args = ["-outfmt", outfmt, "-out", out.to_str().unwrap()];
+            let label = format!("{db} {taxdb} outfmt {outfmt}");
+            let run = |block| {
+                let output = psiblast_of(db, "tm_psi_q.faa", taxdb, block, &args, &home);
+                answer(output, &dir)
+            };
+            let (one, reference) = run("0");
+            let (several, written) = run("1");
+            assert_eq!((one, several), (1, blocks), "{label}: the searches");
+            assert!(
+                written == reference,
+                "{label}: rc {:?} {}",
+                written.0,
+                written.1
+            );
+            assert_eq!(
+                reference.0 == Some(0),
+                taxdb != "btd_empty" || outfmt == "5",
+                "{label}: {}",
+                reference.1
+            );
+        }
+    }
+    for (order, limit) in [("OB", None), ("BNO", Some("0"))] {
+        let (db, query) = shared_id_database(&made, order);
+        for outfmt in ["15", "16"] {
+            let run = |block: &str| {
+                let mut command = Command::new(BIN);
+                command
+                    .args(["psiblast", "-db", &db, "-query", &query])
+                    .args(["-evalue", "1", "-seg", "no", "-comp_based_stats", "0"])
+                    .args(["-num_threads", "1", "-outfmt", outfmt])
+                    .env("BATCH_SIZE", "1")
+                    .env("LOSAT_X_BPQBLOCK", block)
+                    .env("LOSAT_TIMING", "1")
+                    .env_remove("BLASTDB")
+                    .env_remove("PRE_FETCH_SEQS_LIMIT");
+                if let Some(limit) = limit {
+                    command.env("PRE_FETCH_SEQS_LIMIT", limit);
+                }
+                empty_home(&mut command, &home);
+                command.output().expect("run LOSAT CLI")
+            };
+            let (reference, written) = (run("0"), run("1"));
+            let label = format!("{order} outfmt {outfmt}");
             assert!(
                 reference.status.success(),
                 "{label}: {}",
                 messages(&reference)
             );
-            assert!(run.status.success(), "{label}: {}", messages(&run));
-            assert_eq!(searches(&reference), 1, "{label}");
-            assert_eq!(searches(&run), blocks, "{label}: the block search ran");
-            assert_eq!(messages(&run), messages(&reference), "{label}");
-            assert!(
-                files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > 0
-                    && files == reference_files,
-                "{label}: the files differ"
+            assert_eq!(
+                (searches(&reference), searches(&written)),
+                (1, 1),
+                "{label}"
             );
+            assert_eq!(written.status.code(), Some(0), "{label}");
+            assert!(written.stdout == reference.stdout, "{label}: the reports");
+            let title = String::from_utf8_lossy(&written.stdout).contains("cleanC");
+            assert!(title, "{label}: the third sequence's title");
         }
     }
     std::fs::remove_dir_all(&home).unwrap();

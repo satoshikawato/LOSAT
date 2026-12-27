@@ -3438,6 +3438,13 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
         seq_text("genbank { accession \"AB000018\", version 2 }", "MKVG"),
         seq_text("genbank { accession \"AB000018\", version 2 }", "MKVH"),
         seq_text("genbank { accession \"AB000018\" }", "MKVI"),
+        seq_text("genbank { accession \"AB000019\", version 1 }", "MKVF"),
+        seq_text("genbank { accession \"AB000019\" }", "MKVG"),
+        seq_text("genbank { accession \"AB000019\" }", "MKVH"),
+        seq_text("genbank { accession \"AB000020\" }", "MKVF"),
+        seq_text("genbank { accession \"AB000020\", version 2 }", "MKVG"),
+        seq_text("genbank { accession \"AB000020\", version 2 }", "MKVG"),
+        seq_text("genbank { accession \"AB000020\", version 1 }", "MKVH"),
     ];
     let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
     let (twin, twin_named) = ("gb|AB000014.2|LOCO", "gb||LOCO");
@@ -3516,6 +3523,15 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&[no_version, copy]]));
             assert!(last(&[&[no_version, ("gb|AB000018.1|", sorted)]]));
             assert!(last(&[&[copy], &[copy]]));
+            // The id that two hold matches another Bioseq, read in this query or an earlier one.
+            let (one, held_twice) = (("gb|AB000019.1|", sorted), ("gb|AB000019|", sorted));
+            assert!(!last(&[&[one, held_twice]]));
+            assert!(!last(&[&[held_twice, one]]));
+            assert!(!last(&[&[one], &[held_twice]]));
+            assert!(last(&[&[held_twice, held_twice]]));
+            // Two equal Bioseqs are one.
+            let (equal, no_version) = (("gb|AB000020.2|", sorted), ("gb|AB000020|", sorted));
+            assert!(last(&[&[no_version, equal]]));
 
             let mut subjects = Subjects::default();
             for (text, when) in [two[0], two[1], (bare, letters)] {

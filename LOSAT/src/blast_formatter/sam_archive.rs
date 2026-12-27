@@ -248,6 +248,8 @@ pub(super) fn print_object(
                 sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
             });
         }
+        // The records' reads of the subjects are all known now (`When::Unordered`).
+        subjects.end_query(inputs.formats(), &scope)?;
         let (query_id, row) = query_id.expect("a result set with alignments");
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185, 208-226
         // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168

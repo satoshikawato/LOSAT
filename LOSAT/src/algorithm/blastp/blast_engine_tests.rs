@@ -4247,14 +4247,18 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
 fn a_record_set_of_the_subjects_own_letters_reads_the_calls_lists() {
     use report_prep::PairLetters;
     let texts = [&b"KVLAWOKV"[..], b"MKVL"];
-    let subjects = texts.map(encode_protein_sequence);
+    let residues = crate::algorithm::psiblast::pssm::ncbistdaa_letters;
+    // As the database holds them: O is O there, not the X that the search reads.
+    let subjects = texts.map(|text| EncodedProtein {
+        aa_seq: [&[0][..], &residues(text), &[0]].concat(),
+        aa_len: text.len(),
+    });
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"one"[..]), Arc::from(&b"two"[..])];
     let shown = ShownSubjects::Listed {
         subjects: &subjects,
         titles: &titles,
     };
     let whole = crate::blastinput::seq_range::Placements::default();
-    let residues = crate::algorithm::psiblast::pssm::ncbistdaa_letters;
     let letters = |s_idx: usize, text: &[u8], end: usize, of: ShownSubjects<'_>| {
         PairLetters::of_found(&residues(text), end, s_idx, (of, &whole))
     };

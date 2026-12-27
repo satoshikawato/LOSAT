@@ -3070,9 +3070,10 @@ impl BatchRun {
 fn a_failed_diagnostic_stream_is_its_own_runs() {
     let directory = temp_path("muted_streams");
     std::fs::create_dir_all(&directory).unwrap();
-    let muting = BatchRun::muting(&directory, "1");
-    let warning = BatchRun::warning("1");
-    let (muted_alone, warning_alone) = (muting.alone(), warning.alone());
+    let (muted_alone, warning_alone) = (
+        BatchRun::muting(&directory, "1").alone(),
+        BatchRun::warning("1").alone(),
+    );
     assert!(
         muted_alone.starts_with(b"Error: (1204.6) [psiblast] Failed to parse location of \n"),
         "{}",
@@ -3083,9 +3084,13 @@ fn a_failed_diagnostic_stream_is_its_own_runs() {
         "{}",
         String::from_utf8_lossy(&warning_alone)
     );
-    // One thread: both calls start, then the muting call's batch, then the other's; and the other
-    // way round.
-    for muting_first in [true, false] {
+    // One thread takes the batches: both calls start, then the muting call's batch, then the
+    // other's; and the other way round. With `-num_threads` 1 the batches run on that thread, with
+    // 2 on each call's own pool thread.
+    for (threads, muting_first) in [("1", true), ("1", false), ("2", true), ("2", false)] {
+        let muting = BatchRun::muting(&directory, threads);
+        let warning = BatchRun::warning(threads);
+        let place = format!("-num_threads {threads}, muting first {muting_first}");
         let mut muted = run_batches(&muting.search, muting.inputs()).unwrap();
         let mut warned = run_batches(&warning.search, warning.inputs()).unwrap();
         let (mut muted_text, mut warned_text) = (Vec::new(), Vec::new());
@@ -3098,8 +3103,8 @@ fn a_failed_diagnostic_stream_is_its_own_runs() {
             muted_text.extend(BatchRun::diagnostics(muted));
             warned_text.extend(BatchRun::diagnostics(warned));
         }
-        assert_eq!(muted_text, muted_alone, "muting first {muting_first}");
-        assert_eq!(warned_text, warning_alone, "muting first {muting_first}");
+        assert_eq!(muted_text, muted_alone, "{place}");
+        assert_eq!(warned_text, warning_alone, "{place}");
     }
     // Two threads: both calls start, then each searches on its thread (the muting call first),
     // with pools of two threads. The threads hand over by channels, not barriers: a thread that

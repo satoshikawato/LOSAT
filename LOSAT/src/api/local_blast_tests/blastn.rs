@@ -6,8 +6,9 @@ use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
     assert_later_prefetch_leaves_found_queries_out, assert_later_receivers_as_alone,
     assert_observer_ranges, assert_once_per_process_warning_as_alone, assert_refusals_as_alone,
-    assert_refused_beside_outfmt_5, db_search_volumes, fixture_sequence, reader_records,
-    run_formats, with_padded_first_record, Run, TempFasta,
+    assert_refused_beside_outfmt_5, db_search_volumes, fixture_sequence, read_records,
+    reader_records, run_formats, search_called, temp_path, with_padded_first_record, Run,
+    TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -1499,17 +1500,110 @@ fn a_later_formats_receiver_holds_the_offset_error_without_parsed_seq_ids() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
-// `db.walkf2.blastn.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
+// blastp's `a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch`, for BLASTN: the first
+// format fails alone (LOSAT's refusal of outfmt 0 and 2 where a query's generated id finds
+// `lcl|Query_1`), and the posts of the batch's prefetch, made for it, are not those of outfmt 8's
+// run, which never prefetches. NCBI BLAST+ 2.17.0 writes the damaged `taxdb.bti`'s text once in
+// outfmt 6 alone and never in outfmt 8 (exit status 0).
 #[test]
-fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
-    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
+fn the_first_written_format_holds_no_post_of_a_refused_formats_prefetch() {
+    let test = "the_first_written_format_holds_no_post_of_a_refused_formats_prefetch";
+    let taxdb = taxdb_variant("bad_magic");
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let queries = TempFasta(temp_path("refused_q.fna"));
+    let mut records = std::fs::read(directory.join("of1/bnq.fa")).expect("bnq.fa");
+    records.extend(std::fs::read(directory.join("nz_n.fna")).expect("nz_n.fna"));
+    std::fs::write(&queries.0, records).expect("the queries");
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["of1/bnqid", "nz_n"]);
+    let argv = [
+        "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-3",
+    ];
+    let count = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut failures = Vec::new();
+    for refused in ["0", "2"] {
+        for written in [&["8"][..], &["6"], &["8", "6"], &["6", "8"]] {
+            let formats: Vec<(&str, bool)> = (std::iter::once(&refused).chain(written))
+                .map(|&outfmt| (outfmt, true))
+                .collect();
+            let mut receivers = vec![Vec::new(); formats.len()];
+            let called = search_called(&argv, &formats, false, Some(&mut receivers), None);
+            assert_eq!(called.result, Ok(()), "{formats:?}");
+            let refusals: Vec<bool> = called.refused.iter().map(Option::is_some).collect();
+            let own: Vec<usize> = receivers.iter().map(|own| count(own)).collect();
+            let ncbi: Vec<usize> = (written.iter())
+                .map(|&outfmt| usize::from(outfmt == "6"))
+                .collect();
+            // The diagnostics hold what the receivers up to the first written format copy.
+            if !refusals[0]
+                || refusals[1..].contains(&true)
+                || own[1..] != ncbi[..]
+                || count(&called.posts) != own[0] + own[1]
+            {
+                let posts = count(&called.posts);
+                failures.push(format!(
+                    "{formats:?}: refused {refusals:?}, receivers {own:?}, diagnostics {posts}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The prefetch of a later format's own answer does not fail in a batch whose query is found as
+// `gnl|PIG|x001`, whose lookup throws on the id (`other_answer::AnswerBatch::posts`), so no report
+// loads the batch's other subjects one by one after it: their offset errors are the prefetch's
+// (NCBI BLAST+ 2.17.0: none in outfmt 8, six in 6, 0 and 5, exit status 0).
+#[test]
+fn a_later_formats_prefetch_beside_a_found_query_is_the_batchs_only_load() {
+    let test = "a_later_formats_prefetch_beside_a_found_query_is_the_batchs_only_load";
     let taxdb = taxdb_variant("offset_last_past_end");
     let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
     if !lib_child_support::in_child(module_path!(), test, &environment) {
         return;
     }
-    super::support::assert_loads_of_batches_before("blastn", "nv7", "fna");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let letters = |file: &str| {
+        let records = read_records(&directory.join(file));
+        records.first().expect("a record").seq().to_vec()
+    };
+    let mut found = letters("t5/thr_nqy.fna");
+    let unlike: Vec<u8> = found.iter().rev().copied().collect();
+    found.extend(letters("tm_cache_ngi_q2.fna"));
+    let queries = TempFasta::new(
+        "found_beside.fna",
+        &[("lcl|qr", &unlike), ("gnl|PIG|x001", &found)],
+    );
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["t5/npig1", "tm_cache_ngi"]);
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-parse_deflines",
+        "-evalue",
+        "1e-5",
+    ];
+    for later_format in ["6", "0", "5"] {
+        let later = assert_later_receivers_as_alone(&argv, &["8", later_format]);
+        assert_eq!(
+            (offset_errors(&later[0]), offset_errors(&later[1])),
+            (0, 6),
+            "the receivers of outfmt 8 and {later_format}"
+        );
+    }
 }
 
 /// The directory of `name` below `tests/seqdb/taxdb`, a value of `BLASTDB`.
@@ -1540,4 +1634,18 @@ fn later_reads_argv(database: &str) -> [&str; 10] {
         "-max_target_seqs",
         "1",
     ]
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The loads of a later format's own run across its batches (`assert_loads_of_batches_before`; rows
+// `db.walkf2.blastn.hist.*`, NCBI BLAST+ 2.17.0; line WQA's walk F2, PR #2426).
+#[test]
+fn a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before() {
+    let test = "a_later_formats_run_goes_on_from_its_own_loads_of_the_batches_before";
+    let taxdb = taxdb_variant("offset_last_past_end");
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    super::support::assert_loads_of_batches_before("blastn", "nv7", "fna");
 }

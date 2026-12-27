@@ -2573,9 +2573,11 @@ fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
-// A first format that fails alone after its prefetch posted (outfmt 2 of a query that NCBI BLAST+
-// aborts on, whose batch's prefetch asks the damaged `taxdb.bti`): each format's receiver holds
-// what its own run posts, also where the first one that stays does not prefetch (outfmt 8).
+// A first format that fails alone, for which the batch's prefetch, which asks the damaged
+// `taxdb.bti`, was made: each format's receiver holds what its own run posts, also where the first
+// one that stays does not prefetch (outfmt 8). The first is outfmt 2 of a query that NCBI BLAST+
+// aborts on after the text of its prefetch (exit status 134); LOSAT refuses it before it writes
+// anything, so its run alone posts nothing.
 #[test]
 fn a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch() {
     let test = "a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch";

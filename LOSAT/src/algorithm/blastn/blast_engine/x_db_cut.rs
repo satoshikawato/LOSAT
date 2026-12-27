@@ -191,7 +191,7 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
         for i in 0..block.len() {
-            match block_subject(&block, &range, i) {
+            match block_subject(&block, i) {
                 // Reads nothing for a sequence that the block holds whole.
                 Ok(subject) => _ = subject.packed.whole(&mut None),
                 Err(first) => return search_read_error(first, program),

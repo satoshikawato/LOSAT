@@ -378,6 +378,52 @@ fn a_block_holds_a_sequence_whole_up_to_one_jobs_bytes() {
     }
 }
 
+/// The letters of an `-ungapped` search's re-evaluation (`BlastnDatabase::with_blastna`) are those
+/// of the whole read of the sequence, with its ambiguity codes: of a sequence that its block holds,
+/// of one whose stored bytes the block holds without the ambiguity data (5,000,000 to 5,000,003
+/// letters), and of a deferred one.
+#[test]
+fn re_evaluated_letters_are_those_of_the_whole_read() {
+    let (_dir, name) = copied("letters");
+    let database = open(&name);
+    let db = &database.db;
+    // Sequences by what their block holds: all, the stored bytes alone, the last byte alone.
+    let mut held = [0usize; 3];
+    let mut next = 0;
+    while let Some(range) = db.next_block(next, BLOCK_BYTES) {
+        let whole = db.read_nucleotide_search_block(range).unwrap();
+        let read = db
+            .x_read_nucleotide_stage_block(range, Some((JOB_BYTES, || true)), None)
+            .unwrap();
+        let block = StageBlock {
+            db,
+            range,
+            read,
+            error: Mutex::new(None),
+        };
+        for i in 0..block.len() {
+            let ordinal = range.first_ordinal + i as u32;
+            let case = match (block.read.x_holding(i), block.read.is_deferred(i)) {
+                (Some(_), false) => 0,
+                (None, false) => 1,
+                (None, true) => 2,
+                (Some(_), true) => panic!("ordinal {ordinal}: deferred and held"),
+            };
+            held[case] += 1;
+            let expected = whole.nucleotide_blastna(i).unwrap();
+            let masks = &mut MaskBlock::default();
+            let same = database
+                .with_blastna(&block, ordinal, None, masks, |letters| {
+                    letters == &expected[1..expected.len() - 1]
+                })
+                .unwrap();
+            assert!(same, "ordinal {ordinal}");
+        }
+        next = range.end_ordinal();
+    }
+    assert_eq!(held, [SHORT_BEFORE + SHORT_AFTER + 1, 3, 2]);
+}
+
 /// Every loop gives the kernel the bytes of the whole read, every sequence once, in several
 /// volumes, with a list of OIDs too, and the fixtures' databases.
 #[test]

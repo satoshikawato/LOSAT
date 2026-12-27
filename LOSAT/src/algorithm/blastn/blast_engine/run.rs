@@ -9196,8 +9196,10 @@ struct BlastnSubjectRef<'a> {
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all
-    /// its sequences (`database::BlastnDatabase::seq_ranges_into`). `None` otherwise.
-    block: Option<&'a crate::seqdb::BlockRange>,
+    /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
+    /// search re-evaluates the sequence's HSPs on (`database::BlastnDatabase::with_blastna`).
+    /// `None` otherwise.
+    block: Option<&'a database::StageBlock<'a>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328
@@ -13077,7 +13079,7 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     mask: &crate::blastinput::db_mask::ResolvedMask,
-    block: Option<&crate::seqdb::BlockRange>,
+    block: Option<&database::StageBlock<'_>>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
@@ -13111,8 +13113,8 @@ fn read_db_seq_ranges(
         &mut subject_scratch.db_soft_ranges
     });
     let read = match block {
-        Some(&block) => database.seq_ranges_into(
-            block,
+        Some(block) => database.seq_ranges_into(
+            block.range,
             s_idx as u32,
             mask.id,
             mask.kind,

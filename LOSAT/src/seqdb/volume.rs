@@ -1639,7 +1639,11 @@ impl Volume {
             seq_offsets,
             amb_offsets,
         );
-        Ok(XStageBlock { block, deferred })
+        Ok(XStageBlock {
+            block,
+            deferred,
+            holds_last: read_end == data_end,
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841,2350-2363
@@ -3064,6 +3068,9 @@ pub struct SequenceBlock {
 pub struct XStageBlock {
     block: SequenceBlock,
     deferred: Option<XDeferred>,
+    /// Whether the block holds all data of its last sequence too (the stored bytes and the
+    /// ambiguity data).
+    holds_last: bool,
 }
 
 /// The deferred last sequence of an `XStageBlock`.
@@ -3088,6 +3095,7 @@ impl XStageBlock {
         Self {
             block,
             deferred: None,
+            holds_last: true,
         }
     }
 
@@ -3125,6 +3133,12 @@ impl XStageBlock {
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         debug_assert!(!self.is_deferred(i));
         self.block.nucleotide_packed_len(i)
+    }
+
+    /// The sequences, where the block holds all data of sequence `i`; `None` for a last one whose
+    /// ambiguity data, or stored bytes too (`is_deferred`), were not read.
+    pub fn x_holding(&self, i: usize) -> Option<&SequenceBlock> {
+        (self.holds_last || i + 1 < self.block.len()).then_some(&self.block)
     }
 
     /// The deferred sequence's length in bases from its last stored byte, refused above NCBI's

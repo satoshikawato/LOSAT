@@ -1578,8 +1578,11 @@ fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
 // to 16,387 bytes (t1_ss100_lit103_pad16387) and after empty blocks, its header within the first
 // 16 KiB and its end past them (t1_ss100_late_lit103). Probes of 2026-12-27 (item
 // zstd-block-size-over-window) of p_lit1027 with empty blocks after it: to 16,383 bytes (exit
-// status 0), to 16,386 and with an empty last block whose byte is cut off (6). Each also as a
-// later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
+// status 0), to 16,386 and with an empty last block whose byte is cut off (6); and (review 1 of
+// that item, rv1/probe) of a compressed block of 4 bytes, one literal 2,000 times and no sequence,
+// in a frame of window log 10: without a content size (v_rlelit_stream, 6), with one of 2,105
+// (v_rlelit_onepass, 0) and with empty blocks to more than 16 KiB (v_rlelit_pad, 6). Each also as
+// a later frame, after a frame of 114 bytes, read from its own start (`StreamCalls`).
 #[test]
 fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let magic = 0xFD2F_B528u32.to_le_bytes();
@@ -1650,7 +1653,20 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let says = |size: usize, max: usize| {
         format!("a zstd block's header gives {size} bytes, more than the {max} a block holds")
     };
+    // RLE_Literals (2,000 of `A`) and no sequence.
+    let run = [0x05, (2000 >> 4) as u8, b'A', 0];
+    let sized_run = |after: usize| {
+        let blocks: Vec<(u32, &[u8])> = [(0, &a1[..]), (2, &run[..])]
+            .into_iter()
+            .chain(std::iter::repeat_n((0, empty), after))
+            .collect();
+        frame(&w10_sized(2105), &blocks)
+    };
+    let damaged = "a zstd block's data is damaged".to_string();
     let refused = [
+        (frame(&w10, &[(0, &a1), (2, &run)]), damaged.clone()),
+        (frame(&w10, &[(2, &run)]), damaged.clone()),
+        (sized_run(5460), damaged),
         (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027, 1024)),
         (tailcut[..tailcut.len() - 1].to_vec(), says(1027, 1024)),
         (pad16385, says(1027, 1024)),
@@ -1665,6 +1681,7 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
         (late16387, says(103, 100)),
     ];
     let given = [
+        (sized_run(0), [&a1[..], &[b'A'; 2000]].concat()),
         (sized_lit1027(0), [&a1[..], &l1].concat()),
         (sized16383, [&a1[..], &l1].concat()),
         (frame(&single, &[(2, &lb)]), l1.clone()),
@@ -1714,9 +1731,10 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
 // and the zstd CLI's block of 28 bytes that decodes to 3,220, with its checksum (o_cli3220). Where
 // libzstd streams the frame, exit status 6: the padded frame of 16,387 bytes (q_raw2k_pad16387) and
 // content sizes over 16 KiB (p_raw2k_over16k, p_rle20k), and p_rle2k without its last byte
-// (o_rle2k_tailcut); cut before its RLE block's byte, p_rle2k
-// gives the bytes before that block (o_rle2k_cut, exit status 0). Each also after a frame of 114
-// bytes (L_p_raw2k), read from its own start.
+// (o_rle2k_tailcut); cut before its RLE block's byte, p_rle2k gives the bytes before that block
+// (o_rle2k_cut, exit status 0). A match offset of 2,500 in the same window is read in one pass too
+// (rv1/probe v_off_onepass, exit status 0). Each also after a frame of 114 bytes (L_p_raw2k), read
+// from its own start.
 #[test]
 fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
     const WINDOW_LOG_10: u8 = 0;
@@ -1754,8 +1772,8 @@ fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
     lit2k.0.truncate(10 + 3 + 105);
     lit2k.0.extend_from_slice(&header_of_block(2, 2003, true));
     lit2k.0.extend_from_slice(&body);
-    let (cli, text) = zstd_cli_frame();
-    assert_eq!((cli[4], text.len()), (0x04, 3220));
+    let (cli, cli_text) = zstd_cli_frame();
+    assert_eq!((cli[4], cli_text.len()), (0x04, 3220));
     let cli = [
         &cli[..4],
         &[0x44, WINDOW_LOG_10],
@@ -1763,6 +1781,25 @@ fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
         &cli[6..],
     ]
     .concat();
+
+    // 3 raw blocks of 1,000 bytes, then a compressed one: 5 literals and one sequence, each code in
+    // RLE mode, of offset 2,500 (code 11 and 455) and length 30.
+    let w1 = record("w1", 2996);
+    let text = &w1[..3000];
+    let mut offset = sized(&[
+        Block::Raw(&text[..1000]),
+        Block::Raw(&text[1000..2000]),
+        Block::Raw(&text[2000..]),
+        Block::Raw(&[b'A'; 35]),
+        Block::Raw(b"\n"),
+    ]);
+    let at = 10 + 3 * 1003;
+    let block = [&[5u8 << 3][..], b"ACGTA", &[1, 0x54, 5, 11, 27, 0xC7, 0x09]].concat();
+    let header = header_of_block(2, block.len() as u32, false);
+    offset
+        .0
+        .splice(at..at + 38, header.into_iter().chain(block));
+    offset.1 = [text, b"ACGTA", &text[505..535], b"\n"].concat();
 
     let rle2k_tailcut = run(2000).0.split_last().unwrap().1.to_vec();
     let raw2k = sized(&[Block::Raw(&a1), Block::Raw(&record("r2", 1994))]);
@@ -1774,7 +1811,8 @@ fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
         run(15_000),
         pad16384,
         lit2k,
-        (cli, text),
+        offset,
+        (cli, cli_text),
     ];
     let over16k = sized(&[
         Block::Raw(&a1),
@@ -1802,6 +1840,22 @@ fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
         assert_eq!(
             checked(Compression::Zstd, &next),
             Ok([&before_content[..], &given[0].1, &given[2].1].concat())
+        );
+    }
+    // Blocks that the window holds, cut at every byte: such a frame is streamed after
+    // `ZstdState::OnePass` and gives what those blocks give in a frame without a content size.
+    let blocks = [
+        Block::Raw(&w1[..1000]),
+        Block::Rle(b'A', 900),
+        Block::Raw(&w1[1000..1900]),
+    ];
+    let whole = sized(&blocks).0;
+    let unsized_frame = windowed_frame(0, WINDOW_LOG_10, None, &blocks).0;
+    for cut in 10..whole.len() {
+        assert_eq!(
+            checked(Compression::Zstd, &whole[..cut]),
+            checked(Compression::Zstd, &unsized_frame[..cut - 4]),
+            "cut at {cut}"
         );
     }
 }

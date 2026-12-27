@@ -1220,8 +1220,8 @@ impl BlockMax {
 /// ends 16,385 bytes after its start or whose last byte is cut off, and read (exit status 0) in
 /// such frames of 16,382 bytes or less, and of window log 10 and a content size of 1,129; a raw
 /// block of 1,999 bytes cut 500 bytes in is refused in a frame of window log 10, with or without a
-/// content size. A decoded size over the largest block stays ruzstd's refusal, which it makes
-/// before a raw or RLE block's content and as it decodes a compressed block, as libzstd does.
+/// content size. A decoded size over the largest block is refused by ruzstd, before a raw or RLE
+/// block's content and as it decodes a compressed block, and by `ZstdFrames::check_decoded`.
 /// Every block of the file passes here once its 3 header bytes are there (`ZstdFrames::step`):
 /// one compare of the block's unit with `room` where the frame may be read in one pass, the
 /// content against the largest block where it may not. The frame's bytes for the one pass and its
@@ -1310,8 +1310,9 @@ impl BlockLimit {
 /// window (`block_max`). makeblastdb's first call starts at the start of the file, so a first
 /// frame that ends within the file's first 16 KiB and declares at most 16 KiB of content is read
 /// whatever window it declares, up to the largest libzstd knows (window log 31), and however far
-/// a block goes over that window; any other frame of a window over 128 MiB or with a block over
-/// its window is refused (`ZstdState::OnePass`).
+/// a block or a match offset goes over that window; any other frame of a window over 128 MiB or
+/// with a block over its window is refused (`ZstdState::OnePass`), unless the file ends before
+/// that block's one byte (RLE; `ZstdFrames::cut`).
 ///
 /// NCBI reference (598d8ae6): c++/include/util/compress/compress.hpp:110-111
 /// NCBI reference (598d8ae6): c++/include/util/compress/zstd.hpp:693-697
@@ -1323,14 +1324,16 @@ impl BlockLimit {
 /// block, the reserved type refused, then the Content_Checksum).
 const ZSTD_ONE_PASS_LIMIT: usize = NCBI_CHUNK as usize;
 
-/// LOSAT: whether the frame whose whole header starts `header` is one that only libzstd's one pass
-/// may read (`ZSTD_ONE_PASS_LIMIT`), so that `ZstdState::OnePass` looks for its end first: a header
-/// with a Window_Descriptor (a Single_Segment frame's window is its content size), a window log of
-/// at most 31 (an exponent of at most 21; libzstd refuses a larger one first), and a
-/// Frame_Content_Size field, the header's last, that gives at most `ZSTD_ONE_PASS_LIMIT` bytes,
-/// where the window is over `ZSTD_MAX_WINDOW_SIZE` or smaller than that content. A window that
-/// holds the whole content holds each of its blocks, so ruzstd reads such a frame alike in one pass
-/// or not. A header with the Reserved bit set does not come here (`refuse_reserved_bit`).
+/// LOSAT: whether the frame whose whole header starts `header` is one that libzstd may read in one
+/// pass and refuse otherwise (`ZSTD_ONE_PASS_LIMIT`), so that `ZstdState::OnePass` looks for its
+/// end first: a header with a Window_Descriptor (a Single_Segment frame's window is its content
+/// size), a window log of at most 31 (an exponent of at most 21; libzstd refuses a larger one
+/// first), and a Frame_Content_Size field, the header's last, that gives at most
+/// `ZSTD_ONE_PASS_LIMIT` bytes, where the window is over `ZSTD_MAX_WINDOW_SIZE` or smaller than
+/// that content. A window that holds the whole content holds each decoded block and each match
+/// offset, so ruzstd reads such a frame alike in one pass or not; a compressed block whose own
+/// bytes are over the window is `BlockLimit`'s. A header with the Reserved bit set does not come
+/// here (`refuse_reserved_bit`).
 fn reads_in_one_pass(header: &[u8]) -> bool {
     let Some(&[frame, window]) = header.get(4..).and_then(<[u8]>::first_chunk::<2>) else {
         return false;
@@ -1664,6 +1667,22 @@ impl ZstdFrames {
         // frame: ruzstd's 0 is also a header without it, which gives no size to compare.
         if self.descriptor & u16::from(ZSTD_CONTENT_SIZE_FIELD) != 0 && declared != self.produced {
             return Err(size_mismatch(self.produced, declared));
+        }
+        Ok(())
+    }
+
+    /// libzstd's refusal of a block that decodes to more bytes (`decoded`) than its frame's largest
+    /// block (`BlockLimit` checks its header). ruzstd makes it too, but does not count the
+    /// literals after a compressed block's last sequence. In a frame that libzstd reads in one
+    /// pass it refuses only what the content size refuses too (`check_frame`).
+    ///
+    /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:1250
+    /// ruzstd 0.9.1 reference: src/decoding/sequence_execution.rs:40-54,
+    /// src/decoding/block_decoder.rs:205 (the literals pushed, not counted)
+    #[inline(always)]
+    fn check_decoded(&self, decoded: usize) -> io::Result<()> {
+        if self.max.exceeded_by(decoded) {
+            return Err(decoded_too_large(decoded, self.max.get()));
         }
         Ok(())
     }
@@ -2016,6 +2035,8 @@ impl ZstdFrames {
                                 return Ok(Progress::written(taken, count));
                             }
                             self.check_frame()?;
+                            // The frame's one block gave all its bytes.
+                            self.check_decoded(self.produced as usize)?;
                         }
                         ZstdState::Blocks => {
                             // The frame's bytes but its window, all of them after its last block.
@@ -2181,20 +2202,20 @@ impl ZstdFrames {
             let Some(header) = block_head(input, taken, used, gathered) else {
                 continue 'turn;
             };
+            let decoded = self.decoder.can_collect() - before;
+            self.check_decoded(decoded)?;
             match self.state {
                 ZstdState::Finishing { header, used } => {
-                    self.take_block(header, used, self.decoder.can_collect() as u64);
+                    self.take_block(header, used, decoded as u64);
                     self.state = ZstdState::Blocks;
                 }
                 ZstdState::CutBlock {
                     header, present, ..
                 } => {
-                    let decoded = self.decoder.can_collect() - before;
                     let last_whole = self.take_block(header, present, decoded as u64);
                     self.end_cut(last_whole)?;
                 }
                 _ => {
-                    let decoded = self.decoder.can_collect() - before;
                     self.take_block(header, used, decoded as u64);
                 }
             }
@@ -2218,7 +2239,7 @@ fn block_head(
 /// ruzstd's reading of the frame header in `bytes` (`reset`; twice for the first frame of a
 /// decoder, `ZstdFrames::reserved`), after LOSAT's refusal of a reserved bit: what `reset` gave,
 /// the header's Frame_Header_Descriptor and the byte after it (`ZstdFrames::descriptor`), and the
-/// header of a frame that only one pass may read (`reads_in_one_pass`, asked only of a header with
+/// header of a frame to look for its end first (`reads_in_one_pass`, asked only of a header with
 /// a Window_Descriptor and a content size; zstd's own encoder writes both only where the window is
 /// smaller than the content). A function of its own, as `decode_block`.
 #[inline(never)]
@@ -2292,6 +2313,18 @@ fn block_too_large(size: usize, limit: usize) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("a zstd block's header gives {size} bytes, more than the {limit} a block holds"),
     )
+}
+
+/// The refusal of a block that decodes to more than its frame's largest block, `max`
+/// (`ZstdFrames::check_decoded`), as ruzstd's own refusal of one.
+#[cold]
+fn decoded_too_large(at_least: usize, max: usize) -> io::Error {
+    use ruzstd::decoding::errors::{
+        DecodeBlockContentError as Block, DecompressBlockError, FrameDecoderError as Frame,
+    };
+    invalid_zstd(Frame::FailedToReadBlockBody(Block::DecompressBlockError(
+        DecompressBlockError::DecompressedSizeTooLarge { at_least, max },
+    )))
 }
 
 /// The error of a zstd fault that ruzstd found, in LOSAT's words. ruzstd's own text gives the

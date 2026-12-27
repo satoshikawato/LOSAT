@@ -9691,6 +9691,21 @@ fn check_in_scopes(
     writers: Vec<FoundWriter<'static>>,
     hits: bool,
 ) -> Result<(), String> {
+    let mut seen = FoundShown::default().with_hit_records(hits);
+    check_of_report(&mut seen, scopes, (subject, queries, 0), writers)
+}
+
+/// `check_in_scopes` of the report of the query `query`, after those that `seen` has noted.
+fn check_of_report(
+    seen: &mut FoundShown,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (subject, queries, query): (
+        &crate::blastinput::fasta_reader::FastaRecord,
+        &[crate::blastinput::fasta_reader::FastaRecord],
+        usize,
+    ),
+    writers: Vec<FoundWriter<'static>>,
+) -> Result<(), String> {
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::BatchQueries;
     let ids = subject.believed().unwrap();
@@ -9720,10 +9735,10 @@ fn check_in_scopes(
         minus: false,
     };
     check(
-        &mut FoundShown::default().with_hit_records(hits),
+        seen,
         &reported,
         Named::Record(&ids.best),
-        (0, 0),
+        (query, 0),
         &hsps,
         &BatchQueries::Shown(scopes),
         &run,
@@ -9842,6 +9857,61 @@ fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_t
             assert_eq!(refusal.is_some(), refuses, "{id} {other}");
             assert!(refusal.is_none_or(|refusal| refusal.to_string().contains("types gb, emb")));
         }
+    }
+}
+
+// Review RVPPON M1 and M2: the second type may come with a batch after both the repeat and the report
+// that shows the record as several queries; a repeat by the handles too is no query told apart.
+#[test]
+fn a_record_of_a_query_and_its_whole_repeat_is_refused_only_where_the_keys_find_both() {
+    let table = || vec![FoundWriter::Table(None)];
+    for (record, first, later, several) in [
+        (
+            "gb|KCW99999.1|",
+            "gb|KCW99999.1|KCNA",
+            "gb|KCW99999.1|KCNA",
+            true,
+        ),
+        (
+            "gi|5|gb|KCW99999.1|KCNB",
+            "gi|5|gb|KCW99999.1|KCNB",
+            "gb|KCW99999.1|KCNB",
+            false,
+        ),
+    ] {
+        let queries = format!(">{first} a\nACGT\n>{later} b\nACGT\n>emb|KCW99998.1| c\nACG\n");
+        let queries = blastn_records(queries.as_bytes());
+        let subjects = blastn_records(format!(">{record} s\nACGTT\n").as_bytes());
+        let mut scopes = blastn_subject_scopes(&subjects);
+        let add = |scopes: &mut crate::blastinput::query_batch::QueryScopes, at: usize| {
+            scopes.add_batch(&queries[at..=at], &[false], at)
+        };
+        add(&mut scopes, 0).unwrap();
+        add(&mut scopes, 1).unwrap();
+        let checked = check_in_scopes(&scopes, (&subjects[0], &queries[..2]), table(), false);
+        assert_eq!(checked, Ok(()), "{record}");
+        assert_eq!(add(&mut scopes, 2).is_err(), several, "{record}");
+    }
+}
+
+// Review RVPPON M5: the first report that shows a `-subject` record keeps the query that it takes for
+// it; where that is one of two like queries, either's own section has two texts, though another query
+// reports the record before.
+#[test]
+fn a_record_that_a_report_took_for_one_of_two_like_queries_stays_unsure() {
+    let id = "gi|77|gb|KCW99999.1|";
+    let queries = format!(">lcl|third t\nACGT\n>{id}NMA t\nACGT\n>{id}NMB t\nACGT\n");
+    let queries = blastn_records(queries.as_bytes());
+    let subjects = blastn_records(b">gb|KCW99999.1| s\nACGTT\n");
+    let mut scopes = blastn_subject_scopes(&subjects);
+    scopes.add_batch(&queries, &[false; 3], 0).unwrap();
+    let mut seen = FoundShown::default();
+    for (query, unsure) in [(0, false), (1, true), (2, true)] {
+        let report = (&subjects[0], &queries[..], query);
+        check_of_report(&mut seen, &scopes, report, vec![FoundWriter::Anchored]).unwrap();
+        let finds = seen.numbered_from(0);
+        assert!(finds.of(query, 0).is_some(), "{query}");
+        assert_eq!(finds.own_unsure(query, 0).is_some(), unsure, "{query}");
     }
 }
 

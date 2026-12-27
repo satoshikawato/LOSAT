@@ -113,6 +113,10 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gi|6|gb|KCX99999.1|`, `gb|KCX99999.1|KCNA`, `gi|6|gb|KCX99999.1|KCNB` and `gi|5|emb|KCX99998.1|`. Of random
   letters: `gipairapart` (`qp_gipairapart.faa`, `sgipairapart.faa`), a query with `gipair`'s ids and a record of its
   two ends about other letters.
+- 2026-12-27, a random run: `typesloop` (`qp_typesloop.faa`), the letters of `KCW91010.1` under `ref|KCW91010.1|` and
+  `emb|KCW91010.1|`, then 110 random letters under `gi|77|gb|KCW91010.1|`.
+- 2026-12-27, review RVPPON: `typesafter` (`qn_typesafter.fna`, `stypesafter.fna`) of random letters and types mixed;
+  `gipairafter` (`qp_gipairafter.faa`) `lcl|third` with `gipairapart`'s letters, then `gipairapart`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

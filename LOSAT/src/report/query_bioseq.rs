@@ -124,6 +124,8 @@ struct Picked {
     /// of a query-anchored section keys a row's sequence by its Bioseq, so that the section may
     /// then have either of two texts (`pairwise::AnchoredReport::refuse_two_texts`).
     own_unsure: bool,
+    /// Whether NCBI finds it or a query like it, whichever reports the sequence.
+    like: bool,
 }
 
 impl<'r> QueryRecordRef<'r> {
@@ -1194,6 +1196,7 @@ impl FoundShown {
                 holder,
                 weak,
                 own_unsure: false,
+                like: false,
             }),
         });
         let picked = match (picked, found) {
@@ -1202,6 +1205,7 @@ impl FoundShown {
                     holder,
                     weak: false,
                     own_unsure,
+                    like: true,
                 })
                 .ok_or(refused),
             (picked, _) => picked,
@@ -4352,6 +4356,11 @@ pub(crate) fn check(
             )
             .and_then(|own| seen.note_bound(pair, (holder, own), &record, run.protein, to));
         if noted.is_ok() {
+            // The query that the report before took for a `-subject` record may be one like it.
+            let own = seen.joined.own == Some(holder) && matches!(named, Named::Record(_));
+            if own && scopes.record_shown_like(ordinal) {
+                seen.note_own_unsure(to, (query, ordinal), (subject, named, found), program);
+            }
             return Ok(());
         }
     }
@@ -4396,7 +4405,7 @@ pub(crate) fn check(
         && subject.lookup_throws().is_some();
     let notes =
         run.shows() && found_load_effect(run, subject).is_none() && !throws_in_read && !kept;
-    let mut own_unsure = false;
+    let (mut own_unsure, mut like) = (false, false);
     let noted = notes.then(|| {
         let span = seen.several_span(
             (span, first),
@@ -4418,7 +4427,7 @@ pub(crate) fn check(
         // A query that NCBI reads as an earlier one, also where the caller holds its own record
         // (as in `span_holder`), but where the reports show nothing by which the two differ.
         .and_then(|picked| {
-            own_unsure = picked.own_unsure;
+            (own_unsure, like) = (picked.own_unsure, picked.like);
             let holder = picked.holder;
             let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder);
             let shown = seen.joined.record_shown;
@@ -4438,6 +4447,9 @@ pub(crate) fn check(
         }
         Some(Ok(holder)) if matches!(named, Named::Record(_)) => {
             seen.records_shown.entry(ordinal).or_insert(holder);
+            if like {
+                scopes.note_record_shown_like(ordinal);
+            }
             scopes.record_find_to_keep(subject.alignment_id(), holder)
         }
         _ => None,

@@ -404,7 +404,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             )
         {
             // The values that only this line prints are made here, not for every pair: `format!`
-            // takes them by reference, which kept them (and the whole of `pair`) in memory.
+            // takes them by reference, which kept them in memory.
             let lookup_index = q_off0;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
             // The diagonal of the lookup hit, before the word-length extension below adjusts

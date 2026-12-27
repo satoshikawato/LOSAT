@@ -136,7 +136,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     // (`reuse_prelim_hits` false), where the threads that are idle or wait in a join take the
     // per-query jobs.
     let x_grouped = x_qgroup_batch && (reuse_prelim_hits || x_qgroup_par::any());
-    if x_grouped && !reuse_prelim_hits {
+    if x_grouped && !reuse_prelim_hits && crate::utils::xreach::recording() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
     }
     let mut x_census = x_grouped.then(|| {
@@ -402,11 +402,11 @@ pub(super) fn gapped_score_list(
         }
         _ => None,
     };
-    if x_ahead_window.is_some() {
+    if x_ahead_window.is_some() && crate::utils::xreach::recording() {
         crate::utils::xreach::x_reach!("LOSAT_X_AHEAD", x_ahead.is_some());
-    }
-    if x_greedy_spec && x_ahead_window.is_some() {
-        crate::utils::xreach::x_reach!("LOSAT_X_GREEDYSPEC", x_ahead.is_some());
+        if x_greedy_spec {
+            crate::utils::xreach::x_reach!("LOSAT_X_GREEDYSPEC", x_ahead.is_some());
+        }
     }
     let mut x_no_helpers = Vec::new();
     let x_helper_scratch = x_helper_scratch.unwrap_or(&mut x_no_helpers);

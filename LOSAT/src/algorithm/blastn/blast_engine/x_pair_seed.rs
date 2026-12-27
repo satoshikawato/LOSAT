@@ -477,7 +477,7 @@ pub(super) fn wants(
         diagnostics,
         one_subject_owner,
     ) && pool_threads().is_some();
-    if !wanted {
+    if !wanted && crate::utils::xreach::recording() {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
     }
     wanted

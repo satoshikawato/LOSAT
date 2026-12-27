@@ -169,7 +169,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         let form = x.small_na_word.is_none()
             && scan.word_length > scan.lut_word_length
             && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
-        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        if crate::utils::xreach::recording() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        }
         form
     };
     if ext_first {

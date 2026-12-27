@@ -761,7 +761,8 @@ fn pssm_redo_matrix_info(
         k: karlin.ungapped.k,
         h: karlin.ungapped.h,
     };
-    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, factor, kbp_psi) else {
+    let ratio_rows = freq_ratios.iter().copied();
+    let Some(info) = PosMatrixInfo::new(query, ratio_rows, &sbp, factor, kbp_psi) else {
         anyhow::bail!(
             "a PSSM whose position-based scaling for {no_ka_reason} gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
             args.app.name()

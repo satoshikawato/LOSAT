@@ -7,7 +7,7 @@
 //! This module is a child of `native` for the parts of `BatchTake` and `add_batch_scope` that the
 //! delivery shares with the loop's take of a batch.
 
-use super::{add_batch_scope, whole_records, BatchTake, SetUpStop};
+use super::{add_batch_scope, input_changed, whole_records, BatchTake, SetUpStop};
 use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::held_record::HeldRecord;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround, ScopePlace};
@@ -249,7 +249,11 @@ impl BatchTake<'_> {
             program,
         )?;
         for ((_, bioseq), record) in found.into_iter().zip(whole) {
-            bioseq.give_letters(&record.whole_letters());
+            let letters = record.whole_letters();
+            if letters.len() != bioseq.length() {
+                return Err(input_changed(program));
+            }
+            bioseq.give_letters(&letters);
         }
         Ok(())
     }

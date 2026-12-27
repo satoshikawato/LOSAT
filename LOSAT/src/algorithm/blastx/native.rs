@@ -2735,13 +2735,17 @@ fn whole_records(
             **record = read;
         }
     }
-    (records.into_iter().collect::<Option<Vec<_>>>()).ok_or_else(|| {
-        anyhow::anyhow!(
-            "a sequence is found as a query record under -parse_deflines that -query_loc cuts or \
-             skips, whose whole Bioseq NCBI BLAST+ writes; LOSAT's {program} read the query input \
-             again for that record, which no longer holds it (the file changed during the search)"
-        )
-    })
+    (records.into_iter().collect::<Option<Vec<_>>>()).ok_or_else(|| input_changed(program))
+}
+
+/// LOSAT's error where the query input read again no longer holds a record (`whole_records`).
+#[cold]
+fn input_changed(program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a sequence is found as a query record under -parse_deflines that -query_loc cuts or \
+         skips, whose whole Bioseq NCBI BLAST+ writes; LOSAT's {program} read the query input \
+         again for that record, which no longer holds it (the file changed during the search)"
+    )
 }
 
 /// A searched query record as `SubjectFinds::resolve` and the checks of the reported pairs read it

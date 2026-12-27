@@ -151,13 +151,14 @@ impl FoundBioseq {
             },
             length: record.length,
             taxonomy: record_taxonomy(record),
-            tax_deflines: std::sync::OnceLock::from(Box::from([
-                crate::report::tax_report::TaxDefline::of_record(
+            tax_deflines: std::sync::OnceLock::from(
+                vec![crate::report::tax_report::TaxDefline::of_record(
                     id,
                     record.generated_bioseq_title(protein, false)?,
                     protein,
-                ),
-            ])),
+                )]
+                .into_boxed_slice(),
+            ),
             protein,
             letters: bioseq_letters(record.letters),
         };

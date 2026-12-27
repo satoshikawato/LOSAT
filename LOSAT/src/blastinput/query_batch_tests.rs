@@ -3200,6 +3200,43 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     assert!(none.unfollowed([0], |_| true, "BLASTN").is_none());
 }
 
+/// Adds the batches `batches` (FASTA) to `scopes`: the text of the refusal that one meets.
+fn read_batches(scopes: &mut super::QueryScopes, batches: &[&[u8]]) -> Option<String> {
+    let mut first = scopes.input_records;
+    for batch in batches {
+        let batch = parsed_records(batch);
+        let added = scopes.add_batch(&batch, &vec![false; batch.len()], first);
+        if let Err(error) = added {
+            return Some(error.to_string());
+        }
+        first += batch.len();
+    }
+    None
+}
+
+/// `read_batches` of `batches` in new scopes of `program` that span `span`, with the `-subject`
+/// records `subjects` (FASTA; empty: none).
+fn refusal_of_run(
+    program: &'static str,
+    span: super::QueryScopeSpan,
+    subjects: &[u8],
+    batches: &[&[u8]],
+) -> Option<String> {
+    let subjects = match subjects {
+        [] => Vec::new(),
+        fasta => parsed_records(fasta),
+    };
+    let mut scopes = super::QueryScopes::new(span, program)
+        .with_subject_types(subjects.iter().map(|subject| subject.believed()));
+    read_batches(&mut scopes, batches)
+}
+
+// Two queries of one accession that the handles alone tell apart (`SPLIT`), and Seq-ids of another
+// accession with its prefix, number of digits and version: of another type, and of the same.
+const SPLIT: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gi|7|gb|KCW91010.1|KCNB b\nMKV\n";
+const EMBL: &[u8] = b">emb|KCW91009.1| d\nMKVL\n";
+const GENBANK: &[u8] = b">gb|KCW91009.1| d\nMKVL\n";
+
 // Reviews RVPPOF F12 and G2 (NCBI BLAST+ 2.17.0: `gb|KCW99997.1|` for the query `emb|KCW99997.1|`
 // after a loaded `gb|KCW99996.1|`): two queries of one accession that LOSAT reads apart by their
 // handles alone are not followed where two Seq-ids of the run with one prefix, number of digits and
@@ -3212,88 +3249,44 @@ fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
         let record = &parsed_records(fasta)[0];
         crate::report::db_subject::ParsedSubject::of_record(record.believed().unwrap(), b"s")
     };
-    let read = |scopes: &mut QueryScopes, batches: &[&[u8]]| {
-        let mut first = scopes.input_records;
-        for batch in batches {
-            let batch = parsed_records(batch);
-            let added = scopes.add_batch(&batch, &vec![false; batch.len()], first);
-            if let Err(error) = added {
-                return Some(error.to_string());
-            }
-            first += batch.len();
-        }
-        None
-    };
-    let refusal = |program, span, subjects: &[u8], batches: &[&[u8]]| {
-        let subjects = match subjects {
-            [] => Vec::new(),
-            fasta => parsed_records(fasta),
-        };
-        let mut scopes = QueryScopes::new(span, program)
-            .with_subject_types(subjects.iter().map(|subject| subject.believed()));
-        read(&mut scopes, batches)
-    };
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
-    let split: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gi|7|gb|KCW91010.1|KCNB b\nMKV\n";
+    let (split, embl, genbank) = (SPLIT, EMBL, GENBANK);
     let plain: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNB b\nMKV\n";
-    let embl: &[u8] = b">emb|KCW91009.1| d\nMKVL\n";
-    let genbank: &[u8] = b">gb|KCW91009.1| d\nMKVL\n";
     let version: &[u8] = b">emb|KCW91009.2| d\nMKVL\n";
-    let refused = refusal("BLASTP", batch, b"", &[split, embl]).expect("a refusal");
+    let refused = refusal_of_run("BLASTP", batch, b"", &[split, embl]).expect("a refusal");
     assert!(refused.contains("the Seq-id emb|KCW91009.1|"), "{refused}");
-    assert!(refusal("BLASTP", batch, b"", &[embl, split]).is_some());
-    assert!(refusal("BLASTP", run, embl, &[split]).is_some());
+    assert!(refusal_of_run("BLASTP", batch, b"", &[embl, split]).is_some());
+    assert!(refusal_of_run("BLASTP", run, embl, &[split]).is_some());
     for others in [genbank, version, b">emb|KCW091009.1| d\nMKVL\n"] {
-        assert_eq!(refusal("BLASTP", batch, b"", &[split, others]), None);
-        assert_eq!(refusal("BLASTP", run, others, &[split]), None);
+        assert_eq!(refusal_of_run("BLASTP", batch, b"", &[split, others]), None);
+        assert_eq!(refusal_of_run("BLASTP", run, others, &[split]), None);
     }
-    assert_eq!(refusal("BLASTP", batch, b"", &[plain, embl]), None);
-    assert_eq!(refusal("BLASTP", run, embl, &[plain]), None);
+    assert_eq!(refusal_of_run("BLASTP", batch, b"", &[plain, embl]), None);
+    assert_eq!(refusal_of_run("BLASTP", run, embl, &[plain]), None);
     // A pair whose later query the keys read past its earlier record's end: psiblast stops there,
     // the others where no query of the batch has a context.
     let (named, longer): (&[u8], &[u8]) =
         (b">gb|KCW91010.1|KCNA a\nMK\n", b">gb|KCW91010.1| b\nMKVL\n");
     for program in ["PSIBLAST", "BLASTP"] {
-        assert!(refusal(program, run, embl, &[named, longer]).is_some());
-        assert_eq!(refusal(program, run, genbank, &[named, longer]), None);
+        assert!(refusal_of_run(program, run, embl, &[named, longer]).is_some());
+        assert_eq!(
+            refusal_of_run(program, run, genbank, &[named, longer]),
+            None
+        );
     }
     let beside = [longer, b">lcl|o c\nMKVL\n"].concat();
-    assert_eq!(refusal("BLASTP", run, embl, &[named, &beside]), None);
-    // Review RVPPOG K2: the own keys count the later query of a pair by the earlier one's letters,
-    // so that a query of the next batch may be in the pair's batch by them.
-    let part: &[u8] = b">gi|7|gb|KCW91010.1|KCNB c\nMKV\n";
-    let pair_of = |letters: &str| {
-        format!(">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNA b\n{letters}\n").into_bytes()
-    };
-    for (letters, refuses) in [("MK", true), ("MKVL", false)] {
-        let refused = refusal("BLASTP", batch, b"", &[&pair_of(letters), part, embl]);
-        assert_eq!(refused.is_some(), refuses, "{letters}");
-    }
-    // Review RVPPOG K3: DUST makes the info of a query's id with a name too.
-    let named_embl: &[u8] = b">emb|KCW91009.1|KCNA d\nMKVL\n";
-    for (masks, refuses) in [
-        (super::QueryMasks::None, false),
-        (
-            super::QueryMasks::Reads {
-                then_repeats: false,
-            },
-            true,
-        ),
-    ] {
-        let mut scopes = QueryScopes::new(batch, "BLASTN").with_query_masks(masks);
-        assert_eq!(read(&mut scopes, &[named_embl, split]).is_some(), refuses);
-    }
+    assert_eq!(refusal_of_run("BLASTP", run, embl, &[named, &beside]), None);
     // A record with one Seq-id twice, which NCBI's reader drops (a repeat of an earlier one: alone
     // it is refused as before the handles).
     let doubled: &[u8] = b">gb|KCW91010.1|emb|KCW91010.1| e\nMK\n";
-    let refused = refusal("BLASTP", run, b"", &[split, doubled]).expect("a refusal");
+    let refused = refusal_of_run("BLASTP", run, b"", &[split, doubled]).expect("a refusal");
     assert!(refused.contains("emb|KCW91010.1| twice"), "{refused}");
-    assert_eq!(refusal("BLASTP", run, b"", &[plain, doubled]), None);
+    assert_eq!(refusal_of_run("BLASTP", run, b"", &[plain, doubled]), None);
     // The sequences that the run reports: those of the batches so far where the handles are read,
     // or noted before.
     for (pair, refuses) in [(split, true), (plain, false)] {
         let mut scopes = QueryScopes::new(batch, "BLASTP");
-        assert_eq!(read(&mut scopes, &[pair]), None);
+        assert_eq!(read_batches(&mut scopes, &[pair]), None);
         assert!(scopes
             .refuse_reported_types([&subject(genbank)], false)
             .is_ok());
@@ -3301,7 +3294,60 @@ fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
         assert_eq!(reported.is_err(), refuses);
         let mut scopes = QueryScopes::new(batch, "BLASTX");
         assert!(scopes.refuse_reported_types([&subject(embl)], true).is_ok());
-        assert_eq!(read(&mut scopes, &[pair]).is_some(), refuses);
+        assert_eq!(read_batches(&mut scopes, &[pair]).is_some(), refuses);
+    }
+}
+
+// Review RVPPOG K2: the own keys count the later query of a pair by the earlier one's letters, so
+// that a query of the next batch may be in the pair's batch by them.
+#[test]
+fn a_run_whose_batches_the_accessions_would_cut_elsewhere_is_read_by_handles_alone() {
+    let part: &[u8] = b">gi|7|gb|KCW91010.1|KCNB c\nMKV\n";
+    for (letters, refuses) in [("MK", true), ("MKVL", false)] {
+        let pair = format!(">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNA b\n{letters}\n");
+        let refusal = |last| {
+            let batches = [pair.as_bytes(), part, last];
+            refusal_of_run("BLASTP", super::QueryScopeSpan::Batch, b"", &batches)
+        };
+        assert_eq!(refusal(EMBL).is_some(), refuses, "{letters}");
+        assert_eq!(refusal(GENBANK), None, "{letters}");
+    }
+}
+
+// Review RVPPOG K3: DUST makes the info of a query's id with a name too.
+#[test]
+fn a_named_querys_type_counts_where_dust_reads_its_letters() {
+    use super::{QueryMasks, QueryScopeSpan, QueryScopes};
+    let named: &[u8] = b">emb|KCW91009.1|KCNA d\nMKVL\n";
+    let then_repeats = false;
+    for (masks, refuses) in [
+        (QueryMasks::None, false),
+        (QueryMasks::Repeats, false),
+        (QueryMasks::Reads { then_repeats }, true),
+    ] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN").with_query_masks(masks);
+        let refusal = read_batches(&mut scopes, &[named, SPLIT]);
+        assert_eq!(refusal.is_some(), refuses, "{masks:?}");
+    }
+}
+
+// Review RVPPOG K4: NCBI reads the Seq-ids of every definition line of a sequence that it reports.
+#[test]
+fn the_types_of_a_reported_sequences_other_definition_line_count() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    for (second, refuses) in [(EMBL, true), (GENBANK, false)] {
+        let lines = [&b">lcl|first s\nMK\n"[..], second].map(|line| BlastDefline {
+            ids: parsed_records(line)[0].believed().unwrap().ids.clone(),
+            ..Default::default()
+        });
+        let reported = ParsedSubject::new(DeflineSet::from(lines.to_vec())).unwrap();
+        assert_eq!(reported.bioseq_line(), 0);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        assert_eq!(read_batches(&mut scopes, &[SPLIT]), None);
+        let refusal = scopes.refuse_reported_types([&reported], false);
+        assert_eq!(refusal.is_err(), refuses);
     }
 }
 

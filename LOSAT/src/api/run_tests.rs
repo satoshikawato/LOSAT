@@ -1069,6 +1069,38 @@ fn psiblast_outfmt_5_of_a_query_read_as_an_earlier_one_gives_one_list_of_records
     assert!(outcome.query_stats.iter().all(Option::is_some));
 }
 
+// Review RVPPOG K5: the hit records of a `-subject` record that a query and its shorter repeat (by the
+// gi) find have the length of the query found: a call that collects them is refused with outfmt 8
+// alone, whose report shows none of it and is written where no records are collected.
+#[test]
+fn the_records_beside_outfmt_8_tell_a_query_from_its_shorter_repeat() {
+    let subject = std::fs::read("tests/db_search/x76/kcp.fa").unwrap();
+    for (program, query) in [
+        (Program::Blastp, "qp_giname.faa"),
+        (Program::Blastx, "qn_giname.fna"),
+    ] {
+        let search = validate(program, &["-parse_deflines", "-evalue", "1e-10"]).unwrap();
+        let mut query = std::fs::read(format!("tests/db_search/ppn/{query}")).unwrap();
+        // The second record without its last line.
+        assert_eq!(query.pop(), Some(b'\n'));
+        query.truncate(query.iter().rposition(|&byte| byte == b'\n').unwrap() + 1);
+        let records = crate::api::read_input_records(&search, &query, &subject).unwrap();
+        let mut report = Vec::new();
+        let mut diagnostics = Vec::new();
+        run(
+            &search,
+            records.inputs(),
+            &mut [("8", &mut report)],
+            &mut diagnostics,
+        )
+        .unwrap();
+        assert!(!report.is_empty());
+        let error = run_collect(&search, records.inputs(), &["8"]).unwrap_err();
+        let refusal = "a query and a subject record have the Seq-id gb|KCW91010.1|";
+        assert!(error.to_string().contains(refusal), "{error}");
+    }
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.

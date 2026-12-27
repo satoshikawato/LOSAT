@@ -9510,3 +9510,58 @@ fn a_record_of_several_queries_is_refused_where_an_info_has_two_types() {
     assert!(refusal.contains("gb|KCW99999.1|"), "{refusal}");
     assert!(refusal.contains("types gb, emb and dbj"), "{refusal}");
 }
+
+// Review RVPPOG K1: such a record in the reports that look none up (outfmt 8, 9 and 12), where the
+// second query is a later batch's: followed only while no report shows it, those of the batches
+// before among them. Where no info has two types each query is itself, whatever the reports show.
+#[test]
+fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_types() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let fasta: &[u8] = b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1| b\nACG\n";
+    let queries = read_all(
+        &mut FastaInputSource::from_bytes(fasta, config),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    for (record_ids, follows) in [("gb|KCW99999.1|", true), ("emb|KCW99999.1|", false)] {
+        let record_ids = believed(record_ids);
+        let scope = IdScope::new();
+        scope.add_record(&record_ids.ids, mark(b"ACGTT"), "subject");
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+            .with_subject_types([Some(&record_ids)])
+            .with_record_finds(true, false, false);
+        for (at, query) in queries.iter().enumerate() {
+            let ids = &query.believed().unwrap().ids;
+            scope.add_record(ids, mark(query.seq()), "query");
+            scopes
+                .add_batch(std::slice::from_ref(query), &[false], at)
+                .unwrap();
+        }
+        let reported = ParsedSubject::of_record(&record_ids, b"subject");
+        let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
+        let writers = FoundWriters {
+            program: Program::Blastn,
+            ..blastp_writers(vec![FoundWriter::Annots])
+        };
+        let finds = SubjectFinds::resolve(
+            &scope,
+            scopes.read_finds(1),
+            [(4, &reported)],
+            &record,
+            &writers,
+            "BLASTN",
+        )
+        .unwrap();
+        assert_eq!(finds.finds().is_empty(), follows);
+        assert!(finds.unfollowed([3], |_| false, "BLASTN").is_none());
+        let shown = finds.unfollowed([4], |_| false, "BLASTN");
+        assert_eq!(shown.is_none(), follows);
+        let before = finds.unfollowed([], |record| record == 4, "BLASTN");
+        assert_eq!(before.is_none(), follows);
+    }
+}

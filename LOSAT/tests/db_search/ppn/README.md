@@ -92,6 +92,11 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   the longer `gb|KCW99999.1|` for the record `gb|KCW99999.1|KCNA|emb|KCW99998.1|`; `typesub` (`qp_typesub.faa`,
   `stypes.faa`) `gb|KCW91010.1|KCNA`, letters 1 to 100 of the record `emb|KCW91010.1|`, and `gb|KCW91010.1|`, letters 21
   to 100 of the record `lcl|kcb0`.
+- Added 2026-12-27 (review RVPPOG), of the same kind: `typescut` (`qp_typescut.faa`) `lcl|o0` of `types`,
+  `gb|KCW99999.1|KCNA` and `gb|KCW99999.1|` with 30 and 90 random letters, record 3 of `types` as
+  `gi|7|gb|KCW99999.1|KCNB`, and the letters of its record 4 as `emb|KCW91009.1|`; `typesdust` (`qn_typesdust.fna`)
+  `emb|KCW91009.1|KCNA`, letters 1 to 150 of `gb|KCW91010.1|` of `../x76/kcn.fa` and thirty `AT`, and
+  `gi|7|gb|KCW91009.1|KCNC` with 80 random letters.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

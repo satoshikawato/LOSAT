@@ -8217,8 +8217,10 @@ impl<'a> ReadHits<'a> {
         if self.reads(place) {
             return subjects.index_of(inputs, scope, id);
         }
-        let unread = subjects.index_unread(inputs, scope, id);
-        in_hit.map_or(unread, |index| unread.or(Ok(index)))
+        match (subjects.index_unread(inputs, scope, id), in_hit) {
+            (Err(_), Some(index)) => Ok(index),
+            (unread, _) => unread,
+        }
     }
 }
 

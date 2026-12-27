@@ -27,7 +27,7 @@ Blast4-archive ::= {
               mol na,
               length 162,
               seq-data ncbi2na '3B78104DEE80BCF8EB1DBCE759E8004378C3BDB0075A73
-              DB79E8C09C03D6CE0793EBB0CEFD6CD06F70'H
+DB79E8C09C03D6CE0793EBB0CEFD6CD06F70'H
             }
           }
         }

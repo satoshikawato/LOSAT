@@ -14054,7 +14054,12 @@ impl<'l> ScopeLoads<'l> {
     /// is asked, and what it finds is read there (a Bioseq whose build throws, which NCBI's `Hit`
     /// catches, or which a call whose formats refuse a throw refuses; another sequence).
     pub fn load_seen(&self, key: usize, every: bool) -> (HitLoad, bool) {
-        let seen_by_scope = every && !self.loads.made_reads.contains(&key);
+        // A report that the run does not reach writes nothing of the subject: where the scope of
+        // every report that shows it finds a query for the id and nothing loads it
+        // (`HitLoads::found_only`), a later batch that lists it without a find (`every` is false)
+        // changes nothing.
+        let seen_by_scope = (every || self.loads.found_only.contains(&key))
+            && !self.loads.made_reads.contains(&key);
         let load = if seen_by_scope {
             self.loads.own_load(key)
         } else {

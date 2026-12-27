@@ -1,4 +1,4 @@
-use super::for_each_subject;
+use super::{for_each_subject, on_this_thread};
 use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -155,4 +155,35 @@ fn outside_a_pool_the_subjects_run_in_order_on_this_thread() {
         None,
     );
     assert_eq!(order.into_inner().unwrap(), vec![0, 1, 2, 3, 4]);
+}
+
+// A batch of one subject may be searched on a thread of the pool (the batch pipe): the loop of one
+// worker calls no other thread of the pool, and takes the subjects in their order with one state.
+#[test]
+fn one_worker_on_a_thread_of_a_pool_searches_in_order_with_one_state() {
+    for n in [0, 1, 5] {
+        let inits = AtomicUsize::new(0);
+        let order = Mutex::new(Vec::new());
+        let caller = pool(4).install(|| {
+            on_this_thread(
+                n,
+                &|| {
+                    inits.fetch_add(1, Ordering::Relaxed);
+                    0usize
+                },
+                &|searched: &mut usize, i| {
+                    order
+                        .lock()
+                        .unwrap()
+                        .push((i, *searched, rayon::current_thread_index()));
+                    *searched += 1;
+                },
+            );
+            rayon::current_thread_index()
+        });
+        assert!(caller.is_some());
+        let want: Vec<_> = (0..n).map(|i| (i, i, caller)).collect();
+        assert_eq!(order.into_inner().unwrap(), want, "n {n}");
+        assert_eq!(inits.into_inner(), n.min(1), "n {n}");
+    }
 }

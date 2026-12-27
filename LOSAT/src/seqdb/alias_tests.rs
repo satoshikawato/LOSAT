@@ -2011,6 +2011,121 @@ fn another_read_of_the_names_is_an_internal_error() {
     let _ = db.read_name_records(name.as_bytes(), true);
 }
 
+/// What `NameRecord`s show, but the masks.
+type Shown = Vec<(Vec<u8>, Vec<u8>, String, i64, u64, Vec<Vec<u8>>)>;
+
+/// The records of the names of the `-db` value `value` that `db`, opened as `value`, reads, with
+/// the lines of their openings.
+fn records(db: SeqDb, value: &str) -> Result<(Shown, Vec<Vec<u8>>), String> {
+    db.read_name_records(value.as_bytes(), false)
+        .map_err(|error| error.to_string())?;
+    let shown = db.name_records().iter().map(|record| {
+        (
+            record.name.clone(),
+            record.title.clone(),
+            record.date.clone(),
+            i64::from(record.num_seqs),
+            record.total_length,
+            record.open_cerr.clone(),
+        )
+    });
+    Ok((shown.collect(), db.take_name_cerr()))
+}
+
+// The opening of a list of several names has read what the opening of each name alone reads: the
+// records come from there, those of the names opened alone, also when their alias files are gone by
+// then (`OpenedNames`), and their index files too, but where a name's alias files make it scan its
+// totals (an id list): its opening reads the lengths from its index files again, as NCBI's does.
+#[test]
+fn the_records_of_a_list_are_those_of_its_names_opened_alone() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    // Version 4: a volume, alias files with an id list whose read writes a line, a name given
+    // twice, a name in quotes and one in another directory. Version 5: a volume, a database of
+    // two volumes with one LMDB file, one of its volumes, and alias files over them; an id list
+    // is read through the LMDB file again, so the last list, without one, also does without it.
+    for names in [
+        &["g4_sqff", "g4", "g4_sqff", "sub dir/gd", "g4_sq"][..],
+        &["gm", "g", "gm.01", "g_sqff", "g_tx", "sub dir/g"],
+        &["gm", "g", "gm.01", "gm_fr", "sub dir/g"],
+        &["\"sub dir/g\""],
+    ] {
+        let dir = crate::utils::test_dir::TempDir::unique("losat-names-alone");
+        let sub = dir.join("sub dir");
+        std::fs::create_dir(&sub).unwrap();
+        for file in std::fs::read_dir(&idlist).unwrap() {
+            let file = file.unwrap();
+            for to in [dir.to_path_buf(), sub.clone()] {
+                std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+        let quoted = |name: &&str| {
+            let name = name.trim_matches('"');
+            format!("\"{}\"", dir.join(name).display())
+        };
+        let names: Vec<String> = names.iter().map(quoted).collect();
+        let value = names.join(" ");
+        let open = |name: &str| {
+            SeqDb::open(name, SeqType::Protein).unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        let (mut shown, mut cerr) = (Vec::new(), Vec::new());
+        for name in &names {
+            let (mut one, mut lines) = records(open(name), name).unwrap();
+            shown.append(&mut one);
+            cerr.append(&mut lines);
+        }
+        assert_eq!(shown.len(), names.len(), "{value}");
+        assert_eq!(
+            records(open(&value), &value),
+            Ok((shown.clone(), cerr.clone()))
+        );
+        let id_lists = names.iter().any(|name| name.contains("_sq"));
+        let scans = names
+            .iter()
+            .any(|name| ["_sq", "_tx", "_fr"].iter().any(|list| name.contains(list)));
+        let db = open(&value);
+        for file in std::fs::read_dir(&dir)
+            .unwrap()
+            .chain(std::fs::read_dir(&sub).unwrap())
+        {
+            let path = file.unwrap().path();
+            let ext = path.extension().and_then(|ext| ext.to_str());
+            match ext.filter(|_| path.is_file()) {
+                Some("pal") => std::fs::remove_file(&path).unwrap(),
+                Some("pin") if !scans => std::fs::remove_file(&path).unwrap(),
+                Some("pdb") if !id_lists => std::fs::write(&path, b"").unwrap(),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            records(db, &value),
+            Ok((shown, cerr)),
+            "{value}: files gone"
+        );
+    }
+}
+
+// A volume that its LMDB file does not list opens in a list beside one that it lists, and not
+// alone: the error of its opening for its record.
+#[test]
+fn a_name_that_does_not_open_alone_fails_the_records_of_its_list() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = crate::utils::test_dir::TempDir::unique("losat-names-alone-lmdb");
+    for (from, to) in [
+        ("gm.00.pin", "gm.00.pin"),
+        ("gm.01.pin", "zz.pin"),
+        ("gm.pdb", "gm.pdb"),
+    ] {
+        std::fs::copy(idlist.join(from), dir.join(to)).unwrap();
+    }
+    let name = |name: &str| dir.join(name).display().to_string();
+    let value = format!("{} {}", name("gm.00"), name("zz"));
+    let alone = SeqDb::open(&name("zz"), SeqType::Protein).unwrap_err();
+    let text = "Input db vol does not match lmdb vol";
+    assert!(alone.to_string().contains(text), "{alone}");
+    let db = SeqDb::open(&value, SeqType::Protein).unwrap();
+    assert_eq!(records(db, &value), Err(alone.to_string()));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:62-73
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181

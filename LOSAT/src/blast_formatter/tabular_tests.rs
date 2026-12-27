@@ -1173,14 +1173,22 @@ fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
         assert!(!loaded.scope_finds_none());
         assert_eq!(find(&loaded, &pir), found);
         assert!(
-            load_given_elsewhere(&loaded, &pir, NameBlockers::Unknown),
+            load_given_elsewhere(
+                &loaded,
+                &pir,
+                scope_find(&loaded, &pir, NameBlockers::Unknown)
+            ),
             "{lines:?}"
         );
     }
     let own = id("lcl|AB12");
     let loaded = subject_of(&[name_alone], &own);
     assert_eq!(find(&loaded, &own), LoadedFind::Found);
-    assert!(!load_given_elsewhere(&loaded, &own, NameBlockers::Unknown));
+    assert!(!load_given_elsewhere(
+        &loaded,
+        &own,
+        scope_find(&loaded, &own, NameBlockers::Unknown)
+    ));
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
@@ -1212,7 +1220,11 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     };
     assert!(subject.found().is_none());
     assert!(subject.unfetchable());
-    assert!(load_given_elsewhere(&subject, &pir, NameBlockers::Unknown));
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, NameBlockers::Unknown)
+    ));
     let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, None) else {
         panic!("pir|AB12| of aA is refused");
     };
@@ -1252,10 +1264,18 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     };
     let open = UnpackedAccessions::of([]);
     let opened = NameBlockers::Known(&open, open.now());
-    assert!(!load_given_elsewhere(&subject, &pir, opened));
+    assert!(!load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, opened)
+    ));
     let blocked = UnpackedAccessions::of_ids([&id("gb|AB34|NAMEX")]);
     let blocking = NameBlockers::Known(&blocked, blocked.now());
-    assert!(load_given_elsewhere(&subject, &pir, blocking));
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        scope_find(&subject, &pir, blocking)
+    ));
     // The load asks the handles of the scope at its lookup (`database_sequence_of`): those of a
     // run whose query locations are `pir|AB12|` alone leave the name open; with `gb|AB34|NAMEX`
     // they skip it.
@@ -1272,7 +1292,7 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     else {
         panic!("pir|AB12| of aA is skipped where gb|AB34|NAMEX is held");
     };
-    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    assert!(err.to_string().contains(SCOPE_ASKS_SERVERS), "{err}");
     // A handle noted after the lookup's moment is not seen at it.
     let mut later = UnpackedAccessions::of([]);
     let moment = later.now();
@@ -1280,13 +1300,13 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     assert!(!load_given_elsewhere(
         &subject,
         &pir,
-        NameBlockers::Known(&later, moment)
+        scope_find(&subject, &pir, NameBlockers::Known(&later, moment))
     ));
     let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&pir), []);
     assert!(load_given_elsewhere(
         &subject,
         &pir,
-        NameBlockers::Known(&unkept, unkept.now())
+        scope_find(&subject, &pir, NameBlockers::Known(&unkept, unkept.now()))
     ));
 }
 
@@ -1421,6 +1441,55 @@ fn load_names_walks_the_seq_aligns_where_the_reader_saw_a_pir_or_prf_id() {
         asks.push((seen.pir_or_prf(), names));
     }
     assert_eq!(asks, [(false, false), (true, true), (true, true)]);
+}
+
+/// Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|` of `tests/db_search/kb12i/pv4`, whose
+/// lookup gives `pdb|1ABC|A` (OID 0) first, leaves NCBI's scope an empty Bioseq handle. In
+/// blast_formatter the loaded sequence is OID 0 itself (its header read for the id), not another
+/// sequence than the Seq-align's, so the search programs' predicate of that handle
+/// (`ParsedSubject::empty_handle`) does not hold: the blank chain is a `scope_find` `NotFound`.
+/// blast_formatter's scope then asks NCBI's servers for the id (probe i2/bf: the GetRecords
+/// request): refused in those words (`SCOPE_ASKS_SERVERS`), not as a sequence that the lookup may
+/// not give as it is; the chain's own `pdb|1ABC|A` is not refused.
+#[test]
+fn a_pdb_blank_chain_s_empty_handle_is_refused_as_ncbi_s_server_ask() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12i/pv4");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let blank = id("pdb|1ABC|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &blank, false, PROGRAM).unwrap()
+    else {
+        panic!("pv4 has parsed Seq-ids");
+    };
+    assert!(!subject.empty_handle());
+    assert_eq!(
+        scope_find(&subject, &blank, NameBlockers::Unknown),
+        LoadedFind::NotFound
+    );
+    assert!(empty_handle_asks_servers(
+        &subject,
+        &blank,
+        scope_find(&subject, &blank, NameBlockers::Unknown)
+    ));
+    let Err(err) = database_sequence_of(&db, &headers, &blank, (0, false), format, None) else {
+        panic!("pdb|1ABC| of pv4 is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ASKS_SERVERS), "{err}");
+    assert!(
+        database_sequence_of(&db, &headers, &id("pdb|1ABC|A"), (0, false), format, None).is_ok()
+    );
 }
 
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid

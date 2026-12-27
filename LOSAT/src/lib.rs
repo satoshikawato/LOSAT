@@ -142,6 +142,12 @@ pub use utils::xreach::write_report as write_reach_report;
 // The type of `api::FastaRecord`: private, so that rustdoc inlines its re-exports (record.rs).
 mod record;
 
+// The library tests that run their body in a child process of the test binary, with variables of
+// their own (`BATCH_SIZE`) or with no other test beside them; shared by the test modules of `src/`.
+#[cfg(test)]
+#[path = "../tests/lib_child_support/mod.rs"]
+mod lib_child_support;
+
 // The engine items that LOSAT Web's adapter (`web/adapter`) names: one hidden façade, outside the
 // public API (web_adapter.rs).
 #[doc(hidden)]

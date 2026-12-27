@@ -392,7 +392,8 @@ impl Hsps {
     /// subjects (`found`, `OfQuery::molecules`): marks the query rows of the other molecule
     /// (`set_other_query_rows`), with the program that a refusal of them names
     /// (`set_unreadable_program`), and sets the subjects' (`set_subject_proteins`) where the
-    /// report's sequences tell; the rest keep the program's.
+    /// report's sequences tell; the rest keep the program's. Called after the section's HSPs are
+    /// added: it marks the query rows that they have.
     pub(crate) fn set_found(&mut self, found: FoundMolecules<'_>) {
         if let Some(subjects) = found.subjects {
             self.set_subject_proteins(subjects);

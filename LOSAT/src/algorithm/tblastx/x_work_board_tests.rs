@@ -22,12 +22,13 @@ fn every_item_runs_once_and_every_owner_gets_its_results() {
                 .build()
                 .expect("test pool");
             let board = XBoard::default();
-            let batch = board.batch(subjects);
+            let batch = board.batch(subjects, threads);
             let next = AtomicUsize::new(0);
             let ran = AtomicU64::new(0);
             let checked = AtomicUsize::new(0);
             pool.install(|| {
                 rayon::broadcast(|_| {
+                    let mut taker = XTaker::default();
                     loop {
                         let s = next.fetch_add(1, Ordering::Relaxed);
                         if s >= subjects {
@@ -42,11 +43,12 @@ fn every_item_runs_once_and_every_owner_gets_its_results() {
                         }
                         let units = 3 + (s * 11) % 40;
                         let out: Vec<OnceLock<u64>> = (0..units).map(|_| OnceLock::new()).collect();
-                        board.run_units(&batch, s, units, &|i, taker: &mut XTaker| {
+                        let unit = |i: usize, taker: &mut XTaker| {
                             taker.scratch.get_or_insert_with(|| Box::new(0u64));
                             ran.fetch_add(1, Ordering::Relaxed);
                             out[i].set(work(s, i)).expect("a unit runs once");
-                        });
+                        };
+                        board.run_units(&batch, s, units, &unit, &mut taker);
                         for (i, cell) in out.iter().enumerate() {
                             assert_eq!(cell.get(), Some(&work(s, i)), "subject {s} unit {i}");
                         }
@@ -77,33 +79,31 @@ fn every_item_runs_once_and_every_owner_gets_its_results() {
     }
 }
 
-// `drained` reads each slot once per batch (its cursor never goes back) and is true only when
-// every slot is closed and taken; a slot closed without units does not hold the unit order's
-// hint (`lowest`) back.
+// `drained` is true only when every subject is closed, each counted once (also one that put its
+// units on the seat and is closed again when its search ends), and no unit is left; the last
+// subject's close alone does not make it true. The seat is free for the thread's next subject.
 #[test]
-fn drained_and_lowest_pass_closed_slots_once() {
+fn drained_waits_for_every_subject() {
     let board = XBoard::default();
-    let batch = board.batch(4);
+    let batch = board.batch(4, 1);
     batch.close_without_units(0);
-    batch.close_without_units(2);
-    assert!(!batch.drained());
-    assert_eq!(batch.drained_below.load(Ordering::Relaxed), 1);
-    let ran = AtomicUsize::new(0);
-    board.run_units(&batch, 1, 3, &|_, _: &mut XTaker| {
-        ran.fetch_add(1, Ordering::Relaxed);
-    });
-    assert_eq!(ran.load(Ordering::Relaxed), 3);
-    assert!(
-        batch.slots[1].lock().unwrap().is_none(),
-        "the slot is cleared"
-    );
-    assert!(!batch.drained());
-    assert_eq!(batch.drained_below.load(Ordering::Relaxed), 3);
-    assert!(!batch.run_one(&mut XTaker::default()));
-    assert_eq!(batch.lowest.load(Ordering::Relaxed), 3);
     batch.close_without_units(3);
+    assert!(!batch.drained());
+    let ran = AtomicUsize::new(0);
+    let mut taker = XTaker::default();
+    for s in [1, 2] {
+        assert!(!batch.drained());
+        let unit = |_: usize, _: &mut XTaker| {
+            ran.fetch_add(1, Ordering::Relaxed);
+            // The units left are on the seat while one runs.
+            assert!(!batch.drained() || s == 2);
+        };
+        board.run_units(&batch, s, 3, &unit, &mut taker);
+        batch.close_without_units(s);
+    }
+    assert_eq!(ran.load(Ordering::Relaxed), 6);
     assert!(batch.drained());
-    assert_eq!(batch.drained_below.load(Ordering::Relaxed), 4);
+    assert!(!batch.run_one(&mut taker));
 }
 
 // An item that panics on another thread counts as run, so its owner returns, and the panic
@@ -277,7 +277,7 @@ fn a_helper_sleeps_until_the_units_come() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let board = XBoard::default();
-        let batch = board.batch(2);
+        let batch = board.batch(2, 1);
         let helper_took = Signal::<bool>::default();
         let helper = std::sync::Mutex::new(None);
         std::thread::scope(|scope| {
@@ -290,17 +290,18 @@ fn a_helper_sleeps_until_the_units_come() {
                 "the helper to sleep",
             );
             let helper_id = helper.lock().unwrap().expect("set before it helps");
-            board.run_units(&batch, 0, 8, &|_, _: &mut XTaker| {
+            let unit = |_: usize, _: &mut XTaker| {
                 if std::thread::current().id() == helper_id {
                     helper_took.update(|took| *took = true);
                     return;
                 }
                 helper_took.wait_until(|&took| took);
-            });
+            };
+            board.run_units(&batch, 0, 8, &unit, &mut XTaker::default());
             batch.close_without_units(1);
         });
         let stopped_board = XBoard::default();
-        let stopped_batch = stopped_board.batch(1);
+        let stopped_batch = stopped_board.batch(1, 1);
         let stopped = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| stopped_board.help(&stopped_batch, &stopped));

@@ -514,7 +514,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
         for threads in [1, 4] {
             let merged = crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
                 Ok(XPairPar::<Blosum62Score>::merge_subject(
-                    pp.run_subject_units(&inp, pool),
+                    pp.run_subject_units(&inp, pool, &mut XTaker::default()),
                     &inp,
                 ))
             })
@@ -2207,7 +2207,9 @@ fn seed_compact_test_listing_is_run_subject_units() {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
         let case = CompactCase::random(&mut rng, &alphabet, 3, 300);
         let inp = case.inp();
-        let x_units = case.pp.run_subject_units(&inp, &serial);
+        let x_units = case
+            .pp
+            .run_subject_units(&inp, &serial, &mut XTaker::default());
         let (frame_chunks, units) = list_units(&case.pp, &inp, tblastx_max_dbseq_len_for_run());
         assert_eq!(x_units.frame_chunks, frame_chunks);
         let key = |u: &XUnit| (u.f, u.k, u.chunk, u.g);
@@ -2926,7 +2928,10 @@ fn units_equal_the_masked_reference(
         }
         // The subject's merged list on 1, 4 and 8 threads (`run_subject_units`, whose units
         // take `run_unit` or its batched form by the rules, and `merge_subject`).
-        let one = XPairPar::<MatrixScore>::merge_subject(pp.run_subject_units(&inp, &serial), &inp);
+        let one = XPairPar::<MatrixScore>::merge_subject(
+            pp.run_subject_units(&inp, &serial, &mut XTaker::default()),
+            &inp,
+        );
         merged += one.len();
         // Against the reference's own lists, converted and merged by the reference's
         // statements (one chunk per frame here: `get_ungapped_hsp_list` per frame list, the
@@ -2957,8 +2962,10 @@ fn units_equal_the_masked_reference(
         }
         for threads in [4usize, 8] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
-                let got =
-                    XPairPar::<MatrixScore>::merge_subject(pp.run_subject_units(&inp, pool), &inp);
+                let got = XPairPar::<MatrixScore>::merge_subject(
+                    pp.run_subject_units(&inp, pool, &mut XTaker::default()),
+                    &inp,
+                );
                 assert_eq!(got.len(), expect.len(), "case {case_no} threads {threads}");
                 for (k, (a, b)) in got.iter().zip(&expect).enumerate() {
                     assert!(x_same_hit(a, b), "case {case_no} threads {threads} hit {k}");

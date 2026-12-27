@@ -3176,32 +3176,108 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     assert!(run.record_find_untold(subject, &[(told, 2)], &best));
 }
 
-// Reviews RVPPOE E1, RVPPNY H7 and RVPPOF F1, F6: a record that LOSAT follows only while no report
-// shows it (`SubjectFinds::unshown`) refuses the reports that show it, and a run whose reports
-// before may have shown it: as itself where no query of the first batch has its accession, or as a
-// query that no find of the run keeps.
+// Reviews RVPPOE E1, RVPPNY H7 and RVPPOF F1, F6, G1: a record that LOSAT follows only while no
+// report shows it (`SubjectFinds::unshown`) refuses the reports that show it, and a run whose
+// reports before showed it.
 #[test]
 fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     use super::SubjectFinds;
     let name = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
-    let refuses = |apart, start, shown: &[u32], before: &[u32]| {
+    let refuses = |shown: &[u32], before: &[u32]| {
         let finds = SubjectFinds {
             finds: vec![1, 3],
             named: vec![name.believed().unwrap().best.clone(); 2],
-            unshown: vec![(3, apart)],
+            unshown: vec![3],
             ..SubjectFinds::default()
         };
-        let shown = (start, shown.iter().copied());
+        let shown = shown.iter().copied();
         (finds.unfollowed(shown, |record| before.contains(&record), "BLASTN")).is_some()
     };
-    assert!(!refuses(false, 2, &[0, 1], &[1]));
-    assert!(refuses(false, 2, &[0, 1, 3], &[]));
-    assert!(refuses(false, 2, &[], &[3]));
-    assert!(refuses(true, 2, &[], &[]));
-    assert!(!refuses(true, 0, &[0, 1], &[]));
-    assert!(refuses(true, 0, &[3], &[]));
+    assert!(!refuses(&[0, 1], &[1]));
+    assert!(refuses(&[0, 1, 3], &[]));
+    assert!(refuses(&[], &[3]));
     let none = SubjectFinds::default();
-    assert!(none.unfollowed((1, [0]), |_| true, "BLASTN").is_none());
+    assert!(none.unfollowed([0], |_| true, "BLASTN").is_none());
+}
+
+// Reviews RVPPOF F12 and G2 (NCBI BLAST+ 2.17.0: `gb|KCW99997.1|` for the query `emb|KCW99997.1|`
+// after a loaded `gb|KCW99996.1|`): two queries of one accession that LOSAT reads apart by their
+// handles alone are not followed where two Seq-ids of the run with one prefix, number of digits and
+// version have two of the types gb, emb and dbj; a pair that their own keys read as a repeat, as
+// before the handles, is.
+#[test]
+fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let subject = |fasta: &[u8]| {
+        let record = &parsed_records(fasta)[0];
+        crate::report::db_subject::ParsedSubject::of_record(record.believed().unwrap(), b"s")
+    };
+    let read = |scopes: &mut QueryScopes, batches: &[&[u8]]| {
+        let mut first = scopes.input_records;
+        for batch in batches {
+            let batch = parsed_records(batch);
+            let added = scopes.add_batch(&batch, &vec![false; batch.len()], first);
+            if let Err(error) = added {
+                return Some(error.to_string());
+            }
+            first += batch.len();
+        }
+        None
+    };
+    let refusal = |program, span, subjects: &[u8], batches: &[&[u8]]| {
+        let subjects = match subjects {
+            [] => Vec::new(),
+            fasta => parsed_records(fasta),
+        };
+        let mut scopes = QueryScopes::new(span, program).with_subject_types(&subjects);
+        read(&mut scopes, batches)
+    };
+    let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);
+    let split: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gi|7|gb|KCW91010.1|KCNB b\nMKV\n";
+    let plain: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNB b\nMKV\n";
+    let embl: &[u8] = b">emb|KCW91009.1| d\nMKVL\n";
+    let genbank: &[u8] = b">gb|KCW91009.1| d\nMKVL\n";
+    let version: &[u8] = b">emb|KCW91009.2| d\nMKVL\n";
+    let refused = refusal("BLASTP", batch, b"", &[split, embl]).expect("a refusal");
+    assert!(refused.contains("the Seq-id emb|KCW91009.1|"), "{refused}");
+    assert!(refusal("BLASTP", batch, b"", &[embl, split]).is_some());
+    assert!(refusal("BLASTP", run, embl, &[split]).is_some());
+    for others in [genbank, version, b">emb|KCW091009.1| d\nMKVL\n"] {
+        assert_eq!(refusal("BLASTP", batch, b"", &[split, others]), None);
+        assert_eq!(refusal("BLASTP", run, others, &[split]), None);
+    }
+    assert_eq!(refusal("BLASTP", batch, b"", &[plain, embl]), None);
+    assert_eq!(refusal("BLASTP", run, embl, &[plain]), None);
+    // A pair whose later query the keys read past its earlier record's end: psiblast stops there,
+    // the others where no query of the batch has a context.
+    let (named, longer): (&[u8], &[u8]) =
+        (b">gb|KCW91010.1|KCNA a\nMK\n", b">gb|KCW91010.1| b\nMKVL\n");
+    for program in ["PSIBLAST", "BLASTP"] {
+        assert!(refusal(program, run, embl, &[named, longer]).is_some());
+        assert_eq!(refusal(program, run, genbank, &[named, longer]), None);
+    }
+    let beside = [longer, b">lcl|o c\nMKVL\n"].concat();
+    assert_eq!(refusal("BLASTP", run, embl, &[named, &beside]), None);
+    // A record with one Seq-id twice, which NCBI's reader drops (a repeat of an earlier one: alone
+    // it is refused as before the handles).
+    let doubled: &[u8] = b">gb|KCW91010.1|emb|KCW91010.1| e\nMK\n";
+    let refused = refusal("BLASTP", run, b"", &[split, doubled]).expect("a refusal");
+    assert!(refused.contains("emb|KCW91010.1| twice"), "{refused}");
+    assert_eq!(refusal("BLASTP", run, b"", &[plain, doubled]), None);
+    // The sequences that the run reports: those of the batches so far where the handles are read,
+    // or noted before.
+    for (pair, refuses) in [(split, true), (plain, false)] {
+        let mut scopes = QueryScopes::new(batch, "BLASTP");
+        assert_eq!(read(&mut scopes, &[pair]), None);
+        assert!(scopes
+            .refuse_reported_types([&subject(genbank)], false)
+            .is_ok());
+        let reported = scopes.refuse_reported_types([&subject(embl)], false);
+        assert_eq!(reported.is_err(), refuses);
+        let mut scopes = QueryScopes::new(batch, "BLASTX");
+        assert!(scopes.refuse_reported_types([&subject(embl)], true).is_ok());
+        assert_eq!(read(&mut scopes, &[pair]).is_some(), refuses);
+    }
 }
 
 // Review RVPPOF F5: SAM of a `-subject` record whose accession a query has is not followed where a

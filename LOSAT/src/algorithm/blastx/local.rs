@@ -203,7 +203,7 @@ fn search_records(
         query_range,
         batch_size,
         archive.is_some() || args.strategy.is_some(),
-        true,
+        (true, &subjects),
         // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
         (false, false),
         xml_matrix,
@@ -419,7 +419,7 @@ fn scan_xml_titles(
     query_range: Option<SequenceRange>,
     batch_size: usize,
     keep_whole: bool,
-    subject_set: bool,
+    (subject_set, subjects): (bool, &[fasta_reader::FastaRecord]),
     (batch_starts, batch_keys): (bool, bool),
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
@@ -446,6 +446,7 @@ fn scan_xml_titles(
             None => scopes,
         };
         scopes
+            .with_subject_types(subjects)
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -866,6 +867,7 @@ fn write_run(
                 Some(options) => scopes.named(options.app.name()),
                 None => scopes,
             }
+            .with_subject_types(subjects)
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -1787,7 +1789,7 @@ fn search_database(
         query_range,
         batch_size,
         archive.is_some() || args.strategy.is_some(),
-        false,
+        (false, &[]),
         (batch_starts, batch_keys),
         xml_matrix,
         args.parse_deflines,

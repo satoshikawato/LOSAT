@@ -9330,10 +9330,10 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
     }
 }
 
-// Reviews RVPPOF F1, F2 and F6: a `-subject` record whose id a later batch's query has, beside an
-// earlier query of its accession, is followed only while no report shows it, and only where none
-// before may have: a pair that lies wholly past the first batch, one whose record a report showed
-// before without a find that the run keeps, and a later query to whose id DUST of a query past the
+// Reviews RVPPOF F1, F2, F6 and G1: a `-subject` record whose id a later batch's query has, beside
+// an earlier query of its accession, is followed only while no report shows it, and only where none
+// before did: one whose record a report showed before without a find that the run keeps, also where
+// the pair lies wholly past the first batch, and a later query to whose id DUST of a query past the
 // first batch may have bound another id of the record are refused.
 #[test]
 fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshown() {
@@ -9343,7 +9343,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
     // Whether the last of `batches`, whose reports show no hit, is written; `masked`: the queries
-    // that DUST masks; `shown_before`: a report before showed the record as a query.
+    // that DUST masks; `shown_before`: a report before showed the record.
     let followed = |record_ids: &str, batches: &[&str], masked: &[usize], shown_before: bool| {
         let record_ids = believed(record_ids);
         let scope = IdScope::new();
@@ -9390,7 +9390,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
         );
         resolved.is_ok_and(|finds| {
             let before = |record: u32| shown_before && record == 4;
-            (finds.unfollowed((start, []), before, "BLASTN")).is_none()
+            finds.unfollowed([], before, "BLASTN").is_none()
         })
     };
     let refused = |ids: &str, batches: &[&str], masked: &[usize], shown: bool| {
@@ -9402,7 +9402,8 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     assert!(refused(bare, &[named, bare], &[], true));
     // The pair past the first batch.
     let pair = format!("{named} {bare}");
-    assert!(refused(bare, &["lcl|a", &pair], &[], false));
+    assert!(!refused(bare, &["lcl|a", &pair], &[], false));
+    assert!(refused(bare, &["lcl|a", &pair], &[], true));
     // DUST of the second batch's query, and the record's second id.
     let two_ids = "gi|5|gb|KCW99999.1|KCNA";
     let batches = ["gb|KCW99999.1|KCNB", bare, named];
@@ -9411,4 +9412,100 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     // Found by its Seq-align id as one query past the first batch.
     let gi = "gi|5|gb|KCW99999.1|";
     assert!(refused(gi, &[named, gi], &[], false));
+    // What the batches' reports showed: unknown where a batch before is not noted.
+    let mut seen = FoundShown::default();
+    assert!(!seen.may_have_shown(0, 4) && seen.may_have_shown(1, 4));
+    seen.note_reported_records(0, [4]);
+    seen.note_reported_records(2, [5]);
+    assert!(seen.may_have_shown(2, 4) && seen.may_have_shown(3, 5));
+    assert!(!seen.may_have_shown(3, 6));
+}
+
+/// The scopes of a `-subject` run of `program` with the record `subject` and the queries `fasta`
+/// (one batch), and the check of that record in its reports `writers`, whose caller collects the
+/// hit records where `hits`.
+fn check_of_subject_record(
+    (subject, fasta): (&str, &[u8]),
+    writers: Vec<FoundWriter<'static>>,
+    hits: bool,
+) -> Result<(), String> {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let subjects = read(format!(">{subject} s\nACGTT\n").as_bytes());
+    let queries = read(fasta);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+        .with_subject_types(&subjects)
+        .with_record_finds(true, true, false);
+    (scopes.add_batch(&queries, &vec![false; queries.len()], 0)).unwrap();
+    let ids = subjects[0].believed().unwrap();
+    let reported = ParsedSubject::of_record(ids, b"s");
+    let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
+    let writers = FoundWriters {
+        program: Program::Blastn,
+        ..blastp_writers(writers)
+    };
+    let run = SeenRun {
+        can_show: true,
+        known: 0..usize::MAX,
+        record: &record,
+        skipped: &no_skipped,
+        protein: false,
+        writers: Some(&writers),
+        shown: Default::default(),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    check(
+        &mut FoundShown::default().with_hit_records(hits),
+        &reported,
+        Named::Record(&ids.best),
+        (0, 0),
+        &hsps,
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTN",
+    )
+    .map_err(|refusal| refusal.to_string())
+}
+
+// Reviews RVPPOF F4 and G3: a `-subject` record found among a query and its repeat of another
+// length is written as the first where neither the reports nor the caller's hit records, which have
+// the found query's length, tell them apart.
+#[test]
+fn the_hit_records_tell_a_query_from_its_shorter_repeat() {
+    let table = || vec![FoundWriter::Table(None)];
+    let repeat: &[u8] = b">gi|77|gb|KCW99999.1|NMA t\nACGT\n>gi|77|gb|KCW99999.1| t\nACG\n";
+    let run = ("gb|KCW99999.1|", repeat);
+    assert_eq!(check_of_subject_record(run, table(), false), Ok(()));
+    assert!(check_of_subject_record(run, table(), true).is_err());
+    let alike: &[u8] = b">gi|77|gb|KCW99999.1|NMA t\nACGT\n>gi|77|gb|KCW99999.1| t\nACGT\n";
+    let run = ("gb|KCW99999.1|", alike);
+    assert_eq!(check_of_subject_record(run, table(), true), Ok(()));
+    let pairwise = vec![FoundWriter::Pairwise];
+    assert_eq!(check_of_subject_record(run, pairwise, true), Ok(()));
+}
+
+// Review RVPPOF G2 (class c): a `-subject` record that several queries' own keys find is not
+// followed where the run mixes the types of one prefix, number of digits and version.
+#[test]
+fn a_record_of_several_queries_is_refused_where_an_info_has_two_types() {
+    let table = || vec![FoundWriter::Table(None)];
+    let alike: &[u8] = b">gi|77|gb|KCW99999.1|NMA t\nACGT\n>gi|77|gb|KCW99999.1| t\nACGT\n";
+    let refusal = check_of_subject_record(("emb|KCW99999.1|", alike), table(), false).unwrap_err();
+    assert!(refusal.contains("gb|KCW99999.1|"), "{refusal}");
+    assert!(refusal.contains("types gb, emb and dbj"), "{refusal}");
 }

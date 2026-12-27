@@ -484,6 +484,37 @@ pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFam
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:936-966
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The types (GenBank, EMBL, DDBJ) of Seq-ids by the info that their handles share
+/// ([`PackedGenbankFamily`]): NCBI gives every handle of an info the type of the Seq-id that made
+/// it (`GetPackedSeqId`), also a handle of another accession.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InfoTypes {
+    /// By info, the type of the first Seq-id noted (`ParsedSeqId::alternative`).
+    first: rustc_hash::FxHashMap<PackedGenbankFamily, u8>,
+    mixed: Option<Box<ParsedSeqId>>,
+}
+
+impl InfoTypes {
+    pub(crate) fn note(&mut self, ids: &[ParsedSeqId]) {
+        for id in ids {
+            let Some(info) = packed_genbank_family(id) else {
+                continue;
+            };
+            let first = *self.first.entry(info).or_insert(id.alternative());
+            if first != id.alternative() && self.mixed.is_none() {
+                self.mixed = Some(Box::new(id.clone()));
+            }
+        }
+    }
+
+    /// The first Seq-id noted whose info has a Seq-id of another type before it.
+    pub(crate) fn mixed(&self) -> Option<&ParsedSeqId> {
+        self.mixed.as_deref()
+    }
+}
+
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
 // Inline in each copy of the writer: see `mask_handle_key_into_sink`.

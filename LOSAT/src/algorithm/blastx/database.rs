@@ -1766,6 +1766,11 @@ impl ReportedSubjects {
             return Ok(());
         }
         self.seen_first = first;
+        if let crate::blastinput::query_batch::BatchQueries::Shown(scopes) = queries {
+            // A later batch may hold the first records that the handles alone tell apart.
+            let parsed = self.parsed.iter().flatten().map(|subject| &**subject);
+            scopes.refuse_reported_types(parsed, true)?;
+        }
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {

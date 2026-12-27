@@ -9405,9 +9405,14 @@ fn next_loop_batch<'a>(
 fn blastn_query_scopes(
     args: &BlastnArgs,
     queries: &x_query_stream::Queries<'_>,
-    subject_records: bool,
+    source: SubjectSource<'_>,
     formats: &[BlastnOutputFormat],
 ) -> Option<crate::blastinput::query_batch::QueryScopes> {
+    let subjects = match source {
+        SubjectSource::Prepared(prepared) => Some(prepared.records),
+        SubjectSource::Database(_) => None,
+    };
+    let subject_records = subjects.is_some();
     let xml = formats.contains(&BlastnOutputFormat::Xml);
     let query_range = parse_optional_range(args.query_loc.as_deref(), RangeRole::Query)
         .ok()
@@ -9427,6 +9432,7 @@ fn blastn_query_scopes(
     })
     .map(|scopes| {
         scopes
+            .with_subject_types(subjects.unwrap_or_default())
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(query_range)
@@ -10006,14 +10012,20 @@ fn check_batch_subject_finds(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<()> {
-    let lists = batch_hit_lists.iter().flatten().flat_map(|hit_list| {
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        &hit_list.hsplist_array[..count]
-    });
-    let shown = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
-    let shown_before = |record: u32| query_bioseqs.shows_record(record);
-    if let Some(refusal) = finds.unfollowed((start, shown), shown_before, program) {
+    let shown = || {
+        let lists = batch_hit_lists.iter().flatten().flat_map(|hit_list| {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            &hit_list.hsplist_array[..count]
+        });
+        lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx))
+    };
+    let shown_before = |record: u32| query_bioseqs.may_have_shown(start, record);
+    if let Some(refusal) = finds.unfollowed(shown(), shown_before, program) {
         return Err(refusal);
+    }
+    query_bioseqs.note_reported_records(start, shown());
+    if finds.finds().is_empty() {
+        return Ok(());
     }
     let searched = batch_records.searched();
     // The found queries' letters where a report or the caller's hit records read them, none
@@ -10437,7 +10449,8 @@ impl SubjectFindRun {
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
     /// records found (`check_batch_subject_finds`, with the formats and whether the caller
-    /// collects the hit records), where the batch has a find.
+    /// collects the hit records), and notes the records that the batch's reports show for the finds
+    /// of the later batches, once a read found one (`parsed`).
     #[inline]
     fn check(
         &self,
@@ -10458,7 +10471,7 @@ impl SubjectFindRun {
         args: &BlastnArgs,
     ) -> Result<()> {
         match (query_scopes, self.parsed.get()) {
-            (Some(scopes), Some(parsed)) if !self.finds.finds().is_empty() => {
+            (Some(scopes), Some(parsed)) => {
                 // The pairs that the reports show, whose lookups the scope keeps for the later
                 // batches (`QueryScopes::record_find_to_keep`).
                 let mut hit_lists = batch_hit_lists.to_vec();
@@ -10572,12 +10585,12 @@ fn run_in_pool(
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):
     // outfmt 5 reads the queries' letters, which keeps the records read before the search
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
-    let subject_records = matches!(source, SubjectSource::Prepared(_));
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
-    let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, &output_formats);
+    let mut query_scopes = blastn_query_scopes(&args, &queries, source, &output_formats);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
-    let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
+    let mut query_bioseqs =
+        crate::report::query_bioseq::FoundShown::default().with_hit_records(outputs.hits.is_some());
     // The run's subjects as each report takes them (`ReportSubjects`), with the queries found
     // (`SubjectFindRun::archive_found`; none for a call that writes no batch).
     macro_rules! report_subjects {

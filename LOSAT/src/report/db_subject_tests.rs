@@ -4306,6 +4306,60 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
     assert!(!loads.in_report(1).stops_report(0));
 }
 
+// With `BATCH_SIZE=1`, the scope of batch 0 finds subject 0, whose lookup throws on its id, and
+// the report ends the run at subject 1, which throws too; the batches after it list subject 0
+// without finding it. NCBI never makes their reports, so nothing looks subject 0 up: no refusal of
+// it (`ScopeLoads::load_seen`; `tblastn` and `blastp` refused such a run). Where the run reaches a
+// report that does not find it, that report's load throws.
+#[test]
+fn a_found_subject_that_only_batches_after_the_runs_end_list_again_is_not_looked_up() {
+    let throws = |accession: &str| {
+        ParsedSubject::new(one_defline(vec![gb(accession, 1)]))
+            .unwrap()
+            .found_instead(Some(FoundInstead::ThrowsOnId(
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::isam::OBJECT_ID_GET_ID,
+                    "Invalid choice selection",
+                ),
+            )))
+    };
+    let parsed = [throws("AAA00001"), throws("AAA00002")];
+    let reports: [&[usize]; 3] = [&[0, 1], &[0], &[0]];
+    for (first, reached) in [(0, false), (1, true)] {
+        let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::EndsRun)));
+        // The call's first report, `reports[first]`, finds subject 0.
+        let loads = run.loads(
+            (
+                LoadsBefore::none(),
+                [(0, 0)].into_iter().collect(),
+                NO_HOLDER_LINES,
+            ),
+            reports[first..].iter().enumerate().map(|(batch, keys)| {
+                (
+                    ReportRead {
+                        one_by_one: true,
+                        batch: Some(batch),
+                        prefetch_fails: true,
+                    },
+                    ReportKeys::Entries(keys.iter().copied().map(Some).collect()),
+                )
+            }),
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+        );
+        assert!(run.ended(), "reached: {reached}");
+        assert_eq!(loads.thrown(0).is_some(), reached);
+        // Not every query that lists subject 0 finds it.
+        let (load, spared) = loads.load_seen(0, false);
+        assert_eq!(spared, !reached);
+        if !reached {
+            let reads = BioseqReads { taxonomy: false };
+            assert_eq!(load, HitLoad::Loaded);
+            assert_eq!(parsed[0].fetched_with_scope(reads, load, spared), Ok(()));
+        }
+    }
+}
+
 // Line RG T4b review b F2 (NCBI BLAST+ 2.17.0, probes `nb.pfo.bpe.na0.f{0,1,3}.rep.h` and
 // `nb2.pfo.bpe.na0.f0.rep.p`): with `-html` the description line of a subject whose load throws
 // ends the run (its `catch` makes the line's link, which loads the subject again outside any

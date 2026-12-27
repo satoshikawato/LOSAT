@@ -8,3 +8,10 @@
   Where another query batch reports the same sequence without having its id (`BATCH_SIZE=1`), LOSAT
   now writes that batch's report up to the place where NCBI stops, and ends with NCBI's error and
   exit status 255. `blastp`, `psiblast`, `deltablast`, `blastn` and `tblastx` already did this.
+  Where the run ends in this way at another sequence, before a later query batch that also reports
+  the first one, `tblastn` and `blastp` refused the whole run; they now write NCBI's report up to
+  that end.
+- `blastx`, `rpstblastn` and `tblastn` no longer refuse a reported database sequence that has a tax
+  id and the id of a query because the taxonomy database (`taxdb.bti`, `taxdb.btd`) is damaged: NCBI
+  takes the query's record and reads no taxonomy for it, as `blastp`, `blastn` and `tblastx` already
+  did.

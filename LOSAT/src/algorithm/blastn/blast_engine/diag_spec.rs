@@ -120,14 +120,15 @@
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
 //! decisions are the one-thread ones either way.
 //!
-//! The memory it takes, beside the chains (`Searched`): a sequence with a hit hands over one record
-//! of about 150 bytes, 8 bytes for each of its chunks (a hard range is one) and 4 for each bucket
-//! that a chunk's hits touched (at most 512, 2 KiB per chunk; 12 for a bucket with thousands of
-//! cells or a scan that stepped back, `BucketWords`), with the spare room of the two lists; nothing
-//! per hit. A chunk without a hit passes with any length and only moves the offset, so of the sequences without a hit only the
-//! chunks' lengths are kept, 4 bytes each, with the next record of the same worker's block or, after
-//! the last one, with the block (`Searched::before`, `end_of_block`). The blocks of a database count
-//! all of it within their bound (`x_waiting_bytes`).
+//! The memory it takes, beside the chains (`Packed`): a sequence with a hit hands over one block of
+//! 40 bytes, 8 bytes for each of its chunks (a hard range is one) and 4 for each bucket that a
+//! chunk's hits touched (at most 512; 12 for a bucket with thousands of cells or a scan that
+//! stepped back, `BucketWords`: 2 KiB per chunk, 6 KiB when every bucket is such a one); nothing
+//! per hit. A chunk without a hit passes with any length and only moves the offset, so of the
+//! sequences without a hit only the chunks' lengths are kept, 4 bytes each, with the next record of
+//! the same worker's block or, after the last one, with the block (`Searched::before`,
+//! `end_of_block`). The blocks of a database count all of it within their bound
+//! (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
@@ -135,11 +136,12 @@
 //! (`ChainLengths::end_chunk`, which follows the one-thread offset from the chunks' lengths in
 //! ordinal order).
 //!
-//! A second scan and a search again repeat what the first search did besides its hits: the counters
-//! are taken back (`take_back`), LOSAT_TIMING's times keep every search (each took its time), and
-//! the lines of the trace, of `-verbose` and of LOSAT_DEBUG_BLASTN are written by each that reaches
-//! them. An error that the first search recorded in the batch (a full hit list, a refused chunk
-//! merge, a sequence that a fetch excluded) stays recorded.
+//! A second scan and a search again repeat what the first search did besides its hits:
+//! LOSAT_TIMING's counters and the count of saved hits are taken back (`take_back`), LOSAT_TIMING's
+//! times keep every search (each took its time), and the lines of the trace, of `-verbose` and of
+//! LOSAT_DEBUG_BLASTN are written by each that reaches them. An error that the first search
+//! recorded in the batch (a full hit list, a refused chunk merge, a sequence that a fetch excluded)
+//! stays recorded.
 //!
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
 //! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
@@ -504,7 +506,8 @@ impl BucketWords {
 }
 
 /// What chunks added to the search's counters: its ungapped extensions, its scans and its gapped
-/// extensions (LOSAT_TIMING's counts, noted where they are counted), and the initial hits it saved (`good_init_extends`, which sizes the next query batch).
+/// extensions (LOSAT_TIMING's counts, noted where they are counted), and the initial hits it saved
+/// (`good_init_extends`, which sizes the next query batch).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ChunkCounts {
     pub(super) extended: u64,
@@ -589,7 +592,8 @@ impl Searched {
         self.before.is_empty() && self.chunks.is_empty()
     }
 
-    /// All of it, to hand over; one chunk without a hit takes no heap.
+    /// All of it, to hand over; one chunk without a hit takes no heap. The buffers stay for the next
+    /// sequence.
     fn hand_over(&mut self) -> HandOver {
         if self.is_empty() {
             return HandOver::Nothing;
@@ -600,7 +604,21 @@ impl Searched {
             self.counts = ChunkCounts::default();
             return HandOver::Quiet { len, scans };
         }
-        HandOver::Searched(Box::new(std::mem::take(self)))
+        let packed = Packed::of(self);
+        self.clear();
+        HandOver::Searched(packed)
+    }
+
+    /// Nothing searched; the buffers keep the room of a usual sequence (a chunk's buckets are at
+    /// most `DIAGHASH_NUM_BUCKETS`).
+    fn clear(&mut self) {
+        self.before.clear();
+        self.before.shrink_to(DIAGHASH_NUM_BUCKETS);
+        self.chunks.clear();
+        self.chunks.shrink_to(DIAGHASH_NUM_BUCKETS);
+        self.buckets.0.clear();
+        self.buckets.0.shrink_to(DIAGHASH_NUM_BUCKETS);
+        self.counts = ChunkCounts::default();
     }
 
     /// What another table searched right after this one's last chunk.
@@ -621,6 +639,9 @@ impl Searched {
                 );
             }
             HandOver::Searched(other) => {
+                let mut found = Searched::default();
+                other.unpack(&mut found);
+                let other = found;
                 debug_assert!(other.before.is_empty(), "a chunk's table keeps no sequence");
                 let base = self.buckets.0.len() as u32;
                 self.chunks
@@ -633,6 +654,67 @@ impl Searched {
             }
             HandOver::Nothing | HandOver::After(_) => {}
         }
+    }
+}
+
+/// A `Searched` while it waits for the hand-over: one heap block of its words. First the numbers
+/// of `before` and `chunks` and the counts (`HEAD` words), then `before`, `chunks` (two words each)
+/// and, to the end, `buckets`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Packed(Box<[u32]>);
+
+impl Packed {
+    const HEAD: usize = 10;
+
+    fn of(found: &Searched) -> Self {
+        let Searched {
+            before,
+            chunks,
+            buckets,
+            counts,
+        } = found;
+        let words = Self::HEAD + before.len() + 2 * chunks.len() + buckets.0.len();
+        let mut packed = Vec::with_capacity(words);
+        packed.extend([before.len() as u32, chunks.len() as u32]);
+        for count in [counts.extended, counts.saved, counts.scans, counts.gapped] {
+            packed.extend([count as u32, (count >> 32) as u32]);
+        }
+        packed.extend_from_slice(before);
+        for chunk in chunks {
+            packed.extend([chunk.len, chunk.buckets_end]);
+        }
+        packed.extend_from_slice(&buckets.0);
+        debug_assert_eq!(packed.len(), words);
+        Self(packed.into_boxed_slice())
+    }
+
+    /// The `Searched` it was made of, in the buffers of `found`.
+    fn unpack(&self, found: &mut Searched) {
+        found.clear();
+        let (head, words) = self.0.split_at(Self::HEAD);
+        let count = |i: usize| u64::from(head[i]) | (u64::from(head[i + 1]) << 32);
+        found.counts = ChunkCounts {
+            extended: count(2),
+            saved: count(4),
+            scans: count(6),
+            gapped: count(8),
+        };
+        let (before, words) = words.split_at(head[0] as usize);
+        let (chunks, buckets) = words.split_at(2 * head[1] as usize);
+        found.before.extend_from_slice(before);
+        let ends = chunks.chunks_exact(2);
+        found.chunks.extend(ends.map(|chunk| ChunkEnd {
+            len: chunk[0],
+            buckets_end: chunk[1],
+        }));
+        found.buckets.0.extend_from_slice(buckets);
+    }
+
+    #[cfg(test)]
+    pub(super) fn unpacked(&self) -> Searched {
+        let mut found = Searched::default();
+        self.unpack(&mut found);
+        found
     }
 }
 
@@ -655,7 +737,7 @@ pub(super) enum HandOver {
         scans: u32,
     },
     /// Searched without the history: its chunks, to check.
-    Searched(Box<Searched>),
+    Searched(Packed),
     /// Searched or merged on the one-thread table (`begin_first`, `OrdinalCheck::begin_again`,
     /// `take_over`): the lengths after it.
     After(Box<ChainLengths>),
@@ -666,10 +748,7 @@ impl super::database::XWaitingBytes for HandOver {
     fn x_waiting_bytes(&self) -> usize {
         match self {
             Self::Nothing | Self::Quiet { .. } => 0,
-            Self::Searched(found) => std::mem::size_of::<Searched>()
-                .saturating_add(found.before.x_waiting_bytes())
-                .saturating_add(found.chunks.x_waiting_bytes())
-                .saturating_add(found.buckets.0.x_waiting_bytes()),
+            Self::Searched(found) => std::mem::size_of_val(&*found.0),
             Self::After(lengths) => std::mem::size_of::<ChainLengths>()
                 .saturating_add(std::mem::size_of_val(lengths.len.as_slice())),
         }
@@ -761,6 +840,8 @@ pub(super) struct OrdinalCheck {
     /// The lengths before a sequence of more than one chunk (a chunk after the first that flips
     /// finds them moved on).
     before: ChainLengths,
+    /// The buffers of the sequence that `accepts` looks at.
+    found: Searched,
 }
 
 impl OrdinalCheck {
@@ -769,6 +850,7 @@ impl OrdinalCheck {
         Self {
             lengths: ChainLengths::new(window),
             before: ChainLengths::new(window),
+            found: Searched::default(),
         }
     }
 
@@ -783,6 +865,7 @@ impl OrdinalCheck {
         Self {
             before: lengths.clone(),
             lengths,
+            found: Searched::default(),
         }
     }
 
@@ -790,7 +873,7 @@ impl OrdinalCheck {
     /// lengths after it: it was searched on the one-thread table, or every bucket of its chunks
     /// passes. Else what it handed over, with the lengths at its start, for `search_again`.
     pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), Box<Searched>> {
-        let found = match found {
+        let packed = match found {
             HandOver::Nothing => return Ok(()),
             HandOver::Quiet { len, .. } => {
                 self.lengths.end_chunk(len as usize);
@@ -800,8 +883,10 @@ impl OrdinalCheck {
                 self.lengths = *lengths;
                 return Ok(());
             }
-            HandOver::Searched(found) => found,
+            HandOver::Searched(packed) => packed,
         };
+        let mut found = std::mem::take(&mut self.found);
+        packed.unpack(&mut found);
         for &len in &found.before {
             self.lengths.end_chunk(len as usize);
         }
@@ -817,10 +902,11 @@ impl OrdinalCheck {
                     self.lengths.len.copy_from_slice(&self.before.len);
                     self.lengths.offset = self.before.offset;
                 }
-                return Err(found);
+                return Err(Box::new(found));
             }
             self.lengths.end_chunk(chunk.len as usize);
         }
+        self.found = found;
         Ok(())
     }
 
@@ -942,6 +1028,7 @@ impl DiagHashTable {
         Some(OrdinalCheck {
             before: lengths.clone(),
             lengths,
+            found: Searched::default(),
         })
     }
 
@@ -1138,8 +1225,8 @@ impl DiagHashTable {
     }
 
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
-    /// HSPs: `None` for one with neither those nor a hit, whose chunks' lengths wait for the next hand-over (at the
-    /// latest `end_of_block`).
+    /// HSPs: `None` for one with neither those nor a hit, whose chunks' lengths wait for the next
+    /// hand-over (at the latest `end_of_block`).
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
         if !kept && !known {

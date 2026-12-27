@@ -151,7 +151,7 @@ fn settle(
     passed_over: &mut usize,
 ) -> Settled {
     let first_search = match &found {
-        HandOver::Searched(found) => found.counts,
+        HandOver::Searched(found) => found.unpacked().counts,
         _ => ChunkCounts::default(),
     };
     let mut table = DiagHashTable::new(0);
@@ -204,7 +204,7 @@ fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
             let HandOver::Searched(searched) = &found else {
                 panic!("a table without the history hands over chunks");
             };
-            let buckets: Vec<_> = searched.buckets_of(0).collect();
+            let buckets: Vec<_> = searched.unpacked().buckets_of(0).collect();
             let [history] = buckets[..] else {
                 panic!("one bucket");
             };
@@ -333,13 +333,59 @@ fn second_scan_of_other_chunks_is_refused() {
             panic!("a table without the history hands over chunks");
         };
         let mut table = DiagHashTable::new(0);
-        table.begin_verify(ChainLengths::new(0), found);
+        table.begin_verify(ChainLengths::new(0), Box::new(found.unpacked()));
         search(&mut table, &scanned, &mut 0);
         let (after, counts) = table.end_verify();
         assert_eq!(after.is_some(), stands);
         // The first chunk is followed; the bucket has its cells then, and the second is not.
         assert_eq!(counts.extended, 3);
     }
+}
+
+/// What waits for the hand-over comes back whole, into buffers that hold another sequence's, and
+/// the worker's buffers are empty for the next one.
+#[test]
+fn a_packed_sequence_comes_back_whole() {
+    let mut buckets = BucketWords::default();
+    for (bucket, made, reach) in [(0, 1, 0), (511, 5000, u32::MAX), (7, 2047, 4094)] {
+        buckets.push(BucketHistory {
+            bucket,
+            made,
+            reach,
+        });
+    }
+    let ends = |ends: &[(u32, u32)]| {
+        let end = |&(len, buckets_end): &(u32, u32)| ChunkEnd { len, buckets_end };
+        ends.iter().map(end).collect::<Vec<_>>()
+    };
+    let whole = Searched {
+        before: vec![3, u32::MAX, 5],
+        chunks: ends(&[(4_999_999, 0), (12, 1), (0, 5)]),
+        buckets,
+        counts: ChunkCounts {
+            extended: (1 << 32) + 1,
+            saved: 2 << 33,
+            scans: 3,
+            gapped: u64::MAX,
+        },
+    };
+    let mut quiet = Searched {
+        before: vec![9],
+        chunks: ends(&[(30, 0)]),
+        ..Searched::default()
+    };
+    let mut buffers = Searched::default();
+    for found in [whole.clone(), quiet.clone(), whole] {
+        let packed = Packed::of(&found);
+        packed.unpack(&mut buffers);
+        assert_eq!(buffers, found);
+        assert_eq!(packed.unpacked(), found);
+    }
+    let HandOver::Searched(packed) = quiet.hand_over() else {
+        panic!("a sequence and the one before it");
+    };
+    assert_eq!(packed.unpacked().before, [9]);
+    assert_eq!(quiet, Searched::default());
 }
 
 /// A xorshift64* stream for the chunks below.
@@ -435,6 +481,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 }
                 HandOver::Searched(searched) => {
                     assert!(!known);
+                    let searched = searched.unpacked();
                     assert_eq!(searched.chunks.len(), chunks.len(), "one end per chunk");
                     let made = chunks.iter().zip(&got).flat_map(|((_, hits), got)| {
                         let kept =
@@ -652,7 +699,9 @@ fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
             assert!(worker.take_over(ordinal).is_none(), "its chunks wait");
             let want = search(&mut ncbi, &chunks, &mut 0);
             let found = worker.hand_over(false);
-            assert!(matches!(&found, HandOver::Searched(found) if found.chunks.len() == 3));
+            assert!(
+                matches!(&found, HandOver::Searched(found) if found.unpacked().chunks.len() == 3)
+            );
             let decisions = (&got[..], &want[..]);
             let check = &mut *handed_over.check();
             settle(check, found, &chunks, decisions, &ncbi, &mut 0);

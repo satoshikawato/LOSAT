@@ -2483,7 +2483,6 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
             for formats in [
                 &[("8", false), ("6", true)][..],
                 &[("8", false), ("9", true)],
-                &[("6", true), ("8", false)],
                 &[("8", false), ("6", true), ("9", true)],
             ] {
                 eprintln!("{database} {rounds} {formats:?}");
@@ -2496,8 +2495,7 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
                     let expected = if outfmt == "6" { 0 } else { unread * made };
                     assert_eq!(warned, expected, "{argv:?}, {formats:?}: outfmt {outfmt}");
                 }
-                // The call's diagnostics hold those of the first written format, also where a
-                // format before it failed alone.
+                // The call's diagnostics hold those of the first format.
                 let mut receivers = vec![Vec::new(); formats.len()];
                 let posts = search_called(&argv, formats, false, Some(&mut receivers), None).posts;
                 let posted = String::from_utf8_lossy(&posts)
@@ -2512,6 +2510,65 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
         }
     }
     assert!(written > 0, "a receiver holds a line");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// A first format that fails alone after the PSSMs are made (outfmt 2, whose section of the first
+// query NCBI BLAST+ aborts on): the call's diagnostics hold the messages of the PSSMs' reads in
+// the run of the first format that stays, as its receiver does. The subjects of `nz_psi` that the
+// later queries hit have taxids that the damaged `taxdb.bti` is asked for: at the prefetch of
+// outfmt 2 and 6, but at the loads of outfmt 8's PSSMs (NCBI BLAST+ 2.17.0, two runs: one line
+// with outfmt 8 and with 6, exit status 134 with outfmt 2).
+#[test]
+fn the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays() {
+    let test = "the_diagnostics_hold_the_pssm_messages_of_the_first_format_that_stays";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let queries = TempFasta(temp_path("stays_q.faa"));
+    let mut records = std::fs::read(directory.join("of1/selfseg3.fa")).expect("selfseg3.fa");
+    records.extend(std::fs::read(directory.join("nz_psi_q.faa")).expect("nz_psi_q.faa"));
+    std::fs::write(&queries.0, records).expect("the queries");
+    let query = queries.0.display().to_string();
+    let database = db_search_volumes(&["of1/selfseg3", "nz_psi"]);
+    let file = TempFasta(temp_path("stays.pssm"));
+    let pssm = file.0.display().to_string();
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        &query,
+        "-db",
+        &database,
+        "-parse_deflines",
+        "-seg",
+        "yes",
+        "-evalue",
+        "1e-3",
+        "-out_pssm",
+        &pssm,
+        "-save_pssm_after_last_round",
+    ];
+    let count = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let formats = [("2", true), ("8", false)];
+    let (refused, later) = assert_marked_receivers_as_alone(&argv, &formats);
+    assert!(
+        refused[0].is_some() && refused[1].is_none(),
+        "{refused:?}: outfmt 2 alone fails"
+    );
+    assert_eq!(count(&later[1]), 1, "outfmt 8's receiver");
+    let mut receivers = vec![Vec::new(); formats.len()];
+    let posts = search_called(&argv, &formats, false, Some(&mut receivers), None).posts;
+    assert_eq!(
+        count(&posts),
+        count(&receivers[0]) + count(&receivers[1]),
+        "the diagnostics hold what the receivers copy"
+    );
 }
 
 // The third row of `outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once`'s comment.

@@ -13154,20 +13154,21 @@ fn looks_record_up(
                 .any(|hsp| psi_round::included(hsp.e_value, inclusion_ethresh)))
 }
 
-/// The pairs (the call's query, the record) of the `-subject` records `finds` in the hit lists
-/// `hit_lists`, before the formatter's cut of psiblast's, that a call of the reports `formats` looks
-/// up in NCBI's scope (`looks_record_up`), ascending: psiblast looks up the hits that its reports
-/// cut too (NCBI BLAST+ 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the
-/// Seq-align id's type is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`).
-#[cold]
-#[inline(never)]
+/// The pairs (the call's query, the record) of the run's `-subject` finds
+/// (`ResolvedBlastpArgs::subject_finds`; `None` without) in the hit lists `hit_lists`, before the
+/// formatter's cut of psiblast's, that a call of the reports `formats` looks up in NCBI's scope
+/// (`looks_record_up`), ascending: psiblast looks up the hits that its reports cut too (NCBI BLAST+
+/// 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the Seq-align id's type
+/// is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`). `None` too of a PHI-BLAST call
+/// (`phi_call`), whose lists the reports split by its pattern's occurrences: all of theirs.
+#[inline]
 fn looked_up_records(
-    finds: &crate::blastinput::query_batch::SubjectFinds,
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
-    formats: &[BlastpReport],
-    reports: &BlastpReports<'_>,
-) -> Vec<(usize, u32)> {
+    (formats, reports): (&[BlastpReport], &BlastpReports<'_>),
+    phi_call: &Option<phi_hooks::PhiCall>,
+) -> Option<Vec<(usize, u32)>> {
+    let finds = (args.subject_finds.as_deref()).filter(|_| phi_call.is_none())?;
     let writers = BlastpReport::found_writers(args, formats, reports.psi_round);
     let types_apart =
         (reports.query_scopes).is_some_and(|scopes| scopes.run().has_unfollowed_ids());
@@ -13184,7 +13185,7 @@ fn looked_up_records(
         pairs.extend(looked_up.map(|hsp_list| (query, hsp_list.oid)));
     }
     pairs.sort_unstable();
-    pairs
+    Some(pairs)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -15011,11 +15012,7 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
-    // The `-subject` finds that the call looks up, before the formatter's cut of psiblast's lists; a
-    // PHI-BLAST call's lists are of its pattern's occurrences below: every one of theirs.
-    let looked_up = (args.subject_finds.as_deref())
-        .filter(|_| phi_call.is_none())
-        .map(|finds| looked_up_records(finds, &hit_lists, &args, &requested_formats, reports));
+    let looked_up = looked_up_records(&hit_lists, &args, (&requested_formats, reports), &phi_call);
     let report_prep::ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -15172,8 +15169,7 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
-    // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    // item X7-6, `ResolvedBlastpArgs::subject_finds`), whose finds the reports read as a database's.
+    // The `-subject` finds (line RG-XT item X7-6), which the reports read as a database's.
     let seen = crate::report::query_bioseq::FoundShown::of_run(outputs);
     let subject_seen = match args.subject_finds.as_deref() {
         Some(finds) => check_subject_finds(

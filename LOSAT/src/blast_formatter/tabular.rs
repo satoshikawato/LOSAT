@@ -683,6 +683,9 @@ pub(super) struct QueryEntry<'r> {
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
+    /// Whether a query Bioseq's `Seq-inst.mol` is `aa` (`found_protein`), read once with
+    /// `nucleotide` (`QueryEntry::new`); false for a query that is no Bioseq of the request.
+    bioseq_aa: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
     /// pairwise report's `Query=` text.
     pub(super) title: Vec<u8>,
@@ -746,16 +749,34 @@ impl<'r> QueryEntry<'r> {
         self.nucleotide
     }
 
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the query is a protein (`IsProtein`: its
+    /// molecule is `aa`), the one owner of the query's molecule in the rows that read it
+    /// (`CAlnMixSeq::m_IsAA`, as a query row and as a subject, `SubjectSource::found_protein`):
+    /// a query Bioseq's `Seq-inst.mol`, so not one of `other` or none, whose letters read as a
+    /// nucleotide sequence's though `nucleotide` is false; else the sequence's kind (a location's
+    /// database sequence has the database's type, which can be of another kind than the program's
+    /// query, line RG item X7-3).
+    pub(super) fn found_protein(&self) -> bool {
+        match self.sequence {
+            QuerySequence::Bioseq(_) => self.bioseq_aa,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => !self.nucleotide,
+        }
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
         let shown = replaced_ids(bioseq.ids(), bioseq.title().unwrap_or_default(), believe);
+        let molecule = bioseq.molecule();
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
             located_ids: Vec::new(),
             ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
             length: bioseq.length().unwrap_or(0),
-            nucleotide: !bioseq_protein(bioseq),
+            nucleotide: !molecule_protein(molecule),
+            bioseq_aa: molecule_aa(molecule),
             title: acknowledged_title(bioseq, believe),
             loaded: None,
             location: None,
@@ -880,6 +901,7 @@ impl<'r> QueryEntry<'r> {
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
             nucleotide: unheld_id_nucleotide(database),
+            bioseq_aa: false,
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
@@ -4559,22 +4581,19 @@ impl SubjectSource {
     /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
     /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
     /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
-    /// be of another kind than the program's subjects. A query given as a location keeps its
-    /// sequence's kind (`QueryEntry::nucleotide`).
+    /// be of another kind than the program's subjects (a query's: `QueryEntry::found_protein`).
     pub(super) fn found_protein(
         &self,
         subjects: &[Bioseq<'_>],
         queries: &[QueryEntry<'_>],
         db: Option<&SeqDb>,
     ) -> bool {
-        let aa =
-            |bioseq: Bioseq<'_>| bioseq.molecule() == crate::report::archive::read::queries::MOL_AA;
         match *self {
             SubjectSource::Database { .. } => {
                 db.expect("a database subject").seqtype() == SeqType::Protein
             }
-            SubjectSource::Bioseq(at) => aa(subjects[at]),
-            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            SubjectSource::Bioseq(at) => bioseq_aa(subjects[at]),
+            SubjectSource::Query(at) => queries[at].found_protein(),
             // No Bioseq for the scope to find; left out of the sections (`section_hsps`).
             SubjectSource::NoBioseq(_) => false,
         }
@@ -5637,9 +5656,26 @@ fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
 /// formatter takes the residue type of each subject from its scope (`GetSequenceType`), not of
 /// the search's program, which is the first object's in an archive of several programs.
-pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+    molecule_protein(bioseq.molecule())
+}
+
+/// Whether a `Seq-inst.mol` value is no nucleotide molecule's (`bioseq_protein`).
+fn molecule_protein(molecule: i64) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
-    !matches!(bioseq.molecule(), 1 | 2 | 4)
+    !matches!(molecule, 1 | 2 | 4)
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+/// Whether `bioseq` is a protein (`CSeq_inst::IsAa`: its `inst.mol` is `aa`). A Bioseq of the
+/// molecule `other` or none is neither this nor a nucleotide sequence (`bioseq_protein`).
+pub(super) fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
+    molecule_aa(bioseq.molecule())
+}
+
+/// Whether a `Seq-inst.mol` value is a protein's (`bioseq_aa`, `QueryEntry::found_protein`).
+fn molecule_aa(molecule: i64) -> bool {
+    molecule == crate::report::archive::read::queries::MOL_AA
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -8215,6 +8251,7 @@ fn database_query<'r>(
         ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
         length,
         nucleotide: !protein,
+        bioseq_aa: false,
         title: acknowledged_text(&defline.ids, [title], believe),
         loaded: Some(subject.clone()),
         location: None,

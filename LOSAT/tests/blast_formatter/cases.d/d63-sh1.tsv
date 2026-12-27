@@ -195,3 +195,25 @@ sh1_ids_held_np16	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_held.asn -outfmt 16
 # Rows nb_aba_x4_2na3, nb_aba_x4_2sh1na2 (#2271, I-2271r6fix9 of ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn) on in/nb_aba_x4.asn, whose Bioseq AB000013 is in the second and the fourth hit: -num_alignments leaves one of the two (no sort) or both (-sorthits 1) out of the alignments (PruneSeqalign), so CAlnMix joins no rows of two hits; with all four hits shown the report is refused (nb_aba_x4_1).
 nb_aba_x4_2na3	-archive in/nb_aba_x4.asn -outfmt 2 -num_alignments 3
 nb_aba_x4_2sh1na2	-archive in/nb_aba_x4.asn -outfmt 2 -sorthits 1 -num_alignments 2
+# Rows sh1_ids_table* to sh1_ids_gone* (#2271, review r8 H1, I-B1 of ad-WQA-123, 2026-12-28): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); databases g and t of ../db_search/sh1_ids, archives by web-qa-20261119/wqa123/I-B1/{mk,arch}.py. All without the prefetch. NCBI's description table looks up the first Seq-align of each of its hits (showdefline.cpp:1004-1007), its alignments every Seq-align of the first -num_alignments hits, and no table runs where the first Seq-align is `type global` (blast_format.cpp:1522-1561); only a Seq-align so read loads a sequence, which an id of a later query can then find. table, table3 (database g; query 1: AAA00001.1, NAMEZ|AAA00001 and AAA00001.2 in one hit, query 2: AAA00001 on the letters of the one or the other sequence): with -num_alignments 0 only AAA00001.1 is loaded. part: a run of query 1 that -sorthsps 3 parts, of which only a part is in the hits shown. global: the hit past -num_alignments is not read, as no table shows it. name, gone (database t: AAA00005.1, and AAA00005.2 with the name NAMEB): the name alone, which only a loaded sequence answers; without one NCBI asks the network (its standard error) and writes Unknown.
+sh1_ids_table_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0 -num_alignments 0
+sh1_ids_table_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 1 -num_alignments 0
+sh1_ids_table_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0
+sh1_ids_table_np0h	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 0 -num_alignments 0 -html
+sh1_ids_table_np4sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table.asn -outfmt 4 -num_alignments 0 -sorthits 1
+sh1_ids_table3_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 0 -num_alignments 0
+sh1_ids_table3_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 1 -num_alignments 0
+sh1_ids_table3_npsh	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_table3.asn -outfmt 0 -num_alignments 0 -sorthits 3
+sh1_ids_part_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 1 -num_alignments 1
+sh1_ids_part_npd2	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 2 -num_alignments 1
+sh1_ids_part_npd2a0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3 -num_descriptions 2 -num_alignments 0
+sh1_ids_part_npall	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 0 -sorthsps 3
+sh1_ids_part_np1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_part.asn -outfmt 1 -sorthits 3 -num_descriptions 1 -num_alignments 1
+sh1_ids_global_np1a	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0 -num_alignments 1
+sh1_ids_global_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0
+sh1_ids_global_npsh	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_global.asn -outfmt 0 -sorthits 3 -num_alignments 1
+sh1_ids_name_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0 -num_alignments 0
+sh1_ids_name_np0sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0 -num_alignments 0 -sorthits 3
+sh1_ids_name_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_name.asn -outfmt 0
+sh1_ids_gone_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_gone.asn -outfmt 0 -num_alignments 0
+sh1_ids_gone_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_gone.asn -outfmt 0

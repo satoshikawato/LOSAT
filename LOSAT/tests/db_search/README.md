@@ -4539,3 +4539,10 @@ once). Rows in `tests/db_search_manifest/<program>.sh1ids.tsv`. Made with NCBI B
 
     makeblastdb -in r.faa -dbtype prot -parse_seqids -title r -out r
     makeblastdb -in s.fna -dbtype nucl -parse_seqids -title s -out s
+
+`t` holds the two proteins of `g` as `gb|AAA00005.1| line L1` and `gb|AAA00005.2|NAMEB line L2`, for the archives
+`sh1_ids_name.asn` and `sh1_ids_gone.asn` of `tests/blast_formatter`, in which a Seq-align names the second by
+`gb||NAMEB` alone; `sh1_ids_table.asn`, `sh1_ids_table3.asn`, `sh1_ids_part.asn` and `sh1_ids_global.asn` are archives
+of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
+
+    makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t

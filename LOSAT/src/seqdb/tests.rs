@@ -1223,11 +1223,8 @@ fn alias_oid_lists_select_ncbis_oids() {
     // A missing file is the constructor's error when it scans. Its path is the directory of the
     // first volume, which NCBI names with its links followed (seqdbalias.cpp:851-862, 2001-2005).
     write("x.pal", b"DBLIST prot_v4\nOIDLIST none.msk\n");
-    let missing = ncbi_dir(&dir)
-        .join("none.msk")
-        .to_str()
-        .unwrap()
-        .to_string();
+    let missing = ncbi_dir(&dir).join("none.msk");
+    let missing = crate::utils::test_dir::ncbi_mapped_path(missing.to_str().unwrap());
     let text = format!("To be memory mapped the file must exist: '{missing}'");
     let error = open("x").unwrap_err();
     assert!(
@@ -2122,8 +2119,9 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     copy_database("prot_v5", &["pin", "psq", "phr", "pdb"], &dir);
     let name = dir.join("keyed").to_str().unwrap().to_string();
-    // The id lists are read: a missing file is NCBI's memory map error, and a version 4
-    // database reads no TAXIDLIST (it still makes NCBI scan the totals).
+    // The id lists are read: a missing file is NCBI's memory map error (its path has `/` on
+    // Windows too, `oid_list::not_a_file`), and a version 4 database reads no TAXIDLIST (it
+    // still makes NCBI scan the totals).
     for key in ["GILIST", "TILIST", "SEQIDLIST"] {
         std::fs::write(
             dir.join("keyed.pal"),
@@ -2133,8 +2131,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "{key}: {error}"
         );
     }
@@ -2156,8 +2153,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "v5 {key}: {error}"
         );
     }
@@ -2169,10 +2165,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         .unwrap();
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
-            matches!(&error, SeqDbError::Ncbi(_))
-                && error
-                    .to_string()
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR)),
+            matches!(&error, SeqDbError::Ncbi(_)) && error.to_string().ends_with("/1'"),
             "v5 {key}: {error}"
         );
     }

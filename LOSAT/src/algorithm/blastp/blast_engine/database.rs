@@ -3670,6 +3670,17 @@ impl ListedTitles<'_> {
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// The Seq-id text of the Seq-align id of the subject of rank `rank`
+    /// (`report::pairwise::subject_skipped_id`), which the record of a query that the scope finds
+    /// for it keeps (`found_at`, `report::pairwise::found_record`).
+    pub(super) fn alignment_id_text(&self, rank: usize) -> Vec<u8> {
+        crate::report::pairwise::subject_skipped_id(
+            &self.parsed,
+            Some(&self.listed.ordinals),
+            rank as u32,
+        )
+    }
+
     /// Whether the call keeps the run's scope's notes apart from one batch's
     /// (`FoundShown::keeps_scopes_apart`): its outfmt 5 then reads rows of its own
     /// (`report_prep::format_record_sets`).
@@ -3692,7 +3703,7 @@ impl ListedTitles<'_> {
             .described_query(query, *self.listed.ordinals.get(rank)?)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// The record of the subject of rank `rank` whose description line in the pairwise report of
     /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
     /// display id (`described_at` in the notes of `scope`): the subject's own record with that
@@ -3708,7 +3719,6 @@ impl ListedTitles<'_> {
         Some(crate::report::pairwise::described_record(
             self.parsed.get(rank)?.as_deref()?,
             bioseq,
-            true,
         ))
     }
 

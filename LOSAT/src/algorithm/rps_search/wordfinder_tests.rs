@@ -330,13 +330,16 @@ fn the_initial_hsps_do_not_depend_on_the_groups_of_buckets() {
     }
 }
 
-// Bucket-sliding ring parity: for both two-hit and one-hit word finders, across multiple groups,
-// empty-bucket gaps, multiple queries reusing one worker scratch, and short/long subjects where
-// `rows + subject.len() <= diag_array_length`, the bucket-sliding ring produces the exact same
-// `RpsInitHsp` list as NCBI's full diagonal table (after `sort_init_hsps_by_score`, and in fact
-// before sorting too when a group completes in one pass).
-#[test]
-fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
+/// The rows, table and queries of `bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit`.
+#[allow(clippy::type_complexity)]
+fn sliding_fixture() -> (
+    Vec<[i32; 28]>,
+    Vec<[i32; 4]>,
+    Vec<u64>,
+    Vec<i32>,
+    Vec<u8>,
+    Vec<u8>,
+) {
     use crate::seqdb::rps::RPS_BACKBONE_SIZE;
     // 140,000 rows (> 64 buckets, so 2 groups of 64 buckets; NCBI table length = 262,144,
     // bucket ring = 4,096 for subjects <= 2,048 aa).
@@ -381,6 +384,18 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
     for &pos in &[0usize, 500, 1_500, 2_040, 2_450] {
         q2[pos..pos + 30].fill(1);
     }
+    (rows, cells, pv, overflow, q1, q2)
+}
+
+// Bucket-sliding ring parity: for both two-hit and one-hit word finders, across multiple groups,
+// empty-bucket gaps, multiple queries reusing one worker scratch, and short/long subjects where
+// `rows + subject.len() <= diag_array_length`, the bucket-sliding ring produces the exact same
+// `RpsInitHsp` list as NCBI's full diagonal table (after `sort_init_hsps_by_score`, and in fact
+// before sorting too when a group completes in one pass).
+#[test]
+fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
+    let (rows, cells, pv, overflow, q1, q2) = sliding_fixture();
+    let rows_count = rows.len();
 
     for window in [40i32, 0] {
         let params = RpsWordParams {
@@ -425,7 +440,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
             let mut mp_hits = Vec::new();
             let ring_len = bucket_ring_length(query.len()) as usize;
             if window > 0 {
-                run_sliding_multipass::<true>(
+                run_sliding_multipass::<true, true>(
                     &params,
                     &mut mp_scratch,
                     query,
@@ -434,7 +449,7 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                     &mut mp_hits,
                 );
             } else {
-                run_sliding_multipass::<false>(
+                run_sliding_multipass::<false, false>(
                     &params,
                     &mut mp_scratch,
                     query,
@@ -459,6 +474,106 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
                 "multipass window={window} len={}",
                 query.len()
             );
+        }
+    }
+}
+
+/// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit`
+/// (`=0`), in the same order, on the full table, the bucket-sliding ring and its multi-pass
+/// fallback, with tables kept from query to query, for the rows of a whole file and of an alias
+/// `Lc` below and above them.
+#[test]
+fn extend_pair_gives_the_hits_of_the_general_extension() {
+    use super::super::RpsPastRows;
+    use std::sync::atomic::AtomicBool;
+    let (rows, cells, pv, overflow, q1, q2) = sliding_fixture();
+    let rows_count = rows.len();
+    let past_row: [Option<i32>; 28] =
+        std::array::from_fn(|letter| (!letter.is_multiple_of(3)).then_some(letter as i32 - 9));
+    let past = RpsPastRows {
+        row: &past_row,
+        concat_length: rows_count as i32 + 2,
+        overran: AtomicBool::new(false),
+    };
+    let kinds = [
+        RpsRows {
+            rows: &rows,
+            length: rows_count,
+            past: None,
+        },
+        RpsRows {
+            rows: &rows,
+            length: rows_count - 5_000,
+            past: None,
+        },
+        RpsRows {
+            rows: &rows,
+            length: rows_count,
+            past: Some(&past),
+        },
+    ];
+    let window = 40;
+    let ncbi_len = diag_array_length(rows_count as i32, window);
+    let fresh_full = || {
+        let mut scratch = RpsWordScratch {
+            diag: RpsDiagTable::new(),
+            buckets: RpsBuckets::new(rows_count, Default::default()),
+        };
+        scratch.diag.reset_for(ncbi_len, window);
+        scratch
+    };
+    let fresh_ring = |len: usize| {
+        let mut scratch = RpsWordScratch::new(Default::default());
+        scratch.prepare_for(rows_count, rows_count as i32, window, len);
+        scratch
+    };
+    for kind in kinds {
+        let params = RpsWordParams {
+            rows: kind,
+            table: RpsTable {
+                cells: &cells,
+                overflow: &overflow,
+                pv: &pv,
+            },
+            window,
+            cutoff: 1,
+            dropoff: 20,
+        };
+        let label = format!("Lc={} past={}", kind.length, kind.past.is_some());
+        let (mut full_on, mut full_off) = (fresh_full(), fresh_full());
+        let (mut ring_on, mut ring_off) = (fresh_ring(q2.len()), fresh_ring(q2.len()));
+        for query in [&q1[..], &q2[..], &q1[..]] {
+            for (on, off, path) in [
+                (&mut full_on, &mut full_off, "full"),
+                (&mut ring_on, &mut ring_off, "ring"),
+            ] {
+                let (mut on_hits, mut off_hits) = (Vec::new(), Vec::new());
+                word_finder_with::<true>(&params, on, query, &mut on_hits);
+                word_finder_with::<false>(&params, off, query, &mut off_hits);
+                assert!(!on_hits.is_empty(), "{path} {label}");
+                assert_eq!(on_hits, off_hits, "{path} {label}");
+            }
+            let ring_len = bucket_ring_length(query.len()) as usize;
+            let (mut mp_on, mut mp_off) = (fresh_ring(query.len()), fresh_ring(query.len()));
+            let (mut on_hits, mut off_hits) = (Vec::new(), Vec::new());
+            run_sliding_multipass::<true, true>(
+                &params,
+                &mut mp_on,
+                query,
+                ring_len,
+                50,
+                &mut on_hits,
+            );
+            run_sliding_multipass::<true, false>(
+                &params,
+                &mut mp_off,
+                query,
+                ring_len,
+                50,
+                &mut off_hits,
+            );
+            assert!(!on_hits.is_empty(), "multipass {label}");
+            assert_eq!(on_hits, off_hits, "multipass {label}");
         }
     }
 }

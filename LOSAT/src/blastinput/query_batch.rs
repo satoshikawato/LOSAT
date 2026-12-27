@@ -1667,8 +1667,8 @@ impl SubjectFinds {
 #[derive(Debug)]
 pub(crate) struct RefusedFind {
     /// The found query's number in the batch's scope (its input record, skipped ones too; of
-    /// several queries, the first one's); `None` for a find of none numbered, which stops at the
-    /// first batch.
+    /// several queries, the first one's; of a deferred record, the later query's with its id);
+    /// `None` for a find of none numbered, which stops at the first batch.
     pub(crate) query: Option<usize>,
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).
     pub(crate) error: anyhow::Error,

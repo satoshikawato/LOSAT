@@ -2038,8 +2038,8 @@ impl SubjectFound {
 /// (`query_batch::SubjectFinds::resolve`, for the run's reports `outputs`): `None` where no read
 /// met such a record (`IdScope::differs`, an ordinary run), no batch is searched or no record is
 /// found. The `-subject` scope is the run's (`QueryScopeSpan::Run`), and the run reads its queries
-/// before it searches: a refused find stops the run at the batch of its found query
-/// (`QueryBatches::resolve_run_finds`).
+/// before it searches: a refused find stops the run at the batch of its found query, or of the
+/// later query with the record's id (`QueryBatches::resolve_run_finds`).
 #[cold]
 #[inline(never)]
 fn resolve_subject_finds(

@@ -8367,7 +8367,7 @@ pub fn rank_own_bioseq_in_hit(
     let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
         (Some(shown), Some(own)) => match (shown.hit, own.hit) {
-            (None, None) => !joins_as_copy(shown, own),
+            (None, None) => shown.alignment_id != own.alignment_id || !joins_as_copy(shown, own),
             (Some(_), Some(_)) => true,
             _ => false,
         },

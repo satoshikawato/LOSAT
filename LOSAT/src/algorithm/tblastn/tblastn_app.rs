@@ -10,6 +10,7 @@ use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
 use super::stage_d_pipeline::{ReadFails, SetupEngineError};
+use super::stage_d_results::KappaResultHitList;
 use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{render, ShownSubjects};
 use super::x_subject_store::SubjectLetters;
@@ -3386,6 +3387,7 @@ fn search(
             let xml_end = xml_scope.then_some(input.end);
             scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
         };
+        let seen = query_bioseqs.numbered_from(0);
         // A batch whose prefetch loads a subject whose lookup fails on a file stops the run in
         // its prefetch (`database::prefetch_stop`): as a batch that a database file failed, it is
         // not reported, nor are the batches after it; its error is made after the prefetches of
@@ -3404,7 +3406,7 @@ fn search(
                 &spans,
                 (prefetch, resolved.gapped, pssm.is_some()),
                 &batch_scope,
-                query_bioseqs.numbered_from(0),
+                seen,
             )
             .filter(|(span, _)| {
                 failed
@@ -3443,7 +3445,7 @@ fn search(
             call: (outputs.other_outfmts, resolved.html.is_some()),
             pairwise: pairwise_reading(&resolved, &outputs.formats),
             gapped: resolved.gapped,
-            seen: query_bioseqs.numbered_from(0),
+            seen,
         };
         let titled = (database, &titles, reading, pssm.is_some());
         if let Some(stop) = super::database::title_stop(titled, &results, &spans, failed_at)? {
@@ -3646,11 +3648,9 @@ fn search(
                     pairwise_reading(&resolved, &outputs.formats),
                     taxdb_found,
                 );
-                let rows_open =
-                    |hitlists: (usize, &[super::stage_d_results::KappaResultHitList]),
-                     stop_on_throw| {
-                        database.open_for_rows(reported, hitlists, row_lookups, stop_on_throw)
-                    };
+                let rows_open = |hitlists: (usize, &[KappaResultHitList]), stop_on_throw| {
+                    database.open_for_rows(reported, hitlists, row_lookups, stop_on_throw)
+                };
                 // The batch whose loads the loop makes: its refusal where NCBI crashes ends the
                 // run there, after the reports of the batches before (`shared::batch_loads_error`,
                 // `load_stop`).
@@ -3731,12 +3731,7 @@ fn search(
                                         xml_cuts,
                                     ),
                                     hitlists,
-                                    &prefetch_queries(
-                                        Some(reported),
-                                        span,
-                                        &scope,
-                                        query_bioseqs.numbered_from(0),
-                                    )
+                                    &prefetch_queries(Some(reported), span, &scope, seen)
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3769,7 +3764,7 @@ fn search(
                                 if !reaches(query) {
                                     break;
                                 }
-                                let shown = std::slice::from_ref(hitlist);
+                                let shown = (query, std::slice::from_ref(hitlist));
                                 if hitlist
                                     .lists()
                                     .iter()
@@ -3793,15 +3788,12 @@ fn search(
                                             )?,
                                         );
                                     } else {
-                                        let messages = database.prefetch_messages(
-                                            reported,
-                                            (query, shown),
-                                            rows,
-                                        )?;
+                                        let messages =
+                                            database.prefetch_messages(reported, shown, rows)?;
                                         query_warning_lines[query].extend(messages);
                                     }
                                 }
-                                rows_open((query, shown), ends_on_throw)?;
+                                rows_open(shown, ends_on_throw)?;
                             }
                         }
                         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275
@@ -3853,18 +3845,12 @@ fn search(
                     .map(|(_, posts)| posts)
             };
             let xml_before = xml_cuts.reports_before(subject_reads.queries(), &prefetched);
-            let scope = || batch_scope(&span);
             let error = database.prefetch_stop_error(
                 reported.as_ref(),
                 prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),
                 &subjects,
-                &prefetch_queries(
-                    reported.as_ref(),
-                    &span,
-                    &scope,
-                    query_bioseqs.numbered_from(0),
-                )
-                .after_xml_reports(xml_before.as_ref()),
+                &prefetch_queries(reported.as_ref(), &span, &|| batch_scope(&span), seen)
+                    .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => {
@@ -3965,7 +3951,7 @@ fn search(
                     reported,
                     oids: database.oid_map(),
                     hard_masked,
-                    seen: query_bioseqs.numbered_from(0),
+                    seen,
                 },
             ),
             _ => (
@@ -3974,7 +3960,7 @@ fn search(
                 ShownSubjects::Fasta {
                     path: subject_path.expect("a search of -subject has its path"),
                     parsed: &records_parsed,
-                    seen: query_bioseqs.numbered_from(0),
+                    seen,
                     listing: &listing,
                 },
             ),

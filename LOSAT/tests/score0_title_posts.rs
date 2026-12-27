@@ -879,37 +879,54 @@ fn a_title_that_no_load_reads_is_not_refused() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A search whose scope finds the queries' ids (`-parse_deflines`): the program, its options, the
+/// letters of the other subjects and of x1, and those of the query that x1 meets with score 0
+/// alone, of the other query and of the subject that this one aligns.
+type Scoped = (
+    &'static str,
+    &'static [&'static str],
+    (&'static str, &'static str),
+    (&'static str, &'static str, &'static str),
+);
+const SCOPED_BLASTN: Scoped = (
+    "blastn",
+    &[
+        "-task",
+        "blastn",
+        "-evalue",
+        "1e6",
+        "-dust",
+        "no",
+        "-parse_deflines",
+    ],
+    ("GG", HALF_N),
+    (STORED, Z, Z),
+);
+const SCOPED_BLASTP: Scoped = (
+    "blastp",
+    &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
+    ("GG", "GGGGGSGGGGKKIHGLDDDG"),
+    ("GGGGAGGGGGGDIV", "HCDWNNHCWKDE", "HCDWNNHCWKDE"),
+);
+const SCOPED_TBLASTN: Scoped = (
+    "tblastn",
+    &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
+    ("NNN", "GGTGGTGGTGGTGGTTCGGGAAGAACCACGGTCTG"),
+    (
+        "GGGGGA",
+        "HCDWNNHCWKDEWWHC",
+        "CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT",
+    ),
+);
+
 // A subject that the batch's scope finds as a query (Q2, by `-parse_deflines`) loads nothing: not
 // the slot of the sequence that its lookup gives (`slot`: 1 post), nor that one's title (`title`:
 // none). NCBI 2.17.0 on 2026-12-27.
 #[test]
 fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    for (program, options, zero, x1, aligned) in [
-        (
-            "blastn",
-            &[
-                "-task",
-                "blastn",
-                "-evalue",
-                "1e6",
-                "-dust",
-                "no",
-                "-parse_deflines",
-            ][..],
-            STORED,
-            HALF_N,
-            Z,
-        ),
-        (
-            "blastp",
-            &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
-            "GGGGAGGGGGGDIV",
-            "GGGGGSGGGGKKIHGLDDDG",
-            "HCDWNNHCWKDE",
-        ),
-    ] {
-        let mut list = subjects("GG", (ZERO, x1), (CLEAN, "GG"));
+    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN, SCOPED_BLASTP] {
+        let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
         list[257].0 = format!("Q2 {CLEAN}");
         let mut case = Case {
             program,
@@ -917,14 +934,14 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
             outfmt: "6",
             environment: &[],
             subjects: list,
-            queries: vec![zero.into(), aligned.into(), zero.into()],
+            queries: vec![zero.into(), query.into(), zero.into()],
         };
-        let second = [own("y0 f", "GG"), own("Q2 cleanD", aligned)];
+        let second = [own("y0 f", filler), own("Q2 cleanD", aligned)];
         let posts = |count| (count, 17, "zeroQ?QZP");
         let name = format!("found_slot_{program}");
         check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(1), None);
-        case.subjects = vec![own("x0 f", "GG"), own("Q2 zeroQZQZP", "GG")];
-        case.queries = vec!["GG".into(), aligned.into()];
+        case.subjects = vec![own("x0 f", filler), own("Q2 zeroQZQZP", filler)];
+        case.queries = vec![filler.into(), query.into()];
         let name = format!("found_title_{program}");
         check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(0), None);
     }
@@ -938,37 +955,27 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
 #[test]
 fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    let blastn = (
-        "blastn",
-        &[
-            "-task",
-            "blastn",
-            "-evalue",
-            "1e6",
-            "-dust",
-            "no",
-            "-parse_deflines",
-        ][..],
-        ("GG", HALF_N),
-        (STORED, Z, Z),
-    );
-    let tblastn = (
-        "tblastn",
-        &["-evalue", "1e4", "-seg", "no", "-parse_deflines"][..],
-        ("NNN", "GGTGGTGGTGGTGGTTCGGGAAGAACCACGGTCTG"),
-        (
-            "GGGGGA",
-            "HCDWNNHCWKDEWWHC",
-            "CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT",
-        ),
-    );
     const LIMIT_1: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "1")];
     const ROWS: &str = "6 qseqid";
     for (cell, search, id, outfmt, environment, rows) in [
-        ("found", tblastn, "Q2", ROWS, &[][..], &["Q2"][..]),
-        ("earlier", blastn, "Q1", "5", &[], &[]),
-        ("two_rows", blastn, "dup", ROWS, LIMIT_1, &["Q2", "Q2"]),
-        ("two_rows", tblastn, "dup", ROWS, LIMIT_1, &["Q2", "Q2"]),
+        ("found", SCOPED_TBLASTN, "Q2", ROWS, &[][..], &["Q2"][..]),
+        ("earlier", SCOPED_BLASTN, "Q1", "5", &[], &[]),
+        (
+            "two_rows",
+            SCOPED_BLASTN,
+            "dup",
+            ROWS,
+            LIMIT_1,
+            &["Q2", "Q2"],
+        ),
+        (
+            "two_rows",
+            SCOPED_TBLASTN,
+            "dup",
+            ROWS,
+            LIMIT_1,
+            &["Q2", "Q2"],
+        ),
     ] {
         let (program, options, (filler, x1), (zero, query, aligned)) = search;
         let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
@@ -985,6 +992,32 @@ fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
         let second = [own("y0 f", first), own(&format!("{id} cleanD"), aligned)];
         let name = format!("{cell}_{program}");
         check_two_volumes(&name, &case, &second, rows, (1, 17, "zeroQ?QZP"), None);
+    }
+}
+
+// The scope finds Q1's subject, so its batch loads nothing and NCBI's data source holds nothing of
+// it: Q3's batch, whose scope is of Q3 alone, loads the sequence that its lookup gives, x257 of x1's
+// slot, and x1's title posts for Q2 and again for Q4. NCBI 2.17.0 on 2026-12-27: 2 posts.
+#[test]
+fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    for (program, options, (filler, x1), (zero, query, aligned)) in
+        [SCOPED_BLASTN, SCOPED_BLASTP, SCOPED_TBLASTN]
+    {
+        let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
+        list[257].0 = format!("Q1 {CLEAN}");
+        let case = Case {
+            program,
+            options,
+            outfmt: "6 qseqid",
+            environment: &[],
+            subjects: list,
+            queries: vec![query.into(), zero.into(), query.into(), zero.into()],
+        };
+        let second = [own("y0 f", filler), own("Q1 cleanD", aligned)];
+        let name = format!("found_first_{program}");
+        let posts = (2, 17, "zeroQ?QZP");
+        check_two_volumes(&name, &case, &second, &["Q1", "Q3"], posts, None);
     }
 }
 

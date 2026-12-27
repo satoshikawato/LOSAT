@@ -191,3 +191,68 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
         "calls {calls}, fenced {fenced}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:254-258, 276
+// A hard range that ends past the subject's letters, in its last packed byte: its chunk is as long
+// as the range, so the chunk's copy that an alignment past the window reads holds the range's
+// letters (a copy of the subject's letters alone is too short for `right_of`, a panic).
+#[test]
+fn score_only_of_a_hard_chunk_reads_the_letters_past_the_subject() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let text: Vec<u8> = (0..2504)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            b"ACGT"[(state % 4) as usize]
+        })
+        .collect();
+    let packed = encode_subject_ncbi2na_packed(&text);
+    let codes = x_unpack_ncbi2na(&packed, 2504);
+    // A deletion past the middle keeps the greedy band wide enough to read on to the end.
+    let mut query = codes.clone();
+    query.remove(1250);
+    let context = ContextQuery {
+        buf: &query,
+        start: 0,
+        len: query.len() as i32,
+    };
+    // The stored bytes of a subject of 2,501 to 2,503 letters.
+    let packed = &packed[..626];
+    for right in 2502..=2504 {
+        let subject = XPrelimSubject::new(true);
+        let chunk_copy = XPrelimChunkCopy::new(packed);
+        let fences = x_fence::x_fence_count();
+        let got = subject.score_only(
+            &chunk_copy,
+            0,
+            right,
+            (100, 200),
+            context,
+            150,
+            150,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut GreedyAlignScratch::new(),
+        );
+        assert_ne!(x_fence::x_fence_count(), fences, "the window is left");
+        let want = x_greedy_gapped_alignment_score_only(
+            &codes,
+            context,
+            right,
+            150,
+            150,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut GreedyAlignScratch::new(),
+        );
+        assert!(want.is_some());
+        assert_eq!(got, want, "range to {right}");
+    }
+}

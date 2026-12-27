@@ -193,6 +193,13 @@ impl LoadedIndex {
             (at, oid.wrapping_sub(self.volumes[at].start_oid))
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
+    /// Whether the sequence of OID `oid` is in an index volume (`check_oid` is not
+    /// `eNotIndexed`): it has the indexed word finder, which reads no scan range, else the scan.
+    pub(crate) fn covers(&self, oid: u32) -> bool {
+        self.volumes[self.locate(oid).0].has_index
+    }
 }
 
 /// A corrupt index volume: a list or an offset that points outside the volume's sections (NCBI

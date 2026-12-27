@@ -833,7 +833,6 @@ fn seed_of_pair<O: SeedOut>(
     let two_stage = x.two_stage;
     let lut_word_length = two_stage.lut_word_length();
     let word_length = two_stage.word_length();
-    let s_len = x.s_len;
     let search_seq_packed = x.search_seq_packed;
     let encoded_query_concat_blastna_with_sentinels = x.encoded_query_concat_blastna_with_sentinels;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
@@ -842,7 +841,7 @@ fn seed_of_pair<O: SeedOut>(
     let q_context_start = ctx.query_offset as usize;
     let q_context_end = q_context_start + ctx.len;
 
-    if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+    if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_range {
         return;
     }
 
@@ -1042,7 +1041,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(

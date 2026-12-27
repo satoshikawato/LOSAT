@@ -513,6 +513,13 @@ fn choose_na_lookup_table(
     (lut_kind, lut_width)
 }
 
+/// The narrowest lookup word that a query batch of the word size `word_size` (at least 4, no
+/// discontiguous template) can get: `choose_na_lookup_table`'s width never falls as the table's
+/// entries grow.
+pub(crate) fn narrowest_lookup_word(word_size: usize) -> usize {
+    choose_na_lookup_table(word_size, 0, 0, false).1
+}
+
 /// Finalize task configuration with query-dependent parameters.
 /// Must be called after queries are loaded to enable adaptive lookup table selection.
 ///

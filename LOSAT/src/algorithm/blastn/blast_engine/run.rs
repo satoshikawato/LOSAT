@@ -658,10 +658,13 @@ impl SubjectChunk {
     /// reads it and takes 0 of its letters (`SmallNaWord::extend_aligned_one_byte`, extension.rs),
     /// the scans' whole rounds read it where it is there (bounded by the slice's length, its
     /// letters shifted out: `x_whole_rounds`). For the subject's last chunk the byte is the stored
-    /// last byte, so the cut is the whole tail as before. A range ends past the chunk only for an
-    /// inverted stored `-db_soft_mask` mask (start after end) across the chunk's end, which
-    /// `cut_soft_ranges` does not clip (only the last range is): the scan then reads the next
-    /// chunk's letters to that end, as NCBI's pointer does.
+    /// last byte, so the cut is the whole tail as before. A range of a chunk ends past it only for
+    /// stored `-db_soft_mask` masks. In a subject of one chunk, whose ranges are not cut, and in a
+    /// longer one's last chunk it can end past the sequence, inside its last stored byte
+    /// (`core::subject_split::clip_to_packed`), which the cut holds. Before that an inverted mask
+    /// (start after end) can put one across the chunk's end, as `cut_soft_ranges` clips the last
+    /// range only; a search that would scan it is refused (`blastinput::db_mask::first_past_scan`),
+    /// and the cut would hold its letters too. A hard range is its chunk.
     ///
     /// Returned as the stored bytes `[start, end)` of the subject (`stored`: its number of stored
     /// bytes, or the end of those held). A debug build cuts every chunk's letters to it
@@ -1326,7 +1329,8 @@ fn scan_subject_kmers_range_mb_any<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || !(9..=12).contains(&lut_word_length) {
+    // (as `scan_subject_kmers_range`: a masked subject's range can end past its length)
+    if (!subject_masked && subject_len < lut_word_length) || !(9..=12).contains(&lut_word_length) {
         return;
     }
 
@@ -2537,10 +2541,12 @@ fn scan_subject_kmers_range<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || lut_word_length == 0 {
+    // (a masked subject's range can end in the last packed byte's letters past its length; its
+    // caller gives ranges inside the packed letters)
+    if lut_word_length == 0 || start > end {
         return;
     }
-    if start > end || start + lut_word_length > subject_len {
+    if !subject_masked && start + lut_word_length > subject_len {
         return;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:165-176
@@ -8247,12 +8253,20 @@ fn search_after_formatter(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1625-1633
         // The words that the scan reads: the discontiguous template's, else the word size.
         let template_length = super::super::coordination::determine_template(&args).1;
-        let scanned_word = if template_length > 0 {
-            usize::from(template_length)
+        let (scanned_word, lead) = if template_length > 0 {
+            (usize::from(template_length), 0)
         } else {
-            super::super::coordination::determine_effective_word_size(&args)
+            let word = super::super::coordination::determine_effective_word_size(&args);
+            let narrowest = super::super::coordination::narrowest_lookup_word(word);
+            (word, word - narrowest)
         };
-        database.check_mask_limits(mask, scanned_word)?;
+        let scan = crate::blastinput::db_mask::HardScan::Nucleotide {
+            scanned_word,
+            lead,
+            ungapped: args.ungapped,
+            window: super::super::coordination::determine_window_size(&args),
+        };
+        database.check_mask_limits(mask, scan, args.megablast_index_loaded.as_deref())?;
     }
     app::check_search_environment(
         args.app().name(),
@@ -13025,6 +13039,7 @@ fn read_db_seq_ranges(
             block,
             s_idx as u32,
             algo_id,
+            kind,
             s_len_full,
             &mut subject_scratch.db_masks,
             &mut ranges,
@@ -13854,6 +13869,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )?,
         _ => None,
     };
+    // A soft range that starts before its sequence is searched where this batch's (or query
+    // chunk's) lookup word is short enough; the refusal comes after the reports of the batches
+    // before (`after_batch_reports`).
+    if any_valid_context && split_prelim_lists.is_none() {
+        if let Some(mask) = args.db_mask_resolved.as_ref() {
+            mask.check_batch_scan(
+                config.effective_word_size,
+                config.lut_word_length,
+                args.app().name(),
+            )
+            .map_err(after_batch_reports)?;
+        }
+    }
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.
@@ -14180,10 +14208,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let trace_batch = traceback_subject::TraceBatch {
         // A batch split into query chunks traces what its chunks' indexed searches kept. (With
         // an index of only some volumes this is 1 for every subject: the traceback sees only
-        // subjects with kept HSPs, and a scanned subject shorter than a word has none.)
+        // subjects with kept HSPs, and a scanned subject shorter than a word has none, but with a
+        // database mask.)
         shortest_subject: prelim_subject::shortest_subject(
             effective_word_size,
-            args.megablast_index_loaded.is_some(),
+            args.megablast_index_loaded.is_some() || args.db_mask_resolved.is_some(),
         ),
         encoded_queries_blastna: &encoded_queries_blastna,
         encoded_queries_nomask,

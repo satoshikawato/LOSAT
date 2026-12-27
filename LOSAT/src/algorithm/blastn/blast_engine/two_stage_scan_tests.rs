@@ -172,7 +172,7 @@ const TILE: usize = X_TILE;
 /// runs, so the offset pairs and their order are the same: tables of 4^11 and 4^12 cells (most cells
 /// empty and many filled), each scan kind of their steps (the Any scanner of a masked subject among
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
-/// at the subject's end), subjects of no word, a few words (the ring never fills) and of word counts
+/// at the subject's end, one past it), subjects of no word, a few words (the ring never fills) and of word counts
 /// that end inside a tile, most of them with words of empty cells while the ring fills; every word
 /// scanned is counted once. Each random subject has
 /// more words with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
@@ -197,6 +197,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
         (12, &[28, 24], 900_000),
     ];
     let mut checked = 0usize;
+    let mut past_end = 0usize;
     for &(lut, word_lengths, q_len) in &tables {
         let query = dna(q_len, &mut below);
         let blastna = encode_iupac_to_blastna(&query);
@@ -268,6 +269,12 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     if ranges.is_empty() {
                         ranges.push((0, s_len as i32));
                     }
+                    if case % 4 == 1 {
+                        // the last range ends past the sequence, at the end of its last packed byte
+                        let end = packed.len() * COMPRESSION_RATIO;
+                        ranges.last_mut().expect("a range").1 = end as i32;
+                        past_end += usize::from(end > s_len);
+                    }
                     ranges
                 } else {
                     vec![(0i32, s_len as i32)]
@@ -325,6 +332,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
         }
     }
     assert!(checked > 10_000);
+    assert!(past_end > 0);
 }
 
 /// LOSAT_X_BNSCANTILE: the tile scan hands over exactly the words of non-empty cells, at their

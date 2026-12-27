@@ -1319,15 +1319,13 @@ pub(super) fn print_object(
         let table_hits = if matrix_only { 0 } else { num_descriptions };
         let mut read_hits = ReadHits::of_query(
             &alignments[set.clone()],
-            ungapped && !set.is_empty(),
+            (ungapped && !set.is_empty(), formatting.html),
             (sort, prefetched),
             tblastx,
             (shown_hits, unread_from),
             (table_hits, formatting.counts.num_alignments),
         );
-        if let Err(error) =
-            read_hits.load_in_order(&mut subjects, (inputs, &scope), formatting.html)
-        {
+        if let Err(error) = read_hits.load_in_order(&mut subjects, (inputs, &scope)) {
             catch_up_tables!(0);
             return Err(error);
         }
@@ -7985,6 +7983,8 @@ struct ReadHits<'a> {
     order: Option<LookupOrder<'a>>,
     /// Whether `load_in_order` looked the ids up in that order: before the plan's reads.
     in_order: bool,
+    /// Whether the report is `-html`'s, which ends at a throw in the description table.
+    html: bool,
     /// The second lookups of the description lines that `load_in_order` made, by the Seq-align
     /// that starts each hit (ascending).
     titles: Vec<(usize, HitTitle)>,
@@ -8073,13 +8073,13 @@ impl<'a> LookupOrder<'a> {
 
 impl<'a> ReadHits<'a> {
     /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
-    /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
+    /// `set`, `ungapped`; `html`: of a report under `-html`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
     /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
     /// order, or without a sort those before `unread_from`; `counts`: the hits of the
     /// description table (0 where none runs) and of the alignments, for the order of the lookups.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'a>],
-        ungapped: bool,
+        (ungapped, html): (bool, bool),
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
         (shown, unread_from): (usize, usize),
@@ -8098,6 +8098,7 @@ impl<'a> ReadHits<'a> {
             unread_from,
             order,
             in_order: false,
+            html,
             titles: Vec::new(),
             thrown: FxHashMap::default(),
         }
@@ -8106,13 +8107,12 @@ impl<'a> ReadHits<'a> {
     /// Looks the ids of the hits up in NCBI's order where the plan's can differ (`order`), before
     /// the plan reads the Seq-aligns, whose lookups then find them (`Subjects::index_of`). An id
     /// whose lookup throws can find a sequence at a later read (`thrown`): refused where the table
-    /// meets the throw of a Seq-align whose subject the display then finds, but under `-html`
-    /// (`html`), where that throw ends the report.
+    /// meets the throw of a Seq-align whose subject the display then finds, but under `-html`,
+    /// where that throw ends the report.
     fn load_in_order<'db>(
         &mut self,
         subjects: &mut Subjects<'db>,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
-        html: bool,
     ) -> Result<()> {
         let Some(order) = self.order.take() else {
             return Ok(());
@@ -8141,7 +8141,7 @@ impl<'a> ReadHits<'a> {
         for reads in self.thrown.values_mut() {
             // Each Seq-align's read by the table stays before the display's.
             reads.sort_by_key(|&(at, _)| at);
-            let ends = |index: usize| html && subjects.sources[index].load_throws().is_some();
+            let ends = |index: usize| self.html && subjects.sources[index].load_throws().is_some();
             let apart = |pair: &[(usize, usize)]| {
                 pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 && !ends(pair[0].1)
             };

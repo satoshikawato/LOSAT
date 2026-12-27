@@ -1242,8 +1242,8 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     // The second id in a report where NCBI's order of loads decides, which LOSAT does not follow:
     // only the row's own query id loads its sequence (`pigl_rowac_*`); the description table reads
-    // the id before a later hit's load gives it to the alignments, or a sort puts that hit first
-    // (`pigl_late_*`).
+    // the id before a later hit's load gives it to the alignments (`pigl_late_0_fmt0`; a sort that
+    // puts that hit first is NCBI's report, `pigl_late_0_sh3`).
     RefusedRow {
         program: "blast_formatter",
         name: "pigl_rowac_fmt0",
@@ -1268,17 +1268,9 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
     },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_late_0_sh3",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`),
-    // `-sorthits`' (`pigl_unr_*`, `pigl_axs_*`); and with more descriptions than alignments
-    // (`pigl_axl_*`).
+    // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`); where
+    // `-sorthits` puts it before the hit whose load gives it to the alignments (`pigl_unr_*`); and
+    // with more descriptions than alignments (`pigl_axl_*`).
     RefusedRow {
         program: "blast_formatter",
         name: "pigl_sam_ac_0_17",
@@ -1298,14 +1290,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     RefusedRow {
         program: "blast_formatter",
         name: "pigl_unr_0_sh3",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_axs_0_sh1",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

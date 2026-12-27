@@ -510,7 +510,10 @@ impl RowPlan {
     /// table does not have (`GetTransTable`), or whose letters past its sequence's end (the
     /// query's and the subject's lengths) leave a segment without whole codons
     /// (`TranslateNAToAA`). Read before any byte (the driver's pre-pass, row 0 then row 1, each
-    /// after its Bioseq's letters), on the rows' lengths alone.
+    /// after its Bioseq's letters), on the rows' lengths alone. (Inlined: read twice per row of a
+    /// table that reads letters, most of which have no row of width 3; the translation itself is
+    /// `risky_translation_stop`'s.)
+    #[inline(always)]
     pub(crate) fn translation_stop(
         &self,
         ctx: &RowContext<'_>,
@@ -534,19 +537,34 @@ impl RowPlan {
         if !risky {
             return Ok(None);
         }
-        let denseg = pair_denseg(ds);
-        let mut buffers = MapBuffers::default();
-        let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
-        let mut codes = [None; 2];
-        codes[row] = code.flatten();
-        let counted = LengthsOnly {
-            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-            codes,
-        };
-        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
-            Ok(_) => Ok(None),
-            Err(error) => translation_exception(&error, row, ctx).map(Some),
-        }
+        risky_translation_stop(ds, ctx, row, code.flatten())
+    }
+}
+
+/// [`RowPlan::translation_stop`] of the row `row` of `ds` of the genetic code `code` (`None`: not
+/// in NCBI's table) where its translation may throw: NCBI's exception, `None` where it does not.
+/// Out of line: no row that translates whole codons of a known code comes here.
+#[cold]
+#[inline(never)]
+fn risky_translation_stop(
+    ds: &PairDenseg,
+    ctx: &RowContext<'_>,
+    row: usize,
+    code: Option<DisplayCode>,
+) -> Result<Option<NcbiException>, ReadStop> {
+    let lengths = [ctx.query_length, ctx.subject_length];
+    let denseg = pair_denseg(ds);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
+    let mut codes = [None; 2];
+    codes[row] = code;
+    let counted = LengthsOnly {
+        sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
+        codes,
+    };
+    match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
+        Ok(_) => Ok(None),
+        Err(error) => translation_exception(&error, row, ctx).map(Some),
     }
 }
 

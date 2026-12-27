@@ -69,7 +69,7 @@ use super::super::lookup::{x_dc_csr, x_mb_lut_keep};
 use super::super::pairwise::{pairwise_hits, pairwise_windows, DisplayMasks, Rows as PairwiseRows};
 use super::super::query_split::{
     masked_before_part, restrict_masks, restrict_masks_with_letter_before, split_query_batch,
-    splits, ChunkQuery, ChunkStep, QueryChunk, SplitBatchSteps, SplitSizes,
+    splits, ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
 };
 use super::super::repeat_filter::MasksOutside;
 use super::super::scoring::{check_losat_limits, check_scoring_options, ContextKarlin};
@@ -9563,17 +9563,54 @@ fn add_batch_to_scopes<'a>(
 /// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+/// where its search made the request, `request_search_oids`; none after;
+/// `common::database::batch_search_start`). None for a prepared subject set.
 fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
     match source {
         SubjectSource::Database(database) => {
-            crate::algorithm::common::database::batch_search_start(
-                &database.db,
-                searched.as_ref().map_or(true, |batch| batch.searched),
-            )
+            use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+            match searched {
+                Ok(batch) => batch_search_start(&database.db, batch.searched),
+                Err(_) => failed_search_posts(&database.db),
+            }
         }
         SubjectSource::Prepared(_) => Posts::new(),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
+/// The search's first request of the database's OIDs (`GetNextOIDChunk`), after the batch's
+/// set-up, where the search reads its first subject: NCBI builds its OID list there
+/// (`SeqDb::set_up_search_oid_list`), so a batch that fails from there on has the lines of the
+/// alias files' id lists before its error (`batch_search_start`), and one whose set-up fails
+/// has none (NCBI 2.17.0, probe `bn.nsh` of line DBID dlz-alias-sl: the average subject length).
+/// Nothing for a prepared subject set. Out of line: a call per batch, and no code of it in the
+/// very large functions that search a batch.
+#[inline(never)]
+fn request_search_oids(subjects: SubjectSource<'_>) {
+    if let SubjectSource::Database(database) = subjects {
+        database.db.set_up_search_oid_list();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171
+/// Whether the search of a chunk of a negative CHUNK_SIZE (`search_query_batch_inner`) would read
+/// its first subject: a subject in hand and a sequence file that can be read. The search's first
+/// request of OIDs (`request_search_oids`) is made then, before LOSAT's refusal
+/// (`query_split::negative_split_refusal`, decision D13 of PD-LOSAT-NCBI-DEFECTS). Out of line, as
+/// that request.
+#[cold]
+#[inline(never)]
+fn negative_split_reads(subjects: SubjectSource<'_>) -> bool {
+    let reads = subjects.num_subjects() > 0
+        && match subjects {
+            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
+            SubjectSource::Prepared(_) => true,
+        };
+    if reads {
+        request_search_oids(subjects);
+    }
+    reads
 }
 
 /// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
@@ -13248,6 +13285,11 @@ fn run_chunk_split_steps(
             Ok(false)
         }
         Ok(ChunkStep::End) => {
+            // The search's first read of a sequence fails after its request of OIDs; the
+            // setup's read of OID 0's length before it.
+            if context_statistics::split_read_fails(subjects) == Some(ReadFails::Search) {
+                request_search_oids(subjects);
+            }
             let error = context_statistics::split_read_error(subjects)
                 .expect("ChunkStep::End is returned only when a database read fails");
             Err(database_search_error(
@@ -13262,6 +13304,7 @@ fn run_chunk_split_steps(
             if setup_only {
                 return Err(SetUpOnly(true).into());
             }
+            request_search_oids(subjects);
             steps.before_search(subjects.num_subjects() > 0)?;
             Ok(true)
         }
@@ -13696,14 +13739,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // a sequence file that cannot be read fails the search at its first read
     // (`SubjectPasses::prelim_pass`): NCBI's report or error stays.
     if let BatchStage::ChunkPrelim { .. } = stage {
-        let readable = |subjects: SubjectSource<'_>| match subjects {
-            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
-            SubjectSource::Prepared(_) => true,
-        };
         if batching.split.negative_chunk_size()
             && any_valid_context
-            && subjects.num_subjects() > 0
-            && readable(subjects)
+            && negative_split_reads(subjects)
         {
             return Err(after_batch_reports(anyhow::Error::msg(
                 crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),

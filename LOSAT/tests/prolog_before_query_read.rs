@@ -843,6 +843,48 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:244
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+/// With `-phi_pattern` the errors of the first batch come in the search's order (`-searchsp`,
+/// subjects of fewer letters than sequences; NCBI 2.17.0 probes `notq_short`, `found_short` and
+/// `nokarlin_short` of line WQA-LOG D35-E1-READERR): the pattern's before the subjects', and a
+/// batch without a Karlin block (gap costs 13, 1) is not searched and meets none, so that LOSAT's
+/// refusal of the PSSM file stays (NCBI: a report without hits, exit status 0, no PSSM file).
+#[test]
+fn the_first_phi_batchs_errors_come_in_the_searchs_order_before_the_pssm_file_refusal() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let kinase = tests.join("fasta/psiblast/tk.faa");
+    let kinase = kinase.to_str().expect("fixture path is UTF-8");
+    let pattern = tests.join("fixtures/phi/ploop.pat");
+    let pattern = pattern.to_str().expect("fixture path is UTF-8");
+    let serpin = fixture("delta/q_serpin.faa");
+    let dir = unique_dir("losat_prolog_before_query_read_phi_order");
+    std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
+    let alias = format!("TITLE t\nDBLIST {}\nLENGTH 10\nNSEQ 86\n", fixture("paja"));
+    std::fs::write(dir.join("short.pal"), alias).expect("write the alias file");
+    let database = dir.join("short");
+    let database = database.to_str().expect("temporary path is UTF-8");
+    let phi = ["-phi_pattern", pattern, "-searchsp", "1000"];
+    let phi = [&TWO_ROUNDS[..], &phi].concat();
+    let unsearched = [&phi[..], &["-gapopen", "13", "-gapextend", "1"]].concat();
+    for (query, extra, status, error) in [
+        (&*serpin, &phi, 3, "was not found in the query."),
+        (kinase, &phi, 3, "The average subject length is too short"),
+        (&*serpin, &unsearched, 3, "was not found in the query."),
+        (kinase, &unsearched, 1, "(dang) is not supported by LOSAT"),
+    ] {
+        let args = run_with_pssm_file("psiblast", (query, database), "dang", extra);
+        let ended = run(&dir, &args, &[]);
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        assert_eq!(ended.status.code(), Some(status), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains(error) && stderr.contains("(dang) is not supported") == (status == 1),
+            "{args:?}: {stderr}"
+        );
+        assert!(!ended.stdout.is_empty(), "{args:?}: the prolog");
+    }
+}
+
 /// The read error of a later batch (here the second record: a batch of `-num_iterations 2` holds one
 /// query) does not come first: NCBI has written the first query's PSSM file by then (it has
 /// alignments; probes `n.ps.goodbad`, `n.dl.goodbad.it2`), so LOSAT's refusal of that file ends the

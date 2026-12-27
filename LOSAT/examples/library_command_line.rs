@@ -228,10 +228,10 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
         (Some(db), _, Some((file, false))) => Inputs::msa_database(Path::new(file), db),
         (Some(db), _, None) => records.database(db).named(query, db),
         (None, Some(subject), Some((file, true))) => {
-            Inputs::pssm(Path::new(file), &records.subject).named(query, subject)
+            records.pssm(Path::new(file)).named(query, subject)
         }
         (None, Some(subject), Some((file, false))) => {
-            Inputs::msa(Path::new(file), &records.subject).named(query, subject)
+            records.msa(Path::new(file)).named(query, subject)
         }
         (None, Some(subject), None) => records.inputs().named(query, subject),
         (None, None, Some((file, true))) if dry_run => Inputs::pssm(Path::new(file), &[]),
@@ -467,10 +467,6 @@ fn web_call(
     if let Commands::Psiblast(psi) = command {
         let mut blastp = psi
             .into_blastp_args()
-            .and_then(|args| {
-                losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                Ok(args)
-            })
             .map_err(|error| Error::Search(error_bytes(&error)))?;
         losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
         command = Commands::Blastp(blastp);

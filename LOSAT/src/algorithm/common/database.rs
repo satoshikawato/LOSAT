@@ -3944,12 +3944,13 @@ impl BatchPrefetch {
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while no TBLASTN report
     /// finds a subject (its call spans the query batches): `TblastnDatabase::open_for_rows` and
     /// `subject_read_texts`, `tblastn::stage_e_report`'s default rows and `stopped_subject`,
-    /// `common::tabular::TabularSubjects::stopped_subject` (with BLASTN's and TBLASTX's) and
-    /// `blast_xml::HitNames::of`. Its owner is whichever of line RG-KB's X7-3 PR-D (which
-    /// produces these programs' finds) and line DBID's dlz-thr-f0 reaches dev second: it passes
-    /// the finds here, to `CallReads::found` and to [`PrefetchQueries::finding`], moves TBLASTN's
-    /// readers to the report's answer, with outfmt 18 rows and the rows `db.thr.tblastn.*`
-    /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
+    /// `common::tabular::TabularSubjects::stopped_subject` (with BLASTN's and TBLASTX's),
+    /// `blast_xml::HitNames::of` and the organism report (`report::tax_report`). Its owner is
+    /// whichever of line RG-KB's X7-3 PR-D (which produces these programs' finds) and line DBID's
+    /// dlz-thr-f0 reaches dev second: it passes the finds here, to `CallReads::found` and to
+    /// [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer, with outfmt 18
+    /// rows and the rows `db.thr.tblastn.*` (`BATCH_SIZE=1`: one batch finds the subject as its
+    /// query, another's lookup throws).
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {

@@ -860,7 +860,7 @@ fn subject_of_gives_joined_bioseqs_their_own_subject() {
 
 // NCBI's alignment display reads the Bioseq of each shown Seq-align's own subject id, and the
 // definition lines of a heading at each hit's first Seq-align only; its description table makes
-// one line of each hit, of its first Seq-align's subject (`shown_runs`, `described_sources`, in
+// one line of each hit, of its first Seq-align's subject (`shown_runs`, `described_runs`, in
 // the one order of the report, `HitOrder`). The join of the runs 0, 1, 2 of ids A, B, A, which
 // `-sorthits 1` sorts to the hits [0, 2] and [1] (`QueryGroup::sorted_reads`,
 // report/x_pairwise_par_tests.rs): run 2 is read in run 0's hit, at no heading, and has no line.
@@ -877,8 +877,8 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
         shown_runs(&pq, &sorted, 1, shown_plainly()),
         vec![(0, true), (2, false)]
     );
-    assert_eq!(described_sources(&pq, &sorted, 3), vec![10, 11]);
-    assert_eq!(described_sources(&pq, &sorted, 1), vec![10]);
+    assert_eq!(described_runs(&pq, &sorted, 3), vec![0, 1]);
+    assert_eq!(described_runs(&pq, &sorted, 1), vec![0]);
     assert_eq!(shown_aligns(&pq, &sorted, 1), vec![0, 2]);
     // Run 0 shows at its Seq-align 1 a second `-subject` Bioseq (subject 2, source 12) whose id
     // matches, which the sort puts first in its hit: the hit's heading and line are that Bioseq's.
@@ -889,7 +889,7 @@ fn shown_hits_read_each_seq_align_by_its_own_subject_and_head_at_its_hits_first(
         shown_runs(&joined, &sorted, 2, shown_plainly()),
         vec![(2, true), (0, false), (1, true)]
     );
-    assert_eq!(described_sources(&joined, &sorted, 2), vec![12, 11]);
+    assert_eq!(described_runs(&joined, &sorted, 2), vec![2, 1]);
     // Unsorted, a run's first Seq-align is its own subject's and heads its hit; the joined Bioseq
     // is read at its own Seq-align.
     assert_eq!(
@@ -1062,6 +1062,11 @@ fn display_starts_tries_again_where_a_bioseq_s_title_cannot_be_made() {
         Err(UnknownEncoding),
     ));
     let (bioseq, query) = (SubjectSource::Bioseq(0), SubjectSource::Query(0));
+    let one = plan_of(vec![0], vec![0], 1, Vec::new());
+    let display_starts = |source: &SubjectSource, shown: &SourceShown, protein, html_throws| {
+        let of = (std::slice::from_ref(source), std::slice::from_ref(shown));
+        display_starts(&one, 0, of, protein, html_throws)
+    };
     assert_eq!(
         display_starts(&bioseq, &titled, false, false),
         HeadingStarts::Once
@@ -3186,7 +3191,7 @@ fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_
         pq.aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         let run = LoaderRun::default();
         note_shown_subjects_read(
-            &[pq],
+            (&[pq], Vec::new()),
             (sort, false, 0),
             (1, PairwiseView::Pairwise, html),
             (skips, &config, true),
@@ -3436,14 +3441,6 @@ fn own_lines_of_two(at: usize) -> OwnLines {
     OwnLines::new(at, set, line("A00001"), &titles, true, shown)
 }
 
-/// The `QueryEnds` of a query whose Seq-aligns `unread` (ascending) outfmt 0 skips.
-fn skipped_aligns(unread: &[usize]) -> QueryEnds {
-    QueryEnds {
-        ends: unread.iter().map(|&i| (i, GroupEnd::Prepare)).collect(),
-        shown: None,
-    }
-}
-
 /// `plan_hit_lists` of a Bioseq with definition lines of its own (`A00001.1` and `A00002.1`; the
 /// Bioseq is `A00001.1`): each heading and description line that the report prints is asked, by
 /// the list or the id of the Seq-align that it reads, and no other.
@@ -3467,9 +3464,9 @@ fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
             let planned = plan_hit_lists(
                 &planned,
                 (&sources, &shown, &own),
-                ((sort, false, descriptions), (alignments, view, false)),
+                ((sort, false, descriptions), (alignments, view, false), &[]),
                 every_hit,
-                &[(0, skipped_aligns(unread))],
+                &[(0, unread.to_vec())],
                 &|_, _| Ok(()),
             );
             planned.err().map(|error| format!("{error:#}"))
@@ -3667,9 +3664,9 @@ fn listed_headings(
     plan_hit_lists(
         &planned,
         (&[source], &shown, &Vec::new()),
-        ((ReportSort::default(), false, 500), (250, view, false)),
+        ((ReportSort::default(), false, 500), (250, view, false), &[]),
         false,
-        &[(0, skipped_aligns(unread))],
+        &[(0, unread.to_vec())],
         &|_, _| Ok(()),
     )?;
     Ok(planned

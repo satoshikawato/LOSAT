@@ -1585,19 +1585,28 @@ pub(super) fn assert_hit_records_as_table(
 /// `pdb|1ABC|`. In `pq6_bib` the first batch hits it (one of each post); in `pq6_ybi` a batch before
 /// loaded it by `gb|AAA00002|` (none). Each format's report and posts are those of NCBI BLAST+
 /// 2.17.0's run of it alone (rows `db.walkf2.<program>.hist.*`), outfmt 0's report and posts those
-/// of LOSAT's run of it alone.
+/// of LOSAT's run of it alone. BLASTN writes the reports of a call of several formats after its last
+/// batch, where LOSAT refuses three of the four (`report::db_subject::ParsedSubject::shown_reason`),
+/// though not a run of the format alone.
 pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, extension: &str) {
+    const SUBJECTS: &str = "6 qseqid sseqid sallseqid stitle slen evalue";
     let database = format!("tests/db_search/kb12i/{database}");
     for (queries, posts) in [("bib", 1), ("ybi", 0)] {
         let query = format!("tests/db_search/kb12i/pq6_{queries}.{extension}");
         let argv = [
             "losat", program, "-query", &query, "-db", &database, "-evalue", "1e-5",
         ];
-        for (later, row) in [
-            ("6 qseqid sseqid sallseqid stitle slen evalue", Some("6s")),
-            ("0", None),
-        ] {
+        for (later, row) in [(SUBJECTS, Some("6s")), ("0", None)] {
             let what = format!("{program}, {queries}, outfmt 8 and {later}");
+            if program == "blastn" && (queries, later) != ("ybi", SUBJECTS) {
+                let (call, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
+                let refusal = call.expect_err(&what);
+                assert!(
+                    refusal.contains(" has the Seq-align id "),
+                    "{what}: {refusal}"
+                );
+                continue;
+            }
             let (refused, receivers) = assert_receivers_as_alone(&argv, &["8", later]);
             assert_eq!(refused, [None, None], "{what}: the call refuses nothing");
             let own = String::from_utf8_lossy(&receivers[1]);
@@ -1605,7 +1614,7 @@ pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, exte
                 assert_eq!(own.matches(post).count(), posts, "{what}: {post}");
             }
             assert!(receivers[0].is_empty(), "{what}: outfmt 8 posts nothing");
-            assert_formats_as_alone(&argv, &[("8", false), (later, true)]);
+            assert_formats_as_alone(&argv, &[("8", false), (later, false)]);
             let (_, sinks, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
             for (sink, row) in sinks.iter().zip([Some("8"), row]) {
                 let Some(row) = row else { continue };

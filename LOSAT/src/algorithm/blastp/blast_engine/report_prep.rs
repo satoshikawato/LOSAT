@@ -1185,7 +1185,7 @@ impl ReportedPrefetch {
 
 /// The records that the reports of a throw answer's formats write (`ReportedPrefetch::records_of`):
 /// for subjects, and for the pairs of a query of some query batches and a subject.
-type RecordsOf<'r> = (
+pub(super) type RecordsOf<'r> = (
     &'r [(usize, crate::report::shown_bioseq::ShownBioseq)],
     &'r [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
 );

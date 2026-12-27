@@ -94,11 +94,16 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
-        let mut setup =
-            RpsVolumeSetup::new(PROGRAM).with_database(database.name(), volumes.volumes.len());
+        let mut setup = RpsVolumeSetup::new(PROGRAM).with_database(
+            database.name(),
+            volumes.volumes.len(),
+            false,
+        );
+        // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
+        // composition-based statistics the `.freq` file too, in NCBI's order.
         for &index in &volumes.order {
             // (NCBI's own error of the files: met again where a batch's search opens them.)
-            let _ = setup.check(&volumes.volumes[index], false)?;
+            let _ = setup.check(&volumes.volumes[index], self.search.requested_cbs > 0)?;
         }
         // The volumes' costs are read for the requests of the archive and of the search strategy only (`handle_sets`;
         // after volume files that failed NCBI's checks, `costs` opens the first volume's again).

@@ -7843,12 +7843,15 @@ pub(crate) fn repeat_search_hits(
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
+    // opens the database (`common::database::restrict_database`). The first repeat search takes the
+    // opening made before the threads started, its error too (`RepeatFilter::open_before_threads`).
+    let opened = filter.take_opening().unwrap_or_else(|| {
+        crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        )
+    });
     let failed = match opened {
         Ok(database) => database.check_alias_values().err(),
         Err(error) => Some(error),
@@ -8318,6 +8321,19 @@ fn search_after_formatter(
     } else {
         args.num_threads
     };
+    // The database of `-filtering_db` opens here, where the threads of the search are about to
+    // start, and the table holds the larger of its room and the room of the search's own database,
+    // whose files are never open with its own in the first query batch
+    // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
+    // without a search (no prolog, below) opens none.
+    if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
+        filter.open_before_threads(match subjects {
+            Subjects::Database(database) => Some((&database.db, mask)),
+            Subjects::Records(_) => None,
+        });
+    }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
         Some(prolog) => run_in_pool(
             args,
@@ -10404,26 +10420,6 @@ fn found_check_database<'a>(
     }
 }
 
-/// What the reports of a run show of the reported database sequences
-/// (`database::parsed_shown`), made once for the run: its batches and reports take it
-/// (`ReportSubjects::parsed`). `handed`: whether the run hands the description table's values
-/// over (`api::local_blast::wants_subject_scores`); such a run joins as outfmt 0 does
-/// (`common::database::joins_hits`).
-fn run_parsed_shown(
-    hits_only: bool,
-    output_formats: &[BlastnOutputFormat],
-    handed: bool,
-) -> crate::algorithm::common::database::ParsedShown {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
-    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
-    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
-    // refusals of what the formatters read applies (line WQA D41).
-    if hits_only {
-        return crate::algorithm::common::database::ParsedShown::default();
-    }
-    database::parsed_shown(output_formats).with_subject_scores(handed)
-}
-
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10461,14 +10457,17 @@ fn run_in_pool(
         SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
     };
     let mut titles = database::DatabaseTitles::new();
-    let parsed_shown = run_parsed_shown(
-        args.hits_only,
-        &output_formats,
-        crate::api::local_blast::wants_subject_scores(
-            outputs.hits.is_some(),
-            outputs.observer.as_deref(),
-        ),
-    );
+    // What the reports show of the reported database sequences (`database::parsed_shown`), made
+    // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
+    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
+    // refusals of what the formatters read applies (line WQA D41).
+    let parsed_shown = if args.hits_only {
+        crate::algorithm::common::database::ParsedShown::default()
+    } else {
+        database::parsed_shown(&output_formats, args.formatting.report_sort())
+    };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
@@ -12333,7 +12332,14 @@ fn write_reports_untimed(
                 &mut hit_lists,
                 letters,
                 (
-                    subjects.parsed,
+                    // A call that hands over the description table's values joins as outfmt 0
+                    // does (`common::database::joins_hits`).
+                    subjects.parsed.with_subject_scores(
+                        crate::api::local_blast::wants_subject_scores(
+                            outputs.hits.is_some(),
+                            outputs.observer.as_deref(),
+                        ),
+                    ),
                     database::prefetch_format(output_formats),
                     &found_writers(output_formats, false),
                 ),

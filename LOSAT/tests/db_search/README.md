@@ -1219,6 +1219,15 @@ comes last, and its id matches the third's: NCBI shows the three as one hit. The
 the report after its prolog, with `-sorthits 0` too (rows `.hs.sp2.0.reject`, `.hs.sh0.sp2.0.reject`). BLASTP's rows
 have `-evalue 1e-10`, which leaves out the chance hits of the random residues: one of them, of the first, would end the
 hit.
+The same three hits without a sort in the other formats (rows `db.sortjoin.<program>.hs.5.reject`, five programs, and
+BLASTP's `.hs.16.reject` and `.hs.6.qcov.reject`): NCBI's XML, XML2 and JSON reports and its `qcovs` compare each
+Seq-align id with that of the hit's first alignment, not with the one before it as outfmt 0 to 4 do. The search finds
+`gb|JHT00001|` first, and the third's id matches it, so NCBI writes one `Hit` with all three. The third is not a copy, so
+LOSAT refuses the report. psiblast and deltablast with outfmt 16 on the so pair (rows
+`db.sortjoin.{psiblast,deltablast}.so.16.reject`) hold each report until the next query's result, and the walk of the
+held reports joins two sequences by their own records, not by the record that NCBI finds for each: LOSAT refuses the
+pair by name, where NCBI writes one `Hit`. psiblast's outfmt 5 holds no report and writes NCBI's one `Hit` (row
+`db.sortjoin.psiblast.so.5`).
 
 Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
 `runend/q_ej*` of `runend/make_runend.py`): LOSAT does not refuse two such records of a query that the run never

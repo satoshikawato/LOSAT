@@ -70,13 +70,20 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   repeats record 1: the reader looks up its Seq-loc id alone, the gi, whatever record holds its other id.
 - Added 2026-12-27 (reviews RVPPOC and RVPPOE), the letters of the `gb|KCW91010.1|` and `lcl|kcb0` records of
   `../x76/kcp.fa` and `kcn.fa`: `subapart` (`qp_subapart.faa`) `gb|X.1|KCNA` with those of `kcb0`, then `gb|X.1|` with
-  its own; `subdisp` (`qp_subdisp.faa`) the same ids with the letters exchanged, against `sgi.faa` (`gi|5|gb|X.1|`,
+  its own; `subdisplong` (`qp_subdisplong.faa`) the same ids with the letters exchanged, and `subdisp`
+  (`qp_subdisp.faa`) with record 2's first 100 letters alone, so that it is the shorter one, against `sgi.faa` (`gi|5|gb|X.1|`,
   `lcl|kcb0`); `giname` (`qp_giname.faa`, `qn_giname.fna`) `gi|77|gb|X.1|NMA`, `gi|77|gb|X.1|`, one title and the same
-  letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`, `emb|X.1|`, `emb|X.1|` (all, letters 1 to 300 and 31 to 240);
-  `types` (`qp_types.faa`) `gb|X.1|` and `gb|X.1|KCNB` with 60 and 120 random letters (Python
-  `random.Random(20261227)`), `emb|X.1|` with its own. With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`,
+  letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`, `emb|X.1|`, `emb|X.1|` (all, letters 1 to 300 and 31 to 240). With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`,
   the masked letters of `dustlate`'s record 2, and `gb|X.1|KCNA`, those of its record 1 with thirty `AT` from letter
   121; `dustrange` (`qn_dustrange.fna`) the records of `dustlate`.
+- Added 2026-12-27 (review RVPPOF), each query file with its `-subject` file of random letters: `subafter`
+  (`qn_subafter.fna`, against `../x76/kcn.fa`) `lcl|a`, letters 1 to 300 of `gb|KCW91010.1|`, then `gb|KCW91010.1|KCNA`
+  and `gb|KCW91010.1|` with 100 and 200 random letters; with `KCW99999.1`: `subdust` (`qn_subdust.fna`,
+  `ssubdust.fna`) `gb|X.1|KCNB`, `gb|X.1|` that ends in thirty `AT`, `gb|X.1|KCNA` for `gi|5|gb|X.1|KCNA`; `subgi`
+  (`qn_subgi.fna`, `ssubgi.fna`) `gi|77|gb|X.1|NMA` and `gi|77|gb|X.1|` with other titles and letters, and a query that
+  finds the record; `subrep` (`qn_subrep.fna`, `ssubrep.fna`) `gb|X.1|`, `lcl|r` twice, and such a query; `subunseen`
+  (`qp_subunseen.faa`, `ssubunseen.faa`, `qn_subunseen.fna`, `ssubunseen.fna`) `gb|X.1|KCNA` and `gb|X.1|`, which find
+  nothing, and a query of the other record.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

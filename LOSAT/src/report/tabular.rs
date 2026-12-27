@@ -438,19 +438,6 @@ impl TabularNeeds {
 }
 
 impl TabularSpec {
-    /// Whether the rows hold `qseqid`, `sseqid` or `sallseqid`, which write a Seq-id with its type
-    /// (`query_batch::outfmts_write_id_types`).
-    pub(crate) fn writes_id_types(&self) -> bool {
-        self.fields.iter().any(|field| {
-            matches!(
-                field,
-                TabularField::QuerySeqId
-                    | TabularField::SubjectSeqId
-                    | TabularField::SubjectAllSeqIds
-            )
-        })
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:245-249
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:501-505
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:283-288

@@ -8000,10 +8000,6 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
-            .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
-                outputs.formats.iter().map(|format| format.outfmt),
-                database.is_none(),
-            ))
             // Not psiblast's or deltablast's rounds, nor a library call of one batch of a run.
             .with_record_finds(
                 database.is_none()
@@ -13082,16 +13078,13 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
-    let shown = hit_lists.iter().enumerate().map(|(query, hit_list)| {
-        let lists = hit_list.iter().flat_map(|hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            &hit_list.hsplist_array[..count]
-        });
-        (scopes.first() + query, lists.map(|hsp_list| hsp_list.oid))
+    let lists = hit_lists.iter().flatten().flat_map(|hit_list| {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        &hit_list.hsplist_array[..count]
     });
-    // The hits of every batch of the call are at hand (`shown`).
-    let shown = (scopes.first(), shown);
-    if let Some(refusal) = finds.unfollowed(shown, |_| false, !can_show, args.app.name()) {
+    // The hits of every batch of the call are at hand.
+    let shown = (scopes.first(), lists.map(|hsp_list| hsp_list.oid));
+    if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
     let mut seen = crate::report::query_bioseq::FoundShown::default();

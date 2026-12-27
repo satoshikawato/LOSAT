@@ -3176,112 +3176,32 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     assert!(run.record_find_untold(subject, &[(told, 2)], &best));
 }
 
-// Reviews RVPPOE E1 and RVPPNY H7: a record that LOSAT follows only while no report shows it
-// (`SubjectFinds::unshown`) refuses the reports that show it, and those of a query that shares its
-// handle under another type of Seq-id, in the batch checked or one before it.
+// Reviews RVPPOE E1, RVPPNY H7 and RVPPOF F1, F6: a record that LOSAT follows only while no report
+// shows it (`SubjectFinds::unshown`) refuses the reports that show it, and a run whose reports
+// before may have shown it: as itself where no query of the first batch has its accession, or as a
+// query that no find of the run keeps.
 #[test]
 fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     use super::SubjectFinds;
     let name = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
-    let finds = |other_types: &[usize]| SubjectFinds {
-        finds: vec![1, 3],
-        named: vec![name.believed().unwrap().best.clone(); 2],
-        unshown: vec![3],
-        other_types: other_types.to_vec(),
-        ..SubjectFinds::default()
+    let refuses = |apart, start, shown: &[u32], before: &[u32]| {
+        let finds = SubjectFinds {
+            finds: vec![1, 3],
+            named: vec![name.believed().unwrap().best.clone(); 2],
+            unshown: vec![(3, apart)],
+            ..SubjectFinds::default()
+        };
+        let shown = (start, shown.iter().copied());
+        (finds.unfollowed(shown, |record| before.contains(&record), "BLASTN")).is_some()
     };
-    let refuses = |finds: &SubjectFinds, start, lists: &[(usize, Vec<u32>)], ranged| {
-        let lists = lists.iter().cloned();
-        let refusal = finds.unfollowed((start, lists), |_| false, ranged, "BLASTN");
-        refusal.is_some()
-    };
-    let one = finds(&[]);
-    assert!(!refuses(&one, 2, &[(2, vec![0, 1]), (3, vec![])], false));
-    assert!(refuses(&one, 2, &[(2, vec![0]), (3, vec![1, 3])], false));
-    let typed = finds(&[3]);
-    assert!(!refuses(&typed, 2, &[(2, vec![0]), (3, vec![])], false));
-    assert!(refuses(&typed, 2, &[(2, vec![]), (3, vec![0])], false));
-    assert!(refuses(&typed, 2, &[(2, vec![0])], true));
-    assert!(refuses(&typed, 4, &[], false));
-    // Reviews RVPPOF F1 and F6: a report before may have shown the record, as itself where no query
-    // of the first batch has its accession, or as a query that no find of the run keeps.
-    let untold = |apart| SubjectFinds {
-        untold: vec![(3, apart)],
-        ..finds(&[])
-    };
-    assert!(refuses(&untold(true), 2, &[], false));
-    assert!(!refuses(&untold(true), 0, &[(0, vec![0, 1])], false));
-    assert!(!refuses(&untold(false), 2, &[(2, vec![0, 1])], false));
-    for (record, shown) in [(3, true), (1, false)] {
-        let no_hits: [(usize, Vec<u32>); 0] = [];
-        let before = |shown_before: u32| shown_before == record;
-        let refusal = untold(false).unfollowed((2, no_hits), before, false, "BLASTN");
-        assert_eq!(refusal.is_some(), shown);
-    }
-    assert!(!refuses(
-        &SubjectFinds::default(),
-        0,
-        &[(0, vec![0])],
-        false
-    ));
-}
-
-// Fuzz x3 750 of line RG-XT item pp-names-distinct-bioseq (row search-mixed-alternative-sseqid): a
-// table's Seq-id types where an earlier batch held the accession in two queries under another type.
-#[test]
-fn a_later_query_of_another_type_after_two_of_its_accession_is_refused_in_a_table_of_types() {
-    use super::{QueryScopeSpan, QueryScopes};
-    let refusal = |batches: &[&[u8]], span, types| {
-        let mut scopes = QueryScopes::new(span, "BLASTP").with_id_types(types);
-        let mut first = 0;
-        for batch in batches {
-            let batch = parsed_records(batch);
-            if let Err(error) = scopes.add_batch(&batch, &vec![false; batch.len()], first) {
-                return Some(error.to_string());
-            }
-            first += batch.len();
-        }
-        None
-    };
-    let pair: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNB b\nMKV\n";
-    let (one, other): (&[u8], &[u8]) =
-        (b">gb|KCW91010.1| c\nMKVL\n", b">emb|KCW91010.1| d\nMKVL\n");
-    let batch = QueryScopeSpan::Batch;
-    let refused = refusal(&[pair, one, other], batch, true).expect("a refusal");
-    assert!(refused.contains("emb|KCW91010.1|"), "{refused}");
-    assert_eq!(refusal(&[pair, one, other], batch, false), None);
-    assert_eq!(refusal(&[pair, one, one], batch, true), None);
-    assert_eq!(refusal(&[one, other], batch, true), None);
-    // Review RVPPOF F3: two versions are two accessions of a handle each, no pair of one.
-    let versions: &[u8] = b">gb|KCW91010| a\nMKVL\n>gb|KCW91010.1| b\nMKV\n";
-    let other_version: &[u8] = b">emb|KCW91010.2| d\nMKVL\n";
-    assert_eq!(refusal(&[versions, other], batch, true), None);
-    assert_eq!(refusal(&[pair, other_version], batch, true), None);
-}
-
-// Reviews RVPPOF F7 and T3 (NCBI BLAST+ 2.17.0, `emb|X.1|` after a loaded `gb|X.1|`): the formats
-// that write a Seq-id with the type of its handle.
-#[test]
-fn the_formats_that_write_a_handles_type() {
-    use super::outfmts_write_id_types;
-    for outfmt in [
-        "6 qseqid",
-        "7 evalue sseqid",
-        "10 qaccver sallseqid",
-        "13",
-        "14",
-        "15",
-        "16",
-    ] {
-        assert!(outfmts_write_id_types([outfmt], false), "{outfmt}");
-    }
-    for outfmt in ["5", "8", "9", "11", "12"] {
-        assert!(!outfmts_write_id_types([outfmt], false), "{outfmt}");
-        assert!(outfmts_write_id_types([outfmt], true), "{outfmt}");
-    }
-    for outfmt in ["0", "6", "6 qacc sacc saccver sallacc", "17", "18"] {
-        assert!(!outfmts_write_id_types([outfmt], true), "{outfmt}");
-    }
+    assert!(!refuses(false, 2, &[0, 1], &[1]));
+    assert!(refuses(false, 2, &[0, 1, 3], &[]));
+    assert!(refuses(false, 2, &[], &[3]));
+    assert!(refuses(true, 2, &[], &[]));
+    assert!(!refuses(true, 0, &[0, 1], &[]));
+    assert!(refuses(true, 0, &[3], &[]));
+    let none = SubjectFinds::default();
+    assert!(none.unfollowed((1, [0]), |_| true, "BLASTN").is_none());
 }
 
 // Review RVPPOF F5: SAM of a `-subject` record whose accession a query has is not followed where a

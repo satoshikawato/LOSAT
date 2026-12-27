@@ -9438,14 +9438,6 @@ fn blastn_query_scopes(
             // (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the
             // finds of the reports before it (`check_batch_found_queries`).
             .with_batch_starts(!subject_records)
-            .with_id_types(formats.iter().any(|format| match format {
-                BlastnOutputFormat::CustomTabular(spec) => spec.writes_id_types(),
-                BlastnOutputFormat::Xml2(_) => true,
-                BlastnOutputFormat::Archive
-                | BlastnOutputFormat::Seqalign(_)
-                | BlastnOutputFormat::Xml => subject_records,
-                _ => false,
-            }))
             .with_record_finds(
                 subject_records,
                 !(found_writers(formats, true).writers.iter()).any(|writer| {
@@ -10014,16 +10006,13 @@ fn check_batch_subject_finds(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<()> {
-    let shown = batch_hit_lists.iter().enumerate().map(|(query, hit_list)| {
-        let lists = hit_list.iter().flat_map(|hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            &hit_list.hsplist_array[..count]
-        });
-        let records = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
-        (start + query, records)
+    let lists = batch_hit_lists.iter().flatten().flat_map(|hit_list| {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        &hit_list.hsplist_array[..count]
     });
+    let shown = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
     let shown_before = |record: u32| query_bioseqs.shows_record(record);
-    if let Some(refusal) = finds.unfollowed((start, shown), shown_before, ranged, program) {
+    if let Some(refusal) = finds.unfollowed((start, shown), shown_before, program) {
         return Err(refusal);
     }
     let searched = batch_records.searched();

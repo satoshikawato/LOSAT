@@ -9389,9 +9389,8 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
             "BLASTN",
         );
         resolved.is_ok_and(|finds| {
-            let no_hits: [(usize, Vec<u32>); 0] = [];
             let before = |record: u32| shown_before && record == 4;
-            (finds.unfollowed((start, no_hits), before, false, "BLASTN")).is_none()
+            (finds.unfollowed((start, []), before, "BLASTN")).is_none()
         })
     };
     let refused = |ids: &str, batches: &[&str], masked: &[usize], shown: bool| {
@@ -9409,4 +9408,7 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     let batches = ["gb|KCW99999.1|KCNB", bare, named];
     assert!(refused(two_ids, &batches, &[1], false));
     assert!(!refused(two_ids, &batches, &[], false));
+    // Found by its Seq-align id as one query past the first batch.
+    let gi = "gi|5|gb|KCW99999.1|";
+    assert!(refused(gi, &[named, gi], &[], false));
 }

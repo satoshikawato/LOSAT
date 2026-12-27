@@ -528,11 +528,6 @@ impl<'f> AccessionForm<'f> {
         (self.tree, self.accession.to_vec())
     }
 
-    /// The version, if the id has one.
-    pub(crate) fn version(&self) -> Option<i32> {
-        self.version
-    }
-
     /// Whether the handle packs (`m_Packed`), so that its form keeps no alternative.
     pub(crate) fn packs(&self) -> bool {
         self.alternative.is_none()

@@ -3828,18 +3828,18 @@ impl<'db> Subjects<'db> {
     /// Notes in `unread_finds` what the prefetch's lookups found for its Seq-align subject ids
     /// `ids`, before the length of a null handle threw: the scope keeps each answer
     /// (`Answers::Every`), or LOSAT does not know one of them (`Answers::Unknown`).
-    fn note_unread_finds(&mut self, scope: &ScopeBioseqs<'_, '_>, ids: &[&ParsedSeqId]) -> Answers {
+    fn note_unread_finds(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        ids: &[&ParsedSeqId],
+    ) -> Answers {
         let mut asked: FxHashSet<&ParsedSeqId> = FxHashSet::default();
         for &id in ids.iter().filter(|&&id| asked.insert(id)) {
-            let own = OwnKeys::of(id);
-            let source = match scope.queries_holding_own(&own, id) {
-                Some(Finds::One(query)) => SubjectSource::Query(query),
-                Some(Finds::Several) => return Answers::Unknown,
-                None => match scope.subjects_holding(&own, id) {
-                    Ok(Some(Finds::One(at))) => SubjectSource::Bioseq(at),
-                    Ok(None) => continue,
-                    Ok(Some(Finds::Several)) | Err(_) => return Answers::Unknown,
-                },
+            let source = match self.source_of(inputs, scope, id) {
+                Ok((SubjectSource::NoBioseq(_), _)) => continue,
+                Ok((source, _)) => source,
+                Err(_) => return Answers::Unknown,
             };
             self.unread_finds.push((id.clone(), source));
         }
@@ -7599,7 +7599,7 @@ pub(super) fn prefetch_object<'db, 'r>(
             } else if asks_servers {
                 answers = Answers::NoneKept;
             } else if !held {
-                answers = subjects.note_unread_finds(scope, &ids);
+                answers = subjects.note_unread_finds(inputs, scope, &ids);
             }
         }
         if !held {

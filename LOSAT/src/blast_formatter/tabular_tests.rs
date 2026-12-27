@@ -2042,7 +2042,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     assert_eq!(prefetched.find(held, s1), one(0));
     // A run of query Bioseqs: an id that the query data source holds binds no `-subject` Bioseq
     // (none kept, none found before), so a later id of its family goes to the data source.
-    let s4 = |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| {
+    let s4 = |_: &IdEntry, id: &ParsedSeqId, _: NameBlockers<'_>| {
         std::ptr::eq(id, s2).then_some(Finds::One(0))
     };
     let queried = ScopeHeld {
@@ -2129,7 +2129,7 @@ fn a_description_line_looks_its_title_up_by_the_display_id() {
     assert_eq!(by_best.find(held, best), one(0));
     // `m10b`: the display id is a query Bioseq's, whose data source answers first.
     let holds =
-        |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| (id == best).then_some(Finds::One(0));
+        |_: &IdEntry, id: &ParsedSeqId, _: NameBlockers<'_>| (id == best).then_some(Finds::One(0));
     let queried = ScopeHeld {
         queries_hold: Some(&holds),
         ..held

@@ -3282,8 +3282,9 @@ pub(crate) fn found_index(
 /// the queries are proteins (`protein`), the run's reports (`writers`: also, for a sequence whose
 /// display id alone the scope finds, whether a description line writes that query's title,
 /// `FoundWriters::describes_found`, line RG item X7-3), whether its taxonomy
-/// database is found (`taxdb`) and `found(subject, ordinal, ranges)`, how the query record that the scope finds by the generated id of the
-/// sequence `subject` (ordinal id `ordinal`) compares with it over the HSPs' subject ranges
+/// database is found (`taxdb`) and `found(subject, ordinal, ranges)`, how the query record that
+/// the scope finds by the generated id of the sequence `subject` (ordinal id `ordinal`) compares
+/// with it over the HSPs' subject ranges
 /// `ranges` ([`compare_found`]; [`NOT_COMPARED`] where the found query's molecule is not the
 /// sequence's), for a sequence found by a generated id. No condition asks what a load of the
 /// sequence would write or throw (a damaged taxonomy database, the warning of a UTF8String header,
@@ -3556,8 +3557,8 @@ pub(crate) fn span_skipped<'r, R>(
 ///   `seen` ([`FoundShown::note_generated_to`]: no holder is written for it); LOSAT's refusal
 ///   where a report writes the title of the found query's whole Bioseq, which LOSAT does not make
 ///   ([`note_generated_titled`]), and where a report differs for it
-///   (`FoundWriters::generated_effect`, with whether the
-///   found query spells the id so, `GeneratedQueries::spells`); else nothing (every report is NCBI's bytes; psiblast's and
+///   (`FoundWriters::generated_effect`, with whether the found query spells the id so,
+///   `GeneratedQueries::spells`); else nothing (every report is NCBI's bytes; psiblast's and
 ///   deltablast's next or saved PSSM reads the found query's letters as NCBI's, line RG-XT item
 ///   X7-2d).
 /// - Either way, beside outfmt 5, whose scope NCBI keeps for the run, a find of an earlier batch's
@@ -3860,9 +3861,9 @@ pub(crate) fn check(
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
-    // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence whose
-    // load would write a text, several queries whose first added NCBI's walk does not determine, a find of
-    // several queries that `several_kept_refused` keeps) stays refused (lead answer L18). Of an
+    // whose holder the caller does not have or whose tabular ids LOSAT refuses, several queries
+    // whose first added NCBI's walk does not determine, a find of several queries that
+    // `several_kept_refused` keeps) stays refused (lead answer L18). Of an
     // earlier batch's query, beside outfmt 5, its words are those of `earlier_batch_refusal`: a
     // report whose scope holds one batch shows the sequence itself, whatever NCBI's weak rule
     // takes. Of several queries

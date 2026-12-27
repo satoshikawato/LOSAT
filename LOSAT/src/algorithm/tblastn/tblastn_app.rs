@@ -1969,7 +1969,6 @@ impl SubjectFound {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: false,
-                // No record is loaded.
                 // A protein query is never compared with the nucleotide sequence.
                 found: crate::report::query_bioseq::NOT_COMPARED,
                 other_batches: None,

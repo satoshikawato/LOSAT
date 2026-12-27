@@ -1569,7 +1569,6 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             writers: Some(writers),
             shown: Default::default(),
             taxdb: false,
-            // No record is loaded.
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,

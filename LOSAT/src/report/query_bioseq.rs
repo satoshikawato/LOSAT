@@ -2121,6 +2121,10 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
+    /// BLASTX's and RPSTBLASTN's prefetch does not fail at the found sequence itself
+    /// (`common::database::BatchPrefetch::prefetch_fails_in`): their reports read one by one only
+    /// where the prefetch is off, throws at an unranged row or fails at another sequence. The guard
+    /// refuses all the same, but for a profile past RPSTBLASTN's cut, which no report reads.
     /// Only BLASTX's (with RPSTBLASTN's) and TBLASTN's walks load such a sequence for their
     /// reports (X7-3 PR-D). BLASTP's walk leaves it out (`db_subject::CallReads::found`), as do
     /// BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found
@@ -2501,14 +2505,22 @@ impl FormatRefusals for HeldRefusals<'_, '_> {
             return Ok(false);
         }
         // The format's own contract (`FormatRefusal::check`), whose `Refused` is held here; the
-        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error.
+        // place of a format of a call searched apart (`FailsCallAt`) notes the call's error. A
+        // format of a call's shared search (`Diverges`) that diverges holds a mark of it, which
+        // diverges the format where `apply_alone` gives it to its check.
         let mut refusal = match &self.formats[format].refusal {
             FormatRefusal::FailsAlone => FormatRefusal::FailsAlone,
             FormatRefusal::FailsCallAt(place) => FormatRefusal::FailsCallAt(place.clone()),
+            FormatRefusal::Diverges(diverging) => FormatRefusal::Diverges(diverging.clone()),
             _ => FormatRefusal::FailsCall,
         };
         let written = refusal.check(checked)?;
-        if let FormatRefusal::Refused(error) = refusal {
+        let held = match refusal {
+            FormatRefusal::Refused(error) => Some(error),
+            FormatRefusal::Diverged(_) => Some(crate::api::alone::Diverging::mark()),
+            _ => None,
+        };
+        if let Some(error) = held {
             if self.alone.is_empty() {
                 self.alone.resize_with(self.formats.len(), || None);
             }
@@ -4255,7 +4267,10 @@ fn earlier_batch(
 /// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
 /// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
 /// does not load it or its load writes nothing.
-fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
+pub(crate) fn found_load_effect(
+    run: &SeenRun<'_, '_>,
+    subject: &ParsedSubject,
+) -> Option<&'static str> {
     if !run.loads_found {
         return None;
     }

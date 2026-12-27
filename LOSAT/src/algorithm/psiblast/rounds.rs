@@ -384,12 +384,11 @@ pub(crate) struct PsiRoundIo {
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.
     pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
-    /// psiblast's call whose archive shares the search of the formats before it at rounds and
-    /// fails alone (`LOSAT_X_PSIARCH`, `api::alone::joined_archives`): each PSSM that the call makes
-    /// keeps the reads of the subjects that make it (`RoundOutcome::archive_keys`,
-    /// `ApartPssm::archive_keys`), with which the round driver tells, by line of the query's
-    /// rounds, whether the archives that the line holds would make the same PSSM in their own run
-    /// (`blastp::blast_engine::psi_round::ArchiveLines`); `false` for every other call.
+    /// psiblast's call whose archive shares the search of the formats before it at rounds
+    /// (`LOSAT_X_PSIARCH`, `ArchiveShare::Checked`), in a query's first line of rounds: the next
+    /// PSSM keeps the reads of the subjects that make it (`RoundOutcome::archive_keys`), with which
+    /// the round driver tells whether the archive's own run would make the same
+    /// (`blastp::blast_engine::psi_round::archives_at_boundary`); `false` for every other call.
     pub(crate) archive_keys: bool,
 }
 
@@ -461,18 +460,17 @@ pub(crate) struct RoundOutcome {
     pub(crate) apart: Vec<ApartPssm>,
     /// A call whose archive shares the search (`PsiRoundIo::archive_keys`): the reads of the
     /// subjects that make the PSSM made after this round (`next`; set where it is made,
-    /// `PssmMaking::make`), with which the round driver tells whether the archives of the line
-    /// that searches that PSSM would make the same in their own run, and stops them after this
-    /// round where they may not (`api::alone::ArchiveDiverged`); `None` where the round
-    /// makes no PSSM or the call keeps no reads.
+    /// `PssmMaking::make`), with which the round driver tells whether the archives' own run would
+    /// make the same, and stops them after this round where it may not
+    /// (`api::alone::ArchiveDiverged`), as it stops those of `apart`; `None` where the round makes
+    /// no PSSM or the call keeps no reads.
     pub(crate) archive_keys:
         Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
 }
 
 /// A next PSSM of some formats of a round's call (`RoundOutcome::apart`): their positions in the
-/// call (`formats`), the PSSM with its read messages, deltablast's last PSSM and the reads that
-/// make it for the archives of the formats' line, as `RoundOutcome::next`, `next_warnings`,
-/// `last` and `archive_keys` are of the call's other formats.
+/// call (`formats`), the PSSM with its read messages and deltablast's last PSSM, as
+/// `RoundOutcome::next`, `next_warnings` and `last` are of the call's other formats.
 pub(crate) struct ApartPssm {
     pub(crate) formats: Vec<usize>,
     pub(crate) next: Result<super::pssm::QueryPssm>,
@@ -481,8 +479,6 @@ pub(crate) struct ApartPssm {
         Result<super::pssm::QueryPssm>,
         super::pssm::PssmReadMessages,
     )>,
-    pub(crate) archive_keys:
-        Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,
 }
 
 /// The PSSM files of a run (`SavePssmToFile`), written between the rounds: each option's

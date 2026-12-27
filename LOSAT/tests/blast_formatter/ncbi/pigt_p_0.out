@@ -1,0 +1,60 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: pig_tbn
+           3 sequences; 600 total letters
+
+
+
+Query= lcl|qtp plus-strand query
+
+Length=43
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA:zz found                                                          88.6    3e-30
+PIG:abc Unknown                                                       85.5    2e-29
+
+
+>AAA:zz found
+Length=294
+
+ Score = 88.6 bits (218),  Expect = 3e-30, Method: Compositional matrix adjust.
+ Identities = 43/43 (100%), Positives = 43/43 (100%), Gaps = 0/43 (0%)
+ Frame = +1
+
+Query  1    MKTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQWAEKLS  43
+            MKTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQWAEKLS
+Sbjct  13   MKTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQWAEKLS  141
+
+
+Sequence with id PIG:abc no longer exists in database...alignment skipped
+
+Lambda      K        H
+   0.322    0.143    0.437 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 5882
+
+
+  Database: pig_tbn
+    Posted date:  Dec 24, 2026  3:15 PM
+  Number of letters in database: 600
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

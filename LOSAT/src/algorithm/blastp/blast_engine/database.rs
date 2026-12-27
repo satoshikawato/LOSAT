@@ -188,6 +188,40 @@ impl BlastpDatabase {
         failure.title_posts(&self.db, utf8_posted, self.program)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    /// NCBI's lines of the OID list builds that a batch (or round) failing after the reports of
+    /// those before made before its error, after its reader messages and its request's posts:
+    /// the database's where the search built the list before it failed
+    /// (`common::database::failed_search_posts`; a set-up error writes none); rpsblast's, those of
+    /// the batch's RPS search, which opens the database again (`RpsBatchPosts::start`, every
+    /// batch whose search starts, `searched`) and builds its list at the read of a hit's Seq-ids,
+    /// where that read failed (`failed_rps_read_posts`); none for a domain section of deltablast's
+    /// `-show_domain_hits` (`domain`), which makes no search (as `report_prep`'s batch posts).
+    /// Probes of line DBID dlz-alias-sl (NCBI 2.17.0: a first-use alias file whose list throws
+    /// at a header read).
+    pub(super) fn failed_batch_posts(
+        &self,
+        domain: bool,
+        searched: bool,
+    ) -> crate::report::diag_log::Posts {
+        use crate::algorithm::common::database::{
+            failed_rps_read_posts, failed_search_posts, rps_batch_posts,
+        };
+        if domain {
+            return Default::default();
+        }
+        if self.rps_units.is_none() {
+            return failed_search_posts(&self.db);
+        }
+        let mut posts = match searched {
+            true => rps_batch_posts(&self.db, false, false).start,
+            false => Default::default(),
+        };
+        posts.append(&failed_rps_read_posts(&self.db));
+        posts
+    }
+
     /// The taxonomy database's lookups back to a run's start (`shared::TaxdbRun::restart`), the
     /// loads' posts of NCBI's warning of a UTF8String header (`SeqDb::restart_utf8_loads`) and the
     /// model of NCBI's cache of header records (`SeqDb::restart_header_reads`), for the search
@@ -1000,12 +1034,14 @@ where
     P: PrelimSink + Send,
 {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+    // The search's first request of OIDs builds NCBI's OID list (`SeqDb::start_search_scan`: a
+    // read that fails after it writes the alias files' lines first, `preliminary_search_error`).
     // A list that includes no OID leaves no block, but NCBI's multithreaded DB-split scan still
     // reads the raw OIDs of the iteration range (`SeqDb::mt_check_scan_without_blocks`), whose
     // error replaces the warning of the empty database.
     database
         .seqdb()
-        .mt_check_scan_without_blocks()
+        .start_search_scan()
         .map_err(|error| shared::search_read_error(error, database.program))?;
     // EXPERIMENT (LOSAT_X_BPDBCUT): `database/x_db_cut.rs`.
     if x_db_cut::x_bp_db_cut() {
@@ -4923,9 +4959,9 @@ impl ListedTitles<'_> {
     /// LOSAT's refusal of a call's later format whose run alone stops at the prefetch of the batch
     /// of the subjects of ranks `ranks` (`ListedTitles::prefetch_stop`), where the call's first
     /// format prefetches nothing and goes on (`report_prep::other_call_reads`,
-    /// `report_prep::other_stop_error`): the text of `api::alone::AloneStop`, whose error the
-    /// library's entry makes by the search of that format alone, and which stays where that search
-    /// writes its report (`ReportOutputs::alone_stop_errors`).
+    /// `report_prep::other_stop_error`): in a call of several formats of the library or LOSAT Web
+    /// it diverges the format, whose run alone gives its own error, or writes
+    /// (`ReportOutputs::search_formats_alone`).
     pub(super) fn stop_refusal(&self, ranks: Vec<usize>) -> anyhow::Error {
         let (rank, words) = ranks
             .into_iter()
@@ -4996,7 +5032,7 @@ impl ListedTitles<'_> {
         shared::BatchPrefetch::prefetch_fails_in(
             Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
             |rank| self.listed.ordinals[rank],
-            (self.seen(), span),
+            &shared::PrefetchQueries::of_finds(self.seen(), span),
         )
     }
 
@@ -5144,6 +5180,11 @@ impl ListedTitles<'_> {
             let Some(subject) = self.parsed_subject(rank) else {
                 continue;
             };
+            // A query of the batch's scope takes its place: the prefetch reads nothing of it
+            // (`shared::PrefetchQueries::hides`).
+            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
+                continue;
+            }
             // A failing prefetch may have loaded each other subject of the batch, beyond the cut
             // too, before its failure (`ReportRead::prefetch_fails`, `HitLoads::prefetched`):
             // where one of them holds an id that NCBI's places take for the Seq-align id that
@@ -5162,11 +5203,6 @@ impl ListedTitles<'_> {
                         self.program,
                     ));
                 }
-            }
-            // A query of the batch's scope takes its place: the prefetch reads nothing of it
-            // (`shared::PrefetchQueries::hides`).
-            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
-                continue;
             }
             if subject.prefetch_fails() || subject.prefetch_stops().is_some() {
                 continue;

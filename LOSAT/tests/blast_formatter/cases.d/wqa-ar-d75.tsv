@@ -231,3 +231,11 @@ d75_na_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_na.asn -outfmt 0
 d75_nb_0sh1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_nb.asn -outfmt 0 -sorthits 1
 d75_q2_5	-archive in/d75_q2.asn -outfmt 5
 d75_q2_15	-archive in/d75_q2.asn -outfmt 15
+# Rows d75_ob_0 to d75_oa_0_np (line WQA-AR item D75, PR #2182), frozen 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, under unshare -cn, each run twice with identical bytes, rc 0. Generated -subject archives. d75_ob_0, d75_oc_0: the last hit's id names no Bioseq and its query row is on the minus strand, so NCBI's prefetch ends in a warning, but only after it has found every id: both lines of the description table have the title of the first Bioseq that holds the printed id. d75_ge_5, d75_ge_15, d75_gf_5: two archives in one file, of which the query of the second holds two Giimport-ids, of two numbers (ge) or twice one and the same id (gf). Without the prefetch: d75_cj_0_np, a further id of a hit that matches the Bioseq loaded for the hit's first id, of the same letters; d75_oa_0_np, a further id that finds the Bioseq that a later hit's first id loaded for the description table.
+d75_ob_0	-archive in/d75_ob.asn -outfmt 0
+d75_oc_0	-archive in/d75_oc.asn -outfmt 0
+d75_ge_5	-archive in/d75_ge.asn -outfmt 5
+d75_ge_15	-archive in/d75_ge.asn -outfmt 15
+d75_gf_5	-archive in/d75_gf.asn -outfmt 5
+d75_cj_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_cj.asn -outfmt 0
+d75_oa_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_oa.asn -outfmt 0

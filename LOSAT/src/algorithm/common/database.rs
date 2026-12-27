@@ -4792,7 +4792,7 @@ impl<'a> HeaderReader<'a> {
             let weak = self.weak_matches(searched, subject, &oids)?;
             Ok((self.case_holders(searched, subject)?, oids, weak))
         });
-        let _ = searched.take_utf8();
+        let _ = (searched.take_utf8(), searched.take_versions(0));
         let (in_case, oids, weak) = match listed {
             Ok(listed) => listed,
             Err(error) => return unknown(&error_words(&error)),
@@ -4814,7 +4814,7 @@ impl<'a> HeaderReader<'a> {
                 })
                 .collect();
             if let Some(lookup) = lookup {
-                let _ = lookup.take_utf8();
+                let _ = (lookup.take_utf8(), lookup.take_versions(0));
             }
             holders.sort_unstable();
             holders.dedup();
@@ -8022,7 +8022,7 @@ pub(crate) fn check_loaded_title(
     }
     // The sequence that a place before the lookup gives (`HitLoad::Shown`), or the lookup's.
     let read = match load {
-        HitLoad::Unread => None,
+        HitLoad::Unread | HitLoad::Placed => None,
         HitLoad::Shown(shown) if shown.holder().is_some() => shown.holder(),
         _ => subject.load_reads_other().map(|(other, _)| other),
     };

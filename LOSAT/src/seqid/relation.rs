@@ -794,6 +794,27 @@ pub(crate) struct ScopeIndex {
     shared_own: FxHashMap<u64, Vec<usize>>,
 }
 
+/// The Bioseqs that hold each kind key (`for_each_kind_key`), in their order, for the lookups
+/// whose weak keys several Bioseqs hold ([`ScopeIndex::weak_holders`]): the index keeps the first
+/// one of a key alone.
+pub(crate) struct WeakHolders(FxHashMap<u64, Vec<usize>>);
+
+impl WeakHolders {
+    /// Of the ids `ids`, each with its Bioseq's number, in the order of the numbers.
+    pub(crate) fn of<'a>(ids: impl Iterator<Item = (usize, &'a ParsedSeqId)>) -> Self {
+        let mut all: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        for (at, id) in ids {
+            for_each_kind_key(id, |key| {
+                let holders = all.entry(key).or_default();
+                if holders.last() != Some(&at) {
+                    holders.push(at);
+                }
+            });
+        }
+        WeakHolders(all)
+    }
+}
+
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
 /// one, and in the low bit whether another Bioseq has it too.
 type Held = u64;
@@ -1098,6 +1119,34 @@ impl ScopeIndex {
             };
             shared.into_iter().flatten().copied().chain(one)
         })
+    }
+
+    /// The Bioseqs that hold an id that `id` matches weakly, as far as the keys tell it
+    /// ([`ScopeIndex::found_weakly`]), in their order: of several, those that `all` gives, made of
+    /// the index's Bioseqs where a lookup first asks it.
+    pub(crate) fn weak_holders<'w>(
+        &self,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+        all: impl FnOnce() -> &'w WeakHolders,
+    ) -> Vec<usize> {
+        if !self.kind_keys {
+            return Vec::new();
+        }
+        let mut weak = Vec::new();
+        weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
+        match self.found(&weak) {
+            None => Vec::new(),
+            Some(Finds::One(at)) => vec![at],
+            Some(Finds::Several) => {
+                let all = all();
+                let holders = weak.iter().filter_map(|key| all.0.get(key));
+                let mut holders: Vec<usize> = holders.flatten().copied().collect();
+                holders.sort_unstable();
+                holders.dedup();
+                holders
+            }
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938

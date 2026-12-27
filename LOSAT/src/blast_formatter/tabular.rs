@@ -78,7 +78,7 @@ use crate::seqid::mask_handle::{
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
     asks_name_blockers, found_by_name_alone, has_handle, loaded_find, own_key_joins_unlinked,
-    weak_match_ends, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    weak_match_ends, AddedHandles, LoadedFind, NameBlockers, OwnKeys, WeakHolders, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1130,7 +1130,8 @@ fn subject_finds(
         };
     }
     let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
-    for (at, &bioseq) in subjects.iter().enumerate() {
+    for at in made.matched_holders(index, subjects, own, id, blockers) {
+        let bioseq = subjects[at];
         for id_held in bioseq.ids() {
             match finds(id_held) {
                 LoadedFind::Found => {}
@@ -1261,9 +1262,39 @@ pub(super) struct OwnHandleFinds {
     /// then found as the hits' are, so that the order of all lookups decides which of the Bioseqs
     /// of one id each of them finds. LOSAT does not model it: such an id names several.
     pub(super) locations: bool,
+    /// The `-subject` Bioseqs of each weak key, made where a lookup first asks for several
+    /// (`matched_holders`).
+    weak: OnceCell<WeakHolders>,
 }
 
 impl OwnHandleFinds {
+    /// The `-subject` Bioseqs of `subjects` (`index`: their `scope_index`) that may hold an id
+    /// that `id` finds, in their order: those of its own keys `own` and those that it matches
+    /// weakly ([`ScopeIndex::own_holders`], [`ScopeIndex::weak_holders`]), with no look at the
+    /// others. The own keys give none where they join handles that NCBI does not match
+    /// (`own_key_joins_unlinked`).
+    fn matched_holders(
+        &self,
+        index: &ScopeIndex,
+        subjects: &[Bioseq<'_>],
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Vec<usize> {
+        let all = || {
+            let subjects = subjects.iter().enumerate();
+            let ids = subjects.flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)));
+            self.weak.get_or_init(|| WeakHolders::of(ids))
+        };
+        let mut holders = index.weak_holders(id, blockers, all);
+        if !own_key_joins_unlinked(id) {
+            holders.extend(index.own_holders(own));
+            holders.sort_unstable();
+            holders.dedup();
+        }
+        holders
+    }
+
     /// The answer kept for `handle`, else `make`'s, kept.
     fn get_or_make(&self, handle: &[u8], make: impl FnOnce() -> Option<Finds>) -> Option<Finds> {
         let kept = self.by_handle.borrow().get(handle).copied();
@@ -2062,6 +2093,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// keys tell it ([`ScopeIndex::found_weakly`]), whether one holds `id` itself or not.
     fn subjects_matched_weakly(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.with_blockers(|blockers| self.subject_ids.found_weakly(id, blockers))
+    }
+
+    /// The `-subject` Bioseqs that may hold an id that `id` finds, in their order
+    /// (`OwnHandleFinds::matched_holders`).
+    fn matched_holders(&self, id: &ParsedSeqId) -> Vec<usize> {
+        let (index, subjects) = (&self.subject_ids, self.subjects);
+        self.with_blockers(|blockers| {
+            let own = OwnKeys::of(id);
+            self.own_finds
+                .matched_holders(index, subjects, &own, id, blockers)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:919-938, 974-998
@@ -3153,10 +3195,8 @@ impl<'r> QueryLookups<'r> {
             }
         }
         if !database {
-            let sources = subjects.sources.iter();
-            let loaded: FxHashSet<ScopeSequence> =
-                sources.map(|source| source.sequence(scope)).collect();
-            let found = found_bioseq(scope, &loaded, id)?;
+            let loaded = |at: usize| subjects.index_of_bioseq(scope, at).is_some();
+            let found = found_bioseq(scope, loaded, id)?;
             return Ok(found.map(LoadedSubject::Bioseq));
         }
         if let Some(&at) = key.as_ref().and_then(|key| self.found.get(key)) {
@@ -3173,13 +3213,13 @@ impl<'r> QueryLookups<'r> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
-/// The `-subject` Bioseq that NCBI's scope finds for `id` among the sequences `loaded`, those that
-/// the Seq-aligns found so far: the one that holds it, else by a weak match (`loaded_choice`); of
+/// The `-subject` Bioseq that NCBI's scope finds for `id` among those that are `loaded` (by
+/// index), those that the Seq-aligns found so far: the one that holds it, else by a weak match (`loaded_choice`); of
 /// the holders of one handle the first added (NCBI BLAST+ 2.17.0, rows `d75_two2_5_np`,
 /// `d75_bare_5_np`).
 fn found_bioseq(
     scope: &ScopeBioseqs<'_, '_>,
-    loaded: &FxHashSet<ScopeSequence>,
+    loaded: impl Fn(usize) -> bool,
     id: &ParsedSeqId,
 ) -> std::result::Result<Option<usize>, Cow<'static, str>> {
     one_end(&found_bioseqs(scope, loaded, id)?)
@@ -3188,13 +3228,12 @@ fn found_bioseq(
 /// `found_bioseq`, with every Bioseq that NCBI's scope may find where memory addresses decide.
 fn found_bioseqs(
     scope: &ScopeBioseqs<'_, '_>,
-    loaded: &FxHashSet<ScopeSequence>,
+    loaded: impl Fn(usize) -> bool,
     id: &ParsedSeqId,
 ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
     let subjects = scope.subjects;
-    let found: Vec<usize> = (0..subjects.len())
-        .filter(|&at| loaded.contains(&ScopeSequence::Bioseq(subjects[at].place())))
-        .collect();
+    let mut found = scope.matched_holders(id);
+    found.retain(|&at| loaded(at));
     let ids = || {
         let found = found.iter();
         found.flat_map(move |&at| subjects[at].ids().map(move |id| (at, id)))
@@ -3848,6 +3887,10 @@ pub(super) struct Subjects<'db> {
     /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request, or of each
     /// that it may be.
     shown_by: FxHashMap<FoundKey, Vec<usize>>,
+    /// The handles of the ids found that several `-subject` Bioseqs hold, of the first
+    /// `copied_upto` of `keys` (`note_copied`).
+    copied: FxHashSet<FoundKey>,
+    copied_upto: usize,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -3965,10 +4008,15 @@ impl<'db> Subjects<'db> {
         formats: FormatsName,
         scope: &ScopeBioseqs<'_, '_>,
     ) -> Result<()> {
-        for (key_at, when) in std::mem::take(&mut self.further) {
+        let further = std::mem::take(&mut self.further);
+        if further.iter().any(|&(_, when)| when == When::Unordered) {
+            self.note_copied(scope);
+        }
+        let mut decided: FxHashSet<usize> = FxHashSet::default();
+        for (key_at, when) in further {
             let (id, index) = &self.keys[key_at];
             if when == When::Unordered {
-                if self.matches_read_copy(scope, id) {
+                if decided.insert(key_at) && self.matches_read_copy(scope, id) {
                     return Err(loaded_match_refusal(formats));
                 }
                 continue;
@@ -4008,28 +4056,50 @@ impl<'db> Subjects<'db> {
     }
 
     /// Whether `id` matches another id that the report has read and that several `-subject` Bioseqs
-    /// hold. Under a sort LOSAT does not know which read is first, so refuses `id` then (archive of
-    /// `gb|AB000013|` and two Bioseqs of `gb|AB000013.2|` at `-sorthits 1`: NCBI BLAST+ 2.17.0
-    /// shows the first of the two for both ids).
+    /// hold (`copied`, up to date by `note_copied`). Under a sort LOSAT does not know which read is
+    /// first, so refuses `id` then (archive of `gb|AB000013|` and two Bioseqs of `gb|AB000013.2|`
+    /// at `-sorthits 1`: NCBI BLAST+ 2.17.0 shows the first of the two for both ids).
     fn matches_read_copy(&self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId) -> bool {
+        if self.copied.is_empty() {
+            return false;
+        }
         let registered = || scope.subjects.iter().flat_map(|bioseq| bioseq.ids());
-        let matched = |read: &ParsedSeqId| {
-            let read = std::slice::from_ref(read);
-            !one_handle(&read[0], id)
-                && loaded_match(scope, read, registered, id, subject_unsure).unwrap_or(true)
+        let matched = |held: &ParsedSeqId| {
+            let held = std::slice::from_ref(held);
+            loaded_match(scope, held, registered, id, subject_unsure).unwrap_or(true)
         };
-        let copies = |read: &ParsedSeqId| {
-            let holds = |bioseq: &&Bioseq<'_>| bioseq.ids().any(|held| one_handle(held, read));
-            scope.subjects.iter().filter(holds).nth(1).is_some()
-        };
-        let mut reads = self.keys.iter();
-        reads.any(|(read, _)| matched(read) && copies(read))
+        let holders = scope.matched_holders(id).into_iter();
+        let mut held = holders.flat_map(|at| scope.subjects[at].ids());
+        held.any(|held| {
+            !one_handle(held, id)
+                && FoundKey::of(held).is_some_and(|key| self.copied.contains(&key))
+                && matched(held)
+        })
+    }
+
+    /// Adds to `copied` those of the ids found since its last call that several `-subject` Bioseqs
+    /// of other bytes hold: a Bioseq equal to an earlier one is not in the index
+    /// (`ScopeIndex::add_first_unless_repeated`), and gives the report nothing else than that one.
+    fn note_copied(&mut self, scope: &ScopeBioseqs<'_, '_>) {
+        for (id, _) in &self.keys[self.copied_upto..] {
+            let own = OwnKeys::of(id);
+            if scope.subject_ids.own_holders(&own).nth(1).is_some() {
+                self.copied.extend(FoundKey::of(id));
+            }
+        }
+        self.copied_upto = self.keys.len();
     }
 
     /// Whether the reads of the report load the `-subject` Bioseqs one by one, and so decide which
     /// of them an id finds: without the prefetch, in a request without query locations.
     fn reads_load(scope: &ScopeBioseqs<'_, '_>) -> bool {
         scope.own_finds.at_reads && !scope.own_finds.locations
+    }
+
+    /// The subject index of the `-subject` Bioseq `at`, where an id found it.
+    fn index_of_bioseq(&self, scope: &ScopeBioseqs<'_, '_>, at: usize) -> Option<usize> {
+        let sequence = ScopeSequence::Bioseq(scope.subjects[at].place());
+        self.by_sequence.get(&sequence).copied()
     }
 
     /// Whether NCBI's report has loaded the subject `index` by the read decided now.
@@ -4704,33 +4774,22 @@ impl<'db> Subjects<'db> {
 
     /// The loaded `-subject` Bioseq that NCBI's scope finds for `id` in the place of the Bioseq
     /// `at`, where that one is not loaded and the two are not equal: each that it may be where the
-    /// memory addresses decide (an error: LOSAT does not know whether one matches). The loaded
-    /// Bioseqs are walked only where the ids of the `-subject` Bioseqs hold a weak match of `id`
-    /// that can be loaded.
+    /// memory addresses decide (an error: LOSAT does not know whether one matches).
     fn loaded_others(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
         at: usize,
     ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
-        let sequence = |at: usize| ScopeSequence::Bioseq(scope.subjects[at].place());
         let loaded = |at: usize| {
-            let index = self.by_sequence.get(&sequence(at));
-            index.is_some_and(|&index| self.is_loaded(index))
+            let index = self.index_of_bioseq(scope, at);
+            index.is_some_and(|index| self.is_loaded(index))
         };
-        let before: FxHashSet<ScopeSequence> = match scope.subjects_matched_weakly(id) {
-            None => return Ok(Vec::new()),
-            Some(_) if loaded(at) => return Ok(Vec::new()),
-            Some(Finds::One(other)) if !loaded(other) => return Ok(Vec::new()),
-            Some(Finds::One(other)) => std::iter::once(sequence(other)).collect(),
-            Some(Finds::Several) => {
-                let subjects = self.by_sequence.iter();
-                let subjects = subjects.filter(|&(_, &index)| self.is_loaded(index));
-                subjects.map(|(sequence, _)| sequence.clone()).collect()
-            }
-        };
+        if scope.subjects_matched_weakly(id).is_none() || loaded(at) {
+            return Ok(Vec::new());
+        }
         let value = |at: usize| scope.subjects[at].value().value;
-        let mut others = found_bioseqs(scope, &before, id)?;
+        let mut others = found_bioseqs(scope, loaded, id)?;
         if others.iter().all(|&other| value(other) == value(at)) {
             others.clear();
         }

@@ -3201,11 +3201,7 @@ fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
             false,
         );
         let found = |at: &[usize], id: &str| {
-            let loaded = at
-                .iter()
-                .map(|&at| ScopeSequence::Bioseq(bioseqs[at].place()))
-                .collect();
-            found_bioseq(&scope, &loaded, &seq_id(id)).unwrap()
+            found_bioseq(&scope, |each| at.contains(&each), &seq_id(id)).unwrap()
         };
         let bare = "gb|AB000013|";
         assert_eq!(found(&[0], bare), Some(0));

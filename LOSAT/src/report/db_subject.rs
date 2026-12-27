@@ -4251,11 +4251,13 @@ impl ScopeWalk {
     /// `subject`, whose lookup in the database throws: the scope's cache, else the loader's map of
     /// ids, which NCBI reads before that lookup and where a load registered every id of its
     /// sequence. `None` where no load registered the id (the lookup throws), `Err` where LOSAT
-    /// does not know which load did.
+    /// does not know which load did, or whether the map still holds the id.
     pub(crate) fn registered_ordinal(&self, subject: &ParsedSubject) -> Result<Option<u32>, ()> {
         let resolved = subject.id_handle().and_then(|handle| {
-            self.cached(handle)
-                .or_else(|| self.registered_place(handle))
+            self.cached(handle).or_else(|| match self.ids.held(handle) {
+                Held::Maybe(registrant) => Some(self.place(registrant, handle).unsure()),
+                Held::Present(_) | Held::Absent => self.registered_place(handle),
+            })
         });
         match resolved {
             _ if self.other.is_some() => Err(()),

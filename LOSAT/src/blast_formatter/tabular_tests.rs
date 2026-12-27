@@ -2421,9 +2421,9 @@ fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
 }
 
 /// The loads of a table's rows register every id of every definition line of their sequences for a
-/// later id whose lookup in the database throws (`PrePass::registered_before`, rows `pigl_ac_*`);
-/// the scope's Bioseq, which `slen` alone asks, holds those of its own line. An id of two
-/// sequences tells none.
+/// later id whose lookup in the database throws (`PrePass::registered_before`, rows `pigl_ac_*`).
+/// An id of two sequences tells none, nor does one that the loader's map of 1000 handles may have
+/// dropped.
 #[test]
 fn a_row_load_registers_every_id_of_its_sequence() {
     use crate::seqid::accguide::parse_flags;
@@ -2449,15 +2449,20 @@ fn a_row_load_registers_every_id_of_its_sequence() {
     let mut loads = RowLoads::default();
     loads.add(7, &subject(&["gnl|ZZZ|zz", "gnl|PIG|abc"]));
     assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&Some(7)));
-    assert!(loads.bioseqs.contains(&key("gnl|ZZZ|zz")));
-    assert!(!loads.bioseqs.contains(&key("gnl|PIG|abc")));
     // The same sequence again, then another one with one of its ids.
     loads.add(7, &subject(&["gnl|PIG|abc", "gnl|ZZZ|zz"]));
     assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&Some(7)));
     loads.add(8, &subject(&["gnl|AAA|a", "gnl|PIG|abc"]));
     assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&None));
-    assert_eq!(loads.ids.get(&key("gnl|ZZZ|zz")), Some(&Some(7)));
     assert_eq!(loads.ids.get(&key("gnl|PIG|xyz")), None);
+    assert_eq!(loads.holder(&key("gnl|PIG|abc")), Err(SCOPE_ELSEWHERE));
+    for tag in loads.ids.len()..MAP_HANDLES {
+        assert_eq!(loads.holder(&key("gnl|ZZZ|zz")), Ok(Some(7)));
+        let text = format!("gnl|M|m{tag}");
+        loads.add(100, &subject(&[text.as_str()]));
+    }
+    assert_eq!(loads.holder(&key("gnl|ZZZ|zz")), Err(LOADED_BEFORE));
+    assert_eq!(loads.holder(&key("gnl|PIG|xyz")), Ok(None));
 }
 
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its

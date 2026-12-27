@@ -443,6 +443,26 @@ impl ChunkedBytes {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// The order of two records in the default mode (`SortHspByMasterStartAscending`), each by its
+/// start of the query row and its e-value ([`Rendered`]).
+fn start_order(a: (Option<i32>, f64), b: (Option<i32>, f64)) -> std::cmp::Ordering {
+    let by_evalue = a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
+    a.0.cmp(&b.0).then(by_evalue)
+}
+
+/// Whether the sort of the default mode keeps the records of one query's `aligns` in their order.
+pub(crate) fn in_start_order(aligns: &[SamAlign<'_>]) -> bool {
+    let mut segments = Segments::default();
+    let keys = aligns.iter().map(|align| {
+        segments.set_dense_seg(align.dense_seg);
+        let start = query_row_start(&segments, 0, true);
+        (start, align.sort_evalue.unwrap_or(-1.0))
+    });
+    let keys: Vec<(Option<i32>, f64)> = keys.collect();
+    keys.is_sorted_by(|&a, &b| start_order(a, b).is_le())
+}
+
 /// A rendered record of one query, before the sort of the default mode.
 struct Rendered {
     /// The lesser of `GetSeqStart` and `GetSeqStop` of the query row (row 0), or `None` when
@@ -750,13 +770,9 @@ impl SamDocument {
                 return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
             }
             // `list::sort` is stable.
-            scratch.rows.sort_by(|a, b| {
-                a.start.cmp(&b.start).then(
-                    a.evalue
-                        .partial_cmp(&b.evalue)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-            });
+            scratch
+                .rows
+                .sort_by(|a, b| start_order((a.start, a.evalue), (b.start, b.evalue)));
         }
         if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
             self.list_reference(query, &mut scratch.name);

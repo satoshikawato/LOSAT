@@ -1055,7 +1055,7 @@ pub(super) fn print_object(
     let shown_hits = num_descriptions.max(formatting.counts.num_alignments);
     let unread_from = if sort.sorts() { usize::MAX } else { shown_hits };
     'queries: for (q, set) in sets.iter().enumerate() {
-        let sources_before = subjects.sources.len();
+        let sources_before = subjects.begin_query();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
         // The description table runs unless under matrix-only scoring or where the query's first
         // Seq-align after any sort is `type global` (`front_global`): without a sort, the first
@@ -1409,7 +1409,7 @@ pub(super) fn print_object(
             });
         let refusal = refusal.and_then(|()| {
             let (hits, reads) = ((&runs[..], &run_ids[..]), (table_runs, sort.sorts()));
-            refuse_hits(&subjects, hits, sources_before, reads, formatting, inputs)
+            refuse_hits(&subjects, hits, &read_hits, reads, formatting, inputs)
         });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
@@ -3174,21 +3174,27 @@ fn refuse_another_line_in_hits(
 /// The refusals of a query's hits by the loads of their subjects: a hit of another definition line
 /// (`refuse_another_line_in_hits`), then an id whose lookup throws and a load that registers it
 /// (`Subjects::refuse_registered_later`). `runs` and `run_ids`: the source and the Seq-align id of
-/// each hit; `before`: the sources of the queries before.
+/// each hit; `read_hits`: the hits that the report reads.
 fn refuse_hits(
     subjects: &Subjects<'_>,
     (runs, run_ids): (&[u32], &[&ParsedSeqId]),
-    before: usize,
+    read_hits: &ReadHits,
     (table_runs, sorted): (bool, bool),
     formatting: &super::formatting::Formatting,
     inputs: &ObjectInputs<'_>,
 ) -> Result<()> {
     refuse_another_line_in_hits(subjects, runs, run_ids, formatting)?;
-    // The hits that both the description table and the alignments read.
+    // Without a sort, the hits that both the description table and the alignments read: none
+    // under `-html`, where a throw in the table ends the report.
     let counts = &formatting.counts;
-    let both = counts.num_descriptions.min(counts.num_alignments);
-    let twice = if table_runs { both } else { 0 };
-    subjects.refuse_registered_later((runs, before), (twice, sorted), inputs.formats())
+    let read = match (sorted, table_runs && !formatting.html) {
+        (true, _) => runs.len(),
+        (false, true) => counts.num_descriptions.min(counts.num_alignments),
+        (false, false) => 0,
+    };
+    let hits = runs.iter().enumerate().take(read);
+    let read = hits.filter(|&(hit, _)| read_hits.reads(hit));
+    subjects.refuse_registered_later(read.map(|(_, &at)| at as usize), sorted, inputs.formats())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433

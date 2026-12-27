@@ -5608,6 +5608,15 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(1, &u1)]);
     assert_eq!(walk.load(&u0), shown_at(1, ShownBy::Order, 0));
+
+    // `s`' id, the second one of `t`, where `m_Ids` holds it, or may hold it.
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.registered_ordinal(&s), Ok(None));
+    assert_eq!(walk.load(&t), HitLoad::Loaded);
+    assert_eq!(walk.registered_ordinal(&s), Ok(Some(1)));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.failed_prefetch([(1, &t)]);
+    assert_eq!(walk.registered_ordinal(&s), Err(()));
 }
 
 #[test]

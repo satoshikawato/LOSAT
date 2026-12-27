@@ -23,7 +23,8 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+    in_start_order, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores,
+    SamSequence, SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
@@ -181,6 +182,7 @@ pub(super) fn print_object(
         if set.is_empty() {
             continue;
         }
+        subjects.begin_query();
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
         // A location of a local or SRA Seq-id that no place holds: NCBI's formatter reads the
         // null Bioseq handle that its scope gives (`CCoreException::eNullPtr`, a trace of the
@@ -303,6 +305,16 @@ pub(super) fn print_object(
                 sort_evalue: record.sort_evalue,
             })
             .collect();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+        // The default mode sorts the Seq-aligns before it reads a subject; the lookups above are
+        // in the archive's order.
+        if !spec.subject_as_reference {
+            let read = records.iter().map(|record| slots.sources[record.slot]);
+            let refusal = subjects.refuse_registered_later(read, true, SAM_FORMAT);
+            if refusal.is_err() && !in_start_order(&aligns) {
+                return refusal;
+            }
+        }
         let mut letters = ArchiveLetters {
             scope: &scope,
             lookups: &lookups,

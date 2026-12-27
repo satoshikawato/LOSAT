@@ -1334,17 +1334,25 @@ impl<'o> FormatProbe<'o> {
         }
     }
 
-    /// Writes the row that `make` makes as one write of `writer`: an observed format's writer is the
-    /// caller's (the library's, LOSAT Web's), with no buffer of NCBI's before it, whose insertions a
-    /// row's pieces are on the command line's stream (`report::ostream::ReportStream`).
+    /// Writes the row of the HSP `hsp` that `make` makes, marked as its HSP's, as one write of
+    /// `writer`: an observed format's writer is the caller's (the library's, LOSAT Web's), with no
+    /// buffer of NCBI's before it, whose insertions a row's pieces are on the command line's stream
+    /// (`report::ostream::ReportStream`).
+    #[inline(always)]
     pub(crate) fn whole_row<W: Write + ?Sized>(
         &mut self,
         writer: &mut W,
+        hsp: HspIndex,
         make: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
+        writer.flush()?;
+        self.begin(hsp);
         self.row.clear();
         make(&mut self.row)?;
-        writer.write_all(&self.row)
+        writer.write_all(&self.row)?;
+        writer.flush()?;
+        self.end(hsp);
+        Ok(())
     }
 
     pub fn begin(&mut self, hsp: HspIndex) {

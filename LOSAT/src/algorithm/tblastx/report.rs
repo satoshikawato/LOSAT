@@ -11,7 +11,7 @@ use crate::blastinput::seq_range::{record_frame, KeptSearched, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
-use crate::report::outfmt6::{HitFields, OutputConfig};
+use crate::report::outfmt6::{write_hit_row, HitFields, OutputConfig};
 use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::row_letters::row_text;
 use crate::report::shown_bioseq::FoundBioseq;
@@ -1560,11 +1560,11 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 return Ok(Some(stop));
             }
             // One printed row is one HSP; the probe marks it without changing it.
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.begin(hsp_index);
-            }
             if thrown {
+                if let Some(probe) = probe.as_mut() {
+                    writer.flush()?;
+                    probe.begin(hsp_index);
+                }
                 rows.write_thrown_default(
                     writer,
                     query_id,
@@ -1573,6 +1573,10 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                     hsp.hit.bit_score,
                     &config,
                 )?;
+                if let Some(probe) = probe.as_mut() {
+                    writer.flush()?;
+                    probe.end(hsp_index);
+                }
             } else {
                 rows.found(hsp.hit.s_idx as usize);
                 let subject_id = found.id(hsp).unwrap_or_else(|| {
@@ -1587,12 +1591,8 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                     query_ids,
                     subject_id,
                     &config,
-                    probe.as_deref_mut(),
+                    probe.as_deref_mut().map(|probe| (probe, hsp_index)),
                 )?;
-            }
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.end(hsp_index);
             }
         }
         // `~CBlastTabularInfo` of the query's report flushes the stream.
@@ -1661,22 +1661,22 @@ impl<'a> FoundIds<'a> {
     }
 }
 
-/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`, which `probe`
-/// marks (`HitFields::write`).
+/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`, which `marks`
+/// marks as the row of its HSP (`write_hit_row`).
 pub(crate) fn write_tabular_row<W: Write>(
     writer: &mut W,
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],
     subject_id: &[u8],
     config: &OutputConfig,
-    probe: Option<&mut FormatProbe<'_>>,
+    marks: Option<(&mut FormatProbe<'_>, HspIndex)>,
 ) -> io::Result<()> {
     let hit = &hsp.hit;
     // The query ID of the record (`FastaRecord::shown_id`), as bytes.
     let query_id = query_ids
         .get(hit.q_idx as usize)
         .map_or(&b""[..], |id| id.as_ref());
-    HitFields {
+    write_hit_row(writer, marks, config, || HitFields {
         query_id,
         subject_id,
         identity: hit.identity,
@@ -1690,8 +1690,7 @@ pub(crate) fn write_tabular_row<W: Write>(
         s_end: hit.s_end,
         e_value: hit.e_value,
         bit_score: hit.bit_score,
-    }
-    .write(writer, probe, config)
+    })
 }
 
 /// The TBLASTX output formats (`-outfmt` 0 to 16 and 20).

@@ -410,7 +410,29 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     writeln!(writer)
 }
 
-/// The values of a default tabular row (`write_hit_fields_bytes`).
+/// Writes the default tabular row of `fields`: whole, as one write, where an observer's probe marks
+/// it as the row of its HSP (`FormatProbe::whole_row`: the calls with an observer, `run_collect`,
+/// `run_batches` and LOSAT Web's), and piece by piece, up to `DEFAULT_ROW_WRITES` writes, where none
+/// does (the command line's stream and the report pools' buffers, where each piece is an insertion
+/// of NCBI's; the caller's writer of `api::run`). The one test of the probe comes before the fields
+/// are read, so that a row without a probe costs what `write_hit_fields_bytes` costs.
+#[inline(always)]
+pub(crate) fn write_hit_row<'a, W: Write + ?Sized>(
+    writer: &mut W,
+    probe: Option<(
+        &mut crate::api::local_blast::FormatProbe<'_>,
+        crate::api::local_blast::HspIndex,
+    )>,
+    config: &OutputConfig,
+    fields: impl FnOnce() -> HitFields<'a>,
+) -> io::Result<()> {
+    match probe {
+        Some((probe, hsp)) => probe.whole_row(writer, hsp, |row| fields().write(row, config)),
+        None => fields().write(writer, config),
+    }
+}
+
+/// The values of a default tabular row (`write_hit_row`).
 pub(crate) struct HitFields<'a> {
     pub query_id: &'a [u8],
     pub subject_id: &'a [u8],
@@ -428,30 +450,8 @@ pub(crate) struct HitFields<'a> {
 }
 
 impl HitFields<'_> {
-    /// Writes the row: whole, as one write, where a `probe` marks it (`FormatProbe::whole_row`: the
-    /// calls with an observer, `run_collect`, `run_batches` and LOSAT Web's), and piece by piece, up
-    /// to `DEFAULT_ROW_WRITES` writes, where none does (the command line's stream and the report
-    /// pools' buffers, where each piece is an insertion of NCBI's; the caller's writer of
-    /// `api::run`).
     #[inline(always)]
-    pub(crate) fn write<W: Write + ?Sized>(
-        &self,
-        writer: &mut W,
-        probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
-        config: &OutputConfig,
-    ) -> io::Result<()> {
-        match probe {
-            Some(probe) => probe.whole_row(writer, |row| self.write_pieces(row, config)),
-            None => self.write_pieces(writer, config),
-        }
-    }
-
-    #[inline(always)]
-    fn write_pieces<W: Write + ?Sized>(
-        &self,
-        writer: &mut W,
-        config: &OutputConfig,
-    ) -> io::Result<()> {
+    fn write<W: Write + ?Sized>(&self, writer: &mut W, config: &OutputConfig) -> io::Result<()> {
         write_hit_fields_bytes(
             writer,
             self.query_id,

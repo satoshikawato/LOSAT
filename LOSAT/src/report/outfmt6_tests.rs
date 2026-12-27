@@ -225,17 +225,22 @@ impl Write for Writes {
     }
 }
 
-/// An observer that notes nothing.
-struct Unnoted;
+/// An observer that notes the marks of the HSPs: their number, and whether it begins.
+#[derive(Default)]
+struct Marks(Vec<(usize, bool)>);
 
-impl crate::api::local_blast::FormatObserver for Unnoted {
-    fn hsp_begin(&mut self, _format: usize, _hsp: usize) {}
-    fn hsp_end(&mut self, _format: usize, _hsp: usize) {}
+impl crate::api::local_blast::FormatObserver for Marks {
+    fn hsp_begin(&mut self, _format: usize, hsp: usize) {
+        self.0.push((hsp, true));
+    }
+    fn hsp_end(&mut self, _format: usize, hsp: usize) {
+        self.0.push((hsp, false));
+    }
 }
 
 // The default row that an observer's probe marks (the library's and LOSAT Web's calls) is one write
-// of the caller's writer, with the bytes of the row's pieces, each an insertion of NCBI's on the
-// command line's stream.
+// of the caller's writer between the marks of its HSP, with the bytes of the row's pieces, each an
+// insertion of NCBI's on the command line's stream.
 #[test]
 fn a_row_that_a_probe_marks_is_one_write() {
     let row = |e_value: f64, length: usize| HitFields {
@@ -255,12 +260,14 @@ fn a_row_that_a_probe_marks_is_one_write() {
     };
     let config = OutputConfig::ncbi_compat();
     let (mut pieces, mut whole) = (Writes::default(), Writes::default());
-    let mut observer = Unnoted;
+    let mut observer = Marks::default();
     let mut probe = crate::api::local_blast::FormatProbe::new(&mut observer, 0);
-    for row in [row(0.052, 10), row(0.0, 1000)] {
-        row.write(&mut pieces, None, &config).unwrap();
-        row.write(&mut whole, Some(&mut probe), &config).unwrap();
+    for (hsp, (e_value, length)) in [(0.052, 10), (0.0, 1000)].into_iter().enumerate() {
+        let row = || row(e_value, length);
+        write_hit_row(&mut pieces, None, &config, row).unwrap();
+        write_hit_row(&mut whole, Some((&mut probe, hsp)), &config, row).unwrap();
     }
+    assert_eq!(observer.0, [(0, true), (0, false), (1, true), (1, false)]);
     assert_eq!(whole.0.len(), 2);
     assert_eq!(whole.0.concat(), pieces.0.concat());
     assert!(whole.0[0].starts_with(b"q1\ts1\t90.000\t10\t1\t0\t1\t10\t30\t21\t0.052\t"));

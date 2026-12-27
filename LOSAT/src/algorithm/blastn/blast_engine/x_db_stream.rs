@@ -256,19 +256,16 @@ where
             return Ok((Vec::new(), false));
         }
         let range = blocks[i];
-        let block = super::x_read_block(db, range, &mut worker.bytes)
+        let sequences = super::x_read_block(db, range, &mut worker.bytes)
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
-        let lent = PrelimBlock {
-            range,
-            sequences: &block,
-        };
+        let stopped = sequences.stopped_at_negative();
+        let block = PrelimBlock { range, sequences };
         let mut kept = Vec::new();
-        for j in 0..block.len() {
+        for j in 0..block.sequences.len() {
             let ordinal = range.first_ordinal + j as u32;
             let subject =
-                block_subject(&lent, j).map_err(|error| search_read_error(error, program))?;
+                block_subject(&block, j).map_err(|error| search_read_error(error, program))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
             if subject.length == 0 {
                 continue;
@@ -277,7 +274,7 @@ where
                 kept.push((ordinal, result));
             }
         }
-        super::x_done_kept_block(block, &mut worker.bytes);
+        super::x_done_kept_block(block.sequences, &mut worker.bytes);
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
         Ok((kept, stopped))
     };

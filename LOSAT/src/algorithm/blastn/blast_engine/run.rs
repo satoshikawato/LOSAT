@@ -9128,7 +9128,7 @@ struct BlastnSubjectRef<'a> {
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
     /// search re-evaluates the sequence's HSPs on (`database::BlastnDatabase::with_blastna`).
     /// `None` otherwise.
-    block: Option<&'a database::PrelimBlock<'a>>,
+    block: Option<&'a database::PrelimBlock>,
 }
 
 impl<'a> BlastnSubjectRef<'a> {
@@ -12897,7 +12897,7 @@ fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
     algo_id: i32,
     kind: crate::blastinput::db_mask::MaskKind,
-    block: Option<&database::PrelimBlock<'_>>,
+    block: Option<&database::PrelimBlock>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,

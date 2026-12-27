@@ -351,14 +351,14 @@ impl BlastnDatabase {
     /// sentinel bytes (no copy). A read error is the preliminary search's.
     pub(super) fn with_blastna<T>(
         &self,
-        block: &PrelimBlock<'_>,
+        block: &PrelimBlock,
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
         use_letters: impl FnOnce(&[u8]) -> T,
     ) -> Result<T> {
         let i = (ordinal - block.range.first_ordinal) as usize;
-        let mut blastna = x_blastna(block.sequences, i)
+        let mut blastna = x_blastna(&block.sequences, i)
             .map_err(|error| search_read_error(error, self.program))?;
         // The kernel's BLASTNA has a sentinel byte at each end.
         let length = blastna.len() - 2;
@@ -1334,12 +1334,13 @@ fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize,
 // the last byte's bases in its two low bits; `encode_subject_ncbi2na_packed`).
 /// A block of the preliminary stage as its sequences lend it (`BlastnSubjectRef::block`): what a
 /// search reads of a sequence after its scan comes from here, without a read of the files again.
-pub(super) struct PrelimBlock<'a> {
+pub(super) struct PrelimBlock {
     /// The sequences of the block, whose masks are read once for all of them
     /// (`BlastnDatabase::stored_masks`).
     pub(super) range: BlockRange,
-    /// The stored data of those sequences.
-    sequences: &'a SequenceBlock,
+    /// The stored data of those sequences (held here, not behind a second reference: every sequence
+    /// of every database search reads its place through it).
+    sequences: SequenceBlock,
 }
 
 /// Sequence `i` of `block` as the preliminary stage reads it: its length and its stored 2-bit data,
@@ -1353,7 +1354,7 @@ pub(super) struct PrelimBlock<'a> {
 /// in the running application's name), so that this function stays as small as dev's, which its
 /// callers inline (an out-of-line call per sequence cost megablast 0.02 % of its instructions).
 fn block_subject<'a>(
-    block: &'a PrelimBlock<'a>,
+    block: &'a PrelimBlock,
     i: usize,
 ) -> std::result::Result<BlastnSubjectRef<'a>, SeqDbError> {
     let (packed, length) = block.sequences.nucleotide_packed_len(i)?;
@@ -1504,18 +1505,15 @@ where
                 .map_init(
                     || XWorker::new(new_scratch()),
                     |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
-                        let block = x_read_block(db, range, &mut worker.bytes)
+                        let sequences = x_read_block(db, range, &mut worker.bytes)
                             .map_err(|error| search_read_error(error, program))?;
                         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                        let stopped = block.stopped_at_negative();
-                        let lent = PrelimBlock {
-                            range,
-                            sequences: &block,
-                        };
+                        let stopped = sequences.stopped_at_negative();
+                        let block = PrelimBlock { range, sequences };
                         let mut kept = Vec::new();
-                        for i in 0..block.len() {
+                        for i in 0..block.sequences.len() {
                             let ordinal = range.first_ordinal + i as u32;
-                            let subject = block_subject(&lent, i)
+                            let subject = block_subject(&block, i)
                                 .map_err(|error| search_read_error(error, program))?;
                             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
                             if subject.length == 0 {
@@ -1525,7 +1523,7 @@ where
                                 kept.push((ordinal, result));
                             }
                         }
-                        x_done_kept_block(block, &mut worker.bytes);
+                        x_done_kept_block(block.sequences, &mut worker.bytes);
                         Ok((kept, stopped))
                     },
                 )
@@ -1614,18 +1612,15 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
-        let block = x_read_block(db, range, &mut bytes)
+        let sequences = x_read_block(db, range, &mut bytes)
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = block.stopped_at_negative();
-        let lent = PrelimBlock {
-            range,
-            sequences: &block,
-        };
-        for i in 0..block.len() {
+        let stopped = sequences.stopped_at_negative();
+        let block = PrelimBlock { range, sequences };
+        for i in 0..block.sequences.len() {
             let ordinal = range.first_ordinal + i as u32;
             let subject =
-                block_subject(&lent, i).map_err(|error| search_read_error(error, program))?;
+                block_subject(&block, i).map_err(|error| search_read_error(error, program))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
             if subject.length == 0 {
                 continue;
@@ -1634,7 +1629,7 @@ where
                 merge(ordinal, result);
             }
         }
-        x_done_kept_block(block, &mut bytes);
+        x_done_kept_block(block.sequences, &mut bytes);
         if stopped {
             break;
         }

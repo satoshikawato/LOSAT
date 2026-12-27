@@ -208,7 +208,7 @@ fn read_and_refused_at(pssm: PssmWithParameters, stage: Stage) -> String {
 /// `what` (`Stage::Setup`; line WQA D48, review r3 M1 and L1): NCBI's `CPsiBlastImpl` reads no
 /// query value of it, so psiblast's round 1 files are written before that stop (`file.valid`),
 /// except `-out_ascii_pssm`, whose `PrintAsciiPssm` NCBI reads the value in first: LOSAT refuses
-/// that file before any output (`InPssmFile::ascii_refusal`, which
+/// that file before round 1 writes any (`InPssmFile::ascii_refusal`, which
 /// `psiblast::in_pssm_files::rounds_input` makes the run's refusal).
 fn written_back_before_the_set_up(pssm: &PssmWithParameters, what: &str) {
     let (search, file) = psi_search_and_object(pssm.clone(), PssmReader::PSIBLAST)

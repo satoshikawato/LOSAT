@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
 use crate::core::blast_encoding::{
-    encode_iupac_to_blastna, encode_iupac_to_blastna_into, encode_subject_ncbi2na_packed,
-    COMPRESSION_RATIO,
+    encode_iupac_to_blastna, encode_iupac_to_blastna_into, COMPRESSION_RATIO,
 };
 
 // Import from parent blastn module (super::super:: because we're in blast_engine/)
@@ -82,7 +81,8 @@ use crate::core::blast_hits::reap_by_query_coverage;
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
-    x_blastna_into_pool, x_bnstore, x_read_subject_stores, SubjectLetters,
+    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
+    SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -7843,12 +7843,15 @@ pub(crate) fn repeat_search_hits(
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
+    // opens the database (`common::database::restrict_database`). The first repeat search takes the
+    // opening made before the threads started, its error too (`RepeatFilter::open_before_threads`).
+    let opened = filter.take_opening().unwrap_or_else(|| {
+        crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        )
+    });
     let failed = match opened {
         Ok(database) => database.check_alias_values().err(),
         Err(error) => Some(error),
@@ -8318,18 +8321,36 @@ fn search_after_formatter(
     } else {
         args.num_threads
     };
+    // The database of `-filtering_db` opens here, where the threads of the search are about to
+    // start, and the table holds the larger of its room and the room of the search's own database,
+    // whose files are never open with its own in the first query batch
+    // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
+    // without a search (no prolog, below) opens none.
+    if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
+        filter.open_before_threads(match subjects {
+            Subjects::Database(database) => Some((&database.db, mask)),
+            Subjects::Records(_) => None,
+        });
+    }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
-        Some(prolog) => run_in_pool(
-            args,
-            queries,
-            reading,
-            &query_input,
-            prolog,
-            ranges.subjects,
-            outputs,
-            output_formats,
-            pool,
-        ),
+        Some(prolog) => {
+            if let SubjectSource::Prepared(prepared) = prolog.source {
+                prepared.pack_letters(pool);
+            }
+            run_in_pool(
+                args,
+                queries,
+                reading,
+                &query_input,
+                prolog,
+                ranges.subjects,
+                outputs,
+                output_formats,
+                pool,
+            )
+        }
         // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
         None => queries.write_input_warnings(outputs.diagnostics),
     };
@@ -8694,14 +8715,15 @@ struct PreparedSubjects<'a> {
     /// none); the preliminary stage reads their packed bytes.
     stores: Option<&'a [PackedNucleotide]>,
     metadata: SubjectMetadata,
-    /// The packed letters of each record; empty when `stores` holds them.
-    packed: Vec<Vec<u8>>,
+    /// The packed letters of each record, made at the start of the search
+    /// (`pack_letters`); empty when `stores` holds them.
+    packed: std::sync::OnceLock<PackedRecords>,
 }
 
 impl<'a> PreparedSubjects<'a> {
-    /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
-    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
-    /// each record. `None` for a set without records, whose run writes no more.
+    /// The subject set `subject_set` prepared once for the run's query batches: its metadata,
+    /// which the prolog shows (`write_run_prolog`). `pack_letters` packs its letters for the
+    /// search. `None` for a set without records, whose run writes no more.
     fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
         let subject_records = subject_set.records();
         let metadata =
@@ -8709,25 +8731,34 @@ impl<'a> PreparedSubjects<'a> {
         if metadata.db_num_seqs == 0 {
             return None;
         }
-        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
-        // (utils/xtiming.rs). No NCBI counterpart.
-        let t_encode = crate::utils::xtiming::clock();
-        // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-        let packed = if subject_set.stores().is_some() {
-            Vec::new()
-        } else {
-            subject_records
-                .iter()
-                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                .collect()
-        };
-        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
         Some(PreparedSubjects {
             records: subject_records,
             stores: subject_set.stores(),
-            packed,
+            packed: std::sync::OnceLock::new(),
             metadata,
         })
+    }
+
+    /// Packs the letters of each record, unless they are stored packed, on the threads of the
+    /// run's search pool `pool` (EXPERIMENT, LOSAT_X_BNPACKPAR; `x_pack_records`): once for the
+    /// run, before its first query batch (`search_after_formatter`).
+    fn pack_letters(&self, pool: &crate::utils::threading::SearchPool<'_>) {
+        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
+        // (utils/xtiming.rs). No NCBI counterpart.
+        let t_encode = crate::utils::xtiming::clock();
+        self.packed.get_or_init(|| match self.stores {
+            // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
+            Some(_) => PackedRecords::default(),
+            None => x_pack_records(self.records, pool),
+        });
+        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
+    }
+
+    /// The packed letters that `pack_letters` made.
+    fn packed(&self) -> &PackedRecords {
+        self.packed
+            .get()
+            .expect("pack_letters ran before the batches")
     }
 
     /// The records and their letters.
@@ -8739,7 +8770,7 @@ impl<'a> PreparedSubjects<'a> {
     fn subject(&self, index: usize) -> BlastnSubjectRef<'_> {
         match self.stores {
             Some(stores) => BlastnSubjectRef::packed_record(&stores[index]),
-            None => BlastnSubjectRef::record(&self.records[index], &self.packed[index]),
+            None => BlastnSubjectRef::record(&self.records[index], self.packed().get(index)),
         }
     }
 }
@@ -10575,7 +10606,7 @@ fn run_in_pool(
     let parsed_shown = if args.hits_only {
         crate::algorithm::common::database::ParsedShown::default()
     } else {
-        database::parsed_shown(&output_formats)
+        database::parsed_shown(&output_formats, args.formatting.report_sort())
     };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
@@ -13485,7 +13516,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let subject_packed_cache_ref = subjects
         .prepared()
         .filter(|prepared| prepared.stores.is_none())
-        .map(|prepared| prepared.packed.as_slice());
+        .map(PreparedSubjects::packed);
 
     // Prepare sequence data (including DUST masking)
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1405

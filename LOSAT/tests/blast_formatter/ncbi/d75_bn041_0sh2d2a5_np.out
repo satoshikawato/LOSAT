@@ -1,0 +1,217 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           6 sequences; 2,400 total letters
+
+
+
+Query= Q0
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AB000014.1 tt                                                         208      407    99%    1e-57  99%       
+LOCN tt                                                               217      217    100%   1e-60  99%       
+
+
+>AB000014.1 tt
+Length=400
+
+ Score = 208 bits (112),  Expect = 1e-57
+ Identities = 0/120 (0%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+
+Query  221  ------------------------------------------------------------  280
+                                                                        
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+ Score = 199 bits (107),  Expect = 1e-54
+ Identities = 2/120 (2%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+                      | |                                               
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  221  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC  280
+
+
+>LOCN tt
+Length=400
+
+ Score = 217 bits (117),  Expect = 1e-60
+ Identities = 1/120 (1%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+                        |                                               
+Sbjct  161  CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  221  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC  280
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 128700
+
+
+Query= Q1
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AB000014.1 tt                                                         217      425    100%   1e-60  99%       
+
+
+>AB000014.1 tt
+Length=400
+
+ Score = 217 bits (117),  Expect = 1e-60
+ Identities = 6/120 (5%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+             ||       | |     ||                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+ Score = 208 bits (112),  Expect = 1e-57
+ Identities = 6/120 (5%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+             ||       | |     ||                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 128700
+
+
+Query= Q2
+
+Length=120
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+LOCN tt                                                               217      615    99%    1e-60  99%       
+AB000014.1 tt                                                         199      199    100%   1e-54  99%       
+
+
+>LOCN tt
+Length=400
+
+ Score = 217 bits (117),  Expect = 1e-60
+ Identities = 0/120 (0%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCAC  160
+
+Query  221  ------------------------------------------------------------  280
+                                                                        
+Sbjct  161  CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+ Score = 190 bits (102),  Expect = 1e-51
+ Identities = 6/120 (5%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+             ||       | |     ||                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCAC  160
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  161  CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+ Score = 208 bits (112),  Expect = 1e-57
+ Identities = 0/120 (0%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTACGTCGACACGGTCTCGTGCCCAC  160
+
+Query  221  ------------------------------------------------------------  280
+                                                                        
+Sbjct  161  CATATACTGTAATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+>AB000014.1 tt
+Length=400
+
+ Score = 199 bits (107),  Expect = 1e-54
+ Identities = 2/120 (2%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  101  AGCGCCGCCATTTCTAGAGA----------------------------------------  160
+                      | |                                               
+Sbjct  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+Query  161  ------------------------------------------------------------  220
+                                                                        
+Sbjct  221  TTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGC  280
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 128700
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 2,400
+  Number of sequences in database:  6
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

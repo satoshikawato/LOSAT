@@ -3332,11 +3332,20 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     },
     // Unequal `-subject` Bioseqs of one Seq-id where the order of the report's reads, which LOSAT
     // does not model, decides which of them NCBI's scope finds: without the prefetch, an id that
-    // matches a Bioseq loaded before; in the default run, an id next to one that NCBI asks its
-    // servers for, which ends the prefetch.
+    // matches a Bioseq loaded before (under a sort, one that several hold and the report reads);
+    // in the default run, an id next to one that NCBI asks its servers for, which ends the
+    // prefetch.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_bn041_7_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_bn041_0sh2d2a5_np",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

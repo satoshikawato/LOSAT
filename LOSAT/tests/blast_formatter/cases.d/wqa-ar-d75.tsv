@@ -239,3 +239,5 @@ d75_ge_15	-archive in/d75_ge.asn -outfmt 15
 d75_gf_5	-archive in/d75_gf.asn -outfmt 5
 d75_cj_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_cj.asn -outfmt 0
 d75_oa_0_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_oa.asn -outfmt 0
+# Row d75_bn041_0sh2d2a5_np (line WQA-AR item D75, PR #2182), frozen 2026-12-27; NCBI BLAST+ 2.17.0 blast_formatter, the official release build, under unshare -cn, run three times with identical bytes, rc 0, stderr empty. in/d75_bn041.asn under a sort, refused by name (refused/, REFUSED_ROWS of tests/masker_fixtures.rs): an id that matches another id of the report that several -subject Bioseqs hold, where LOSAT does not know which of the ids NCBI reads first.
+d75_bn041_0sh2d2a5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_bn041.asn -outfmt 0 -sorthits 2 -num_descriptions 2 -num_alignments 5

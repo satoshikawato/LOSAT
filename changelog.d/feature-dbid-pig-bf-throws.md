@@ -18,9 +18,17 @@
     letters (`sseq`, `btop`, and, but in a BLASTN archive, `pident`), its `slen` without its ids, or, in a translated
     search, its frame in a row that computes the frames (`qframe` and `sframe`), on either strand.
 
+  An id whose lookup fails gives the sequence where NCBI BLAST+ loaded that sequence before by another id: in an earlier
+  report or prefetch, or in the same report. In a later object of the archive after a table that reads nothing of a
+  database sequence but its `slen` (`PRE_FETCH_SEQS_LIMIT` 0 or below the number of alignments), an id that two
+  databases of `-db` hold for other sequences now has the length that NCBI BLAST+ writes, and an accession is written
+  with its own type (`emb|`) where LOSAT refused the archive.
+
   Other database sequences of the archive are written as before. LOSAT still refuses by name: a table whose first row
   prints such a subject's `sacc` or `saccver` (the default fields), where NCBI BLAST+ ends at a null pointer, or its
   `staxid`, where NCBI BLAST+ prints an uninitialised number; `-show_gis` with `-outfmt` 0 to 4 where the description
   table has such a subject's line, whose GI NCBI BLAST+ never sets; and an archive with other database sequences where
   the order of NCBI BLAST+'s loads around the failed lookup shows: in the texts of the taxonomy database that the loads
-  post, in a later lookup that asks the ids of the sequences loaded so far, or in a later object of the archive.
+  post, in a later lookup that asks the ids of the sequences loaded so far, in a later object of the archive, or in a
+  report (not a table) where only the query's own id, a later hit or, with `-sorthits` or `-sorthsps`, a hit of the same
+  query loads the sequence of such an id.

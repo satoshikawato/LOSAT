@@ -754,17 +754,41 @@ impl Bzip2Streams {
         }
     }
 
-    /// The decoder's call for one part. Never inlined: it holds libbz2-rs-sys's loop that writes
-    /// and checks each output byte, whose registers would otherwise hang on the code around it
-    /// (inside `Inflater::step`, about 2 instructions more a byte).
+    /// One part of `call`: the decoder's call and its account; the bytes taken and given. Never
+    /// inlined: it holds libbz2-rs-sys's loop that writes and checks each output byte, whose
+    /// registers would otherwise hang on the code around it (1.7 to 3.4 instructions more a byte
+    /// as the decoder's call alone and inside `Inflater::step`).
     #[inline(never)]
-    fn decompress(
-        data: &mut bzip2::Decompress,
+    fn part(
+        &mut self,
+        call: &mut Bzip2Call,
         input: &[u8],
         out: &mut [u8],
-    ) -> io::Result<bzip2::Status> {
-        data.decompress(input, out)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+    ) -> io::Result<(usize, usize)> {
+        let len = call.read.min(input.len());
+        let part = call.room.min(out.len());
+        let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
+        let status = self
+            .data
+            .decompress(&input[..len], &mut out[..part])
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let consumed = (self.data.total_in() - before_in) as usize;
+        let produced = (self.data.total_out() - before_out) as usize;
+        self.done = status == bzip2::Status::StreamEnd;
+        if !self.done && len > 0 && part > 0 && consumed == 0 && produced == 0 {
+            // A part given input and room that neither takes nor gives (`Inflater::step`,
+            // `STALLED`).
+            return Err(io::Error::new(io::ErrorKind::InvalidData, STALLED));
+        }
+        self.reads.call(consumed as u64, produced as u64);
+        call.read -= consumed;
+        call.room -= produced;
+        call.full = produced == part && call.room > 0;
+        // The call goes on where the decoder waits for room that `out` did not have, or for the
+        // bytes of the read that follow `input`.
+        let goes_on = call.full || (consumed == len && call.read > 0);
+        self.call = (!self.done && goes_on).then_some(*call);
+        Ok((consumed, produced))
     }
 
     /// One `Inflater::step` of a `.bz2` file: the parts of the decoder's calls up to the first
@@ -796,28 +820,8 @@ impl Bzip2Streams {
                     }
                 }
             };
-            let len = call.read.min(input.len() - taken);
-            let part = call.room.min(out.len());
-            let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
-            let status =
-                Self::decompress(&mut self.data, &input[taken..taken + len], &mut out[..part])?;
-            let consumed = (self.data.total_in() - before_in) as usize;
-            let produced = (self.data.total_out() - before_out) as usize;
-            self.done = status == bzip2::Status::StreamEnd;
-            if !self.done && len > 0 && part > 0 && consumed == 0 && produced == 0 {
-                // A part given input and room that neither takes nor gives (`Inflater::step`,
-                // `STALLED`).
-                return Err(io::Error::new(io::ErrorKind::InvalidData, STALLED));
-            }
+            let (consumed, produced) = self.part(&mut call, &input[taken..], out)?;
             taken += consumed;
-            self.reads.call(consumed as u64, produced as u64);
-            call.read -= consumed;
-            call.room -= produced;
-            call.full = produced == part && call.room > 0;
-            // The call goes on where the decoder waits for room that `out` did not have, or for
-            // the bytes of the read that follow `input`.
-            let goes_on = call.full || (consumed == len && call.read > 0);
-            self.call = (!self.done && goes_on).then_some(call);
             if produced > 0 {
                 return Ok(Progress::written(taken, produced));
             }

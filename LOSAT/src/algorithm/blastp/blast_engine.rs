@@ -11441,7 +11441,7 @@ struct DeltaResult<'a> {
     /// database posts: each call adds its own (`ListedTitles::title_posts`), as NCBI makes the
     /// Seq-aligns of all of the batch's results before the first load
     /// (`psi_round::search_delta_batch` takes the loads after the last call's reads).
-    title_loads: &'a std::sync::Mutex<Vec<u32>>,
+    title_loads: &'a std::sync::Mutex<Vec<crate::seqdb::HeaderLoad>>,
 }
 
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the queries of the run whose block a call of the block search

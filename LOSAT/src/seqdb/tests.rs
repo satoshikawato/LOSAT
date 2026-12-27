@@ -4231,16 +4231,22 @@ fn a_pending_load_opens_its_header_slot_unless_it_is_left_out() {
         held
     };
     // The next read of the sequence 2 after a batch that read it and 258, of one slot, with the
-    // loads of both pending, of which `kept` are left (all where the walk does not narrow them).
+    // loads of 2 and of the subject 3, whose lookup gives 258, pending, of which those of the
+    // subjects `kept` are left (all where the walk does not narrow them).
+    let by_lookup = HeaderLoad {
+        read: 258,
+        subject: 3,
+    };
+    let loads = [HeaderLoad::own(2), by_lookup];
     let next = |kept: Option<&[u32]>| {
         db.restart_header_reads();
         assert!(pending().is_empty());
         assert_eq!(read(2), HeaderRead::Read);
         assert_eq!(read(258), HeaderRead::Read);
-        db.pend_header_loads(&[2, 258]);
-        assert_eq!(pending(), [2, 258]);
+        db.pend_header_loads(&loads);
+        assert_eq!(pending(), loads);
         if let Some(kept) = kept {
-            db.narrow_header_loads(|loads| loads.retain(|load| kept.contains(load)));
+            db.narrow_header_loads(|loads| loads.retain(|load| kept.contains(&load.subject)));
         }
         let next = read(2);
         assert!(pending().is_empty());
@@ -4249,11 +4255,11 @@ fn a_pending_load_opens_its_header_slot_unless_it_is_left_out() {
     };
     assert_eq!(next(None), HeaderRead::Unsure(None));
     assert_eq!(next(Some(&[2])), HeaderRead::Unsure(None));
-    // 258's own load finds its record in the slot.
-    assert_eq!(next(Some(&[258])), HeaderRead::Read);
+    // The load that reads 258 finds its record in the slot.
+    assert_eq!(next(Some(&[3])), HeaderRead::Read);
     assert_eq!(next(Some(&[])), HeaderRead::Read);
     // A run's start again forgets what is pending.
-    db.pend_header_loads(&[258]);
+    db.pend_header_loads(&[by_lookup]);
     db.restart_header_reads();
     assert!(pending().is_empty());
 }

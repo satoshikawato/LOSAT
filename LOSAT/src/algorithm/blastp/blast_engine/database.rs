@@ -43,7 +43,7 @@ use crate::core::blast_hits::has_seqalign;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject, ShownBy};
 use crate::report::pairwise::PairwiseDatabase;
-use crate::seqdb::{BlockRange, SeqDb, SeqType, SequenceBlock};
+use crate::seqdb::{BlockRange, HeaderLoad, SeqDb, SeqType, SequenceBlock};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::KarlinParams;
 use crate::utils::matrix::BLASTAA_SIZE;
@@ -4964,7 +4964,7 @@ impl ListedTitles<'_> {
         (hit_lists, traceback): (&[Option<BlastpHitList>], &[TracebackTitles]),
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         (title_reads, run_ends): (shared::TitleReads, bool),
-        delta_loads: Option<&std::sync::Mutex<Vec<u32>>>,
+        delta_loads: Option<&std::sync::Mutex<Vec<HeaderLoad>>>,
         mut run_reads: Option<&mut dyn FnMut(usize) -> shared::RankReads>,
         loads_subjects: &dyn Fn(usize) -> bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
@@ -5029,7 +5029,7 @@ impl ListedTitles<'_> {
                 Some(loads) => {
                     let read = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
                     let mut loads = loads.lock().expect("the batch's loads");
-                    loads.extend_from_slice(subjects.listed());
+                    loads.extend(subjects.listed().iter().copied().map(HeaderLoad::own));
                     loads.extend(read.others);
                     shared::TitleReads::SeqAligns
                 }

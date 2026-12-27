@@ -22,7 +22,7 @@ use crate::cli::NativeError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::SubjectWord;
 use crate::report::pairwise::{DatabaseInfo, PairwiseDatabase};
-use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
+use crate::seqdb::{HeaderLoad, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::sequence::packed_subject::PackedNucleotide;
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbi_system.cpp:620-621
@@ -7889,7 +7889,8 @@ fn batch_title_loads(
         }
         TitleReads::Prefetched => db.prefetch_blobs(&read.kept),
         TitleReads::Reports if replaced => {
-            unsure_title_loads(db, subjects);
+            let own: Vec<_> = subjects.iter().copied().map(HeaderLoad::own).collect();
+            unsure_title_loads(db, &own);
             unsure_title_loads(db, &read.others);
         }
         TitleReads::Reports | TitleReads::SeqAligns => {}
@@ -7935,10 +7936,11 @@ pub(crate) fn titled_parsed(
 pub(crate) struct LoadedRecords<'s> {
     /// The distinct sequences whose blobs the loads keep.
     kept: std::borrow::Cow<'s, [u32]>,
-    /// The other sequences that lookups give.
-    pub(crate) others: Vec<u32>,
-    /// The sequences whose header a load reads, or may read, without a blob of it.
-    unkept: Vec<u32>,
+    /// The loads that read, or may read, another sequence, which their lookups give (where that is
+    /// not known, that of the subject itself too).
+    pub(crate) others: Vec<HeaderLoad>,
+    /// The loads that read, or may read, a header without a blob of its sequence.
+    unkept: Vec<HeaderLoad>,
 }
 
 impl<'s> LoadedRecords<'s> {
@@ -7963,21 +7965,29 @@ impl<'s> LoadedRecords<'s> {
                 let given = other.map(|(other, _)| other.ordinal());
                 let more = holders.more_loaded(subject, ordinal, given);
                 if !more.is_empty() {
-                    unkept.push(ordinal);
-                    unkept.extend(given.into_iter().chain(more));
-                    others.extend_from_slice(&unkept);
+                    let reads = std::iter::once(ordinal).chain(given).chain(more);
+                    let first = unkept.len();
+                    unkept.extend(reads.map(|read| HeaderLoad {
+                        read,
+                        subject: ordinal,
+                    }));
+                    others.extend_from_slice(&unkept[first..]);
                     continue;
                 }
             }
             let (read, keeps) =
                 other.map_or((ordinal, true), |(other, keeps)| (other.ordinal(), keeps));
+            let load = HeaderLoad {
+                read,
+                subject: ordinal,
+            };
             if other.is_some() {
-                others.push(read);
+                others.push(load);
             }
             if keeps {
                 kept.unlisted_read(read, || true);
             } else {
-                unkept.push(read);
+                unkept.push(load);
             }
         }
         Self {
@@ -8027,13 +8037,13 @@ pub(crate) fn check_loaded_title(
     }
 }
 
-/// The loads of a batch's subjects `subjects`, which LOSAT does not model
+/// The loads `loads` of a batch's subjects, which LOSAT does not model
 /// ([`TitleReads::Reports`]), after the reads of its Seq-aligns: each may leave its header record
 /// in its slot of NCBI's cache or not (`SeqDb::header_load_unsure`), from the next read of a
 /// header record on (`SeqDb::pend_header_loads`), but those that [`narrow_title_loads`] leaves out.
 #[cold]
-pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
-    db.pend_header_loads(subjects);
+pub(crate) fn unsure_title_loads(db: &SeqDb, loads: &[HeaderLoad]) {
+    db.pend_header_loads(loads);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2735-2790
@@ -8049,10 +8059,12 @@ pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
 /// [`RankReads::Loaded`]. Their slots of NCBI's cache then hold what the Seq-aligns' reads left,
 /// so a later title that posts there is written. Asked before the next batch's Seq-aligns, of a
 /// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
-/// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
-/// another subject's id may read, and every one where such a subject has an id of the ordinal form (`gnl|BL_ORD_ID|n`,
-/// `lcl|Subject_n`: `defline_set::replaces_an_id`). Nothing is done where no title of the run
-/// posts.
+/// rpstblastn's). A load that reads another sequence than its subject ([`LoadedRecords`]) is asked
+/// for by that subject, whose lookup gives the sequence. Kept: the own load of a subject with parsed
+/// Seq-ids (`parsed`, by ordinal id), whose record the lookup of another subject's id may read, and
+/// every one where a pending load reads a sequence with an id of the ordinal form
+/// (`gnl|BL_ORD_ID|n`, `lcl|Subject_n`: `defline_set::replaces_an_id`). Nothing is done where no
+/// title of the run posts.
 pub(crate) fn narrow_title_loads<'p>(
     db: &SeqDb,
     parsed: impl Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>,
@@ -8068,9 +8080,10 @@ pub(crate) fn narrow_title_loads<'p>(
         })
     };
     db.narrow_header_loads(|pending| {
-        if !pending.iter().any(|&ordinal| ordinal_form(ordinal)) {
-            pending.retain(|&ordinal| {
-                parsed(ordinal).is_some() || reads(ordinal) == RankReads::Loaded
+        if !pending.iter().any(|load| ordinal_form(load.read)) {
+            pending.retain(|load| {
+                (load.read == load.subject && parsed(load.read).is_some())
+                    || reads(load.subject) == RankReads::Loaded
             });
         }
     });

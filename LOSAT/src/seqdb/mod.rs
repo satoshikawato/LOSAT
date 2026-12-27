@@ -1900,6 +1900,25 @@ pub struct ReadsMark {
     title_caches: Option<Box<TitleCaches>>,
 }
 
+/// A load that may read a header record ([`SeqDb::pend_header_loads`]), by ordinal ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeaderLoad {
+    /// The sequence whose record it reads.
+    pub read: u32,
+    /// The subject that is loaded: `read`, or the one whose lookup gives or may give `read`.
+    pub subject: u32,
+}
+
+impl HeaderLoad {
+    /// The load of the subject `subject` that reads its own record.
+    pub fn own(subject: u32) -> Self {
+        Self {
+            read: subject,
+            subject,
+        }
+    }
+}
+
 /// The models of NCBI's caches that the reads of a title with a byte outside ' ' ..= '~' meet
 /// (`SeqDb::title_caches`).
 #[derive(Clone, Debug, Default)]
@@ -1909,9 +1928,9 @@ struct TitleCaches {
     /// Whether loads that LOSAT does not model may have read header records
     /// ([`SeqDb::header_load_unsure`]).
     unmodelled_loads: bool,
-    /// The subjects of the loads that LOSAT does not model, after the last batch's Seq-align reads
+    /// The loads that LOSAT does not model, after the last batch's Seq-align reads
     /// ([`SeqDb::pend_header_loads`]).
-    pending_loads: Vec<u32>,
+    pending_loads: Vec<HeaderLoad>,
     /// NCBI's cache of the blobs that the formatter's scope released ([`SeqDb::batch_blobs`]).
     blobs: BlobCache,
 }
@@ -5389,8 +5408,8 @@ impl SeqDb {
     #[inline(never)]
     pub fn read_header_record(&self, at: SeqLocation) -> HeaderRead {
         self.with_title_caches(|caches| {
-            for ordinal in std::mem::take(&mut caches.pending_loads) {
-                if let Some(loaded) = self.location_of(ordinal) {
+            for load in std::mem::take(&mut caches.pending_loads) {
+                if let Some(loaded) = self.location_of(load.read) {
                     caches.load_unsure(loaded, false);
                 }
             }
@@ -5418,21 +5437,21 @@ impl SeqDb {
         self.with_title_caches(|caches| caches.load_unsure(at, modelled));
     }
 
-    /// The loads of the subjects `subjects` that LOSAT does not model, after the Seq-align reads
-    /// of their batch: each opens its slot ([`SeqDb::header_load_unsure`]) at the next read of a
-    /// header record, but those that the walk of the batch's reports leaves out before it
+    /// The loads `loads` that LOSAT does not model, after the Seq-align reads of their batch: each
+    /// opens the slot of the sequence it reads ([`SeqDb::header_load_unsure`]) at the next read of
+    /// a header record, but those that the walk of the batch's reports leaves out before it
     /// ([`SeqDb::narrow_header_loads`]).
     #[cold]
     #[inline(never)]
-    pub fn pend_header_loads(&self, subjects: &[u32]) {
-        self.with_title_caches(|caches| caches.pending_loads.extend_from_slice(subjects));
+    pub fn pend_header_loads(&self, loads: &[HeaderLoad]) {
+        self.with_title_caches(|caches| caches.pending_loads.extend_from_slice(loads));
     }
 
-    /// Runs `narrow` on the subjects of the loads still pending ([`SeqDb::pend_header_loads`]),
-    /// which leaves out those that no load reads.
+    /// Runs `narrow` on the loads still pending ([`SeqDb::pend_header_loads`]), which leaves out
+    /// those that NCBI does not make.
     #[cold]
     #[inline(never)]
-    pub fn narrow_header_loads(&self, narrow: impl FnOnce(&mut Vec<u32>)) {
+    pub fn narrow_header_loads(&self, narrow: impl FnOnce(&mut Vec<HeaderLoad>)) {
         self.with_title_caches(|caches| narrow(&mut caches.pending_loads));
     }
 

@@ -12907,8 +12907,9 @@ impl<'a> PrefetchQueries<'a> {
     /// Seq-ids `parsed`) at its prefetch: the scope finds it as a query ([`PrefetchQueries::finds`])
     /// or hides it (`ParsedSubject::hidden_by_query`, of the batch's scope, whose index, where one
     /// is made, `held` keeps). The answer of the subjects that the prefetch leaves out before its
-    /// stop is decided ([`prefetched_subjects`]; psiblast's `ListedTitles::check_prefetched_traceback`), so that their
-    /// lookups neither stop nor fail the batch. Not one predicate with [`prefetch_selection`]'s
+    /// stop is decided ([`prefetched_subjects`]; psiblast's
+    /// `ListedTitles::check_prefetched_traceback`), so that their lookups neither stop nor fail
+    /// the batch. Not one predicate with [`prefetch_selection`]'s
     /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
     /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
     /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would

@@ -4487,6 +4487,8 @@ fn section_hsps_of(
     // and asked one test per subject, where the scope finds none (`FoundRecords::record`).
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
+    // The one row of the subjects that are the query's own Bioseq: the first of them.
+    let mut query_row: Option<u32> = None;
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(&shown, s_idx) {
@@ -4500,7 +4502,7 @@ fn section_hsps_of(
             ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let row = match found
+        let mut row = match found
             .record(q_idx, s_idx)
             .and_then(|record| record.record_bioseq_ids())
         {
@@ -4509,6 +4511,7 @@ fn section_hsps_of(
         };
         // The query's own Bioseq is one sequence too, whichever subjects are found as it.
         if is_query(s_idx) {
+            row = *query_row.get_or_insert(row);
             hsps.set_query_bioseq(row);
         }
         for (hit, &hsp) in group.subject_hits[&s_idx]
@@ -4539,9 +4542,12 @@ fn section_hsps_of(
                 && crate::report::db_subject::rank_is_own_bioseq(parsed, own as usize)
             {
                 if is_query(own) {
-                    hsps.set_query_bioseq(own);
+                    let row = *query_row.get_or_insert(own);
+                    hsps.set_query_bioseq(row);
+                    row
+                } else {
+                    own
                 }
-                own
             } else {
                 row
             };

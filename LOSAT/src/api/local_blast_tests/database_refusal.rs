@@ -851,7 +851,7 @@ fn an_earlier_batchs_query_with_the_id_of_a_sequence_beside_outfmt_5() {
             search.judged_of_records(stored, &queries, &["-parse_deflines"], |argv| {
                 let others: &[&str] = match wide {
                     true => &["0", "6", "6 qseqid stitle", "6 qseqid staxids", "15", "16"],
-                    false => &["6", "6 qseqid stitle", "15"],
+                    false => &["0", "6", "6 qseqid stitle", "15"],
                 };
                 for &other in others {
                     for formats in [

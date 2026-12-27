@@ -153,7 +153,22 @@ impl BlastxDatabase {
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts)?;
+        // rpstblastn's database is an RPS database (`ProgramName::of`).
+        let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
+            crate::seqdb::SearchProfiles::Rps
+        } else {
+            crate::seqdb::SearchProfiles::None
+        };
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            profiles,
+            diagnostics,
+            refusal,
+            posts,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -726,26 +741,28 @@ pub(super) fn pairwise_read_order<'p>(
 /// follows another is kept with it, as RPSBLAST's lists are
 /// (`blastp::blast_engine::database::ListedTitles::joined_cut`); two other profiles that the count
 /// reaches with matching Seq-align ids are LOSAT's refusal. With `joined`, the lists that the cut
-/// keeps have the refusal of `shared::refuse_joined_hits`. `reports`: whether the batch has reports
-/// (`for_batch`); one that its prefetch stops has neither refusal.
+/// keeps have the refusal of `shared::refuse_joined_hits`; where it holds a reading, the pairwise
+/// report sorts the hits (`-sorthits` 1 to 4) and its writer reads them in that order
+/// (`pairwise_read_order`). `reports`: whether the batch has reports (`for_batch`); one that its
+/// prefetch stops has neither refusal.
 fn cut_to_shown(
     database: &BlastxDatabase,
     batches: &mut [BatchResults],
     parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
     gapped: bool,
     cut: usize,
-    (reports, joined): (bool, bool),
+    (reports, joined): (
+        bool,
+        Option<Option<crate::report::pairwise::PairwiseReading>>,
+    ),
 ) -> Result<std::collections::BTreeSet<usize>> {
     let mut kept = std::collections::BTreeSet::new();
     let mut past = std::collections::BTreeSet::new();
     let checked = reports && !parsed.is_empty();
-    if cut == usize::MAX && !(checked && joined) {
+    if cut == usize::MAX && !(checked && joined.is_some()) {
         return Ok(past);
     }
-    let named = |list: &super::results::HspList| {
-        let ordinal = u32::try_from(list.oid).ok()?;
-        Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-    };
+    let subject = |oid: usize| Some((u32::try_from(oid).ok()?, parsed.get(&oid)?.as_ref()));
     for batch in batches {
         let mut shown = Vec::with_capacity(batch.queries.len());
         for (qidx, lists) in batch.queries.iter().enumerate() {
@@ -754,7 +771,7 @@ fn cut_to_shown(
                 shared::joined_cut(
                     query,
                     cut,
-                    lists.iter().map(named),
+                    lists.iter().map(|list| subject(list.oid)),
                     database.db.oid_map(),
                     database.program,
                 )?
@@ -762,13 +779,28 @@ fn cut_to_shown(
                 cut
             };
             let (reported, cut_off) = lists.split_at(lists.len().min(keep));
-            if checked && joined {
+            if let Some(sorted_reading) = joined.filter(|_| checked) {
+                let sorted = || {
+                    sorted_reading
+                        .map(|reading| {
+                            pairwise_read_order(
+                                reported,
+                                batch.prepared.original_lengths[qidx],
+                                gapped,
+                                |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
+                                reading,
+                            )
+                        })
+                        .transpose()
+                };
                 shared::refuse_joined_hits(
                     query,
                     reported
                         .iter()
                         .filter(|list| super::report::reported(list, gapped))
-                        .map(named),
+                        .map(|list| list.oid),
+                    subject,
+                    sorted,
                     database.db.oid_map(),
                     database.program,
                 )?;
@@ -1011,9 +1043,20 @@ impl ReportedSubjects {
                     }),
                 prefetch_queries,
             ));
+        // Where the pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that
+        // order as its writer reads them (`pairwise_read_order`; `refuse_joined_hits`).
+        let sorted_reading = after
+            .1
+            .filter(|reading| pairwise && reading.sort.sorts_hits());
         // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
-        let mut past_cut =
-            cut_to_shown(database, batches, &parsed, gapped, cut, (reports, joined))?;
+        let mut past_cut = cut_to_shown(
+            database,
+            batches,
+            &parsed,
+            gapped,
+            cut,
+            (reports, joined.then_some(sorted_reading)),
+        )?;
         if every_list {
             past_cut.clear();
         }
@@ -1087,12 +1130,8 @@ impl ReportedSubjects {
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
-        // Seq-align id alone. The organism report (outfmt 18), which sets `taxonomy` alone, leaves
-        // out a subject whose handle is empty (`BioseqReads::empty_handle`).
-        let bioseq_reads = crate::report::db_subject::BioseqReads {
-            taxonomy,
-            empty_handle: tabular_reads || pairwise || structured || taxids,
-        };
+        // Seq-align id alone.
+        let bioseq_reads = crate::report::db_subject::BioseqReads { taxonomy };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {

@@ -4584,7 +4584,9 @@ pub(crate) enum DroppedHit {
     /// and `.16`), else `-db`'s (the sequence's own, or that of the sequence that the database's
     /// lookup of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`):
     /// the scope no longer holds the query's Bioseq for the id, or the load of the id throws
-    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`).
+    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`). The
+    /// same length is that of a `Hit` whose handle is empty (`ParsedSubject::empty_handle`), which
+    /// is no dropped query's.
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
@@ -5029,8 +5031,9 @@ impl<'d> ScopeLookups<'d> {
 /// the `catch` of its load (`blast_xml::SubjectNameCache::with_caught_domain`) and the tabular
 /// `slen` of every row that reads nothing else of its subject (`TabularSpec::light_length`;
 /// `blastp::tabular::TabularSubjects::Database`), whether the subject's load throws
-/// ([`CaughtLengthRead::thrown`]) or not ([`CaughtLengthRead::light`], by its parsed Seq-align
-/// id or `gnl|BL_ORD_ID|<OID>`).
+/// ([`CaughtLengthRead::thrown`]), gives an empty handle ([`CaughtLengthRead::given`], as the XML2
+/// and JSON `Hit` of such a subject) or its Bioseq ([`CaughtLengthRead::light`], by its parsed
+/// Seq-align id or `gnl|BL_ORD_ID|<OID>`).
 pub struct CaughtLength<'d> {
     domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>,
     lookups: std::cell::OnceCell<ScopeLookups<'d>>,
@@ -5142,8 +5145,9 @@ pub trait CaughtLengthRead {
     }
 }
 
-/// What NCBI's scope of a report's batch holds of a database sequence whose load does not throw
-/// when a tabular row reads its length by the Seq-align id alone ([`CaughtLengthRead::light`]):
+/// What NCBI's scope of a report's batch holds of a database sequence whose load gives its Bioseq
+/// (it neither throws nor gives an empty handle, `ParsedSubject::empty_handle`) when a tabular row
+/// reads its length by the Seq-align id alone ([`CaughtLengthRead::light`]):
 /// the scope is new for each query batch (`ResetScopeHistory`) and kept across the rounds of its
 /// query, and only a prefetch of the batch, a row that reads the sequence or the PSSM of an
 /// earlier round of the query loads it there.

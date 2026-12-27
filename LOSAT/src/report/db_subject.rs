@@ -5896,9 +5896,10 @@ impl ParsedSubject {
     /// subject's own: that of the domain database of deltablast's `-show_domain_hits`, whose
     /// loader the scope asks before `-db`'s, where its lookup gives a sequence for the id
     /// (`domain`: `query_bioseq::CaughtLength`, the one reader of it), else that of `-db`'s
-    /// lookup where it gives another sequence whose Bioseq's build throws
-    /// ([`ParsedSubject::given_length`]); `None` where the scope reads the subject's own. The one
-    /// rule of the tabular `slen` and the outfmt 13 to 16 `len` after the `catch` of a load
+    /// lookup where it gives another sequence whose Bioseq's build throws or whose Bioseq the
+    /// scope does not get for the id ([`ParsedSubject::given_length`]); `None` where the scope
+    /// reads the subject's own. The one rule of the tabular `slen` and the outfmt 13 to 16 `len`
+    /// of an empty handle ([`ParsedSubject::empty_handle`]) and after the `catch` of a load
     /// ([`ParsedSubject::thrown_length`], `blast_xml::SubjectNames::of_caught_load`) and of the
     /// `slen` of a row that loads nothing else of the subject ([`ParsedSubject::read_length`]).
     pub fn caught_length(&self, domain: Option<usize>) -> Option<usize> {

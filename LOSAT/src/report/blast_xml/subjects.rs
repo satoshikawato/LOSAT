@@ -841,9 +841,9 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The catch's names of the subjects that a dropped query's held report ties to it, by
     /// subject, made before the first byte (`make_dropped`).
     caught: std::collections::HashMap<usize, HitNames>,
-    /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes
-    /// first, its lookups opened once for the cache (`with_caught_domain`; `None`: the scope has
-    /// none, or the writer reads no length).
+    /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes,
+    /// or gives an empty handle, first, its lookups opened once for the cache
+    /// (`with_caught_domain`; `None`: the scope has none, or the writer reads no length).
     caught_length: Option<Box<dyn CaughtLengthRead + 's>>,
 }
 
@@ -882,9 +882,9 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     /// The cache whose names of a `Hit` that NCBI's `catch` writes with the length that
-    /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws,
-    /// `HitNames::of`, and one that a dropped query's report ties to the query, `make_dropped`)
-    /// carry the length of `domain`'s domain database where its lookup gives a sequence for the
+    /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws
+    /// or gives an empty handle, `HitNames::of`, and one that a dropped query's report ties to the
+    /// query, `make_dropped`) carry the length of `domain`'s domain database where its lookup gives a sequence for the
     /// Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
     /// XML2 and JSON documents alone, whose `catch` reads the length; outfmt 5's writes `Hit_len`
     /// 0).

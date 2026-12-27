@@ -595,15 +595,11 @@ impl<M: TbxScore> XPairPar<M> {
         let span = group.span();
         let width = span + chunk.length;
         let lo = group.q_min.wrapping_sub(chunk.length as u32 - 1);
-        if scratch.diag.capacity() < width && x_unit_mapped(scratch.unmap, span, chunk.length) {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-        scratch.diag.clear();
-        scratch.diag.resize(width, DiagStruct::default());
+        let mapped = x_unit_mapped(scratch.unmap, span, chunk.length);
+        let diag_offset = scratch.table(width, chunk.length, window, mapped);
 
         let h = XHitCtx {
-            diag_offset: window,
+            diag_offset,
             window,
             wordsize,
             // `get_context_idx` reads only the batch's context bounds (`frame_bases`,
@@ -689,6 +685,7 @@ impl<M: TbxScore> XPairPar<M> {
                                 width,
                                 window,
                                 wordsize,
+                                h.bias(),
                                 |cell, query_offset, subject_offset| {
                                     if B {
                                         x_tbx_extbatch::x_hit_batched::<S, _, SENT>(

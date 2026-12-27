@@ -13,7 +13,7 @@
 //!
 //! The pending mark is `flag = 1` with the slot number (`0..BATCH`) in `last_hit`. A real cell
 //! with `flag = 1` holds `s_last_off - (wordsize - 1) + diag_offset`, and the unit's diag_offset
-//! is the window, so with `s_last_off >= 0` its `last_hit` is at least `window - wordsize + 1`;
+//! is at least the window, so with `s_last_off >= 0` its `last_hit` is at least `window - wordsize + 1`;
 //! the module runs only where `window >= wordsize + BATCH` (`active`), so a real flag-1 cell
 //! never reads as a mark. The unit path's guard `last_hit_fits` keeps every stored value below
 //! 2^29, so no value wraps into the slot range either. The mark is tested only in the `flag = 1`
@@ -630,17 +630,11 @@ impl<M: TbxScore> XPairPar<M> {
         } else {
             x_unit_width(group, &chunk)
         };
-        if scratch.diag.capacity() < width
-            && x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length)
-        {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-        scratch.diag.clear();
-        scratch.diag.resize(width, DiagStruct::default());
+        let mapped = x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length);
+        let diag_offset = scratch.table(width, chunk.length, window, mapped);
 
         let h = XHitCtx {
-            diag_offset: window,
+            diag_offset,
             window,
             wordsize,
             lookup: sub,
@@ -707,6 +701,7 @@ impl<M: TbxScore> XPairPar<M> {
                             width,
                             window,
                             wordsize,
+                            h.bias(),
                             |cell, query_offset, subject_offset| {
                                 x_hit_batched::<S, _, SENT>(
                                     diag_ptr,

@@ -437,6 +437,8 @@ pub(super) trait XCells: Copy {
     /// exact integer, so that the cell of a hit (q, s) of the unit is q - s minus it, without a
     /// wrap (`XUnmasked`); 0 for `XMasked`, whose cells are masked (`cell`).
     fn lowest_diagonal(self) -> isize;
+    /// The cells that give (q, s + `bias`) the cell these give (q, s).
+    fn shifted(self, bias: u32) -> Self;
 }
 
 /// The unmasked cells: q - s - lo (u32 wrapping).
@@ -447,6 +449,12 @@ pub(super) struct XUnmasked {
 
 impl XCells for XUnmasked {
     const MASKED: bool = false;
+    #[inline(always)]
+    fn shifted(self, bias: u32) -> Self {
+        Self {
+            lo: self.lo.wrapping_sub(bias),
+        }
+    }
     #[inline(always)]
     fn of(lo: u32, _mask: u32) -> Self {
         Self { lo }
@@ -477,6 +485,13 @@ pub(super) struct XMasked {
 
 impl XCells for XMasked {
     const MASKED: bool = true;
+    #[inline(always)]
+    fn shifted(self, bias: u32) -> Self {
+        Self {
+            lo: self.lo.wrapping_sub(bias),
+            mask: self.mask,
+        }
+    }
     #[inline(always)]
     fn of(lo: u32, mask: u32) -> Self {
         Self { lo, mask }
@@ -1631,6 +1646,8 @@ unsafe impl<T: Send> Sync for XSlots<T> {}
 struct XScratch {
     offset_pairs: XKeptPairs,
     diag: Vec<DiagStruct>,
+    /// The `diag_offset` of the next unit on `diag` (`table`); 0 while no unit has used it.
+    next_offset: i32,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,
@@ -1657,6 +1674,49 @@ impl XScratch {
             unmap,
             ..Self::default()
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:160-174
+    // `Blast_ExtendWordExit`: the table is not cleared between subjects; its offset grows by the
+    // subject's length and the window, and near the integer limit it is cleared:
+    // ```c
+    // if (ewp->diag_table->offset >= INT4_MAX / 4) {
+    //     ewp->diag_table->offset = ewp->diag_table->window;
+    //     s_BlastDiagClear(ewp->diag_table);
+    // } else {
+    //     ewp->diag_table->offset += subject_length + ewp->diag_table->window;
+    // }
+    // ```
+    // The units take that form one after the other, whatever their groups, chunks, widths and
+    // masks. With D the offset of a unit, n its chunk's length and D' = D + n + window the next
+    // one's, a hit s < n leaves its cell with `last_hit` = s + D < D' - window (flag 0) or
+    // s_last_off - (wordsize - 1) + D <= D' - window (flag 1, s_last_off <= n; the pending marks
+    // of x_tbx_extbatch.rs are resolved at the unit's end), so by induction every cell holds at
+    // most D' - window when the next unit starts. Such a cell acts on that unit's first hit
+    // there as a fresh one does (0, flag 0): with flag 0 `s + D' - last_hit >= window` is too far,
+    // with flag 1 `s + D' >= last_hit` resets it, and both leave s + D' with flag 0 and extend
+    // nothing. Here the test for the limit counts the unit's own length, so no value reaches it.
+    /// The unit table with at least `width` cells for a unit of `chunk_len` letters: its
+    /// `diag_offset`. `mapped`: a table that has to grow is made with the mapped capacity
+    /// (LOSAT_X_SEEDUNMAP).
+    fn table(&mut self, width: usize, chunk_len: usize, window: i32, mapped: bool) -> i32 {
+        if self.diag.len() < width {
+            self.diag.clear();
+            if mapped && self.diag.capacity() < width {
+                self.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
+                SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
+            }
+            self.diag.resize(width, DiagStruct::default());
+            self.next_offset = window;
+        }
+        let grown = |offset: i32| i64::from(offset) + chunk_len as i64 + i64::from(window);
+        if grown(self.next_offset) > i64::from(i32::MAX / 4) {
+            self.diag.fill(DiagStruct::default());
+            self.next_offset = window;
+        }
+        let offset = self.next_offset;
+        self.next_offset = grown(offset) as i32;
+        offset
     }
 
     /// The scratch that `taker` keeps, if it has one.
@@ -1862,6 +1922,12 @@ struct XHitCtx<'a, M: TbxScore = Blosum62Score> {
 }
 
 impl<M: TbxScore> XHitCtx<'_, M> {
+    /// The unit's `diag_offset` minus the window (x_tbx_hitbf.rs module doc).
+    #[inline(always)]
+    fn bias(&self) -> u32 {
+        self.diag_offset.wrapping_sub(self.window) as u32
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243
     /// `BSearchContextInfo` of a query offset (`x_context_of`).
     #[inline(always)]
@@ -2535,10 +2601,9 @@ impl<M: TbxScore> XPairPar<M> {
         }
         let width = (q_max - q_min) as usize + chunk.length;
         let cells = XUnmasked::of(q_min.wrapping_sub(chunk.length as u32 - 1), 0);
-        scratch.diag.clear();
-        scratch.diag.resize(width, DiagStruct::default());
+        let diag_offset = scratch.table(width, chunk.length, window, false);
         let h = XHitCtx {
-            diag_offset: window,
+            diag_offset,
             window,
             wordsize,
             // `get_context_idx` reads only the batch's context bounds, which every group and
@@ -3236,17 +3301,11 @@ impl<M: TbxScore> XPairPar<M> {
         // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a table too small for a
         // unit where `x_unit_mapped` holds is replaced by an empty one of the mapped capacity; the
         // clear and resize below write every cell of the unit's width as before.
-        if scratch.diag.capacity() < width
-            && x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length)
-        {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-        scratch.diag.clear();
-        scratch.diag.resize(width, DiagStruct::default());
+        let mapped = x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length);
+        let diag_offset = scratch.table(width, chunk.length, window, mapped);
 
         let h = XHitCtx {
-            diag_offset: window,
+            diag_offset,
             window,
             wordsize,
             lookup: sub,
@@ -3371,6 +3430,7 @@ fn x_unit_batch<
                 width,
                 h.window,
                 h.wordsize,
+                h.bias(),
                 |cell, query_offset, subject_offset| {
                     x_hit::<S, P, _, SENT>(
                         &mut *diag_ptr.add(cell),

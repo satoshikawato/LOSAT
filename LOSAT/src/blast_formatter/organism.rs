@@ -230,7 +230,7 @@ pub(super) fn print_object(
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     prefetch_limit?;
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, ORGANISM_FORMAT)?;
+    scope.replay_subjects(&aligns, None, ORGANISM_FORMAT)?;
     let prefetch = read
         .as_ref()
         .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))

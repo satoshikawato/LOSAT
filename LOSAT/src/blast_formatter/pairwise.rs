@@ -1120,7 +1120,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, PAIRWISE_FORMATS)?;
+    scope.replay_subjects(&aligns, None, PAIRWISE_FORMATS)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

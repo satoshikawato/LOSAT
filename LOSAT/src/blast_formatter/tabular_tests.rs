@@ -3994,6 +3994,9 @@ fn keys_of_one_hash_keep_their_numbers() {
 /// Seq-id: the lookups end there), with the prefetch and without, cut to one subject or not.
 #[test]
 fn late_rows_lookups_answer_as_at_once() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, Value};
+
     fn value(text: &str, name: &'static str, kind: usize) -> Value {
         let names = if kind == 0 {
             Names::STRATEGY
@@ -4107,7 +4110,7 @@ fn late_rows_lookups_answer_as_at_once() {
             };
             let begun = || {
                 let mut scope = ScopeBioseqs::new(&queries, subjects, &loaders, false);
-                scope.replay_subjects(&plan, format).unwrap();
+                scope.replay_subjects(&plan, None, format).unwrap();
                 scope
             };
             let answer = |scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId| {

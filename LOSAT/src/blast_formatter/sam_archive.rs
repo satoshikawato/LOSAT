@@ -176,7 +176,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, SAM_FORMAT)?;
+    scope.replay_subjects(&aligns, None, SAM_FORMAT)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).

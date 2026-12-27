@@ -1246,13 +1246,7 @@ impl Document {
             &subject_bioseqs,
             &self.head,
         )?;
-        let mut aligns = object_aligns(
-            (sets, alignments),
-            &[],
-            read.as_ref(),
-            inputs.hitlist,
-            self.bindings.kept().filter(|_| is_xml2),
-        );
+        let mut aligns = object_aligns((sets, alignments), &[], read.as_ref(), inputs.hitlist);
         let believe = self.head.believe;
         let (queries, rest, locations): (Vec<QueryEntry<'_>>, _, bool) = if inputs.seq_loc_list {
             let ids = request_queries.seq_locs().map(seq_loc_id);
@@ -1281,6 +1275,7 @@ impl Document {
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
                 Some(PrefetchAligns {
+                    kept: self.bindings.kept().filter(|_| is_xml2),
                     query_bioseqs: rest_scope.as_ref(),
                     table: Some(&given),
                     ..aligns
@@ -1412,21 +1407,10 @@ impl Document {
                 &subject_bioseqs,
                 &self.head,
             )?;
-            aligns = object_aligns(
-                (sets, alignments),
-                &held_sets,
-                read.as_ref(),
-                inputs.hitlist,
-                self.bindings.kept().filter(|_| is_xml2),
-            );
-            aligns.numbered = numbered.then_some(NumberedRows {
-                held: &held_rows,
-                own: &rows,
-            });
         }
         // XML2/JSON: the scope's query data sources answer as the document's one scope binds them
         // (`QueryScope::binds`); the rows' lookups of the `-subject` Bioseqs read the object's
-        // scope (`aligns.kept`).
+        // scope, which starts from the answers kept (`ScopeBindings::kept`).
         let (held_ids, _) = held_lookups(&self.held_iters);
         let ids = (rows.entries().map(|(number, id)| (Some(number), id)))
             .chain(held_ids.into_iter().map(|id| (None, id)));
@@ -1437,7 +1421,7 @@ impl Document {
             (&queries, &asked),
             places,
             ids,
-            &aligns,
+            (&aligns, self.bindings.kept().filter(|_| is_xml2)),
         )?;
         // XML2/JSON's one scope keeps the answers of the prefetch's lookups and of the rows of
         // the reports held past their objects that this object flushes (`ScopeBindings`,
@@ -4943,7 +4927,7 @@ impl<'i> ObjectLookups<'i> {
 /// [`EarlierStore`], of the found Bioseqs or of the object's own, `places`; `asked`, the two
 /// Seq-ids of each of the object's own queries, `OwnQueries::seq_ids`), where the scope
 /// has the query data sources of an object 2..N (`QueryScope::sources`), then replays the
-/// rows' lookups of the `-subject` Bioseqs (`aligns`). The one builder of the flushing scope
+/// rows' lookups of the `-subject` Bioseqs (`aligns`, from the answers `kept`). The one builder of the flushing scope
 /// of a search object (`Document::object`) and of an Error object (`made_at_error`): line RG-F3
 /// item WKF-L3, review 8 M-2, cell `H8e_15p0` (NCBI BLAST+ 2.17.0 rc 0, twice: object 4's held
 /// report flushed at the Error object writes the `catch`'s `Hit`, `lcl|Query_3`).
@@ -4953,7 +4937,7 @@ fn bind_and_replay<'i, 'b, 'r>(
     (queries, asked): (&[QueryEntry<'_>], &[QueryIds<'_>]),
     (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
     ids: impl IntoIterator<Item = Asked<'i>>,
-    aligns: &PrefetchAligns<'b, 'r>,
+    (aligns, kept): (&PrefetchAligns<'b, 'r>, Option<&KeptAnswers>),
 ) -> Result<()> {
     if query_scope.sources.is_some() {
         let positions: Vec<Option<usize>> = (queries.iter())
@@ -4965,19 +4949,17 @@ fn bind_and_replay<'i, 'b, 'r>(
         let binds = query_scope.binds(scope.table(), &positions, ids);
         scope.bind_queries(binds, asked);
     }
-    scope.replay_subjects(aligns, STRUCTURED_FORMATS)
+    scope.replay_subjects(aligns, kept, STRUCTURED_FORMATS)
 }
 
 /// The plan of an object's lookups in a structured format ([`PrefetchAligns`]): of its result
 /// sets `sets` of `alignments`, the held report's `held` that it flushes, the prefetch's read
-/// `prefetch`, the pruning to `cut` subjects and the answers `kept` of XML2/JSON's one scope. Its
-/// rows are read of the Seq-aligns until the caller numbers them (`PrefetchAligns::numbered`).
+/// `prefetch` and the pruning to `cut` subjects. Its rows are read of the Seq-aligns until the caller numbers them (`PrefetchAligns::numbered`).
 fn object_aligns<'p, 'a>(
     (sets, alignments): (&'p [Range<usize>], &'p [V<'a>]),
     held: &'p [Vec<V<'a>>],
     prefetch: Option<&'p PrefetchRead<'a>>,
     cut: u32,
-    kept: Option<&'p KeptAnswers>,
 ) -> PrefetchAligns<'p, 'a> {
     PrefetchAligns {
         sets,
@@ -4988,7 +4970,7 @@ fn object_aligns<'p, 'a>(
         rows: RowIds::QuerySubject,
         cut,
         headers: None,
-        kept,
+        kept: None,
         query_bioseqs: None,
         table: None,
         numbered: None,
@@ -5135,7 +5117,7 @@ fn made_at_error<'q>(
         table,
         |at| queries[at].seq_ids(),
     );
-    let mut aligns = object_aligns((&[], &[]), &sets, None, head.hitlist, kept.kept());
+    let mut aligns = object_aligns((&[], &[]), &sets, None, head.hitlist);
     aligns.numbered = Some(NumberedRows {
         held: &held_rows,
         own: &own_rows,
@@ -5149,7 +5131,7 @@ fn made_at_error<'q>(
         (&queries, &[]),
         places,
         held_ids.into_iter().map(|id| (None, id)),
-        &aligns,
+        (&aligns, kept.kept()),
     )?;
     if let Some(lookups) = scope.subject_scope() {
         kept.answers.keep_from(lookups, 0);

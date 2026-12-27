@@ -2962,10 +2962,12 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
     /// WKF-L3, review 6 M-r: a later handle of a family finds the Bioseq that the lookups found
     /// before (cells `Pa`, `N1` to `N3t`, `N2x`, `Lo`; NCBI BLAST+ 2.17.0 rc 0, each twice). An
     /// XML2/JSON object 2..N starts from the answers that the document's scope keeps
-    /// (`plan.kept`, [`SubjectScope::seed`]), as one of query locations does.
+    /// (`kept`, [`SubjectScope::seed`]), as one of query locations does (`plan.kept`, which is
+    /// not read here).
     pub(super) fn replay_subjects(
         &mut self,
         plan: &PrefetchAligns<'s, 'r>,
+        kept: Option<&KeptAnswers>,
         format: FormatsName,
     ) -> Result<()> {
         if self.subject_scope.get().is_some() || self.subjects.is_empty() {
@@ -2980,7 +2982,7 @@ impl<'s, 'r> ScopeBioseqs<'s, 'r> {
             handles,
         );
         scope.tied = self.tied;
-        if let Some(kept) = plan.kept {
+        if let Some(kept) = kept {
             scope.seed(kept);
         }
         self.with_held(|held| scope.replay_prefetch(held, plan, format))?;
@@ -6329,7 +6331,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, inputs.formats())?;
+    scope.replay_subjects(&aligns, None, inputs.formats())?;
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -6892,9 +6894,9 @@ const UNRESOLVED_FRAME: &str =
 /// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
 /// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
 /// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
-/// elsewhere), the answers that XML2/JSON's one scope keeps where the object is one of
-/// objects 2..N (`kept`, [`SubjectScope::seed`]: of its query Bioseqs or of its query locations;
-/// `None` elsewhere), and the result sets of an earlier object's held XML2/JSON report whose
+/// elsewhere), the answers that XML2/JSON's one scope keeps where the object is one of query
+/// locations among objects 2..N (`kept`, [`SubjectScope::seed`]; `None` elsewhere: one of query
+/// Bioseqs gives them to `ScopeBioseqs::replay_subjects`), and the result sets of an earlier object's held XML2/JSON report whose
 /// flush this object makes (`held`, each the Seq-aligns that its pruning reads; empty
 /// elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
 /// before the result sets of this object that join or follow it, so the rows of `held` are the

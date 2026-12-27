@@ -457,7 +457,7 @@ fn x_plan_buffers(
     }
     if residues.capacity() < length {
         // A thread's buffer grows to a power of two: one that grew to the length of each longer plan
-        // would leave a hole in the heap each time. The bytes beyond its plans are not touched.
+        // can leave holes in the heap. The bytes beyond its plans are not touched.
         residues.clear();
         residues.reserve_exact(if own {
             length.next_power_of_two().min(X_JOINED_BYTES)

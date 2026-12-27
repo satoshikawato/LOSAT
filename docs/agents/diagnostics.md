@@ -6460,9 +6460,9 @@ Scheduling (each value computed by one thread with the original function; order 
   such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
   1.5 MiB of residues (a subject of 786 kb; six frames of 256 KiB until they became one buffer, #2374) and at most
   1.5 MiB of units. The buffer of the residues grows to a power of two (at most 1.5 MiB): one that grew to the length
-  of each longer plan left holes in the heap (peak anonymous memory of 40 proteins against 60 sequences of 480-800 kb,
+  of each longer plan could leave holes in the heap (peak anonymous memory of 40 proteins against 60 sequences of 480-800 kb,
   `-subject`, 4 threads, glibc 2.39: 26.7 MB, 25.4 before #2374), and one of 1.5 MiB from the start made searches of
-  short subjects larger; the frames of a longer subject are not kept. Before, every plan allocated and
+  short subjects at 8 threads larger; the frames of a longer subject are not kept. Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
   lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that

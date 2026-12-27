@@ -1807,8 +1807,9 @@ Rebuilding less:
   start of the window hands it over, and the results after it while they are there (one thread at a
   time holds the hand-over and looks again after letting go); a thread with no item to claim runs a
   pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
-  an item is handed over (woken by that thread; 20 us doubling to 1 ms without a wakeup; the same
-  wait, `std::thread::park_timeout`, in native builds and in the threaded Wasm module, where std
+  there is an item to claim (woken by the thread that hands over, once for a run of results that are
+  there or at half an open window, not after each of them; 20 us doubling to 1 ms without a wakeup;
+  the same wait, `std::thread::park_timeout`, in native builds and in the threaded Wasm module, where std
   waits on a futex with a timeout and not through WASI's `poll_oneoff`); a thread with no item left
   leaves the pass. With `=0` one thread (the owner) hands every result over and,
   while the next one is not there, spins and then yields without end: on the workstation's 16 cores
@@ -2088,6 +2089,10 @@ Rebuilding less:
   The board keeps one scratch per thread of the pool, used by whichever loop that thread evaluates. BLASTX's
   composition redo uses the same board with helpers that go from loop to loop per match, as before. With `=0`, and on
   one thread, the helpers are as before (`utils::xahead::with_helpers`: one per scratch, held to the loop's end).
+  Memory: a stage's scratch goes back to the batch's free scratches without the partitions' long hit and key lists and
+  without the pieces' seeds, the merged list of initial hits is a mapped buffer (`LOSAT_X_BNMAPPED`), and the gapped
+  loop of a claimed chunk gives the pages of its initial hits back as it has read them, so a chunk that waits for its
+  merge holds its hit list alone.
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
   from the start, from a later point or not at all, the disc stages from a later point that took the chains instead of

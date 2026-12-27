@@ -580,10 +580,38 @@ impl<'a> ReadAlign<'a> {
     /// on top of the values already found. A score without an id is NCBI's unset member (`GetId()`), a value of the
     /// other kind its `CInvalidChoiceSelection`; the `use_this_gi` scores are not read by the
     /// tabular formats, but a `gi:` score that is no number throws there and is refused, as is a
-    /// string of the `ext`'s list that does not convert (`check_ext_gis`).
+    /// string of the `ext`'s list that does not convert (`ext_gis_convert`).
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
-        let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
-        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
+        if self.has_ext() {
+            return self.ext_scores();
+        }
+        self.scores_of::<false>(&mut TableValues::default())
+    }
+
+    /// Whether the Seq-align has an `ext` (most have none), whose strings a read of the scores
+    /// converts (`ext_gis_convert`).
+    #[inline(always)]
+    fn has_ext(&self) -> bool {
+        self.align.member(member::seq_align::EXT.index()).is_some()
+    }
+
+    /// [`Self::scores`] of a Seq-align with an `ext`.
+    #[cold]
+    #[inline(never)]
+    fn ext_scores(&self) -> Result<AlnScores, ReadStop> {
+        let scores = self.display_scores()?;
+        self.ext_gis_convert(ListReads::Scores)?;
+        Ok(scores)
+    }
+
+    /// [`Self::table_checked_scores`] of a Seq-align with an `ext`.
+    #[cold]
+    #[inline(never)]
+    fn ext_table_scores(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
+        let mut scores = self.scores_of::<true>(table)?;
+        scores.listed = true;
+        self.ext_gis_convert(ListReads::Scores)?;
+        self.ext_gis_convert(ListReads::Table)?;
         Ok(scores)
     }
 
@@ -596,7 +624,7 @@ impl<'a> ReadAlign<'a> {
     /// `ParsedSubject::tax_deflines`).
     pub(crate) fn display_scores(&self) -> Result<AlnScores, ReadStop> {
         let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
-        scores.listed |= self.align.member(member::seq_align::EXT.index()).is_some();
+        scores.listed |= self.has_ext();
         Ok(scores)
     }
 
@@ -630,16 +658,8 @@ impl<'a> ReadAlign<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4417-4443
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4517-4522
     /// Refuses a list whose strings NCBI's conversion to GIs throws on: a `gi:` string that is no
-    /// number, for the table also a number without a prefix. Whether the Seq-align has an `ext`
-    /// (most have none).
-    #[inline(always)]
-    fn check_ext_gis(&self, reads: ListReads) -> Result<bool, ReadStop> {
-        if self.align.member(member::seq_align::EXT.index()).is_none() {
-            return Ok(false);
-        }
-        self.ext_gis_convert(reads).map(|()| true)
-    }
-
+    /// number, for the table also a number without a prefix. Asked of a Seq-align with an `ext`
+    /// alone (`has_ext`).
     #[cold]
     #[inline(never)]
     fn ext_gis_convert(&self, reads: ListReads) -> Result<(), ReadStop> {
@@ -716,10 +736,10 @@ impl<'a> ReadAlign<'a> {
         &self,
         table: &mut TableValues,
     ) -> Result<AlnScores, ReadStop> {
-        let mut scores = self.scores_of::<true>(table)?;
-        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
-        self.check_ext_gis(ListReads::Table)?;
-        Ok(scores)
+        if self.has_ext() {
+            return self.ext_table_scores(table);
+        }
+        self.scores_of::<true>(table)
     }
 
     /// [`Self::scores`] without the `ext`'s list; with `TABLE`, the scores that `table_scores` reads too, of the own list
@@ -910,14 +930,18 @@ impl<'a> ReadAlign<'a> {
         let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
             if table_scores(list, &mut table)? {
-                self.check_ext_gis(ListReads::Table)?;
+                if self.has_ext() {
+                    self.ext_gis_convert(ListReads::Table)?;
+                }
                 return Ok(table);
             }
         }
         if let Some(list) = self.segment_scores()? {
             table_scores(list, &mut table)?;
         }
-        self.check_ext_gis(ListReads::Table)?;
+        if self.has_ext() {
+            self.ext_gis_convert(ListReads::Table)?;
+        }
         Ok(table)
     }
 

@@ -13177,6 +13177,14 @@ impl SetWrites {
         (hit_lists, engine_counts)
     }
 
+    /// Gives each of the later sets `sets` its own lists and counts ([`SetWrites::own_lists`] of
+    /// the call's, `call`), which the first set's letters are about to recount.
+    fn keep_lists(sets: &mut [Self], call: ListsAndCounts<'_>) {
+        for set in sets {
+            set.own_lists(call);
+        }
+    }
+
     /// The tabular subject ids of the later sets `sets` (`ListedTitles::tabular_subject_ids`, read
     /// in each set's places, with the holders' records that the set's reports of some query
     /// batches only write, of the answers `readers` by set: line DBID hlb 2c), where a format of
@@ -15030,9 +15038,7 @@ fn prefetch_call<'a>(
     )?;
     let other_letters = held.reads_other_letters(shown_subjects, ranges.subject_placements);
     if other_letters {
-        for set in &mut set_writes {
-            set.own_lists((&hit_lists, &engine_counts));
-        }
+        SetWrites::keep_lists(&mut set_writes, (&hit_lists, &engine_counts));
         held.recounted(
             &ranges.query_input.placements,
             (&mut hit_lists, &mut engine_counts),

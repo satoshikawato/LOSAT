@@ -9698,8 +9698,8 @@ fn a_handle_only_unknown_in_the_recorded_scope_is_perhaps_resolved() {
 
 // Line DBID hr2w2 R3 (F1 memory recovery): `LoaderIds::into_present_after` must agree on every
 // handle with direct `LoaderIds::held` across ordered, unordered, and maybe uses, including the
-// exact `LOADER_IDS - 1`, `LOADER_IDS`, and `LOADER_IDS + 1` boundaries where `hi > lo` shifts
-// `self_in_range`.
+// exact `LOADER_IDS - 1`, `LOADER_IDS`, and `LOADER_IDS + 1` boundaries where `hi > lo` counts the
+// handle itself among those used after its `lo`.
 #[test]
 fn present_after_matches_direct_held_across_random_loader_states() {
     assert_eq!(
@@ -9732,7 +9732,7 @@ fn present_after_matches_direct_held_across_random_loader_states() {
         assert_eq!(got, expected, "{label}");
     };
 
-    // Edge cases around `LOADER_IDS` with `hi > lo` (`self_in_range == 1`).
+    // Edge cases around `LOADER_IDS` where a handle's latest last use is past its earliest one.
     for extra in [LOADER_IDS - 2, LOADER_IDS - 1, LOADER_IDS, LOADER_IDS + 1] {
         let mut ids = LoaderIds::default();
         let start = ids.clock;

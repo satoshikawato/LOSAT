@@ -656,7 +656,9 @@ impl<'o> Output<'o> {
         };
         let written = write_posts_part(report, hits, query, writer, &mut sink, None, carry, last);
         self.drain_posts(diag);
-        written
+        // The run's error as its writer raised it: the mark of a format's own error
+        // (`api::local_blast::AloneExact`) is for a search's call of several formats only.
+        written.map_err(|error| crate::api::local_blast::AloneExact::take(error).0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119

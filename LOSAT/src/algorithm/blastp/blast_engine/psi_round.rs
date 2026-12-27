@@ -2156,12 +2156,16 @@ fn search_delta_batch(
         answers.next_batch(!one_round, keeps_scope, last_report);
         // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
         // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
-        // each format's own answer, not the call's of them together.
+        // each format's own answer, not the call's of them together. With rounds NCBI writes the
+        // sections of `-outfmt 11` as pairwise reports, which read their subjects
+        // (`DomainFormatter::skip_archive`).
         answers.catch_sections(
             (outputs.formats.iter())
                 .map(|format| format.outfmt)
                 .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
                 .map(|outfmt| {
+                    let pairwise = !one_round && super::blastp_is_archive(outfmt);
+                    let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
                     crate::report::db_subject::FormatThrow::of_outfmt(
                         outfmt,
                         crate::blastinput::app::Program::Blastp,

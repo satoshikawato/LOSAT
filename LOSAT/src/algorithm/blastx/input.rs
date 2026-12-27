@@ -64,6 +64,14 @@ pub struct SkippedRecord {
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,
+    /// The record's title, which a description line writes where NCBI's scope finds the record by
+    /// the line's display id: of a record with Seq-ids that is not `held` (whose title that one
+    /// holds, `SkippedRecord::title`), else empty.
+    title: Vec<u8>,
+    /// The letters of the whole record, which the rows of outfmt 0 to 4 write where NCBI's scope
+    /// finds the record for a database sequence: of a record with Seq-ids in a run that keeps the
+    /// whole letters of the records it cuts (`input_source::CutSettings::keep_whole`), else empty.
+    pub letters: Vec<u8>,
     /// The record as a later record with its ids reads it (past its end: the range starts past
     /// it), where the run cannot read the query input again for it (`QueryStream::hold_skipped`):
     /// the title, the defline and the Seq-ids of the Bioseq that NCBI's scope finds for the id,
@@ -73,19 +81,38 @@ pub struct SkippedRecord {
 
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
-    /// its batch; `hold`: the record itself too (`held`).
+    /// its batch; `hold`: the record itself too (`held`); `keep_whole`: its letters (`letters`).
     #[cold]
     #[inline(never)]
-    pub fn of(record: &FastaRecord, kept_before: usize, hold: bool) -> Self {
+    pub fn of(record: &FastaRecord, kept_before: usize, (hold, keep_whole): (bool, bool)) -> Self {
+        let believed = record
+            .source
+            .as_ref()
+            .and_then(|source| source.believed.clone());
         Self {
             internal_id: record.internal_id.clone(),
-            believed: record
-                .source
-                .as_ref()
-                .and_then(|source| source.believed.clone()),
+            title: if believed.is_some() && !hold {
+                record.title.clone()
+            } else {
+                Vec::new()
+            },
+            letters: if believed.is_some() && keep_whole {
+                record.sequence.clone()
+            } else {
+                Vec::new()
+            },
+            believed,
             length: record.sequence.len(),
             kept_before,
             held: hold.then(|| Box::new(super::held_record::HeldRecord::of(record, false))),
+        }
+    }
+
+    /// The title of a record with Seq-ids.
+    pub(crate) fn title(&self) -> &[u8] {
+        match &self.held {
+            Some(held) => held.title(),
+            None => &self.title,
         }
     }
 }

@@ -1174,7 +1174,7 @@ fn search_pssm_query(
 /// `BLAST_SEQSRC_MINLENGTH` before the division by 3 (`run_local_search_with_pool` ports
 /// blast_setup.c:969-980 and seqsrc_multiseq.cpp:226-240). Without it (`-searchsp`, `OLD_FSC`
 /// or an ungapped search) the average is used, and below one letter the batch fails
-/// (`stage_d_pipeline::SetupEngineError::SUBJECT_LENGTH_INVALID`).
+/// (`stats::setup::SUBJECT_LENGTH_TOO_SHORT`).
 fn before_prolog(
     subjects: &[FastaRecord],
     x_subject_stores: Option<&[crate::sequence::packed_subject::PackedNucleotide]>,
@@ -2126,7 +2126,8 @@ impl FoundCheck<'_> {
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence (X7-4).
+                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
+                // stays where that load writes a text (`check`, line RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A protein query is never compared with the nucleotide sequence.

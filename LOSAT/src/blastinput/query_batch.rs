@@ -1354,7 +1354,9 @@ impl SubjectFinds {
     ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
-    ///    whose title it does not write (`FoundWriters::describes_found`).
+    ///    whose title it does not write (`FoundWriters::describes_found`), and either in a program
+    ///    whose pairwise report writes no `-subject` record's find
+    ///    (`FoundWriters::pairwise_reads_subject_finds`).
     ///
     /// Before them, a record found by its Seq-align id as one query that is not in the run's first
     /// batch (its number at or past `read.start`, `QueryScopes::read_items`) is refused, in every
@@ -1417,10 +1419,13 @@ impl SubjectFinds {
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
+        // The pairwise report and the query-anchored formats write a record's find where the
+        // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
+        let subject_rows = writers.pairwise_reads_subject_finds();
         let refuses_own = reports(&|writer| {
-            pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
+            pairwise(writer) && (!subject_rows || writers.finds_of(writer) == WrittenFinds::Refused)
         });
-        let refuses_display = reports(&pairwise) && !writers.describes_found();
+        let refuses_display = reports(&pairwise) && (!subject_rows || !writers.describes_found());
         let sam = reports(&|writer| matches!(writer, FoundWriter::Sam { .. }));
         let sam_letters = reports(
             &|writer| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters),

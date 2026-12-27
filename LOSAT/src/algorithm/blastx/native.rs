@@ -562,6 +562,10 @@ fn run_inner(
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
     query_stream.hold_skipped =
         query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
+    query_stream.keep_whole |= query_range.is_some()
+        && args.parse_deflines
+        && args.db.is_some()
+        && keeps_found_letters(std::slice::from_ref(&options));
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`): NCBI reads the subjects first.
     if args.db.is_none() {
@@ -1938,7 +1942,8 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 writers: Some(writers),
                 shown: Default::default(),
                 taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence (X7-4).
+                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
+                // stays where that load writes a text (`check`, line RG item X7-3).
                 loads_found: true,
                 load_texts: database.loads_write_texts(),
                 // A nucleotide query is never compared with the protein sequence.
@@ -2711,9 +2716,9 @@ fn archived_records(
 /// A searched query record as `SubjectFinds::resolve` and the checks of the reported pairs read it
 /// (`check_subject_finds`, `reported_batch`'s check): its Seq-ids (`None` for a record without
 /// them), local id, title and the length of the whole record (`FastaRecord::placement`, also
-/// where `-query_loc` cut it, as NCBI's scope holds it: line RG-XT item qloc-ownid), without its
-/// letters, which no BLASTX report of a found query reads (`query_bioseq::rows_read_found`,
-/// `pairwise_reads_found`).
+/// where `-query_loc` cut it, as NCBI's scope holds it: line RG-XT item qloc-ownid) and its whole
+/// letters, which outfmt 0 to 4 read of a found query (`report::pairwise_hits`, line RG item
+/// X7-3): none where the reader dropped those that `-query_loc` cut (`keeps_found_letters`).
 fn query_record_ref(
     record: &FastaRecord,
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
@@ -2722,9 +2727,24 @@ fn query_record_ref(
         local_id: &record.internal_id,
         title: &record.title,
         length: record.placement().length,
-        letters: &[],
+        letters: Some(record.archive_letters())
+            .filter(|letters| letters.len() == record.placement().length)
+            .unwrap_or_default(),
         source: None,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// Whether the reader of a `-db` search under `-parse_deflines` and `-query_loc` keeps the whole
+/// letters of the records that the range cuts or skips (`QueryStream::keep_whole`,
+/// `SkippedRecord::letters`): a format of the run (`options`, one of each) is outfmt 0 to 4, whose
+/// rows show the whole Bioseq of a query that NCBI's scope finds for a database sequence
+/// (`query_record_ref`, `batch_skipped`). The other formats read none of its letters
+/// (`query_bioseq::rows_read_found`).
+pub(super) fn keeps_found_letters(options: &[super::args::ResolvedOptions]) -> bool {
+    options
+        .iter()
+        .any(|options| options.pairwise_view().is_some())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
@@ -2737,9 +2757,9 @@ fn query_record_ref(
 /// holds (a later batch's call of outfmt 5's scope of the run knows no earlier query,
 /// `SeenRun::known`). Each is numbered by its place among the batch's input records
 /// (`kept_before` and the skipped records before it, `input::scope_records`), unique in the batch's
-/// check, below `batch_input_len`; it holds its Seq-ids, local id, the title the reader held
-/// (`SkippedRecord::held`, else none) and the length of the whole record, without letters
-/// (`query_record_ref`). A batch without a skipped record has an empty list, and nothing is walked.
+/// check, below `batch_input_len`; it holds its Seq-ids, local id, title and the length of the
+/// whole record, with its letters where the reader keeps them (`keeps_found_letters`). A batch
+/// without a skipped record has an empty list, and nothing is walked.
 fn batch_skipped(
     (first, read): (bool, std::ops::Range<usize>),
     queries: &[FastaRecord],
@@ -2763,9 +2783,9 @@ fn batch_skipped(
                 record: crate::report::query_bioseq::QueryRecordRef {
                     believed: Some(record.believed.as_deref()?),
                     local_id: &record.internal_id,
-                    title: record.held.as_deref().map_or(&[][..], |held| held.title()),
+                    title: record.title(),
                     length: record.length,
-                    letters: &[],
+                    letters: &record.letters,
                     source: None,
                 },
             })

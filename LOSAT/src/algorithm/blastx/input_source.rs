@@ -193,7 +193,7 @@ impl<'r> BatchCutter<'r> {
                     self.skipped.push(SkippedRecord::of(
                         &record,
                         self.batch.len(),
-                        settings.hold_skipped,
+                        (settings.hold_skipped, settings.keep_whole),
                     ));
                 }
             }
@@ -317,8 +317,10 @@ impl QueryStreamSettings {
 /// (`read_batches`).
 pub(crate) struct QueryStream<R: Read> {
     source: FastaInputSource<R>,
-    /// Whether a cut record keeps its whole letters (`CutSettings::keep_whole`).
-    keep_whole: bool,
+    /// Whether a cut record, and a skipped one that the reader keeps, keeps its whole letters
+    /// (`CutSettings::keep_whole`): the archive's and the strategy's, and the found queries' of
+    /// `native::keeps_found_letters`.
+    pub(crate) keep_whole: bool,
     /// The letters on each side of its `-query_loc` interval that each record cut to it keeps
     /// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`); 0 for none.
     pub(crate) around: usize,

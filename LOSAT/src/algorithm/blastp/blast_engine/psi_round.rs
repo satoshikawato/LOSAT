@@ -1682,7 +1682,7 @@ fn round_one_scope<'r>(
 /// query's first result's (`RoundOne`). `calls` counts the result sets formatted in the run.
 ///
 /// A batch whose PSSM engine fails (`stop`, `QueryBatches::stop_set_up`) runs the same steps up to
-/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::stop_set_up`),
+/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::batch_set_up`),
 /// the domain search, then each query before the failing one, and the failing query's profile
 /// input (`DeltaRun::cdd_stop`); `None` then, and the caller returns the engine's error (NCBI
 /// 2.17.0 probes of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows
@@ -1759,23 +1759,19 @@ fn search_delta_batch(
             outputs,
         )
     };
-    // The set-up of a stopping batch's domain search, with the run's scopes
-    // (`DeltaRun::stop_set_up`).
-    let stop_at = match stop {
-        Some(stop) => {
-            delta.stop_set_up(
-                args,
-                (
-                    &searched_queries[batch_queries.clone()],
-                    crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
-                    batch_queries.start,
-                ),
-                &mut *outputs.diagnostics,
-            )?;
-            Some(stop.at)
-        }
-        None => None,
-    };
+    // The set-up of the batch's domain search that its search does not run, with the run's scopes
+    // (`DeltaRun::batch_set_up`: a stopping batch's, a domain database of several volumes').
+    delta.batch_set_up(
+        args,
+        (
+            &searched_queries[batch_queries.clone()],
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            batch_queries.start,
+        ),
+        stop.is_some(),
+        &mut *outputs.diagnostics,
+    )?;
+    let stop_at = stop.map(|stop| stop.at);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
@@ -1950,11 +1946,15 @@ fn search_delta_batch(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-156
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
-        // search and CDD PSSM, and before `SavePssmToFile` or report formatting.
-        if let Some(failure) = call
-            .call_source
-            .database()
+        // search and CDD PSSM, and before `SavePssmToFile` or report formatting. The setup's
+        // checks, which the search's call reports, come before the unopenable `.psq`.
+        let database = call.call_source.database();
+        if let Some(failure) = database
             .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
+            .filter(|failure| {
+                failure.precedes_setup_checks()
+                    || super::split_steps::setup_checks(&round_args, database, &[], true).is_ok()
+            })
         {
             return Err(failure.error(args.app.name()));
         }

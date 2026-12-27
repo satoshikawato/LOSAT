@@ -7730,12 +7730,12 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
+    let skipped_ids = believed("gb|KCW91004.1|");
     let searched = [
         (believed("lcl|qa"), &b"a"[..], 4),
         (believed("gb|KCW91004.2|"), &b"second"[..], 4),
     ];
     let record = records(&searched);
-    let skipped_ids = believed("gb|KCW91004.1|");
     let skipped = |_: usize| SpanSkipped {
         records: vec![SkippedRecord {
             number: 1,

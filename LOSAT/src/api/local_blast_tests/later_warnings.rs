@@ -487,6 +487,60 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
     }
 }
 
+// A line that a format wrote to its receiver alone is no copy, also where that format writes the
+// diagnostics later in the call and where the line equals one that the run of every format writes
+// (`LaterPosts::copied`). BLASTX's outfmt 6 leads the first query batch, whose archive (outfmt 11)
+// posts the byte 0x81 of the subject's title to its receiver; outfmt 6 stops in the second batch,
+// and the archive leads from there. The search strategy's file posts that title too, in the run of
+// every format, and both posts end with the title's line: a caller that took the archive's whole
+// receiver off the diagnostics took that line of the strategy's post with it.
+#[test]
+fn a_line_of_a_receiver_alone_that_equals_one_of_every_formats_run_is_no_copy() {
+    use super::support::{assert_marked_receivers_as_alone, search_called, temp_path};
+    let stopping = stopping_blastx("own_line");
+    let subject = std::fs::read(&stopping.subject.0).expect("subject");
+    let subject = [&b">s1 bad x\x81y title"[..], &subject[b">s1".len()..]].concat();
+    std::fs::write(&stopping.subject.0, subject).expect("subject");
+    // The first query's 10,002 letters fill the first batch.
+    let filler = vec![b'N'; 10_002];
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt0");
+    let stops = super::support::read_records(&fixture.join("x2g_c0054_q.fna")).remove(0);
+    let queries = TempFasta::new("own_line.fna", &[("q0", &filler[..]), ("q1", stops.seq())]);
+    let strategy = TempFasta(temp_path("own_line.asn"));
+    let paths = [&queries, &stopping.subject, &strategy].map(|file| file.0.display().to_string());
+    let mut argv = vec![
+        "losat", "blastx", "-query", &paths[0], "-subject", &paths[1],
+    ];
+    argv.extend(["-export_search_strategy", &paths[2]]);
+    argv.extend(stopping.extra);
+    let formats = [("6", true), ("11", true)];
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(&argv, &formats, false, Some(&mut later), None);
+    let received = &called.received[1];
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let what = format!(
+        "refused {:?}, diagnostics {:?}, the archive's receiver {:?} with the copies {:?}",
+        called.refused,
+        text(&called.posts),
+        text(&received.own),
+        received.copied
+    );
+    assert!(
+        called.refused[0].is_some() && called.refused[1].is_none(),
+        "{what}"
+    );
+    let title = received.own.split_inclusive(|&byte| byte == b'\n').last();
+    let title = title.expect("the archive's post");
+    let held = |text: &[u8]| {
+        text.split_inclusive(|&byte| byte == b'\n')
+            .filter(|line| *line == title)
+            .count()
+    };
+    assert!(held(&called.posts) > 0, "{what}");
+    assert_eq!(received.copies().map(held).sum::<usize>(), 0, "{what}");
+    assert_marked_receivers_as_alone(&argv, &formats);
+}
+
 /// A BLASTX search whose first query record has no residues and whose second query gives an HSP
 /// of length 0 (`tests/fasta/outfmt0/x2g_c0054`, line RG's item X2g): outfmt 6, 7 and 0 stop at
 /// it, after the warning of the first query, and outfmt 5 goes on.

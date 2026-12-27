@@ -553,12 +553,12 @@ class WebResult:
     """A call of LOSAT Web's form: its status, each format's report, each format's refusal (failing alone) or None,
     the call's error (`<out>.error`, else its standard error), whether it ended without a post, its standard error
     (the call's diagnostics: what it posts for its first format), each format's receiver (`<out>.<n>.posts`,
-    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics), by position the whole
-    standard error of a format that the caller has in place of its receiver, with the lines of it that its reports
-    write (`LaterPosts::alone`: `<out>.<n>.rerun`, `.rerun_posts`), whether the call's diagnostics are its first
-    format's run alone's (`<out>.first_alone`), and, for a failed call of the other search (`own_needed`), whether the
-    argv's own format fails alone (an error, or a timeout): LOSAT Web's run then does not complete and shows nothing
-    of this call (set by the runner, `run_web_case` and the matrix's `run_variant`)."""
+    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics) and the lines of it that
+    the diagnostics hold too (`<out>.<n>.copied`, `LaterPosts::copies`), by position the whole standard error of a
+    format that the caller has in place of its receiver, with the lines of it that its reports write
+    (`LaterPosts::alone`: `<out>.<n>.rerun`, `.rerun_posts`), and, for a failed call of the other search
+    (`own_needed`), whether the argv's own format fails alone (an error, or a timeout): LOSAT Web's run then does not
+    complete and shows nothing of this call (set by the runner, `run_web_case` and the matrix's `run_variant`)."""
 
     rc: int
     streams: list[bytes]
@@ -568,8 +568,8 @@ class WebResult:
     timeout: bool = False
     diagnostics: bytes = b""
     posts: list[bytes] = field(default_factory=list)
+    copied: list[bytes] = field(default_factory=list)
     reruns: dict[int, tuple[bytes, bytes]] = field(default_factory=dict)
-    first_alone: bool = False
     own_fails: bool = False
 
 
@@ -663,7 +663,7 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
     return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
                      done.stderr if error is None else error, read(".silent") is not None,
                      diagnostics=done.stderr, posts=[read(f".{number}.posts") or b"" for number in numbers],
-                     reruns=reruns, first_alone=read(".first_alone") is not None)
+                     copied=[read(f".{number}.copied") or b"" for number in numbers], reruns=reruns)
 
 
 def same_error(alone: bytes, error: bytes) -> bool:
@@ -733,16 +733,9 @@ def receiver_of(position: int, multi: WebResult) -> bytes:
 def shared_lines(call: Call, multi: WebResult) -> collections.Counter:
     """The lines that the run of every format of a call that completes writes, with their copies
     (`Diagnostics::shared`): the call's diagnostics without its first format's formatting handler's warnings and
-    without what its reports wrote there (`Searched::copied`, `copied_lines`): the reports' lines of the first
-    format's run alone where the diagnostics are that run's (`WebResult.first_alone`), else the receivers of its
-    formats up to the first one that the search served (`first_served`), which hold a copy of them."""
+    without what its formats' reports wrote there, which their receivers note (`WebResult.copied`)."""
     shared = collections.Counter(post_lines(multi.diagnostics))
-    if multi.first_alone:
-        copied = [multi.reruns[0][1]]
-    else:
-        served = first_served(multi)
-        copied = [receiver_of(position, multi) for position in range(len(call) if served is None else served + 1)]
-    for text in (call[0].handler, *copied):
+    for text in (call[0].handler, *multi.copied):
         shared -= collections.Counter(post_lines(text))
     return shared
 

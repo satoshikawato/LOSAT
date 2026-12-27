@@ -1720,12 +1720,13 @@ pub struct ReportOutputs<'a> {
     /// nothing. The first format (the first written one where those before it failed alone)
     /// writes these lines to the diagnostics and a copy of them to its receiver, which notes them
     /// as such (`LaterPosts::copied`); a later format writes them to its receiver alone. So the
-    /// diagnostics without the copies (`LaterPosts::copies` of every format) are the lines that the run of every format writes (the readers' warnings, the strategy's
-    /// posts, the search's posts), and the command line's text of a later format is those lines
-    /// and its receiver (`LaterPosts::own`; `LaterPosts::alone` where a run alone made its report):
-    /// the caller counts each line of a later format's receiver on top of them
-    /// (LOSAT Web, stream 3: docs/web/abi_v2.md §5; line WQA's walk F2, plan C', coordinator
-    /// decision of 2026-12-24, Owner-delegated: before, the receivers held only the later
+    /// diagnostics without the copies (`LaterPosts::copies` of every format) are the lines that the
+    /// run of every format writes (the readers' warnings, the strategy's posts, the search's
+    /// posts), and the command line's text of a later format is those lines and its receiver
+    /// (`LaterPosts::own`; `LaterPosts::alone` where a run alone made its report): the caller
+    /// counts each line of a later format's receiver on top of them (LOSAT Web, stream 3:
+    /// docs/web/abi_v2.md §5; line WQA's walk F2, plan C', coordinator decision of 2026-12-24,
+    /// Owner-delegated: before, the receivers held only the later
     /// formats' query warnings behind a structured first format, and the caller counted a later
     /// format's lines from none, so the BLAST archive's post of a title that the strategy's posts
     /// also end with was dropped). `None` drops them, as the command line, whose one format is

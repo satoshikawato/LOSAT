@@ -2084,35 +2084,13 @@ struct Searched {
     refused: Vec<(u32, Failed)>,
     /// By format (the first too): what the CLI's run of the format alone writes to its standard
     /// error with its reports (`ReportOutputs::later_warnings`), up to where its report stopped if
-    /// it failed alone: the first written format's is a copy of what its reports wrote to the
-    /// search's warnings, a later format's its own lines, which the search does not write. For
-    /// stream 3 where the run completes (`search_all`, `Diagnostics::format`), counted on top of
-    /// the lines that the run of every format of the search writes (`Diagnostics::shared`); a
-    /// format's `alone`, where it has one, in place of both (`Diagnostics::alone`).
+    /// it failed alone: what the reports of a format wrote to the search's warnings is noted as a
+    /// copy of them (`LaterPosts::copies`, the first written format's lines), the other lines the
+    /// search does not write. For stream 3 where the run completes (`search_all`,
+    /// `Diagnostics::format`), counted on top of the lines that the run of every format of the
+    /// search writes (`Diagnostics::shared`); a format's `alone`, where it has one, in place of
+    /// both (`Diagnostics::alone`).
     later: Vec<LaterPosts>,
-    /// The lines of the search's warnings that its formats' reports wrote there (`copied_lines`).
-    copied: Vec<u8>,
-}
-
-/// The lines of a search's warnings that the reports of its formats wrote there, after the search
-/// and before its joined archive's run alone: where the first format ended in its run alone, whose
-/// standard error the warnings are, the lines of its reports (`AlonePosts::own`); else the
-/// receivers (`later`) that hold a copy of what the reports wrote, the first written format's, and
-/// those of the formats before it, which failed alone or ended in runs alone (the first format of
-/// each batch's reports that the search still writes writes them, `LaterReceivers::copy`; one that
-/// stopped before its report holds nothing). `failed`: by format, whether it failed alone.
-fn copied_lines(later: &[LaterPosts], failed: impl Iterator<Item = bool>) -> Vec<u8> {
-    if let Some(LaterPosts {
-        alone: Some(first), ..
-    }) = later.first()
-    {
-        return first.own.clone();
-    }
-    let lead = (later.iter().zip(failed))
-        .position(|(posts, failed)| !failed && posts.alone.is_none())
-        .unwrap_or(later.len());
-    let copies = later.iter().take(lead + 1).map(|posts| &posts.own[..]);
-    copies.collect::<Vec<_>>().concat()
 }
 
 impl Searched {
@@ -2350,7 +2328,6 @@ fn search(
         (result, refusals)
     };
     let (outcome, mut refusals) = outcome;
-    let copied = copied_lines(&later, refusals.iter().map(Option::is_some));
     // The joined archive's end, as `api::run` ends it (`joined_ends`): whole; failed on its own (the
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
@@ -2469,7 +2446,6 @@ fn search(
         ordinals,
         refused,
         later,
-        copied,
     })
 }
 
@@ -3225,8 +3201,8 @@ fn search_all(
                 }
             }
             Ok(done) => {
-                let shared =
-                    Diagnostics::shared(warnings, &handlers[position][0], [done.copied.as_slice()]);
+                let copied = done.later.iter().flat_map(LaterPosts::copies);
+                let shared = Diagnostics::shared(warnings, &handlers[position][0], copied);
                 for (index, output) in groups[position].iter().enumerate() {
                     // The CLI's run of the format: the lines of every format's run, its
                     // formatting handler's (the search writes its first format's) and what its
@@ -3435,8 +3411,8 @@ impl<'t> Diagnostics<'t> {
 
     /// The lines that the CLI's run of every format of a search writes (`search_all`): the
     /// search's warnings `warnings` without the lines of its first format's formatting handler,
-    /// `handler`, and those that its formats' reports wrote there, which their receivers hold a
-    /// copy of (`copied`, `Searched::copied`), each line as many times as `warnings` holds it
+    /// `handler`, and those that its formats' reports wrote there, which their receivers note as
+    /// copies (`copied`, `LaterPosts::copies` of every format), each line as many times as `warnings` holds it
     /// beyond them (`ReportOutputs::later_warnings`; line WQA's walk F2, plan C', 2026-12-24).
     fn shared<'c>(
         warnings: &'t [u8],

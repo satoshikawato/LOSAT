@@ -484,8 +484,8 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
 
 /// The library call of `argv` with `formats` (the first one the argv's, each later one failing
 /// alone, as LOSAT Web's calls are), whose receivers take each format's lines
-/// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
-/// diagnostics; those without them are the lines that the run of every format writes, and those
+/// (`ReportOutputs::later_warnings`): the call's diagnostics hold the lines that a receiver notes
+/// as copies (`LaterPosts::copies`); those without them are the lines that the run of every format writes, and those
 /// with a format's receiver are the lines of that format's run alone (multisets of lines), which
 /// ends as the call ends that format. Gives each format's refusal and receiver.
 pub(super) fn assert_receivers_as_alone(
@@ -502,8 +502,7 @@ pub(super) fn assert_receivers_as_alone(
 
 /// [`assert_receivers_as_alone`] of the formats `marked`, each with whether it fails alone. Where
 /// the first ones do, the call's diagnostics hold what the first written format's receiver and
-/// those before it copy (LOSAT Web's count, `Searched::copied`), each line at most as often as
-/// they hold it.
+/// those before it note as copies (LOSAT Web's count, `Diagnostics::shared`).
 pub(super) fn assert_marked_receivers_as_alone(
     argv: &[&str],
     marked: &[(&str, bool)],
@@ -522,18 +521,12 @@ pub(super) fn assert_marked_receivers_as_alone(
         lines
     };
     let mut shared = lines(&called.posts);
-    let first = (called.refused.iter())
-        .position(Option::is_none)
-        .expect("a written format");
-    for line in later[..=first].iter().flat_map(|own| lines(own)) {
-        match shared.iter().position(|held| *held == line) {
-            Some(at) => {
-                shared.remove(at);
-            }
-            None => assert!(
-                first > 0,
-                "{what}: the first format's line {line:?} in the posts"
-            ),
+    for (at, posts) in called.received.iter().enumerate() {
+        for line in posts.copies().flat_map(lines) {
+            let held = shared.iter().position(|held| *held == line);
+            shared.remove(held.unwrap_or_else(|| {
+                panic!("{what}: the copied line {line:?} of format {at} in the posts")
+            }));
         }
     }
     for (at, &outfmt) in formats.iter().enumerate() {

@@ -17,6 +17,10 @@
 #     python3 scripts/third_party_licenses.py
 #   and commit THIRD_PARTY_LICENSES and python/THIRD_PARTY_LICENSES, which name the version of
 #   every linked crate (ci.yml, job `rust lint`, fails while they are stale).
+#   jiff and jiff-core are both direct dependencies, and an update of one keeps the other at its
+#   locked version: a jiff release that needs a later jiff-core is proposed as an older jiff, or not at
+#   all. Move both in that pull request, in the three lock files (then jiff-static moves with jiff):
+#     cargo update --manifest-path <dir>/Cargo.toml -p jiff -p jiff-core
 # - npm: minor and patch updates of web/ (the npm workspaces web/app and web/packages/losat, one lock
 #   file web/package-lock.json) in one pull request; each major update in its own. @playwright/test
 #   has a pull request of its own, which fails until web.yml's container image has its version, so
@@ -51,14 +55,6 @@ updates:
     open-pull-requests-limit: 3
     cooldown:
       default-days: 7
-    ignore:
-      # jiff 1.1.0 and 1.1.1 require jiff-core 1.1, which reads some POSIX rules with a change that
-      # falls in another year in UTC (such as TZ=XXX5YYY,J365/25,0/0) otherwise than glibc, whose time
-      # makeblastdb writes: `writedb::local_offset::tests::local_time_is_glibcs` fails on two rules
-      # that 1.0.2 reads as glibc does, and on more instants of a third (#2089). Remove when a
-      # release passes the test.
-      - dependency-name: jiff
-        versions: ['>= 1.1']
 
   - package-ecosystem: npm
     directory: /web

@@ -687,6 +687,51 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
     let _ = std::fs::remove_dir_all(missing_dir);
 }
 
+// blast_aux_priv.cpp:158-164 (cited at `search_window`): NCBI opens a batch's RPS files, the
+// `.freq` with composition-based statistics, before its search. A missing `.freq` passes
+// `for_database` and is the first batch's error, before LOSAT's refusal of `-sum_stats true`;
+// without composition-based statistics it is not opened, and `-ungapped` is refused.
+#[test]
+fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
+    let (dir, database) = rps_database("rps_mini", &[".freq"], "optsf");
+    let n_only = [record("n", &[b'N'; 90])];
+    let valid = [hit_record()];
+    let mut search = TranslatedRpsSearch {
+        search: RpsSearch::default(),
+        ungapped: false,
+        several_volumes: false,
+        costs: None,
+        strategy_db_length: None,
+        units: None,
+        strategy: false,
+        setup: None,
+    };
+    search.search.sum_stats = true;
+    search.search.requested_cbs = 1;
+    assert!(search
+        .for_database(&options(&[]), Some(&database), false)
+        .is_ok());
+    let outcome = window_errors(&search, &database, &[&n_only, &valid]);
+    assert!(
+        matches!(&outcome[0], Some(Err(error)) if error.contains("frequency ratios")),
+        "{outcome:?}"
+    );
+    assert!(outcome[1].is_none(), "{outcome:?}");
+    search.search.sum_stats = false;
+    search.search.requested_cbs = 0;
+    search.ungapped = true;
+    assert!(search
+        .for_database(&options(&[]), Some(&database), false)
+        .is_ok());
+    let outcome = window_errors(&search, &database, &[&n_only, &valid]);
+    assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");
+    assert!(
+        matches!(&outcome[1], Some(Err(error)) if error.contains("crashes after an ungapped search")),
+        "{outcome:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // Line RG D1a-4 fix round 2: NCBI's cut of a merged list to the hit list size counts following
 // profiles of one Seq-align id as one subject (`PruneSeqalign`; `report_ordinal_ids`'s
 // `formatter_kept`), and its reports find a reported profile that the range leaves out by its

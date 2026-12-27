@@ -1,10 +1,10 @@
 // Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24; WA2-AX-04): a Clear or Remove that goes as it is pressed
-// dropped the keyboard's focus to the page's body: the next Tab started again at the page's top, and a screen reader said
-// nothing. The focus now goes to the control that takes the button's place: the button that chooses the file again, the
-// box that Clear emptied, or in a list the same Remove of the row now in the removed row's place, else of the last row,
-// else the button that opens files into the list (ui/useKeepFocus.ts: useKeepFocus, `inListRow`; InputPanel's
-// removeSource goes by the same rule). Each button is reached by keys and pressed with Enter and with Space; the target
-// shows the keyboard's ring, and Tab goes on from it.
+// dropped the keyboard's focus to the page's body, where no control had it: no ring showed, and Enter did nothing. The
+// focus now goes to the control that takes the button's place: the button that chooses the file again, the box that
+// Clear emptied, the list that stays, or in a list the same Remove of the row now in the removed row's place, else of
+// the last row, else the button that opens files into the list (ui/useKeepFocus.ts: useKeepFocus, `inListRow`;
+// InputPanel's removeSource goes by the same rule). Each button is reached by keys and pressed with Enter and with
+// Space; the target shows the keyboard's ring and takes Enter or Space, and Tab goes on from it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
@@ -13,7 +13,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { reachByKeys, tabForward } from './support/keyboard';
 import { focused, ringed } from './support/live';
-import { described, openParameters, openSearch, openToolFasta, openToolTab, paste, program } from './support/search';
+import { described, openParameters, openSearch, openToolFasta, openToolTab, paste, program, waitStatus } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -179,6 +179,58 @@ test.describe('ToolFastaInputs', () => {
     for (const key of KEYS) {
       await openToolFasta(page, 'wm', FILES);
       await removeRows(page, 'wm-fasta', key, 'wm-open-fasta', 'wm-fasta-mode-combined', 'wm-out');
+    }
+  });
+});
+
+// Step CLEARFIX1 (line WPUB-COLTITLE, 2026-12-25; review REVIEW_MAINCLEAR finding 1): the Clear of WindowMasker's Counts
+// file row, in Mask (-ustat) and in Convert counts (-in), goes as it is pressed; the focus on it goes to the row's list
+// of counts, which stays, else to Choose file… (ToolCountsPicker's useKeepFocus: on dev since #2335, on main since the
+// port of #2362).
+test.describe('ToolCountsPicker', () => {
+  const STAGES = [
+    ['mask', 'ustat'],
+    ['convert', 'convert'],
+  ] as const;
+
+  async function openStage(page: Page, stage: (typeof STAGES)[number][0]): Promise<void> {
+    await openToolTab(page, 'windowmasker');
+    await described(page, 'wm-panel', 'ready');
+    await page.getByTestId(`wm-stage-${stage}`).check();
+  }
+
+  /** Chooses counts in the row of `prefix` with `choose`, then presses its Clear with each key (pressGone). */
+  async function clearCounts(page: Page, prefix: string, choose: () => Promise<unknown>, target: string, next: string): Promise<void> {
+    for (const key of KEYS) {
+      await choose();
+      await expect(page.getByTestId(`wm-${prefix}-chosen`), key).toBeVisible();
+      await pressGone(page, `wm-${prefix}-clear`, key, target, next);
+      await expect(page.getByTestId(`wm-${prefix}-chosen`), key).toHaveCount(0);
+    }
+  }
+
+  test("the Counts file's Clear gives its focus to Choose file… where there are no counts to pick", async ({ page }) => {
+    await openSearch(page);
+    for (const [stage, prefix] of STAGES) {
+      await openStage(page, stage);
+      await expect(page.getByTestId(`wm-${prefix}-select`)).toHaveCount(0);
+      const choose = () => page.getByTestId(`wm-${prefix}-file`).setInputFiles(file('c.obinary', 'counts'));
+      await clearCounts(page, prefix, choose, `wm-${prefix}-choose`, 'wm-out');
+    }
+  });
+
+  test("the Counts file's Clear gives its focus to the list of counts where there are counts to pick", async ({ page }) => {
+    await openSearch(page);
+    await openToolTab(page, 'windowmasker');
+    await described(page, 'wm-panel', 'ready');
+    // The counts of a Make counts run (the first stage) are listed in the rows of Mask and Convert counts.
+    await page.getByTestId('wm-fasta-input').fill('>g1\nACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTAACGTTGCAAAGCTTAGGCTA\n');
+    await page.getByTestId('wm-run-losat').click();
+    await waitStatus(page, 1, 'completed');
+    for (const [stage, prefix] of STAGES) {
+      await openStage(page, stage);
+      const select = page.getByTestId(`wm-${prefix}-select`);
+      await clearCounts(page, prefix, () => select.selectOption({ index: 1 }), `wm-${prefix}-select`, `wm-${prefix}-choose`);
     }
   });
 });

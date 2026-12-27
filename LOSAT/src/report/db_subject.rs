@@ -58,15 +58,19 @@ pub struct ParsedSubject {
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
     /// target but where a holder's record names another, [`HitLoads::described_line`]).
     described: u32,
-    /// The record of another Bioseq whose title the description line writes, and whether that
-    /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
-    /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
-    /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
-    /// the lines' own title (`described`). The record is shared with its maker (a found query's
-    /// Bioseq, `report::shown_bioseq::FoundBioseq`), not copied (line RG item X7-3 b-6b P4).
+    /// The record of another Bioseq whose title the description line writes, with that Bioseq's
+    /// molecule ([`ParsedSubject::with_molecule`]), where its second lookup, by the display id,
+    /// finds a Bioseq that LOSAT holds as a record, not a line of this sequence
+    /// (`set_described_as`: a query of the request, in blast_formatter, whose molecule is not the
+    /// database's in tblastn and blastx); `None` for the lines' own title (`described`). The
+    /// record is shared with its maker (a found query's Bioseq, `report::shown_bioseq::FoundBioseq`),
+    /// not copied (line RG item X7-3 b-6b P4), and carries that Bioseq's molecule.
     described_other: Option<std::sync::Arc<ParsedSubject>>,
-    /// Whether the Bioseq of `described_other` is a protein.
-    described_protein: bool,
+    /// Whether this record's Bioseq is a protein where that is not the database's molecule
+    /// ([`ParsedSubject::with_molecule`]: a query's record found in a subject's place or written
+    /// for its description); `None` for a Bioseq of the database's (or `-subject`'s) molecule,
+    /// which the callers pass ([`ParsedSubject::bioseq_protein`]).
+    molecule: Option<bool>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -3520,8 +3524,15 @@ impl ScopeWalk {
     /// nothing (no blob: the lookup gives none). A blob of the subject's own record
     /// ([`ParsedSubject::own`]) enters the scope by the subject's line of the handle; another
     /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
-    /// ([`ScopeWalk::held_blob`]).
-    fn loader(&mut self, subject: &ParsedSubject, handle: Option<HandleKey>) -> Option<Resolved> {
+    /// ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
+    /// gives (`kept` false, [`ScopeWalk::report_load`]), the lookup serves nothing: no blob, no
+    /// handle added.
+    fn loader(
+        &mut self,
+        subject: &ParsedSubject,
+        handle: Option<HandleKey>,
+        kept: bool,
+    ) -> Option<Resolved> {
         if let Some(handle) = handle {
             let registrant = match self.ids.held(handle) {
                 Held::Present(registrant) => Some(registrant),
@@ -3586,6 +3597,11 @@ impl ScopeWalk {
             if let Some(holder) = subject.resolution.unrecorded.loader.first() {
                 return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+        // `x_GetOid` gives -1 before any build and adds nothing to `m_Ids`.
+        if !kept {
+            return None;
         }
         if subject.load_throws_by_id() {
             // A lookup that gives the record whose Bioseq's build throws adds the handle first.
@@ -3684,14 +3700,40 @@ impl ScopeWalk {
     /// (or no blob, where the lookup's answer refuses it), `HitLoad::Throws` where the lookup
     /// throws, `HitLoad::Shown` where it is another sequence.
     pub fn load(&mut self, subject: &ParsedSubject) -> HitLoad {
-        self.load_place(subject).0
+        self.load_place(subject, true).0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-842
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+    /// [`ScopeWalk::load`] of a report's load of `subject`; `kept`: whether `x_GetOid` keeps its
+    /// sequence for its Seq-align id (one of its ids compares equal to the id's, or the loader's
+    /// map of ids gives it: `tabular::database_sequence_of`). Where it keeps it, the answer of
+    /// [`ScopeWalk::load`]. Where it does not, the places before the lookup (the cache, the scope's
+    /// index, the loader's `m_Ids`) answer as for a load, so that a Bioseq that the scope already
+    /// holds is found first (line RG-KB item 12i-d2, review 3, R3-1); where none gives a blob, the
+    /// loader serves nothing for the id and NCBI's scope asks its next loader, GenBank's, which
+    /// asks NCBI's servers, or for an id that it does not process (a local id, `gnl|SRA|...`:
+    /// `tabular::asks_no_server`) gives none (`None` either way, refused by the caller). Only the
+    /// load of a hit that the report reads asks this; the prefetch, which loads every hit, read
+    /// or not, asks `tabular::kept_or_refused`, and without the prefetch a hit that NCBI's report
+    /// never reads makes no load (`tabular::Subjects::index_unread`).
+    pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
+        match self.load_place(subject, kept) {
+            (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,
+            (answer, _) => Some(answer),
+        }
     }
 
     /// [`ScopeWalk::load`] and the Bioseq that it gives: its sequence (the subject's own, a copy's
     /// or another sequence's) and the line by which it was loaded ([`NO_LINE`] where LOSAT does
-    /// not know it); `None` where it gives none, or where two walks give two sequences.
-    fn load_place(&mut self, subject: &ParsedSubject) -> (HitLoad, Option<(DbSequence, u32)>) {
-        let resolved = self.resolve(subject, true);
+    /// not know it); `None` where it gives none, or where two walks give two sequences. `kept`:
+    /// whether `x_GetOid` keeps the sequence that the lookup gives ([`ScopeWalk::report_load`]).
+    fn load_place(
+        &mut self,
+        subject: &ParsedSubject,
+        kept: bool,
+    ) -> (HitLoad, Option<(DbSequence, u32)>) {
+        let resolved = self.resolve(subject, true, kept);
         let place = match resolved {
             Some(Resolved::Blob(sequence, _, line)) => Some((sequence, line)),
             _ => None,
@@ -3699,7 +3741,7 @@ impl ScopeWalk {
         let answer = Self::answer(subject, resolved);
         match &mut self.other {
             Some(other) => {
-                let (other, other_place) = other.load_place(subject);
+                let (other, other_place) = other.load_place(subject, kept);
                 let place = match (place, other_place) {
                     (Some(one), Some(other)) if one == other => Some(one),
                     (Some((one, _)), Some((other, _))) if one == other => Some((one, NO_LINE)),
@@ -3721,7 +3763,7 @@ impl ScopeWalk {
     /// answer for a read (`HitLoad::Loaded`): the read takes the letters that the lookup gives
     /// (`common::database::scope_bioseq`) and loads what the lookup loads.
     pub fn read(&mut self, subject: &ParsedSubject) -> HitLoad {
-        let resolved = self.resolve(subject, true);
+        let resolved = self.resolve(subject, true, true);
         let answer = match (Self::answer(subject, resolved), resolved) {
             (HitLoad::Placed, Some(Resolved::Blob(sequence, by, line))) => {
                 HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
@@ -3852,8 +3894,9 @@ impl ScopeWalk {
     }
 
     /// [`ScopeWalk::load`]'s resolution; `scope`: whether the scope's index answers (a report's
-    /// load, not the prefetch's).
-    fn resolve(&mut self, subject: &ParsedSubject, scope: bool) -> Option<Resolved> {
+    /// load, not the prefetch's); `kept`: whether `x_GetOid` keeps the sequence that the lookup
+    /// gives ([`ScopeWalk::loader`]).
+    fn resolve(&mut self, subject: &ParsedSubject, scope: bool, kept: bool) -> Option<Resolved> {
         let handle = subject.id_handle();
         if let Some(handle) = handle {
             if let Some(resolved) = self.cached(handle) {
@@ -3888,7 +3931,7 @@ impl ScopeWalk {
                     // where it was not, the read misses the scope and reaches the loader.
                     match resolved {
                         Resolved::Blob(sequence, ..) if subject.mine(sequence) => {
-                            match self.resolve_after_scope(subject, handle, true) {
+                            match self.resolve_after_scope(subject, handle, true, kept) {
                                 // The same answer (the subject's own record, or the holder that
                                 // its lookup gives by the same line).
                                 Some(after @ Resolved::Blob(other, ..))
@@ -3919,10 +3962,10 @@ impl ScopeWalk {
                         }
                     }
                 }
-                None => self.resolve_after_scope(subject, handle, true),
+                None => self.resolve_after_scope(subject, handle, true, kept),
             }
         } else {
-            self.resolve_after_scope(subject, handle, false)
+            self.resolve_after_scope(subject, handle, false, kept)
         };
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3300-3330
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2200-2218
@@ -3952,6 +3995,7 @@ impl ScopeWalk {
         subject: &ParsedSubject,
         handle: Option<HandleKey>,
         scope: bool,
+        kept: bool,
     ) -> Option<Resolved> {
         // A scope kept for the run (outfmt 5) after calls whose loads LOSAT has no record
         // of may hold a holder that LOSAT lists from the database (`ScopeHolders::scope`).
@@ -3960,7 +4004,7 @@ impl ScopeWalk {
                 return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
         }
-        self.loader(subject, handle)
+        self.loader(subject, handle, kept)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
@@ -4101,7 +4145,7 @@ impl ScopeWalk {
             let first = group[0].1;
             if first.is_some() && group.iter().all(|&(_, h, _, _)| h == first) {
                 for &(_, _, key, subject) in group {
-                    let resolved = self.resolve(subject, false);
+                    let resolved = self.resolve(subject, false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else if let Some(made) = first_scope
@@ -4110,7 +4154,7 @@ impl ScopeWalk {
             {
                 for at in made {
                     let (_, _, key, subject) = group[at];
-                    let resolved = self.resolve(subject, false);
+                    let resolved = self.resolve(subject, false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else {
@@ -4990,7 +5034,7 @@ impl ParsedSubject {
             target: target as u32,
             described: target as u32,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -5038,7 +5082,7 @@ impl ParsedSubject {
             target: line as u32,
             described: line as u32,
             described_other: None,
-            described_protein: false,
+            molecule: holder.molecule,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5073,16 +5117,33 @@ impl ParsedSubject {
         Ok(self)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// Sets this record so its description line (outfmt 0 to 4) keeps the id of this sequence and
     /// writes the title of `record`: the Bioseq that the description's second lookup, by the
     /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
-    /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
-    /// applies to its title ([`ParsedSubject::description_protein`]).
-    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>, protein: bool) {
+    /// subject's). `record` carries that Bioseq's molecule ([`ParsedSubject::with_molecule`]),
+    /// whose rules `GenerateDefline` applies to its title ([`ParsedSubject::description_protein`]).
+    pub fn set_described_as(&mut self, record: std::sync::Arc<ParsedSubject>) {
         self.described_other = Some(record);
-        self.described_protein = protein;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
+    /// This record as a Bioseq whose molecule is `protein` whatever the database's: a query of
+    /// the request written in a subject's place or for its description (`FoundBioseq::of_query`,
+    /// [`ParsedSubject::set_described_as`]), whose title `GenerateDefline` makes by its own
+    /// Bioseq's molecule ([`ParsedSubject::bioseq_protein`]).
+    pub fn with_molecule(mut self, protein: bool) -> Self {
+        self.molecule = Some(protein);
+        self
+    }
+
+    /// Whether this record's Bioseq is a protein: its own molecule where it has one
+    /// ([`ParsedSubject::with_molecule`]), else `protein` (the database's, which the callers pass).
+    /// The one rule by which its title ([`ParsedSubject::bioseq_title`]), its description and
+    /// heading checks read the molecule.
+    pub fn bioseq_protein(&self, protein: bool) -> bool {
+        self.molecule.unwrap_or(protein)
     }
 
     /// Whether the description line writes the title of another Bioseq
@@ -5093,13 +5154,13 @@ impl ParsedSubject {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
     /// Whether the Bioseq whose title the description line writes is a protein: that of
-    /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
+    /// [`ParsedSubject::set_described_as`], else this record's own
+    /// ([`ParsedSubject::bioseq_protein`] of `protein`, the database's).
     pub fn description_protein(&self, protein: bool) -> bool {
-        if self.described_other.is_some() {
-            self.described_protein
-        } else {
-            protein
-        }
+        self.described_other
+            .as_deref()
+            .unwrap_or(self)
+            .bioseq_protein(protein)
     }
 
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
@@ -5166,7 +5227,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -5219,7 +5280,7 @@ impl ParsedSubject {
             target: 0,
             described: 0,
             described_other: None,
-            described_protein: false,
+            molecule: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
@@ -6370,6 +6431,22 @@ impl ParsedSubject {
         &self.alignment_id
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// Whether the Seq-align id `id` is this subject's own (`alignment_id`, the id it was made
+    /// for): the one owner of that compare. blast_formatter keeps one subject per sequence (per
+    /// lookup key of a sequence that no Bioseq holds), of the first Seq-align id that found it,
+    /// where NCBI's description line and its line in place of an alignment are those of each
+    /// hit's own id: for the subject's own id they are the subject's (`describes_hit_of`); for
+    /// another, `describes_hit_of` compares the lines, blast_formatter's subjects note it
+    /// (`Subjects::found_by_other_ids`, asked before `refuse_hit_of_another_line`) and its pairwise
+    /// report names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
+    /// subject of its own where no Bioseq holds the sequence (`run_parsed`).
+    #[inline]
+    pub fn is_alignment_id(&self, id: &ParsedSeqId) -> bool {
+        self.alignment_id == *id
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
     // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under the first Seq-id that `GetId`
     // gives for the subject's index, the first of `GetSeqIDs` of the subject's own OID
@@ -6450,8 +6527,10 @@ impl ParsedSubject {
         facts
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:730, 4075-4095
     /// `GenerateDefline` of the subject Bioseq: for the alignment heading
-    /// (`leave_prefix_suffix` false) or the description table (true).
+    /// (`leave_prefix_suffix` false) or the description table (true), by the rules of the
+    /// Bioseq's own molecule ([`ParsedSubject::bioseq_protein`] of `protein`, the database's).
     pub fn bioseq_title(
         &self,
         protein: bool,
@@ -6461,7 +6540,12 @@ impl ParsedSubject {
             return titles.get(leave_prefix_suffix);
         }
         let title = self.target().title.as_deref().unwrap_or_default();
-        generate_bioseq_defline(title, protein, leave_prefix_suffix, &self.bioseq_facts())
+        generate_bioseq_defline(
+            title,
+            self.bioseq_protein(protein),
+            leave_prefix_suffix,
+            &self.bioseq_facts(),
+        )
     }
 
     /// Whether the subject Bioseq has a source: some definition line has a positive taxid
@@ -6642,7 +6726,8 @@ impl ParsedSubject {
             return Ok(None);
         };
         // A nucleotide title stops at the end of the string (approved exception 2 of
-        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX).
+        // PD-LOSAT-NCBI-DEFECTS for BLASTN, TBLASTN and TBLASTX). `protein` is the database's, or
+        // a found query's own molecule, which `shown_bioseq::FoundBioseq`'s makers pass.
         if protein && defline.reads_past_end {
             return Err(concat!(
                 "a title ",
@@ -7018,6 +7103,39 @@ impl ParsedSubject {
         Some((&self.set.deflines[shown.index], shown.found))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4741-4785
+    /// Whether this subject's description line is the one of a hit whose own Seq-align id is
+    /// `aln_id`, an id by which the subject's sequence was found too (blast_formatter keeps one
+    /// subject per sequence, of the first Seq-align id that found it; NCBI's
+    /// `x_FillDeflineAndId` reads each hit's own id): the same id, or one for which
+    /// `GetDisplayIds` gives the same line (`DeflineSet::display_defline`: the same display id and
+    /// title) and, where the report shows it (`gi_shown`: `-show_gis` or `-html`), the same GI (the
+    /// line's where it holds the id, else 0), where the description is not the `catch`'s of the id
+    /// itself (`thrown_description`: an unfetchable id, an empty handle or a throwing load).
+    /// NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc` and `AB12 other loc` for the hits
+    /// `pir|AB12|` and `lcl|AB12` of one sequence (line RG-KB item 12i-d2, rows
+    /// `kb12id2_al3_0`), and `ABCDE12 other loc` for both hits `lcl|ABCDE12` and `pir|ABCDE12|` of
+    /// the sequence of the one line `lcl|ABCDE12|gb||ABCDE12 other loc`, which does not hold the
+    /// second id (its last line, without a GI; rows `kb12id2_al10_np0`).
+    pub fn describes_hit_of(&self, aln_id: &ParsedSeqId, gi_shown: bool) -> bool {
+        if self.is_alignment_id(aln_id) {
+            return true;
+        }
+        let shown = |id: &ParsedSeqId| {
+            self.set.display_defline(id).map(|shown| {
+                let gi = if shown.found && gi_shown {
+                    self.set.deflines[shown.index].gi()
+                } else {
+                    0
+                };
+                (shown.index, gi)
+            })
+        };
+        !(self.unfetchable || self.scope_finds_none || self.load_throws)
+            && shown(aln_id) == shown(&self.alignment_id)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     /// The display id: the id of the description line (`GetDisplayIds`' `wid`, the `WorstRank`
     /// best id of `display_defline`), by which the description table (outfmt 0 to 4) looks the
@@ -7195,6 +7313,39 @@ impl ParsedSubject {
             label::content(&self.alignment_id, false, &mut id);
             id
         })
+    }
+
+    /// This record with `id` as the Seq-id text of the Seq-align id (`skipped_id`): a query's
+    /// record written in the place of a subject that NCBI's scope finds as that query
+    /// (`report::pairwise::found_record`) keeps the subject's Seq-align id, which the line in
+    /// place of each alignment names (`GetSeqIdString` of the alignment's id, not of the Bioseq
+    /// that the scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
+    pub(crate) fn with_skipped_id(self, id: Vec<u8>) -> Self {
+        Self {
+            skipped_id: std::sync::OnceLock::from(id),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    /// The Seq-ids of a query record's Bioseq where this is one (`of_record`): the key by which
+    /// a report's query-anchored section tells apart the query Bioseqs that NCBI's scope finds in
+    /// its subjects' places (`report::pairwise::found_record` copies one query's record for each
+    /// such subject, with that subject's skipped id), as `CAlnMix` tells them by their Bioseq
+    /// handles. Subjects found with the same Seq-ids are one Bioseq: a Seq-align id that several
+    /// queries of one scope hold finds the first added of them alone
+    /// (`query_bioseq::OfSeveral::FirstAdded`), so no two queries that share all their Seq-ids are
+    /// both found. `None` for a database sequence's record (also a
+    /// holder's and one that only writes a query's title, `set_described_as`).
+    pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
+        if !self.record {
+            return None;
+        }
+        self.set
+            .deflines
+            .first()
+            .map(|line| line.ids.as_slice())
+            .filter(|ids| !ids.is_empty())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
@@ -10257,25 +10408,48 @@ struct ScopeEntry {
     loader_holds: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
 /// The records of the scopes of a call's walk ([`HitLoads::scope_of`]), the scopes that the walk
 /// empties at a batch change (`ScopeWalk::enter`): none where the call's reports are of one scope
 /// (one batch, or a run that keeps one scope, outfmt 5), whose record is [`HitLoads`]'s
 /// per-subject maps, so that such a call keeps nothing more. Once the walk enters a second scope,
 /// each scope's own entries ([`ScopeEntry`]), the first's copied from those maps as it ends; the
 /// maps go on merging every scope's loads (the record of the call that the writers read).
+///
+/// A report is of the scope whose loads write it, that of its making: of its arrival, but for
+/// the held reports (`CallReads::held`, psiblast's and deltablast's XML2 and JSON documents),
+/// which NCBI makes at a later query's arrival, in the scope of that query's batch (psiblast's
+/// queries are each a batch of their own, so that scope is a later one, which the formatter
+/// emptied first, `ResetScopeHistory`; a later query of deltablast's batch of several arrives
+/// in the batch's scope), or at the epilog (`HitLoads::make_held`), or which a later call makes
+/// (`HitLoads::hand_held_on`): each making's reports are of the scope that it makes them in
+/// (`CallScopes::made`), line DBID hlb step 2d-1.
 #[derive(Debug, Default)]
 struct CallScopes {
     /// The walk's current scope (0: the scope of the call's first report).
     current: u32,
+    /// Whether the call's reports are held (`CallReads::held`): each scope's reports are those
+    /// that its makings make (`CallScopes::made`), not those that arrive in it.
+    by_making: bool,
+    /// The first report of a held call that no making made yet (`by_making`).
+    unmade: u32,
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
     /// Each scope's record of a subject, by scope and key.
     entries: std::collections::HashMap<(u32, usize), ScopeEntry>,
-    /// The first report and number of each scope after the first that holds an entry, and of the
-    /// scope after each scope that holds one, in order: a report of a scope that holds none maps
-    /// to a scope without entries ([`HitLoads::scope_of`]).
+    /// The first report and number of the scopes, in order: of a scope that takes its first entry
+    /// unnoted (`CallScopes::entry`), and of each scope that the walk enters after a noted one, or
+    /// after scope 0 where that holds an entry (`HitLoads::next_scope`), so that none is noted
+    /// until a scope holds an entry and every scope after it is. A report of a scope before the
+    /// first noted maps to scope 0 ([`HitLoads::scope_of`]), which holds no entry where that
+    /// report is of a later scope. A held call's (`by_making`) scopes are noted alike, with the
+    /// reports of their makings (`start`): one of many queries none of whose scopes holds an entry
+    /// notes none.
     scopes: Vec<(u32, u32)>,
-    /// The first report of the current scope.
+    /// The first report of the current scope: the first that arrives in it, or for a held call
+    /// (`by_making`) the first that a making in it makes (the first that no making made as the
+    /// walk entered it, `unmade`: every making of the scope before made its reports there).
     start: u32,
     /// The subjects of `watched` that a load of the current scope (after the first) read as
     /// themselves (`HitLoads::note_own`): none of the scope's later loads writes a holder for them
@@ -10314,10 +10488,15 @@ impl CallScopes {
         at.checked_sub(1).map_or(0, |at| self.scopes[at].1)
     }
 
-    /// The entry of `key` in the current scope, noting the scope's first report where it is its
-    /// first entry.
+    /// The entry of `key` in the current scope, noting the scope's first report (`start`) where
+    /// it is its first entry (a held call's: the first that a making in it made,
+    /// `CallScopes::made`).
     fn entry(&mut self, key: usize) -> &mut ScopeEntry {
         let current = self.current;
+        debug_assert!(
+            !self.by_making || self.unmade > self.start,
+            "a held call's scopes record its makings' loads alone"
+        );
         if self
             .scopes
             .last()
@@ -10330,6 +10509,15 @@ impl CallScopes {
             keyed.insert(key);
             ScopeEntry::default()
         })
+    }
+
+    /// A making of a held call's reports (`by_making`) before the report `next`, in the current
+    /// scope: the reports held since the making before (`unmade`) are of that scope, whose
+    /// reports run from its `start` to its last making's `next`. The making notes nothing: the map
+    /// notes the scope as it notes a scope of arrivals (`CallScopes::scopes`), so that a
+    /// making in a scope that holds no entry, after scopes that hold none, maps nothing.
+    fn made(&mut self, next: usize) {
+        self.unmade = self.unmade.max(next as u32);
     }
 
     /// The records with the keys that `key` gives the subjects (`HitLoads::renamed`): the
@@ -11203,6 +11391,7 @@ impl HitLoads {
         let keeps_scopes = scopes.is_some();
         loads.scoped.watched = scopes.unwrap_or_default();
         loads.scoped.end = reports.len() as u32;
+        loads.scoped.by_making = call.held;
         let run = match run {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
@@ -11473,12 +11662,18 @@ impl HitLoads {
             let subjects = match keys {
                 ReportKeys::Pairwise(reads) => {
                     debug_assert!(run.after.is_pairwise());
+                    // The scope of the report's batch gives a query for a hit's id: no load,
+                    // nothing thrown, as in a table (`CallReads::found`).
                     loads.pairwise_report(
                         run,
                         reads,
-                        (&parsed, (&holder_record, holders)),
+                        (
+                            &parsed,
+                            &|key| call.found(report, key),
+                            (&holder_record, holders),
+                        ),
                         (ended, &mut *walk),
-                        (&mut loaded, &mut passed, &mut counted),
+                        (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
                     continue;
                 }
@@ -11943,7 +12138,13 @@ impl HitLoads {
             !first.is_empty()
         };
         records.current += 1;
-        records.start = report as u32;
+        // A held call's reports of this scope are those that its makings make (`CallScopes::made`):
+        // from the first that no making made before.
+        records.start = if records.by_making {
+            records.unmade
+        } else {
+            report as u32
+        };
         records.own.clear();
         if held {
             // The reports of this scope map to it, not to the scope before.
@@ -12024,6 +12225,8 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
+        // The reports held since the making before are of this scope (`CallScopes::made`).
+        self.scoped.made(at);
         // A held report without `Hit`s loads nothing.
         if pending.is_empty() {
             return;
@@ -12150,6 +12353,15 @@ impl HitLoads {
     /// the call, as the epilog's loads (`make_held`) are, though the scope of the batch found them
     /// as a query (`HitLoads::loaded`: NCBI loads the database record there and looks its taxids
     /// up). A making in the batch's scope finds what the batch found, and reads none of them.
+    ///
+    /// The reports handed on are of the call's last scope (`CallScopes::made`), so that they join
+    /// the record of a report made in it, though NCBI makes them in the later call's scope
+    /// (`ScopeWalk::made_later`), one of its own where `CallReads::dropped`: where a subject is in
+    /// both with other loads, that record mixes them. No run reaches it today: a held call of
+    /// several batches hands on only as a block of the block search (`LOSAT_X_BPQBLOCK`), which
+    /// no database with parsed Seq-ids takes (`database::x_titles_allow_blocks`), and psiblast's
+    /// round calls hold one query each; line DBID hlb step 2d-2 checks it where the writers read
+    /// each scope's record.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
@@ -12161,6 +12373,10 @@ impl HitLoads {
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) -> rustc_hash::FxHashSet<usize> {
+        // The reports held since the last making (to the call's end) are of the scope in which
+        // the loads here are noted (`CallScopes::made`): the call's last.
+        let end = self.scoped.end as usize;
+        self.scoped.made(end);
         let mut made = run.map(|run| (run, walk.made_later(call.dropped)));
         let mut reads = rustc_hash::FxHashSet::default();
         let mut thrown = false;
@@ -12454,33 +12670,40 @@ impl HitLoads {
     /// (`HitLoad::Shown`: an alignment of it ends nothing); every subject that neither loads is
     /// passed. A hit's first subject that a read gives is `loaded` (its holder noted, or none where
     /// it loads itself: `note_shown`, `note_own`), the copies in its hit `counted`, as the other
-    /// reports' (`HitLoads::after`).
+    /// reports' (`HitLoads::after`). A hit with parsed Seq-ids whose first subject the scope of the
+    /// report's batch finds as a query (`found`, [`CallReads::found`]) is read from that query's
+    /// Bioseq: it loads nothing, throws nothing, looks no title up and notes no row, and its
+    /// subjects are `found_keys`, as in the walk's other reports (line DBID dlz-thr-f0: the hit of
+    /// a subject whose lookup throws on its id had thrown where NCBI writes the query's record).
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,
         reads: &PairwiseReads,
-        (parsed, holder_record): (
+        (parsed, found, holder_record): (
             &impl Fn(usize) -> Option<&'p ParsedSubject>,
+            &impl Fn(usize) -> bool,
             (
                 &impl Fn(DbSequence) -> Option<&'p ParsedSubject>,
                 HolderLines<'_>,
             ),
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
-        (loaded, passed, counted): (
+        (loaded, passed, counted, found_keys): (
+            &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         /// What the report's reads of a hit gave so far: its own record, with the load's answer
-        /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw, or
-        /// another sequence.
+        /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw,
+        /// another sequence, or the query Bioseq that the batch's scope finds for its id.
         #[derive(Clone, Copy)]
         enum Read {
             Loads(HitLoad),
             Throws,
             Shown(ShownInstead),
+            Found,
         }
         let first = |hit: usize| reads.hits[hit].first().copied().and_then(parsed);
         let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
@@ -12497,12 +12720,15 @@ impl HitLoads {
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
             let mut state = state.borrow_mut();
-            if let Some(done @ (Read::Loads(_) | Read::Shown(_))) = state[hit] {
+            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
                 return done;
             }
-            let now = match first(hit) {
+            let key = reads.hits[hit].first().copied();
+            let now = match key.and_then(parsed) {
+                // The scope finds a query for the hit's id before the data loader is asked.
+                Some(_) if key.is_some_and(found) => Read::Found,
                 Some(subject) => {
-                    let (load, place) = walk.borrow_mut().load_place(subject);
+                    let (load, place) = walk.borrow_mut().load_place(subject, true);
                     if let Some(slot) = places.borrow_mut().get_mut(hit) {
                         *slot = place;
                     }
@@ -12598,7 +12824,7 @@ impl HitLoads {
                             line: places[hit].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
                         },
-                        Read::Throws => return None,
+                        Read::Throws | Read::Found => return None,
                     };
                     Some((key, subject.id_handle(), row))
                 }),
@@ -12634,6 +12860,7 @@ impl HitLoads {
                     loaded.insert(first);
                     counted.extend(copies);
                 }
+                (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
                 _ => passed.extend(keys),
             }
         }
@@ -12897,11 +13124,27 @@ impl HitLoads {
         self.reached.is_some()
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `RunLoads`)
+    /// Whether NCBI's run makes the Seq-aligns of the query batch whose first report is `first`
+    /// (numbered after the reports for a batch after them), and so reads the titles they read,
+    /// posts them or meets LOSAT's refusal of them: no batch before it ended the run (`ended`, the
+    /// first report of the batch whose read failed or whose prefetch stopped, which NCBI makes the
+    /// Seq-aligns of before its error), and the run reaches the batch's prefetch
+    /// ([`HitLoads::prefetches`]: no report's load ended it before). NCBI's application ends there
+    /// and reads no later batch. The one answer of the batches that a call's run reaches (line
+    /// RG-XT unit U10, review RV-L2RF1 F1's form, TBLASTN's title posts and held refusals; item
+    /// X7-2h-U12, BLASTP's and psiblast's title posts and held title refusal, review RVU12A F1;
+    /// `common::database::RankReads`).
+    pub fn reaches_batch(&self, first: usize, ended: Option<usize>) -> bool {
+        ended.is_none_or(|ended| first <= ended) && self.prefetches(first)
+    }
+
     /// Whether a subject of the reports given may be read by no load ([`HitLoad::Unread`]: one
     /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or one
     /// whose lookup throws and no row of which reads it): where it is false, every load answer is
     /// another, so a caller that asks each subject's answer only for such subjects asks nothing
-    /// (`tblastn::database::rank_reads`).
+    /// (`common::database::RunReads`).
     pub fn leaves_unread(&self) -> bool {
         !self.unread.is_empty() || self.made_found.values().any(|&found| found)
     }
@@ -12944,18 +13187,55 @@ impl HitLoads {
         self.found.has_in(reports, key)
     }
 
-    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
+    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`) in the reports
+    /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
+    /// call's reports are of one batch's scope (the scope finds the subject in every report of it
+    /// that shows it, or in none: the walk records no throw for a found subject). The writers of a
+    /// call over several batches (BLASTP's, psiblast's and deltablast's) read `thrown_in`.
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         // `throws` first: a run without a load that throws asks no map.
         let exception = self.throws.get(&key)?;
         (!self.shown.contains_key(&key)).then_some(exception)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// [`HitLoads::thrown`] in the report `report` (of those given): `None` where the scope of
+    /// its batch finds the subject as a query ([`HitLoads::found`]), whose Bioseq NCBI's scope
+    /// gives before its data loader is asked, so that no lookup there throws, though a report of
+    /// another batch of the call threw at it (review 1 of line DBID dlz-thr-f0, B1). The one
+    /// answer of each report's throw ([`HitLoads::stops_report_in`],
+    /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]), which is never a throw where
+    /// the call's answer is none: that is asked first, and the finds are searched only for a throw
+    /// (line DBID dlz-thr-f0 fix 3: a check of a subject that throws in no report, as every check
+    /// of a run where none throws, does what the call's answer alone does; the writers of BLASTP's
+    /// pairwise reports ask the call's answer before they read a group's query,
+    /// `report::pairwise::group_thrown_load`).
+    pub fn thrown_in(
+        &self,
+        report: usize,
+        key: usize,
+    ) -> Option<&crate::ncbi_exception::NcbiException> {
+        let thrown = self.thrown(key)?;
+        if self.found(report, key) {
+            return None;
+        }
+        Some(thrown)
+    }
+
     /// Whether the throw at subject `key` ends the query's report or the run
     /// (`AfterThrow::EndsReport` or `EndsRun` in `HitLoads::after`; `false` for
-    /// `bioseq_load_throws` in XML2 and JSON, which write the caught `Hit` and go on).
+    /// `bioseq_load_throws` in XML2 and JSON, which write the caught `Hit` and go on): the call's
+    /// answer, as [`HitLoads::thrown`].
     pub fn stops_report(&self, key: usize) -> bool {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
+    }
+
+    /// [`HitLoads::stops_report`] in the report `report`: never where the scope of its batch finds
+    /// the subject as a query ([`HitLoads::thrown_in`]); the finds are searched only for a throw
+    /// that ends a report, as `thrown_in` searches them.
+    pub fn stops_report_in(&self, report: usize, key: usize) -> bool {
+        self.stops_report(key) && !self.found(report, key)
     }
 
     /// Whether the load of some subject throws (`HitLoad::Throws`).
@@ -13505,9 +13785,10 @@ impl HitLoads {
         }
     }
 
-    /// [`HitLoads::describes_thrown`] in the scope of report `report`.
+    /// [`HitLoads::describes_thrown`] in the scope of report `report` (its throw,
+    /// [`HitLoads::thrown_in`]).
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
-        self.thrown(key).is_some()
+        self.thrown_in(report, key).is_some()
             || self.described_line_in(report, key) == Some(Some(Described::Thrown))
     }
 
@@ -13613,6 +13894,22 @@ impl<'l> ScopeLoads<'l> {
         match self.report {
             Some(report) => self.loads.load_in(report, key),
             None => self.loads.load(key),
+        }
+    }
+
+    /// [`HitLoads::thrown`] (or [`HitLoads::thrown_in`]).
+    pub fn thrown(&self, key: usize) -> Option<&'l crate::ncbi_exception::NcbiException> {
+        match self.report {
+            Some(report) => self.loads.thrown_in(report, key),
+            None => self.loads.thrown(key),
+        }
+    }
+
+    /// [`HitLoads::stops_report`] (or [`HitLoads::stops_report_in`]).
+    pub fn stops_report(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.stops_report_in(report, key),
+            None => self.loads.stops_report(key),
         }
     }
 

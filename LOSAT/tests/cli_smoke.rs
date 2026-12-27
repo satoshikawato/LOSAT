@@ -1127,6 +1127,151 @@ fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
+// The test of the format reads makeblastdb's calls of the decompressor (16 KiB of the file, 16 KiB
+// of output) until it has its 8,096 bytes. A call that fails throws out of `istream::read`, which
+// then gives no byte, whatever the calls before it gave: the file "does NOT appear to be FASTA".
+// A fault that only a later call meets gives no such warning. Both fail the build. makeblastdb
+// 2.17.0, 2026-12-27 (line RL4, item compressed-cut-gz-bz2), exit status 6 in all; LOSAT's refusal
+// has its own words and exit status 1.
+#[test]
+fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_does() {
+    let dir = temp_path("makedb_compressed_damaged", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    let flipped = |fixture: &str, at: usize| {
+        let mut bytes = fs::read(fixtures.join(fixture)).unwrap();
+        bytes[at] ^= 0x10;
+        bytes
+    };
+    let mut state = 11_u32;
+    let mut fasta = |len: usize| {
+        let mut text = b">r\n".to_vec();
+        while text.len() < len {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            text.push(match text.len() % 61 {
+                0 => b'\n',
+                _ => b"ACGTRYSWKMBDHVN"[(state >> 16) as usize % 15],
+            });
+        }
+        text
+    };
+    // A block of 5,000 bytes, which the first call gives, then one of 90,000 bytes, which lies
+    // across the file's 16 KiB reads, damaged after the first of them.
+    let mut second_read = Vec::new();
+    let mut encoder = bzip2::write::BzEncoder::new(&mut second_read, bzip2::Compression::new(1));
+    std::io::Write::write_all(&mut encoder, &fasta(5_000)).unwrap();
+    std::io::Write::flush(&mut encoder).unwrap();
+    std::io::Write::write_all(&mut encoder, &fasta(90_000)).unwrap();
+    encoder.finish().unwrap();
+    assert!(second_read.len() > 40_000, "{}", second_read.len());
+    second_read[20_000..20_040].fill(0);
+    // A gzip member of 16,000 bytes in fewer than 4 KiB, which makeblastdb inflates at the end of
+    // the file, going on in the same read after the bytes that it gives: cut short in its last 2
+    // bytes of data, and whole before a block of the invalid type 3.
+    let small = gzip_members(&[&fasta(4_000).repeat(4)]);
+    assert!(small.len() < 4_000, "{}", small.len());
+    let small_cut = small[..small.len() - 10].to_vec();
+    let small_tail = [&small[..], &[0x07], &[0xff; 40]].concat();
+    // A gzip member of one stored block, then a block of the invalid type 3.
+    let mut stored = |len: u16| {
+        let mut bytes = b"\x1f\x8b\x08\0\0\0\0\0\0\x03\0".to_vec();
+        bytes.extend(len.to_le_bytes());
+        bytes.extend((!len).to_le_bytes());
+        bytes.extend(fasta(usize::from(len)));
+        bytes.push(0x07);
+        bytes.extend([0xff; 40]);
+        bytes
+    };
+    for (name, bytes, warned) in [
+        // The first block's CRC, met after its 8,415 bytes.
+        ("crc.fa.bz2", flipped("one_block.fa.bz2", 11), true),
+        // The first block's magic number.
+        ("magic.fa.bz2", flipped("cut_blocks.fa.bz2", 5), true),
+        // The first block's CRC, met after its 98,146 bytes.
+        ("long.fa.bz2", flipped("cut_blocks.fa.bz2", 11), false),
+        ("second.fa.bz2", second_read, true),
+        ("stored12000.fa.gz", stored(12_000), true),
+        ("stored20000.fa.gz", stored(20_000), false),
+        ("small_cut.fa.gz", small_cut, true),
+        ("small_tail.fa.gz", small_tail, true),
+    ] {
+        fs::write(dir.join(name), bytes).unwrap();
+        let run = clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", name])
+            .output()
+            .expect("run makeblastdb");
+        let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert_eq!(run.status.code(), Some(1), "{name}: {stderr}");
+        assert_eq!(
+            stderr.contains(&format!("Input file {name} does NOT appear to be FASTA")),
+            warned,
+            "{name}: {stderr}"
+        );
+        let (suffix, format) = if name.ends_with(".gz") {
+            (".gz", "gzip")
+        } else {
+            (".bz2", "bzip2")
+        };
+        assert!(
+            stderr.contains(&format!(
+                "'{name}' is named {suffix} but is not {format} data"
+            )),
+            "{name}: {stderr}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// LOSAT: the build goes on from what the format test inflated of the first file and opens each
+// later one again (`writedb::makeblastdb::verify_input_files`): each file is read whole, once,
+// also one named twice.
+#[test]
+fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
+    let dir = temp_path("makedb_compressed_several", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    for name in ["one_block", "cut_blocks"] {
+        let compressed = fs::read(fixtures.join(format!("{name}.fa.bz2"))).unwrap();
+        let mut plain = Vec::new();
+        std::io::Read::read_to_end(
+            &mut bzip2::read::BzDecoder::new(&compressed[..]),
+            &mut plain,
+        )
+        .unwrap();
+        fs::write(dir.join(format!("{name}.fa.bz2")), compressed).unwrap();
+        fs::write(dir.join(format!("{name}.fa")), plain).unwrap();
+    }
+    let build = |input: &str, out: &str| {
+        let run = clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-title", "t"])
+            .args(["-in", input, "-out", out])
+            .output()
+            .expect("run makeblastdb");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{input}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        (
+            run.stderr,
+            ["nsq", "nhr"].map(|suffix| fs::read(dir.join(format!("{out}.{suffix}"))).unwrap()),
+        )
+    };
+    assert!(
+        build(
+            "cut_blocks.fa.bz2 one_block.fa.bz2 cut_blocks.fa.bz2",
+            "db_bz2"
+        ) == build("cut_blocks.fa one_block.fa cut_blocks.fa", "db_plain")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
 // NCBI reads the queries one batch at a time: a reader error in a later batch comes after
 // the reports of the batches before, without the epilog (oracle BI b_q_b2_bad_7), and in

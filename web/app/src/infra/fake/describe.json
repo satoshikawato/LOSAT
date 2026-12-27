@@ -4360,6 +4360,11 @@
     "help": "E-value inclusion threshold for pairwise alignments",
     "takes_value": true,
     "default": "0.002"
+   },
+   {
+    "flag": "-phi_pattern",
+    "help": "File name containing pattern to search",
+    "takes_value": true
    }
   ],
   "defaults": {

@@ -4539,3 +4539,18 @@ once). Rows in `tests/db_search_manifest/<program>.sh1ids.tsv`. Made with NCBI B
 
     makeblastdb -in r.faa -dbtype prot -parse_seqids -title r -out r
     makeblastdb -in s.fna -dbtype nucl -parse_seqids -title s -out s
+
+`y` (protein) and `z` (nucleotide) hold one family whose hits a sort shows as one hit although each subject has a
+record of its own: `y` holds `gb|CCC00003.1| zero`, `emb||NAMEA one` and `gb|AAA00005.3|NAMEA two`, `z` holds
+`gb|AAA00001.1| first`, `gb|BBB00002.1| other` and `gb|AAA00001| second`. `q9.faa` and `q9.fna` are their queries.
+Without the prefetch (`PRE_FETCH_SEQS_LIMIT=0`) each alignment of the hit loads its own id. Rows
+`db.sh1ids.blastp.join.f0` and `.f3` (the second id gives the first one's Bioseq, which LOSAT refuses by name) and
+`db.sh1ids.blastn.join.*`. `ya`, `yb` and `yc` are searched as `-db "ya yb yc"` with `q10.faa`: `ya` holds
+`gb|AAA00005| unversioned` and three others, `yb` one unrelated protein `gb|HHH00001.1|gb|AAA00005.1| holder`, `yc`
+one protein `gb|AAA00005.1| versioned` of the family. `-sorthits 2` joins `gb|AAA00005|` and `gb|AAA00005.1|`; the
+second id gives the record of `yb`, whose Bioseq throws, so `-outfmt 0` writes the line of a skipped alignment after
+the first one's alignments (row `db.sh1ids.blastp.join.thr.f0`) and `-outfmt 1` ends the run after the description
+table (`db.sh1ids.blastp.join.thr.f1`, exit 2). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
+
+    for d in y ya yb yc; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done
+    makeblastdb -in z.fna -dbtype nucl -parse_seqids -title z -out z

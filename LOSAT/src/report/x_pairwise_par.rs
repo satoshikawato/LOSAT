@@ -1608,27 +1608,13 @@ fn joined_subjects<'g, 'h, S: QuerySections>(
         .filter(move |&s_idx| std::mem::replace(&mut loaded, s_idx) != s_idx)
 }
 
-/// The exception that ends the run at a later subject of the aligned hit `key` in a
-/// query-anchored section (`joined_loads`), where the hit's first subject loads.
-pub(crate) fn joined_throw<'s, S: QuerySections>(
-    sections: &'s S,
-    group: &QueryGroup<'_>,
-    key: HitKey,
-) -> Option<&'s crate::ncbi_exception::NcbiException> {
-    if !sections.merges_alignments() {
-        return None;
-    }
-    joined_subjects(sections, group, key)
-        .find_map(|s_idx| sections.thrown(group, s_idx))
-        .map(|(exception, _)| exception)
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
 /// The loads of the subjects of aligned hit `key` after its first in a query-anchored section
 /// (outfmt 1 to 4), before its first byte: NCBI's merge asks the scope for each Seq-align's own
 /// subject id, in order, outside any `catch`, so the first that throws ends the run, as a hit's
 /// first subject does (`alignment_end`). The model of the loads parts the hit alike
-/// (`report::db_subject::PairwiseReads::leads`).
+/// (`report::db_subject::PairwiseReads::leads`). Only a sort joins subjects that load apart, so a
+/// PHI-BLAST round, which NCBI does not sort, has none here.
 fn joined_loads<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,

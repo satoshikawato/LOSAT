@@ -4,8 +4,9 @@
 //! batch's prefetch does not load it (blast_app_util.cpp:673-678). A title with a byte outside
 //! ' ' to '~' posts `803.7` at each read. The counts are NCBI's, frozen on ws on 2026-12-26 from
 //! databases made with its `makeblastdb`. LOSAT refuses a later batch that reads such a title where
-//! its header record may have left its slot of the volume's cache of 256 records or not. The last
-//! two tests are of a title that no load of its batch reads, after a subject whose lookup throws.
+//! its header record may have left its slot of the volume's cache of 256 records or not. The
+//! tests with `after_a_throw` are of a title that no load of its batch reads, after a subject whose
+//! lookup throws; the last two are of subjects whose lookups give another sequence.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,8 +57,8 @@ fn subjects(
         .collect()
 }
 
-/// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title
-/// becomes `Q\xE9QZ` in the header file.
+/// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title,
+/// where one has it, becomes `Q\xE9QZ` in the header file.
 fn make_db(
     dir: &Path,
     nucleotide: bool,
@@ -86,9 +87,10 @@ fn make_db(
     );
     let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
     let mut bytes = std::fs::read(&headers).unwrap();
-    let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
-    bytes[at + 1] = 0xe9;
-    std::fs::write(&headers, bytes).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(&headers, bytes).unwrap();
+    }
     db
 }
 
@@ -113,13 +115,17 @@ impl Case {
             "blastp" | "psiblast" | "deltablast" | "blastx"
         );
         let db = make_db(dir, nucleotide, &["-blastdb_version", "4"], &self.subjects);
+        (self.write_queries(dir), db)
+    }
+
+    fn write_queries(&self, dir: &Path) -> PathBuf {
         let query = dir.join("q.fa");
         let mut text = String::new();
         for (i, letters) in self.queries.iter().enumerate() {
             text.push_str(&format!(">Q{}\n{letters}\n", i + 1));
         }
         std::fs::write(&query, text).unwrap();
-        (query, db)
+        query
     }
 
     /// Checks that the search writes `rows` (the first two fields of each: query and subject) and
@@ -134,22 +140,36 @@ impl Case {
         &self,
         name: &str,
         rows: &[&str],
-        (count, byte, title): (usize, usize, &str),
+        posts: (usize, usize, &str),
         refusal: Option<&str>,
     ) {
         let dir =
             std::env::temp_dir().join(format!("losat-score0-title-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (query, db) = self.write(&dir);
+        self.check_search(name, (&query, db.as_os_str()), rows, posts, refusal);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// [`Case::check_end`] of the search of the database or list of databases `db` with the
+    /// queries of the file `query`.
+    fn check_search(
+        &self,
+        name: &str,
+        (query, db): (&Path, &std::ffi::OsStr),
+        rows: &[&str],
+        (count, byte, title): (usize, usize, &str),
+        refusal: Option<&str>,
+    ) {
         let output = losat(self.program)
             .env("BATCH_SIZE", "1")
             // BLASTP: one search a batch; the default searches these few letters in one.
             .env("LOSAT_X_BPQBLOCK", "1")
             .envs(self.environment.iter().copied())
             .arg("-query")
-            .arg(&query)
+            .arg(query)
             .arg("-db")
-            .arg(&db)
+            .arg(db)
             .args(self.options)
             .args(["-outfmt", self.outfmt])
             .output()
@@ -179,7 +199,6 @@ impl Case {
             .map(|row| row.split('\t').take(2).collect::<Vec<_>>().join(" "))
             .collect();
         assert_eq!(named, rows, "{name}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -676,4 +695,125 @@ fn a_title_is_refused_after_a_load_of_the_block_before() {
         );
         assert_eq!(output.status.code(), Some(1), "{name}");
     }
+}
+
+/// A search of a list of two version 4 databases with parsed Seq-ids (`case.subjects`, then
+/// `second`), which ends as [`Case::check_end`] says.
+fn check_two_volumes(
+    name: &str,
+    case: &Case,
+    second: &[(String, &str)],
+    rows: &[&str],
+    posts: (usize, usize, &str),
+    refusal: Option<&str>,
+) {
+    let dir =
+        std::env::temp_dir().join(format!("losat-lookup-title-{name}-{}", std::process::id()));
+    let nucleotide = case.program == "blastn";
+    let mut list = std::ffi::OsString::new();
+    for (volume, subjects) in [("v0", &case.subjects[..]), ("v1", second)] {
+        let place = dir.join(volume);
+        std::fs::create_dir_all(&place).unwrap();
+        let options = ["-parse_seqids", "-blastdb_version", "4"];
+        if !list.is_empty() {
+            list.push(" ");
+        }
+        list.push(make_db(&place, nucleotide, &options, subjects));
+    }
+    let query = case.write_queries(&dir);
+    case.check_search(name, (&query, &list), rows, posts, refusal);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The load of a subject reads the header record of the sequence that the lookup of its Seq-align id
+// gives, not the subject's own: here `dup` of the second database is aligned, and the lookup gives
+// `dup` of the first. NCBI's counts (its 2.17.0 on 2026-12-27, on the databases of its makeblastdb;
+// the same with version 5, and with a prefetch or without) of the title of x1, which Q1 and Q3 meet
+// with score 0 alone.
+#[test]
+fn a_load_reads_the_sequence_that_its_lookup_gives() {
+    let posts = |count| (count, 17, "zeroQ?QZP");
+    let own = |title: &str, letters| (title.to_string(), letters);
+    const LIMIT_0: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "0")];
+    for (program, options, zero, x1, aligned) in [
+        ("blastn", BLASTN, STORED, HALF_N, Z),
+        (
+            "blastp",
+            PROTEIN,
+            "GGGGAGGGGGGDIV",
+            "GGGGGSGGGGKKIHGLDDDG",
+            "HCDWNNHCWKDE",
+        ),
+    ] {
+        // The first database's x257 takes the slot of x1's record: `dup`, or another id.
+        let case = |id: &str, environment| {
+            let mut subjects = subjects("GG", (ZERO, x1), (CLEAN, "GG"));
+            subjects[257].0 = format!("{id} {CLEAN}");
+            Case {
+                program,
+                options,
+                outfmt: "6",
+                environment,
+                subjects,
+                queries: vec![zero.into(), aligned.into(), zero.into()],
+            }
+        };
+        let second = [own("y0 f", "GG"), own("dup cleanD", aligned)];
+        for (name, id, count) in [("holder", "dup", 2), ("other", "z", 1)] {
+            let name = format!("{name}_{program}");
+            let case = case(id, &[]);
+            check_two_volumes(&name, &case, &second, &["Q2 dup"], posts(count), None);
+        }
+        // Without a prefetch LOSAT does not model the load, whose slot is the holder's, and refuses
+        // Q3's read (NCBI: 2 posts).
+        let refusal = NOT_MODELLED.replace("BLASTN", &program.to_uppercase());
+        check_two_volumes(
+            &format!("holder_0_{program}"),
+            &case("dup", LIMIT_0),
+            &second,
+            &["Q2 dup"],
+            posts(1),
+            Some(&refusal),
+        );
+        // The title of the sequence that the lookup gives posts at the load alone (NCBI: 2 posts,
+        // one for each query's batch), also where no row reads the subject: LOSAT refuses it.
+        let mut case = case("z", &[]);
+        case.outfmt = "6 evalue bitscore";
+        case.subjects = vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")];
+        case.queries = vec![aligned.into(), aligned.into()];
+        let name = format!("title_{program}");
+        check_two_volumes(&name, &case, &second, &[], posts(0), Some(&refusal));
+    }
+}
+
+// The slot that a load takes is the holder's (`own_slot`: the subject's own is x1's), and the blob
+// that NCBI's data source then holds is the holder's too, so its own alignment in the next batch
+// loads nothing (`held`). NCBI: 1 post in each.
+#[test]
+fn a_blob_is_held_by_the_sequence_that_the_lookup_gives_blastn() {
+    let posts = (1, 17, "zeroQ?QZP");
+    let search = |subjects, queries| Case {
+        program: "blastn",
+        options: BLASTN,
+        outfmt: "6",
+        environment: &[],
+        subjects,
+        queries,
+    };
+    let mut list = subjects("GG", (ZERO, HALF_N), (CLEAN, Z));
+    list[257].0 = format!("dup {CLEAN}");
+    let case = search(
+        vec![("dup cleanD".to_string(), "GG")],
+        vec![format!("{STORED}{Z}"), STORED.into()],
+    );
+    check_two_volumes("own_slot", &case, &list, &["Q1 dup"], posts, None);
+
+    let holder = "GATTACAGGCTCAATGCCTG";
+    list[257].1 = holder;
+    let case = search(
+        list,
+        vec![Z.into(), format!("{STORED}{holder}"), STORED.into()],
+    );
+    let second = [("y0 f".to_string(), "GG"), ("dup cleanD".to_string(), Z)];
+    check_two_volumes("held", &case, &second, &["Q1 dup", "Q2 dup"], posts, None);
 }

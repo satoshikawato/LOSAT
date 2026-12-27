@@ -1919,7 +1919,7 @@ impl TitleCaches {
     fn load_unsure(&mut self, at: SeqLocation, modelled: bool) {
         self.unmodelled_loads |= !modelled;
         // Empty where no Seq-align read it: a load that reads another sequence than its subject,
-        // whose title does not post (`algorithm::common::database::BatchLoads`), so the record
+        // whose title does not post (`algorithm::common::database::LoadedRecords`), so the record
         // may stand there as read.
         let slot = self.headers.slot(at);
         if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
@@ -5329,7 +5329,7 @@ impl SeqDb {
 
     /// Notes that NCBI's lookup of a reported sequence's Seq-align id gives another sequence
     /// first (`algorithm::common::database::HeaderReader`): the loads of the batches' subjects
-    /// may then read other sequences than those (`BatchLoads` there).
+    /// may then read other sequences than those (`LoadedRecords` there).
     #[cold]
     pub fn note_other_given(&self) {
         self.other_given

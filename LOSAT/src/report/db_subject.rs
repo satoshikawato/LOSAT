@@ -5536,7 +5536,7 @@ impl ParsedSubject {
 
     /// The other sequence that the lookup of the Seq-align id gives first, whose header NCBI's
     /// load of this subject reads instead of the subject's own (`x_GetOid`'s `GetSeqIDs`, cited at
-    /// `common::database::BatchLoads`), and whether the load keeps its blob: a copy of this record
+    /// `common::database::LoadedRecords`), and whether the load keeps its blob: a copy of this record
     /// or a holder ([`ParsedSubject::lookup_gives_holder`]), not a sequence that the loader does
     /// not keep or whose build throws.
     pub fn load_reads_other(&self) -> Option<(DbSequence, bool)> {

@@ -1510,14 +1510,7 @@ pub(super) fn prefetch_reported_subjects(
         batch_pass: reports.batch_pass.to_vec(),
         pass_made: reports.pass_made,
     };
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-    // A domain section whose arrival makes the held report before its batch's `-db` prefetch
-    // makes the report's `-db` `Hit`s there: the next `-db` call loads them before its prefetch.
-    if let (Some(carries), Some(domain)) = (held_carry, reports.domain_results) {
-        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
-            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
-        }
-    }
+    note_made_before_prefetch(held_carry, reports, &call_reads);
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
@@ -3251,6 +3244,22 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
                     .joins_held
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// Notes a domain section whose arrival makes the held report before its batch's `-db` prefetch:
+/// it makes the report's `-db` `Hit`s there, so the next `-db` call loads them before its prefetch
+/// (`carries`: the run's carry of the held report's `Hit`s, none where the call holds no report).
+fn note_made_before_prefetch(
+    carries: Option<&crate::algorithm::blastp::held_report::HeldCarries>,
+    reports: &BlastpReports<'_>,
+    call_reads: &crate::report::db_subject::CallReads,
+) {
+    if let (Some(carries), Some(domain)) = (carries, reports.domain_results) {
+        if domain.before_prefetch && call_reads.arrival_makes_held(0) {
+            carries.note_made_first(crate::algorithm::blastp::held_report::HeldOf::Db);
+        }
+    }
 }
 
 /// What the call's reports' loads of each subject do (`ListedTitles::hit_loads`), with the walk's

@@ -3636,6 +3636,12 @@ impl SubjectSource {
         }
     }
 
+    /// Whether the subject is a query Bioseq or a `-subject` Bioseq without binary definition
+    /// lines (`Bioseq::binary_deflines`).
+    pub(super) fn is_bioseq_without_deflines(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        matches!(self, SubjectSource::Bioseq(_) | SubjectSource::Query(_)) && !self.held_in(scope)
+    }
+
     /// Whether the query Bioseq or `-subject` Bioseq of this source is one of the scope's that hold
     /// binary definition lines (`ScopeBioseqs::deflines_held`, found at the first ask). Not
     /// inlined, so that [`Self::builds_deflines`], which a table asks at each row, decides a read

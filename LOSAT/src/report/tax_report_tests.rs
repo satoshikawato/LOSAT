@@ -288,6 +288,29 @@ fn a_subject_whose_lookup_throws_feeds_every_hsp_and_keeps_earlier_rows() {
     );
 }
 
+/// `TaxReport::found_names`: taxid 0 (a Bioseq without a Blast-def-line) has names where the
+/// taxonomy database holds an entry for it (`of18`), none in one without (`good`), without a
+/// database, or where no report looked it up.
+#[test]
+fn a_report_tells_whether_it_found_the_names_of_a_taxid() {
+    let subjects = Subjects(vec![vec![line("a", "a title", 0)]]);
+    let found = |variant, hsps: Vec<TaxHsp>| {
+        let queries = [TaxQuery {
+            title: b"q",
+            length: 4,
+            hsps: Some(hsps),
+        }];
+        let names = names(variant);
+        TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false)
+            .unwrap()
+            .found_names(0)
+    };
+    assert!(found(Some("of18"), vec![hsp(0, 1e-9, 50.0)]));
+    assert!(!found(Some("good"), vec![hsp(0, 1e-9, 50.0)]));
+    assert!(!found(None, vec![hsp(0, 1e-9, 50.0)]));
+    assert!(!found(Some("of18"), Vec::new()));
+}
+
 #[test]
 fn consecutive_hsps_of_a_found_subject_give_one_row() {
     let subjects = Subjects(vec![

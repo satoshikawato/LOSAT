@@ -57,16 +57,20 @@ fn report_stop(stop: Stop) -> Result<Stop> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1024-1035
 /// The check that LOSAT's report skips the HSPs that NCBI's skips. NCBI's skips an HSP whose
 /// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
 /// the subject of the last HSP it took, or of a subject whose Seq-align id matches it
 /// (`tax_report::SubjectTable::same`: `db_subject::joined_in_reports` of the parsed subjects
 /// `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
 /// refused where the two can differ: two ids of one subject (an id with itself too) that do not
-/// match, or ids of two subjects that match where the subjects do not join, or the other way.
+/// match, or ids of two subjects that match where the subjects do not join, or the other way. Two
+/// subjects that are never the last one taken (`never_taken`: both reports drop each of their
+/// HSPs at the lookup of its taxid, which throws) skip nothing in either report.
 fn check_skips(
     pairs: &[(&ParsedSeqId, usize)],
     parsed: &[Option<Arc<ParsedSubject>>],
+    never_taken: impl Fn(usize) -> bool,
 ) -> Result<()> {
     let mut by_subject: HashMap<usize, Vec<&ParsedSeqId>> = HashMap::new();
     for &(id, subject) in pairs {
@@ -102,7 +106,7 @@ fn check_skips(
         for (i, &a) in members.iter().enumerate() {
             for &b in &members[i + 1..] {
                 let ((id_a, s_a), (id_b, s_b)) = (pairs[a], pairs[b]);
-                if s_a == s_b {
+                if s_a == s_b || (never_taken(s_a) && never_taken(s_b)) {
                     continue;
                 }
                 let matched = compare(id_a, id_b) == Sic::Yes;
@@ -393,9 +397,6 @@ pub(super) fn print_object(
             }
         }
     }
-    for query in &pairs {
-        check_skips(query, &parsed)?;
-    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
     // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
     // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
@@ -479,6 +480,15 @@ pub(super) fn print_object(
         None,
         &unread,
     )?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:924
+    // A Bioseq without a Blast-def-line has taxid 0, whose lookup throws unless the taxonomy
+    // database names it.
+    let zero_named = report.found_names(0);
+    let never_taken =
+        |s: usize| !zero_named && subjects.sources[s].is_bioseq_without_deflines(&scope);
+    for query in &pairs {
+        check_skips(query, &parsed, never_taken)?;
+    }
     let stop = report.stop();
     if let Some(TaxReportStop { query, at }) = stop {
         // A stop that NCBI's code does not decide (`report_stop`) is refused before any byte, as

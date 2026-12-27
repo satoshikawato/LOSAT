@@ -2808,6 +2808,11 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     for how in [loads, extracts] {
         assert!(!others.iter().any(|source| source.builds_deflines(how)));
     }
+    // The request's Bioseqs without them: neither a holder, nor a database sequence, nor an id
+    // that no Bioseq holds (`others[0]`).
+    let without = |source: &SubjectSource| source.is_bioseq_without_deflines(&scope);
+    assert!(others[1..].iter().all(without));
+    assert!(!holding.iter().chain([&held, &others[0]]).any(without));
     let run = LoaderRun::default();
     run.note_subjects_read(&others, extracts);
     run.note_subjects_read(&holding, loads);

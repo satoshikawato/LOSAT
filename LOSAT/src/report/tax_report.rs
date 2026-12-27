@@ -1154,6 +1154,12 @@ impl TaxReport {
         ))
     }
 
+    /// Whether a report of the batch looked `taxid` up and found its names (else its lookups
+    /// threw, or there was none).
+    pub fn found_names(&self, taxid: i32) -> bool {
+        matches!(self.lookups.answers.get(&taxid), Some((Some(_), _)))
+    }
+
     /// Where the batch's run ends at a Seq-align that does not read (`Ending::Throws`), if it
     /// does: the report of that query ends with `TaxReportStop`.
     pub fn stop(&self) -> Option<TaxReportStop> {

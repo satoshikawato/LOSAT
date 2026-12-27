@@ -817,14 +817,14 @@ impl<'a> CallReads<'a> {
     /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
     /// database. `batch_scope`: the queries of a batch (`range`), which NCBI's scope finds before it
     /// loads a subject with their id (`named`: `shared::ParsedOf::named`).
-    pub(super) fn titles(
+    pub(super) fn titles<'g>(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
         (named, batch_scope): (
             bool,
-            &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+            &'g dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::ScopeQueries<'g>,
         ),
     ) -> Option<anyhow::Error> {
         let database = self.database?;

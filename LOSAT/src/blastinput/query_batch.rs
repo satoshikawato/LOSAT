@@ -831,6 +831,109 @@ pub(crate) fn index_of_shown_records(
     )
 }
 
+/// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
+/// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
+/// which the run holds in one index. The two are asked one after the other, not joined: a copy
+/// of the run's index for each batch would cost its batches times its queries.
+#[derive(Default)]
+pub(crate) struct ScopeQueries<'a> {
+    batch: crate::seqid::relation::QueryIndex,
+    kept: Option<Box<dyn std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>>,
+}
+
+impl<'a> ScopeQueries<'a> {
+    /// The queries `batch` of a scope that keeps none before.
+    pub(crate) fn of_batch(batch: crate::seqid::relation::QueryIndex) -> Self {
+        Self { batch, kept: None }
+    }
+
+    /// The queries `kept` that the run's scope holds, the batch's among them.
+    pub(crate) fn of_run(
+        kept: impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a,
+    ) -> Self {
+        Self::default().and(Some(kept))
+    }
+
+    /// These queries and those of the batches before, `kept`.
+    pub(crate) fn and(
+        self,
+        kept: Option<impl std::ops::Deref<Target = crate::seqid::relation::QueryIndex> + 'a>,
+    ) -> Self {
+        Self {
+            kept: kept.map(|kept| Box::new(kept) as _),
+            ..self
+        }
+    }
+
+    fn any(&self, finds: impl Fn(&crate::seqid::relation::QueryIndex) -> bool) -> bool {
+        finds(&self.batch) || self.kept.as_ref().is_some_and(|kept| finds(kept))
+    }
+
+    /// Whether the scope surely finds a query (`QueryIndex::surely_finds`) by the Seq-align id of a
+    /// reported sequence with the keys `keys` and by its display id, where it has one: each by a
+    /// query of either part (an own key's find is sure whatever the other part finds).
+    pub(crate) fn surely_find_each(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        self.any(|queries| queries.surely_finds(keys))
+            && (keys.display.is_empty() || self.any(|queries| queries.surely_finds_display(keys)))
+    }
+
+    /// Whether the scope finds a query, surely or not (`QueryIndex::may_find`).
+    pub(crate) fn may_find(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
+        self.any(|queries| queries.may_find(keys))
+    }
+}
+
+/// The scope of the records that a run has read, in one index that takes the records of each batch
+/// once (outfmt 5; [`ScopeQueries`]).
+#[derive(Default)]
+pub(crate) struct GrownScope {
+    /// The index and the number of records that it holds.
+    held: std::cell::RefCell<(crate::seqid::relation::QueryIndex, usize)>,
+}
+
+impl GrownScope {
+    /// The scope of the records `records`: those of the last call and the ones read since (made
+    /// again where they are fewer).
+    pub(crate) fn of(
+        &self,
+        records: &[FastaRecord],
+    ) -> std::cell::Ref<'_, crate::seqid::relation::QueryIndex> {
+        {
+            let mut held = self.held.borrow_mut();
+            if records.len() < held.1 {
+                *held = Default::default();
+            }
+            let (index, len) = &mut *held;
+            if *len < records.len() {
+                let more = records[*len..].iter();
+                add_shown(
+                    index,
+                    *len,
+                    more.map(|record| (record.local_id.as_str(), record.believed())),
+                );
+                index.settle();
+                *len = records.len();
+            }
+        }
+        std::cell::Ref::map(self.held.borrow(), |held| &held.0)
+    }
+
+    /// The queries of the batch of the input records `batch` of `records`: with those before it
+    /// where the scope keeps them (`xml`: outfmt 5).
+    pub(crate) fn of_batch(
+        &self,
+        xml: bool,
+        records: &[FastaRecord],
+        batch: std::ops::Range<usize>,
+    ) -> ScopeQueries<'_> {
+        if xml {
+            ScopeQueries::of_run(self.of(&records[..batch.end]))
+        } else {
+            ScopeQueries::of_batch(index_of_shown_records(&records[batch]))
+        }
+    }
+}
+
 /// `index_of_shown_records` of runs of records `numbered` (the first record's number, the
 /// records; the runs in order, each first number not below the number after the run before),
 /// each record numbered by its input record of the run, each run's ids generated or believed as

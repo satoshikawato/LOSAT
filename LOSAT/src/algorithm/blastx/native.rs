@@ -971,7 +971,7 @@ fn run_inner(
                 results,
                 options.gapped,
                 asks,
-                &BatchScopes::loads_of(queries, &|| batch_scopes.of_batch(queries)),
+                &BatchScopes::loads_of(queries, &|| batch_scopes.queries_of(queries)),
                 (&mut posts, None),
             )
             .inspect_err(drop_held)?,
@@ -1798,12 +1798,27 @@ impl<'a> BatchScopes<'a> {
 
     /// The scope at the prefetch of the batch of the records `queries`.
     pub(super) fn of_batch(&self, queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
-        let mut scope =
-            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
+        let mut scope = Self::batch_alone(queries);
         if let Some(before) = self.before.borrow().as_ref() {
             scope.extend(before);
         }
         scope
+    }
+
+    /// The records `queries` alone.
+    fn batch_alone(queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
+        crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries))
+    }
+
+    /// The scope of the batch of the records `queries` ([`BatchScopes::of_batch`]) as its loads ask
+    /// it: the batches before are not copied.
+    pub(super) fn queries_of(
+        &self,
+        queries: &[FastaRecord],
+    ) -> crate::blastinput::query_batch::ScopeQueries<'_> {
+        let before = std::cell::Ref::filter_map(self.before.borrow(), Option::as_ref).ok();
+        crate::blastinput::query_batch::ScopeQueries::of_batch(Self::batch_alone(queries))
+            .and(before)
     }
 
     /// Whether NCBI's scope holds the records `queries` by their own ids (`-parse_deflines`;
@@ -1814,11 +1829,11 @@ impl<'a> BatchScopes<'a> {
             .is_some_and(|record| record.believed().is_some())
     }
 
-    /// The scope `make` ([`BatchScopes::of_batch`]) as the loads of the batch of the records
+    /// The scope `make` ([`BatchScopes::queries_of`]) as the loads of the batch of the records
     /// `queries` ask it.
     pub(super) fn loads_of<'s>(
         queries: &[FastaRecord],
-        make: &'s dyn Fn() -> crate::seqid::relation::QueryIndex,
+        make: &'s dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'s>,
     ) -> crate::algorithm::common::database::LoadScope<'s> {
         crate::algorithm::common::database::LoadScope::new(Self::named(queries), make)
     }
@@ -1836,8 +1851,7 @@ impl<'a> BatchScopes<'a> {
         {
             return;
         }
-        let batch =
-            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
+        let batch = Self::batch_alone(queries);
         self.before
             .borrow_mut()
             .get_or_insert_with(Default::default)

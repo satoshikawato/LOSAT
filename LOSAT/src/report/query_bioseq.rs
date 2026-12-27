@@ -5385,6 +5385,11 @@ impl EarlierQueries {
         )
     }
 
+    /// The records kept, in the order read.
+    pub(crate) fn records(&self) -> &[crate::record::FastaRecord] {
+        &self.records
+    }
+
     /// The record kept of the run's input record `number` and its input length.
     pub(crate) fn record(&self, number: usize) -> Option<(&crate::record::FastaRecord, usize)> {
         let at = self.numbers.binary_search(&number).ok()?;

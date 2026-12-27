@@ -4870,7 +4870,7 @@ fn batch_matrix_error(
 /// prefetch does not stop. A part of `run_batch_loop`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-fn read_batch_titles(
+fn read_batch_titles<'s>(
     args: &TblastxArgs,
     database: &super::super::database::TblastxDatabase,
     (batch, start, title_reads): (
@@ -4880,7 +4880,7 @@ fn read_batch_titles(
     ),
     (reports, scope): (
         &BatchReports<'_>,
-        &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        &'s dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'s>,
     ),
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
@@ -5127,6 +5127,9 @@ fn run_batch_loop(
         let input = if xml_scope { 0..input.end } else { input };
         crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
     };
+    // The same as the loads of the batch's titles ask it: in outfmt 5 one index of the run.
+    let grown = crate::blastinput::query_batch::GrownScope::default();
+    let loads_scope = |input| grown.of_batch(xml_scope, &query_runs.input_records, input);
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
     let first_report = outputs
@@ -5556,7 +5559,7 @@ fn run_batch_loop(
                 args,
                 database,
                 (&mut batch, start, title_reads),
-                (reports, &|| batch_scope(input_start..input_end)),
+                (reports, &|| loads_scope(input_start..input_end)),
                 outputs,
                 &mut done,
                 &mut warnings,

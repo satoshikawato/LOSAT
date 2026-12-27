@@ -1885,12 +1885,37 @@ fn scope_of_searched(
     ),
     xml: bool,
 ) -> crate::seqid::relation::QueryIndex {
-    let input = batches
-        .iter()
-        .find(|batch| batch.searched == *span)
-        .map_or(0..0, |batch| batch.input.clone());
+    let input = input_of_searched(batches, span);
     let xml_end = xml.then_some(input.end);
     scope_of_batch(pssm, input_records, input, xml_end)
+}
+
+/// The input records of the batch of `batches` with the searched queries `span`.
+fn input_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    batches
+        .iter()
+        .find(|batch| batch.searched == *span)
+        .map_or(0..0, |batch| batch.input.clone())
+}
+
+/// [`scope_of_searched`] as the loads of the batch's titles ask it: in outfmt 5 the run's index
+/// `grown`, which takes each batch once.
+fn loads_scope_of_searched<'g>(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    (xml, grown): (bool, &'g crate::blastinput::query_batch::GrownScope),
+) -> crate::blastinput::query_batch::ScopeQueries<'g> {
+    match pssm {
+        Some(psi) => crate::blastinput::query_batch::ScopeQueries::of_batch(psi.query_scope()),
+        None => grown.of_batch(xml, input_records, input_of_searched(batches, span)),
+    }
 }
 
 /// `-subject` under `-parse_deflines`: the records that NCBI's scope finds as a query with other
@@ -3179,6 +3204,11 @@ fn search(
             let queries = (pssm.as_deref(), input_records);
             scope_of_searched(&ranged_batches, span, queries, xml_scope)
         };
+        let grown = Default::default();
+        let loads_scope = |span: &std::ops::Range<usize>| {
+            let queries = (pssm.as_deref(), input_records);
+            loads_scope_of_searched(&ranged_batches, span, queries, (xml_scope, &grown))
+        };
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -3317,7 +3347,7 @@ fn search(
                     &mut batch_results,
                     &range,
                     &mut titles,
-                    (args.parse_deflines || pssm.is_some(), &batch_scope),
+                    (args.parse_deflines || pssm.is_some(), &loads_scope),
                 ),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {

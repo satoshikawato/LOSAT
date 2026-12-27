@@ -2405,14 +2405,11 @@ impl QueryIndex {
         )
     }
 
-    /// Whether the scope surely finds a query ([`QueryIndex::surely_finds`]) by the Seq-align id of
-    /// a reported sequence with the keys `keys` and by its display id, where it has one.
-    pub(crate) fn surely_finds_each(&self, keys: &ReportedKeys) -> bool {
-        self.surely_finds(keys)
-            && (keys.display.is_empty()
-                || self
-                    .display_found(keys)
-                    .is_some_and(|found| !found.weak() && found != Found::Later))
+    /// Whether the scope surely finds a query ([`QueryIndex::surely_finds`]) by the display id of a
+    /// reported sequence with the keys `keys`.
+    pub(crate) fn surely_finds_display(&self, keys: &ReportedKeys) -> bool {
+        self.display_found(keys)
+            .is_some_and(|found| !found.weak() && found != Found::Later)
     }
 
     /// Whether the scope finds, surely or not, one of these queries by the Seq-align id of a

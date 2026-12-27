@@ -8140,20 +8140,20 @@ impl ParsedOf<'static, 'static> {
 /// The scope of a batch's queries as its loads ask it, made at the first question.
 pub(crate) struct LoadScope<'a> {
     pub(crate) named: bool,
-    make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
-    index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
+    queries: std::cell::OnceCell<crate::blastinput::query_batch::ScopeQueries<'a>>,
 }
 
 impl<'a> LoadScope<'a> {
     /// The scope that `make` gives; `named`: [`ParsedOf::named`].
     pub(crate) fn new(
         named: bool,
-        make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+        make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
     ) -> Self {
         Self {
             named,
             make,
-            index: Default::default(),
+            queries: Default::default(),
         }
     }
 
@@ -8166,10 +8166,10 @@ impl<'a> LoadScope<'a> {
             return LoadOf::Own;
         };
         let keys = subject.reported_keys();
-        let index = self.index.get_or_init(self.make);
-        if index.surely_finds_each(keys) {
+        let queries = self.queries.get_or_init(self.make);
+        if queries.surely_find_each(keys) {
             LoadOf::Found
-        } else if index.may_find(keys) {
+        } else if queries.may_find(keys) {
             LoadOf::Unsure(subject)
         } else {
             LoadOf::Parsed(subject)

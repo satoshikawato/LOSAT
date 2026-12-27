@@ -10422,6 +10422,31 @@ fn found_check_database<'a>(
     }
 }
 
+/// The scope of a batch (`run_in_pool`'s `batch_scope` up to the batch's last input record,
+/// `input_end`) as the loads of its titles ask it: in outfmt 5 (`xml`) the batches before are not
+/// copied. They are in the scope that the loop keeps of the batches read (`xml_scope`, the
+/// batch's among them); else the run's index `grown` holds the records read before the search, or
+/// those that the loop keeps of the batches before (`earlier`), beside the batch's (`batch`).
+fn loads_scope<'a>(
+    (queries, xml_scope): (
+        &x_query_stream::Queries<'_>,
+        Option<&'a crate::seqid::relation::QueryIndex>,
+    ),
+    (xml, input_end): (bool, usize),
+    (batch, earlier): (&[FastaRecord], &crate::report::query_bioseq::EarlierQueries),
+    grown: &'a crate::blastinput::query_batch::GrownScope,
+) -> crate::blastinput::query_batch::ScopeQueries<'a> {
+    use crate::blastinput::query_batch::{index_of_shown_records, ScopeQueries};
+    match (queries, xml_scope) {
+        (x_query_stream::Queries::Records { input, .. }, _) if xml => {
+            ScopeQueries::of_run(grown.of(&input[..input_end.min(input.len())]))
+        }
+        (_, Some(kept)) => ScopeQueries::of_run(kept),
+        _ => ScopeQueries::of_batch(index_of_shown_records(batch))
+            .and(xml.then(|| grown.of(earlier.records()))),
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10626,6 +10651,7 @@ fn run_in_pool(
     // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
     let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
+    let grown = crate::blastinput::query_batch::GrownScope::default();
     // The records of the batches before that such a run against a database keeps for a later
     // batch's reports, where the database may hold their ids, whether or not it keeps
     // `xml_scope` (`query_bioseq::EarlierQueries`, line RG item X7-2c, decision XT-X7-2c-3), and
@@ -11247,7 +11273,12 @@ fn run_in_pool(
                 title_reads,
                 args.hits_only,
                 &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, &|| {
-                    batch_scope(input_end)
+                    loads_scope(
+                        (&queries, xml_scope.as_ref()),
+                        (xml, input_end),
+                        (batch_records.input(), &earlier),
+                        &grown,
+                    )
                 }),
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()

@@ -1479,6 +1479,143 @@ fn a_query_row_of_the_other_molecule_than_the_rows_is_kept_whatever_the_subjects
     assert_eq!(rows, [(SeqKey::Query, true), (SeqKey::Row(1), false)]);
 }
 
+/// A BLASTX section's query row is marked as a protein's (`other_query_rows`) where the query's
+/// Bioseq is a protein (`mol aa`), not where its molecule is `other`, which `IsProtein` denies:
+/// its rows are the translation of its letters (blast_formatter rows `6i_bxoth_*`).
+#[test]
+fn a_blastx_query_of_the_molecule_other_is_no_protein_row() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    assert!(!queries[2].nucleotide);
+    let rows = [0, 1, 2].map(|at: usize| {
+        other_query_rows(
+            &queries[at],
+            &[SeqKey::Query],
+            (&queries, &QueryLookups::new()),
+            (&[], &[], &[]),
+            None,
+            (Some(Translated::Blastx), true),
+        )
+    });
+    assert_eq!(rows, [vec![(SeqKey::Query, true)], vec![], vec![]]);
+}
+
+/// The query row of a TBLASTN section is marked where the query's Bioseq is no protein, and
+/// TBLASTX's where it is one, each by the same question as BLASTX's.
+#[test]
+fn a_tblastn_or_tblastx_query_of_the_other_molecule_is_marked() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows = |program: Translated| {
+        [0, 1, 2].map(|at: usize| {
+            other_query_rows(
+                &queries[at],
+                &[SeqKey::Query],
+                (&queries, &QueryLookups::new()),
+                (&[], &[], &[]),
+                None,
+                (Some(program), true),
+            )
+        })
+    };
+    let other = |protein: bool| vec![(SeqKey::Query, protein)];
+    assert_eq!(
+        rows(Translated::Tblastn),
+        [vec![], other(false), other(false)]
+    );
+    assert_eq!(rows(Translated::Tblastx), [other(true), vec![], vec![]]);
+}
+
+/// A BLASTN report's untranslated rows are nucleotide rows whatever the query's Bioseq
+/// (`nucleotide_rows`), so its minus-strand HSPs of one of the molecule `other` or `aa` are
+/// written; another report's are where the Bioseq is no protein. In a protein report one of `other` with protein letters keeps the protein rows, whose
+/// writer shows its alignments without the letters.
+#[test]
+fn rows_are_nucleotide_rows_by_the_report_and_the_query() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "nucleotide", false),
+        query_seq("q2", "other", false).replace("mol na", "mol other"),
+        query_seq("q3", "protein", true),
+        query_seq("q4", "protein letters", true).replace("mol aa", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows =
+        |nucleotide: bool| [0, 1, 2, 3].map(|at: usize| nucleotide_rows(&queries[at], nucleotide));
+    assert_eq!(rows(true), [true; 4]);
+    assert_eq!(rows(false), [true, true, false, false]);
+}
+
+/// An untranslated section's rows take their molecules from `IsProtein` too: a query Bioseq of the
+/// molecule `other` is no protein, so BLASTN's (`rows_protein` false) is not marked and BLASTP's is
+/// marked as no protein, as one of the molecule `na` (blast_formatter rows `6i_bnoth_*`,
+/// `6i_bpnoth_*`). A subject of the molecule `other` is no protein either, so it marks no row of
+/// BLASTN's as the protein subject does (the last case).
+#[test]
+fn an_untranslated_row_of_the_molecule_other_is_no_protein_row() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "nucleotide", false),
+        query_seq("q2", "other", false).replace("mol na", "mol other"),
+        query_seq("q3", "protein", true),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let sources = [0, 1, 2].map(SubjectSource::Query);
+    let rows = |query: usize, subject: u32, rows_protein: bool| {
+        other_query_rows(
+            &queries[query],
+            &[SeqKey::Query],
+            (&queries, &QueryLookups::new()),
+            (&[], &sources, &[subject]),
+            None,
+            (None, rows_protein),
+        )
+    };
+    for query in [0, 1] {
+        assert!(rows(query, 0, false).is_empty());
+        assert_eq!(rows(query, 2, true), [(SeqKey::Query, false)]);
+        assert_eq!(rows(query, 2, false), [(SeqKey::Query, false)]);
+    }
+    assert!(rows(0, 1, false).is_empty());
+}
+
+/// A query row's molecule in the pre-pass (`other_query_rows`) is its Bioseq's `IsProtein`
+/// (`QueryEntry::found_protein`, NCBI's `m_IsAA`, alnseq.cpp:251-258), as the section's HSPs read
+/// it: a query Bioseq of `Seq-inst.mol` other (255) is no protein, so in a BLASTP section
+/// (`rows_protein`) of protein subjects its row is of the other molecule and kept (a nucleotide
+/// row). A rule by `QueryEntry::nucleotide` (`bioseq_protein`: not dna, rna or na) took it for a
+/// protein and left the row unmarked, so the section's merge read it as a protein row (line RG-KB
+/// item X7-3 PR-D review D6b LOW-1).
+#[test]
+fn a_query_row_of_molecule_other_is_no_protein_row() {
+    let other = "seq { id { local str \"q2\" }, descr { title \"other row\" }, \
+                 inst { repr raw, mol other, length 4, seq-data iupacaa \"ACDE\" } }";
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein query", true),
+        other.to_string(),
+        query_seq("q3", "protein subject", true),
+    ]);
+    let queries = query_entries_of(&value, count);
+    assert!(!queries[1].nucleotide && !queries[1].found_protein());
+    let lookups = QueryLookups::new();
+    let sources = [SubjectSource::Query(2)];
+    let rows = other_query_rows(
+        &queries[0],
+        &[SeqKey::Query, SeqKey::Row(1)],
+        (&queries, &lookups),
+        (&[], &sources, &[0]),
+        None,
+        (None, true),
+    );
+    assert_eq!(rows, [(SeqKey::Row(1), false)]);
+}
+
 #[test]
 fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     use crate::seqid::model::{ObjectId, TextseqId};
@@ -1862,6 +1999,37 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         );
         assert_eq!(got, other, "outfmt {outfmt}");
     }
+}
+
+// Line RG-KB item X7-3 PR-D review D7 MEDIUM-D and NIT-B: whether a translated section has a
+// subject whose Bioseq NCBI's scope finds of the other molecule than the program's subjects
+// (`finds_other_molecule`), which `validate_object_hits` asks before it skips a section without a
+// self-hit, so that `refuse_anchored_aborts` checks its merge before the object's first byte (the
+// blast_formatter row kbd7_bx_fo_1: NCBI crashes; before, LOSAT's writer refused it after the
+// report's description table). A subject without a Bioseq (`SubjectSource::NoBioseq`, left out of
+// the sections) is of no molecule, whatever `found_protein` gives it.
+#[test]
+fn a_translated_section_finds_a_subject_of_the_other_molecule() {
+    let sources = [
+        SubjectSource::Query(1),
+        SubjectSource::Bioseq(0),
+        SubjectSource::NoBioseq(kcd8_gi_subject()),
+    ];
+    let runs = [0, 1, 2];
+    // (The runs are the sources' indices, so `found` is by run and by source.)
+    let finds = |translated, found: &[bool]| {
+        finds_other_molecule(translated, &runs, &sources, |at| found[at as usize])
+    };
+    // BLASTX's (and RPSTBLASTN's) protein subjects: a nucleotide one found.
+    assert!(finds(Some(Translated::Blastx), &[false, true, true]));
+    assert!(!finds(Some(Translated::Blastx), &[true, true, false]));
+    // TBLASTN's and TBLASTX's nucleotide subjects: a protein one found.
+    for translated in [Translated::Tblastn, Translated::Tblastx] {
+        assert!(finds(Some(translated), &[false, true, false]));
+        assert!(!finds(Some(translated), &[false, false, true]));
+    }
+    // An untranslated section's rows of the other molecule are `other_query_rows`'.
+    assert!(!finds(None, &[false, true, false]));
 }
 
 // Item bf-nobioseq-shape of line RG-KB (agents nbs2-nbs3 of ad-RG-KB-80, 2026-12-23): NCBI's HSP

@@ -3101,7 +3101,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let loaded = Loaded.shown(shown).unwrap();
     assert_eq!(loaded.titles, TitleReads::Reports);
     assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
-    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined.any());
     assert_eq!(loaded.words, printed);
 }
 

@@ -1170,8 +1170,8 @@ impl<'a> OfQuery<'a> {
 
     /// The query's letters where the subject `own` is the query's own Bioseq: that subject's past
     /// the query's (`letters`), also outside the interval that `-query_loc` searches, of which the
-    /// query's record holds the letters alone. Apart from `letters`, which every query row of every section calls
-    /// and which has nothing to compare in a section without such a subject.
+    /// query's record holds the letters alone. Apart from `letters`, which every query row of every
+    /// section calls and which has nothing to compare in a section without such a subject.
     #[cold]
     fn own_query_letters(&self, own: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let first = out.len();

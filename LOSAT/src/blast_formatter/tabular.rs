@@ -841,9 +841,11 @@ impl<'r> QueryEntry<'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
     /// The query location of the Seq-id `id` that neither the database nor the `-subject` Bioseqs
-    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter of the
-    /// database `database` whose `-parse_deflines` is `believe`: found by its rows' query ids as
-    /// `id`, its length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
+    /// hold (`QuerySequence::Unresolved`), of a formatter of the database `database` whose
+    /// `-parse_deflines` is `believe`. It stands for an id that NCBI asks no server for, and for
+    /// one that a query Bioseq of an earlier XML2/JSON object holds, which the readers' lookups
+    /// then find (`located_queries`). The entry is found by its rows' query ids as `id`, its
+    /// length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
     /// `kInvalidSeqPos`), its residue type the scope's for an id that nothing holds
     /// (`unheld_id_nucleotide`).
     fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {

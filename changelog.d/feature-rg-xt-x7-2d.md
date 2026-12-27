@@ -1,7 +1,7 @@
 - `psiblast` and `deltablast` with `-parse_deflines`, in a round that makes a PSSM (a further
   round, or `-save_pssm_after_last_round` with `-out_pssm` or `-out_ascii_pssm`), now run
   `-subject` searches that were refused because a subject record matches a query ID (apart from
-  cases still refused on their own, such as later query batches, or `-outfmt 11`
+  cases still refused on their own, such as later query batches or `-outfmt 11`
   with `-in_msa`, `-in_pssm` or `-phi_pattern`): the next round and the saved PSSM read the
   query's letters for that record, also where they differ from the record's own letters, and
   `-outfmt 11` writes the archive of a run that saves its PSSM. Where the query's letters end

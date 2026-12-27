@@ -3225,8 +3225,11 @@ fn a_run_read_by_handles_alone_is_refused_where_an_info_has_two_types() {
         None
     };
     let refusal = |program, span, subjects: &[u8], batches: &[&[u8]]| {
-        let mut scopes =
-            QueryScopes::new(span, program).with_subject_types(&parsed_records(subjects));
+        let subjects = match subjects {
+            [] => Vec::new(),
+            fasta => parsed_records(fasta),
+        };
+        let mut scopes = QueryScopes::new(span, program).with_subject_types(&subjects);
         read(&mut scopes, batches)
     };
     let (batch, run) = (QueryScopeSpan::Batch, QueryScopeSpan::Run);

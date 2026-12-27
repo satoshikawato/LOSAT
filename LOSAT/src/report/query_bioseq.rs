@@ -1666,27 +1666,6 @@ impl SpanHolders {
         (holder >= SKIPPED_HOLDER || holder < self.skipped_through).then_some(holder)
     }
 
-    /// Whether a later record has no own key of its ids but such that the record at `place` holds
-    /// first: by the keys alone it is that one's repeat (`query_batch::Meets::Repeat`), whose
-    /// Seq-ids it shows.
-    fn repeated_by_keys<'r>(
-        &self,
-        place: usize,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> bool {
-        use crate::seqid::relation::OwnKeys;
-        let ids_of =
-            |place: usize| record(self.holder(place)).map_or(&[][..], |held| held.scope_ids());
-        let of_place = |id: &crate::seqid::model::ParsedSeqId| {
-            (OwnKeys::of(id).keys().iter()).all(|&key| self.index.first_holder(key) == Some(place))
-        };
-        self.index.several_hold(ids_of(place))
-            && (place + 1..self.holders.len()).any(|later| {
-                let ids = ids_of(later);
-                !ids.is_empty() && ids.iter().all(of_place)
-            })
-    }
-
     /// The holder that NCBI's scope finds for `id` where the keys of the span's records find
     /// several (a query file that repeats an id, read with `-parse_deflines`): its reader adds
     /// the records to the scope one by one, in the input's order, the skipped ones too, and the
@@ -4213,10 +4192,9 @@ pub(crate) fn check(
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
-            let batch_span = scopes.batch_span_of(query);
-            refuse_unfollowed_record(seen, scopes, named, (batch_span, run), |holders| {
-                holders.display_found(keys)
-            })?;
+            if matches!(named, Named::Record(_)) {
+                scopes.refuse_unfollowed_record(display)?;
+            }
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
             let earlier = earlier_batch(
@@ -4275,9 +4253,9 @@ pub(crate) fn check(
             place,
             span: span.clone(),
         });
-    refuse_unfollowed_record(seen, scopes, named, (span.clone(), run), |holders| {
-        holders.found(keys)
-    })?;
+    if matches!(named, Named::Record(_)) {
+        scopes.refuse_unfollowed_record(found)?;
+    }
     // A database sequence's id that BLASTN's DUST resolved to a query before the first report
     // (`QueryScopes::dust_bound`), whichever queries hold it: that query, where no report beside
     // outfmt 5 keeps another scope.
@@ -4501,34 +4479,6 @@ fn refuse_found(
         program,
         effect,
     )
-}
-
-/// LOSAT's refusal of a reported `-subject` record (`named`) that `find` finds several queries of
-/// `span` for, where the run has Seq-ids that LOSAT does not follow
-/// (`QueryScopes::refuse_unfollowed_ids`): the handles of the queries' ids alone tell which of
-/// them it is. A query that the own keys of the ids alone read as the one found has that one's
-/// Seq-ids by them ([`SpanHolders::repeated_by_keys`]): several too.
-fn refuse_unfollowed_record(
-    seen: &mut FoundShown,
-    scopes: &crate::blastinput::query_batch::QueryScopes,
-    named: Named<'_>,
-    (span, run): (std::ops::Range<usize>, &SeenRun<'_, '_>),
-    find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
-) -> anyhow::Result<()> {
-    use crate::seqid::relation::Found;
-    if !matches!(named, Named::Record(_)) || !scopes.has_unfollowed_ids() {
-        return Ok(());
-    }
-    let holders = seen.span_holders(span, run.known.clone(), (&run.record, run.skipped));
-    let one = holders.is_ok_and(|holders| match find(&holders.index) {
-        None => true,
-        Some(Found::Query { item, .. }) => !holders.repeated_by_keys(item, &run.record),
-        _ => false,
-    });
-    match one {
-        true => Ok(()),
-        false => scopes.refuse_unfollowed_ids(),
-    }
 }
 
 /// The find of an earlier batch's query, or of queries of batches that the scope does not tell

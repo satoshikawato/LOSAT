@@ -2540,6 +2540,12 @@ pub(crate) struct QueryScopes {
     /// The first query's Seq-id that its record has twice.
     doubled: Option<crate::seqid::ParsedSeqId>,
     handles_read: bool,
+    /// The queries of the run's scope (by their number in it) that a later one repeats by the own
+    /// keys of its ids alone, which by them is that query (`refuse_unfollowed_record`).
+    key_repeated: rustc_hash::FxHashSet<usize>,
+    /// The queries as which a report has shown a `-subject` record (`refuse_unfollowed_record`), for
+    /// a later batch that repeats one by the own keys alone (`note_key_repeats`).
+    records_shown_as: std::sync::Mutex<rustc_hash::FxHashSet<usize>>,
     /// The count of the batches with records that come without what a count read of them
     /// (`add_batch_records` of `None`: the tests' batches), made at the first such batch with the
     /// scopes' span, program and name (`BatchCount::of`), which asks the run's scope as a loop's
@@ -3616,6 +3622,8 @@ impl QueryScopes {
             types: Default::default(),
             doubled: None,
             handles_read: false,
+            key_repeated: rustc_hash::FxHashSet::default(),
+            records_shown_as: Default::default(),
             own_count: None,
         }
     }
@@ -3705,6 +3713,45 @@ impl QueryScopes {
             Some(refusal) => Err(anyhow::anyhow!(refusal)),
             None => Ok(()),
         }
+    }
+
+    /// LOSAT's refusal of a `-subject` record that a report shows, where the run has Seq-ids that
+    /// LOSAT does not follow (`refuse_unfollowed_ids`) and what the record's lookup finds in the
+    /// run's scope (`found`) is several queries by the own keys of the ids, or one that a query of
+    /// any batch repeats by them (`key_repeated`): the handles alone tell them apart. A query of a
+    /// batch still to be read is refused where the scope takes that batch (`note_key_repeats`).
+    pub(crate) fn refuse_unfollowed_record(
+        &self,
+        found: crate::seqid::relation::Found,
+    ) -> anyhow::Result<()> {
+        if let crate::seqid::relation::Found::Query { item, .. } = found {
+            (self.records_shown_as.lock())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(item);
+            if !self.key_repeated.contains(&item) {
+                return Ok(());
+            }
+        }
+        self.refuse_unfollowed_ids()
+    }
+
+    /// Notes the queries that the batch `counted` repeats by the own keys of its ids alone
+    /// (`key_repeated`). Whether a report has shown a `-subject` record as one of them that the
+    /// handles tell from its repeat (`records_shown_as`).
+    fn note_key_repeats(&mut self, counted: &CountedBatch) -> bool {
+        let shown = self.records_shown_as.get_mut();
+        let shown = shown.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut told_apart = false;
+        for (_, read) in &counted.reads {
+            if let Meets::Repeat {
+                first: Some((first, _)),
+            } = read.by_key.unwrap_or(read.meets)
+            {
+                told_apart |= read.by_key.is_some() && shown.contains(&first);
+                self.key_repeated.insert(first);
+            }
+        }
+        told_apart
     }
 
     /// Whether the handles of the ids alone tell how the batch `records` (`counted`: what its count
@@ -4338,6 +4385,7 @@ impl QueryScopes {
             }
         }
         self.handles_read |= self.handles_decide(&counted, batch_records.clone());
+        self.handles_read |= self.span == QueryScopeSpan::Run && self.note_key_repeats(&counted);
         if let Some(message) = self.unfollowed_ids().filter(|_| self.handles_read) {
             counted.refusal = Some(message);
             counted.unexplained = true;

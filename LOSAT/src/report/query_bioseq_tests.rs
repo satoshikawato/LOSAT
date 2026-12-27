@@ -9637,29 +9637,63 @@ fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshow
     assert!(!seen.may_have_shown(3, 6));
 }
 
-/// The scopes of a `-subject` run of `program` with the record `subject` and the queries `fasta`
-/// (one batch), and the check of that record in its reports `writers`, whose caller collects the
-/// hit records where `hits`.
+/// The records of `fasta` as BLASTN reads them under `-parse_deflines`.
+fn blastn_records(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+/// The scopes of a `-subject` run of BLASTN with the records `subjects`.
+fn blastn_subject_scopes(
+    subjects: &[crate::blastinput::fasta_reader::FastaRecord],
+) -> crate::blastinput::query_batch::QueryScopes {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
+    QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+        .with_subject_types(subjects.iter().map(|subject| subject.believed()))
+        .with_record_finds(true, true, false)
+}
+
+/// The check of the record `subject` of a `-subject` run with the queries `fasta` (one batch) in its
+/// reports `writers`, whose caller collects the hit records where `hits`: one verdict whether the
+/// caller holds the queries' own records or NCBI's views of them.
 fn check_of_subject_record(
     (subject, fasta): (&str, &[u8]),
     writers: Vec<FoundWriter<'static>>,
     hits: bool,
 ) -> Result<(), String> {
-    use crate::blastinput::app::Program;
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
-    let read = |fasta: &[u8]| {
-        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(fasta, config);
-        read_all(&mut source, &mut |_| Ok(())).unwrap()
-    };
-    let subjects = read(format!(">{subject} s\nACGTT\n").as_bytes());
-    let queries = read(fasta);
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
-        .with_subject_types(subjects.iter().map(|subject| subject.believed()))
-        .with_record_finds(true, true, false);
+    let subjects = blastn_records(format!(">{subject} s\nACGTT\n").as_bytes());
+    let queries = blastn_records(fasta);
+    let mut scopes = blastn_subject_scopes(&subjects);
     (scopes.add_batch(&queries, &vec![false; queries.len()], 0)).unwrap();
-    let ids = subjects[0].believed().unwrap();
+    let views =
+        crate::blastinput::query_batch::repeat_views(Some(&scopes), &queries, |at| at, true);
+    let checked = |queries: &[_]| {
+        let writers = writers.clone();
+        check_in_scopes(&scopes, (&subjects[0], queries), writers, hits)
+    };
+    let own = checked(&queries);
+    if let Some(views) = views {
+        assert_eq!(checked(&views), own);
+    }
+    own
+}
+
+/// The check of the `-subject` record `subject`, as the first of the queries `queries` reports it,
+/// in the scopes `scopes` of a run of BLASTN.
+fn check_in_scopes(
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (subject, queries): (
+        &crate::blastinput::fasta_reader::FastaRecord,
+        &[crate::blastinput::fasta_reader::FastaRecord],
+    ),
+    writers: Vec<FoundWriter<'static>>,
+    hits: bool,
+) -> Result<(), String> {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::BatchQueries;
+    let ids = subject.believed().unwrap();
     let reported = ParsedSubject::of_record(ids, b"s");
     let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
     let writers = FoundWriters {
@@ -9691,7 +9725,7 @@ fn check_of_subject_record(
         Named::Record(&ids.best),
         (0, 0),
         &hsps,
-        &BatchQueries::Shown(&scopes),
+        &BatchQueries::Shown(scopes),
         &run,
         "BLASTN",
     )
@@ -9732,6 +9766,38 @@ fn a_record_of_several_queries_is_refused_where_an_info_has_two_types() {
             format!(">{id}|gb|KCW99999.1|KCNB t\nACGT\n>{later} u\nACG\n>gb|KCW99998.1| v\nACGT\n");
         let checked = check_of_subject_record((id, queries.as_bytes()), table(), false);
         assert_eq!(checked.is_err(), refuses, "{later}: {checked:?}");
+    }
+}
+
+// Review RVPPOL L3: a `-subject` record found as a query that a later one repeats by the own keys
+// alone, of whichever batch: read before the report that shows the record, or after it.
+#[test]
+fn a_record_of_a_query_that_a_later_batch_repeats_is_refused_where_an_info_has_two_types() {
+    let table = || vec![FoundWriter::Table(None)];
+    let later = blastn_records(b">gb|KCW99999| b\nACG\n");
+    for (id, record) in [
+        ("gi|5|", "gi|5|gb|KCW99999|"),
+        ("ref|NP_000777.1||", "ref|NP_000777.1|"),
+    ] {
+        let first = blastn_records(format!(">{id}gb|KCW99999|KCNB a\nACGT\n").as_bytes());
+        for (other, refuses) in [("emb|KCW99998|", true), ("gb|KCW99998|", false)] {
+            let subjects = format!(">{record} s\nACGTT\n>{other} t\nACG\n");
+            let subjects = blastn_records(subjects.as_bytes());
+            let checked = |scopes: &_| {
+                check_in_scopes(scopes, (&subjects[0], &first), table(), false).is_err()
+            };
+            let mut read_first = blastn_subject_scopes(&subjects);
+            read_first.add_batch(&first, &[false], 0).unwrap();
+            // A run whose reports have not shown the record goes on.
+            read_first.add_batch(&later, &[false], 1).unwrap();
+            assert_eq!(checked(&read_first), refuses, "{id} {other}");
+            let mut shown_first = blastn_subject_scopes(&subjects);
+            shown_first.add_batch(&first, &[false], 0).unwrap();
+            assert!(!checked(&shown_first), "{id} {other}");
+            let refusal = shown_first.add_batch(&later, &[false], 1).err();
+            assert_eq!(refusal.is_some(), refuses, "{id} {other}");
+            assert!(refusal.is_none_or(|refusal| refusal.to_string().contains("types gb, emb")));
+        }
     }
 }
 

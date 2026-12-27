@@ -6924,11 +6924,6 @@ impl KeptAnswers {
         self.answers.contains_key(key)
     }
 
-    /// Whether the `-subject` Bioseqs answered the handle `key`.
-    pub(super) fn of_subjects(&self, key: &[u8]) -> bool {
-        matches!(self.answers.get(key), Some(KeptAnswer::Subjects(_)))
-    }
-
     /// Whether no handle is resolved.
     pub(super) fn is_empty(&self) -> bool {
         self.answers.is_empty()

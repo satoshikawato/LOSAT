@@ -146,7 +146,7 @@ const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 704);
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
 
 /// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RequestRecord {
     /// Whether the reports show it as a record without `-parse_deflines`
     /// (`BelievedIds::subject_local`): only its tabular ids are its own (`shown_as_record`).

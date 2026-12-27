@@ -5706,26 +5706,28 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     };
     // `db.id.pfw.ps.weak.6.reject`: a failed prefetch may or may not have loaded `sp||NAMEY`
     // (OID 0) or `sp|P00042.1|NAMEY` (OID 1) before throwing; unrelated `gb|FFF00099.1|` (OID 2)
-    // still loads, while each mutually weakly matching Swiss-Prot id must be refused.
+    // still loads, while each mutually weakly matching Swiss-Prot id must be refused. The refusal
+    // names the other sequence, whose letters NCBI gives for the id where only that one is loaded
+    // (NCBI BLAST+ 2.17.0, `blastp` of the two without the prefetch, in either order of the hits).
     let s0 = sequence(vec![sp(None, None, Some("NAMEY"))], 0);
     let s1 = sequence(vec![sp(Some("P00042"), Some(1), Some("NAMEY"))], 1);
     let s2 = sequence(vec![gb("FFF00099", 1)], 2);
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(1, &s1), (2, &s2), (0, &s0)]);
     assert_eq!(walk.load(&s2), HitLoad::Loaded);
-    assert_eq!(walk.load(&s1), shown(None, ShownBy::Order));
+    assert_eq!(walk.load(&s1), shown(Some(0), ShownBy::Order));
     assert_eq!(walk.load(&s0), shown(Some(1), ShownBy::Order));
 
     // A single-subject failed prefetch is still uncertain (`end == start + 1`): a definite load
     // of versioned `gb|AAA00001.1|` (OID 1, which does not weakly match unversioned `gb|AAA00001|`)
     // succeeds, and then reading `gb|AAA00001|` (OID 0) refuses because a miss on OID 0's maybe
-    // load falls through to OID 1's weak match.
+    // load falls through to OID 1's weak match, which the refusal names.
     let u0 = sequence(vec![gb_unversioned("AAA00001")], 0);
     let u1 = sequence(vec![gb("AAA00001", 1)], 1);
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(0, &u0)]);
     assert_eq!(walk.load(&u1), HitLoad::Loaded);
-    assert_eq!(walk.load(&u0), shown(None, ShownBy::Order));
+    assert_eq!(walk.load(&u0), shown(Some(1), ShownBy::Order));
 
     // A failed prefetch where another subject's second line registers S's exact handle in `m_Ids`:
     // S's maybe exact load in the scope must still check the loader and refuse (`ShownBy::Order`).
@@ -8515,11 +8517,19 @@ fn a_weak_find_takes_the_highest_version_of_the_held_not_the_first_loaded() {
     for order in [[&v1, &v3, &v2], [&v3, &v1, &v2], [&v2, &v1, &v3]] {
         assert_eq!(of_walk(&order), shown_at(3, ShownBy::Weak, 0));
     }
-    // Two sequences whose lines hold `gb|AAA00001.3|`: the first loaded of the two.
-    let other = sequence(vec![gb("BBB00002", 1), gb("AAA00001", 3)], 7);
-    assert_eq!(of_walk(&[&v1, &other, &v3]), shown_at(7, ShownBy::Weak, 0));
-    let other_last = [&v1, &v3, &other];
-    assert_eq!(of_walk(&other_last), shown_at(3, ShownBy::Weak, 0));
+    // Sequences whose lines hold `gb|AAA00001.3|` after the id that loads them: the first loaded of
+    // them (NCBI BLAST+ 2.17.0, `blastp` of one-record volumes without the prefetch).
+    let holder =
+        |accession: &str, ordinal| sequence(vec![refseq(accession, 1), gb("AAA00001", 3)], ordinal);
+    let (h7, h8) = (holder("NP_100031", 7), holder("NP_100032", 8));
+    assert_eq!(of_walk(&[&v1, &h7, &h8]), shown_at(7, ShownBy::Weak, 0));
+    assert_eq!(of_walk(&[&v1, &h8, &h7]), shown_at(8, ShownBy::Weak, 0));
+    assert_eq!(of_walk(&[&v1, &v3, &h7]), shown_at(3, ShownBy::Weak, 0));
+    // After such a holder `gb|AAA00001.3|` loads no other sequence: it finds the holder.
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&h7), HitLoad::Loaded);
+    assert_eq!(walk.load(&v3), shown_at(7, ShownBy::Holder, 0));
+    assert_eq!(walk.load(&bare), shown_at(7, ShownBy::Weak, 0));
     // The record's `gb|AAA00001.1|` before the walk's `gb|AAA00001.2|`, the other way round, and
     // three in the record, which LOSAT holds as a set.
     for (record, own, best) in [

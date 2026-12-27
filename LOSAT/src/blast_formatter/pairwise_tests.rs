@@ -2102,10 +2102,10 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
     }
 }
 
-// Where the query has no more hits than the report reads, each is read whatever the sort's order
-// (`None`, no sort made), unless the sort can part one: the run `X.1`, `X`, `X.2`, which
-// `-sorthsps 3` (percent identity) orders `X.1`, `X.2`, `X`, is two hits (`X.2` does not `Match`
-// `X.1`), and the report of two hits then never reads the second run's.
+// Where the query has no more hits than the report reads, each is read whatever the sort's order,
+// unless the sort can part one: the run `X.1`, `X`, `X.2`, which `-sorthsps 3` (percent identity)
+// orders `X.1`, `X.2`, `X`, is two hits (`X.2` does not `Match` `X.1`), and the report of two hits
+// then never reads the second run's.
 #[test]
 fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
     use crate::report::serial::asn_types::{table::named, view::V};
@@ -2123,10 +2123,10 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
     );
     let y = genbank("Y", ", version 1");
     for (ids, shown, read) in [
-        ([&x1, &x1, &x1, &y], 2, None),
-        ([&x1, &x1, &x1, &y], 1, Some(vec![true, false])),
-        ([&x1, &x, &x2, &y], 2, Some(vec![true, false])),
-        ([&x1, &x, &x2, &y], 3, Some(vec![true, true])),
+        ([&x1, &x1, &x1, &y], 2, [true, true]),
+        ([&x1, &x1, &x1, &y], 1, [true, false]),
+        ([&x1, &x, &x2, &y], 2, [true, false]),
+        ([&x1, &x, &x2, &y], 3, [true, true]),
     ] {
         let values: Vec<_> = ids
             .iter()
@@ -2141,7 +2141,7 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
         assert_eq!(
             sorted_read_hits(aligns.into_iter(), sort, false, shown, (shown, shown))
                 .map(|(read, _)| read),
-            read,
+            Some(read.to_vec()),
             "{ids:?} {shown}"
         );
     }

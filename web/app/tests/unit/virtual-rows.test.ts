@@ -160,9 +160,9 @@ describe('the keys of a list of rows', () => {
     expect(focus).toBe('1');
   });
 
-  it('move by the whole rows in view but one: 9 of 10, 2 of three and a half, and 1 of two and a half', async () => {
-    for (const [maxRows, to] of [[10, '9 mark'], [3.5, '2 mark'], [2.5, '1 mark']] as const) {
-      const { control } = listOf({ count: 100, maxRows });
+  it('move by the whole rows in view but one: 9 of 10, 2 of three and a half, 1 of two and a half, and 2 of a list of 3', async () => {
+    for (const [count, maxRows, to] of [[100, 10, '9 mark'], [100, 3.5, '2 mark'], [100, 2.5, '1 mark'], [3, 10, '2 mark']] as const) {
+      const { control } = listOf({ count, maxRows });
       await press(control(0), 'PageDown');
       expect(focus).toBe(to);
       stop();

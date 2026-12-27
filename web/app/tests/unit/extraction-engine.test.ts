@@ -1,4 +1,4 @@
-// The files of the candidates against real searches (domain/extraction.ts, application/residues.ts and candidates.ts): the
+// The FASTA files of the hits of real searches (domain/extraction.ts, application/residues.ts and sequence-files.ts): the
 // built serial reactor reads the inputs, searches them and reads the letters again, in Node (support/node-engine.ts). The
 // sequences of every HSP are compared (support/extraction-check.ts) with the letters that the test wrote
 // (support/fasta-writer.ts) and with qseq and sseq, for each program, strand and frame.

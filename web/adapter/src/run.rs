@@ -9,16 +9,16 @@ use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
-    ApplicationSettings, ArchiveEnd, CallerSink, CallerStart, Cli, Commands, CountsSource,
-    ErrorSource, FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink,
-    PairwiseHit, ReportOutputs, RunFiles, SkippingWriter, StrategyFile,
+    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
+    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
+    ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
     emit, StreamWriter, STREAM_ARCHIVE, STREAM_CUSTOM, STREAM_DIAGNOSTICS, STREAM_HITS,
-    STREAM_PRINTED, STREAM_RESPONSE, STREAM_RUN_FILES,
+    STREAM_PRINTED, STREAM_RESPONSE, STREAM_RUN_FILES, STREAM_SUBJECT_SCORES,
 };
-use crate::imported::Supplied;
+use crate::imported::{failure_text, Failure, Supplied};
 use crate::json;
 
 /// The programs that ABI v2 runs.
@@ -225,7 +225,7 @@ pub fn parse(words: &[&str]) -> Result<(Program, Commands), String> {
 /// the argv's own format.
 pub fn parse_run(words: &[&str]) -> Result<(Program, Commands, Requested), String> {
     let (program, command, supplied) = parse_imported(words)?;
-    read_outfmt(words, program, command, supplied.is_some())
+    read_outfmt(words, program, command, supplied.is_some()).map_err(|error| error.message)
 }
 
 /// The first part of `parse_run`: the adapter's own rules and the engine's CLI parser, without the
@@ -236,6 +236,7 @@ fn parse_words(words: &[&str]) -> Result<(Program, Commands), String> {
     match parse_printing(words, None)? {
         Parsed::Command(program, command, _) => Ok((program, *command)),
         Parsed::Prints(text) => Err(text),
+        Parsed::ImportFailed(failure) => Err(failure_text(&failure)),
     }
 }
 
@@ -249,6 +250,10 @@ enum Parsed {
     /// NCBI's reader stopped at a help word (`-h`, `-help`, `-help-full`, `-xmlhelp`, the words
     /// before it read: `losat::web_adapter::ArgvError::Printed`).
     Prints(String),
+    /// The arguments name a search strategy file whose import fails: the command line's run of
+    /// them ends at the import, at the start of its run (`started_command`), with this error and
+    /// its error archive.
+    ImportFailed(Failure),
 }
 
 /// `parse_words`, with the help that stopped the reader as its own outcome (`Parsed::Prints`; line
@@ -259,7 +264,8 @@ enum Parsed {
 /// (`losat::web_adapter::import_strategy`: the engine's import, the path of the command line),
 /// and what the strategy carries as inputs comes with them; the program is the strategy's where
 /// the argv's program runs another program's strategy as the command line does. A file that is
-/// not registered is the command line's file that is not accessible.
+/// not registered is the command line's file that is not accessible (the engine's import of a name
+/// that holds no file). An import that fails is `Parsed::ImportFailed`, whose run ends there.
 /// A run gives its start (`started_command`): the posts of an argument error go to the run's
 /// `-logfile` target, as the command line's, and the reader takes the reading of the arguments
 /// that the start's `-logfile` check made (`try_parse_cli`).
@@ -289,21 +295,20 @@ fn parse_printing(words: &[&str], started: Option<&mut CallerStart>) -> Result<P
     else {
         return Ok(Parsed::Command(program, Box::new(command), None));
     };
-    let bytes = crate::files::strategy(&name).ok_or_else(|| {
-        format!(
-            "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `{}'",
-            name.display()
-        )
-    })?;
+    let bytes = crate::files::strategy(&name);
     // The import is the run's, made once (`imported`): a reading of the same argv over the same
-    // file takes a copy of its arguments. The strategy's program reads the inputs and runs
-    // (`losat::web_adapter::program_of`).
-    let supplied = Supplied::of(words, program, command, &bytes)?;
-    Ok(Parsed::Command(
-        supplied.program(),
-        Box::new(supplied.command()),
-        Some(supplied),
-    ))
+    // file takes a copy of its arguments, or its failure. The strategy's program reads the inputs
+    // and runs (`losat::web_adapter::program_of`).
+    Ok(
+        match Supplied::of(words, program, command, bytes.as_ref()) {
+            Ok(supplied) => Parsed::Command(
+                supplied.program(),
+                Box::new(supplied.command()),
+                Some(supplied),
+            ),
+            Err(failure) => Parsed::ImportFailed(failure),
+        },
+    )
 }
 
 /// `parse` with the inputs that the argv's search strategy supplies (`parse_printing`).
@@ -311,6 +316,17 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
     match parse_printing(words, None)? {
         Parsed::Command(program, command, supplied) => Ok((program, *command, supplied)),
         Parsed::Prints(text) => Err(text),
+        Parsed::ImportFailed(failure) => Err(failure_text(&failure)),
+    }
+}
+
+/// The failure of the import of the search strategy file that `words` name, if it fails
+/// (`Parsed::ImportFailed`): the run of `words` ends at the start of its run, before it reads any
+/// input.
+pub fn import_failure(words: &[&str]) -> Option<Failure> {
+    match parse_printing(words, None) {
+        Ok(Parsed::ImportFailed(failure)) => Some(failure),
+        _ => None,
     }
 }
 
@@ -354,27 +370,27 @@ fn names_subjects(command: &Commands) -> bool {
 /// CLI's early reading (`losat::web_adapter::early_format_choice`), with the search strategy file
 /// that the argv names (`-export_search_strategy`, which the run makes before it reads `-outfmt`,
 /// `started_command`): with one, a value that does not parse is left to the formatting handler
-/// (`Requested`).
+/// (`Requested`). Its errors keep NCBI's message (`StartError`).
 fn read_outfmt(
     words: &[&str],
     program: Program,
     mut command: Commands,
     imported: bool,
-) -> Result<(Program, Commands, Requested), String> {
+) -> Result<(Program, Commands, Requested), StartError> {
     use losat::web_adapter::EarlyFormat;
     let strategy = losat::web_adapter::export_search_strategy_of(&command).is_some();
     let outfmt = std::mem::replace(outfmt_of(&mut command), std::ffi::OsString::from("0"))
         .into_string()
         .map_err(|_| "invalid UTF-8 in -outfmt".to_string())?;
     let early = losat::web_adapter::early_format_choice(&outfmt, strategy)
-        .map_err(|error| format!("{error:#}"))?;
+        .map_err(|error| StartError::of(&error))?;
     // NCBI's error for an argv without `-subject` (and without `-db`), which the command line
     // raises after it read `-outfmt`'s number and before its other checks, as it does where the
     // run has inputs (the registered records are the files of `-query` and `-subject`; line
     // WQA's D14, 2026-11-21: `blastp -query -h`, whose `-h` is the query's name). A search strategy
     // gives the subjects or the database itself (its import has refused one that gives none).
     if !imported && !names_subjects(&command) {
-        return Err(format!("{:#}", losat::web_adapter::missing_subject_error()));
+        return Err(StartError::of(&losat::web_adapter::missing_subject_error()));
     }
     let choice = match early {
         EarlyFormat::Parsed(choice) => choice,
@@ -412,14 +428,14 @@ fn read_outfmt(
     let engine = engine_program(program);
     if program == Program::Psiblast {
         losat::web_adapter::check_psiblast_outfmt(&outfmt, strategy)
-            .map_err(|error| format!("{error:#}"))?;
+            .map_err(|error| StartError::of(&error))?;
     }
     losat::web_adapter::report_format(&choice, engine, Some(std::path::Path::new("out")))
         .and_then(|format| match format {
             Some(_) => Ok(()),
             None => losat::web_adapter::formatting_handler_check(&choice, engine),
         })
-        .map_err(|error| format!("{error:#}"))?;
+        .map_err(|error| StartError::of(&error))?;
     // NCBI's white space around the value (`NStr::TruncateSpaces`), as `parse_formatting_string`
     // reads it: a space inside is followed by words.
     let words_follow = outfmt
@@ -453,12 +469,17 @@ pub fn inputs_together(words: &[&str]) -> bool {
         losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])),
         losat::web_adapter::Preparsed::Words { dryrun: true, .. }
     );
-    // A strategy's queries and subjects are read here too, with the argv's options.
+    // A strategy's queries and subjects are read here too, with the argv's options; the run of a
+    // strategy whose import fails reads none (`store::register_inputs`).
     !dry_run
-        && parse_words(words).is_ok_and(|(_, command)| {
-            losat::web_adapter::parse_deflines_of(&command)
-                || losat::web_adapter::strategy_file_name(&command).is_some()
-        })
+        && match parse_printing(words, None) {
+            Ok(Parsed::Command(_, command, _)) => {
+                losat::web_adapter::parse_deflines_of(&command)
+                    || losat::web_adapter::strategy_file_name(&command).is_some()
+            }
+            Ok(Parsed::ImportFailed(failure)) => failure.has_output(),
+            Ok(Parsed::Prints(_)) | Err(_) => false,
+        }
 }
 
 /// Whether the run of `words` writes the BLAST archive (outfmt 11) and whether it writes a search
@@ -483,12 +504,15 @@ pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
 }
 
 /// Makes the process's environment the one that the host gives at this call (WASI's
-/// `environ_get`), at the start of each run (`losat_web2_run` and `losat_web2_tool`): the host may
-/// change `TZ` between runs, and a run reads it at its start, as a command line started then
-/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28). The C
-/// library reads WASI's environment once per instance, at its first use; this reads it again, and
-/// what the instance's threads read is this environment (one per instance). Variables that the
-/// host no longer gives are removed. Nothing on other targets, whose environment is the process's.
+/// `environ_get`), at the start of each call that takes an argv (`call_argv` in `lib.rs`: the
+/// `start`, `validate`, `register_inputs`, `run` and `tool` of a run): the host may change `TZ` and
+/// `BLASTDB` between runs, and a run reads them at its start, as a command line started then
+/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28; every
+/// call of the run, line WQA D35, 2026-11-30, so that `validate` finds the files along the run's
+/// search path that the run finds). The C library reads WASI's environment once per instance, at
+/// its first use; this reads it again, and what the instance's threads read is this environment
+/// (one per instance). Variables that the host no longer gives are removed. Nothing on other
+/// targets, whose environment is the process's.
 pub fn read_host_environment() {
     #[cfg(target_os = "wasi")]
     {
@@ -718,13 +742,16 @@ struct SearchRunFiles {
 ///   `-window_masker_taxid` (`windowmasker/<taxid>/wmasker.obinary`) when registered as kind 1,
 ///   and the kind-2 registry files of `registry` that this run's start reads (`.ncbirc`, and
 ///   without a version word either the registered file of `-conffile` or `<program>.ini`);
-/// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
+/// - `read`: the files of the run's directory that psiblast and tblastn read in place of a query
+///   (`-in_pssm`, `-in_msa`) and psiblast's PHI-BLAST pattern file (`-phi_pattern`), unless `-`;
+///   with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
-///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
-///   `registered` so a missing file does not make its parent folders present;
-/// - `database_files`: the lookup files of `read`.
+///   databases that the import's arguments name) and the taxonomy files that the search looks
+///   for (line WQA D35: for a search of a database, or one whose report looks every taxid up),
+///   kept apart from `registered` so a missing file does not make its parent folders present;
+/// - `database_files`: the lookup files of `read` (those of the databases and the taxonomy files).
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
 /// import keeps of the argv (`losat::web_adapter::strategy_run_reads`: not BLASTN's
@@ -778,9 +805,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     let mut read_always: Vec<Vec<u8>> = Vec::new();
     let mut dbs: Vec<String> = Vec::new();
     let mut filtering_dbs: Vec<String> = Vec::new();
-    let mut outfmt: Option<String> = None;
-    let mut has_taxids = false;
-    let mut no_taxid_expansion = false;
     let mut strategy: Option<String> = None;
     let mut override_subject = false;
     let is_blastn = program == Program::Blastn;
@@ -796,10 +820,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         strategy.is_none() || strategy_run_reads(program.name(), name, override_subject)
     };
     scan_program_argv(program_name, arguments, |name, value| {
-        if name == "no_taxid_expansion" && value.is_none() {
-            no_taxid_expansion = true;
-            return;
-        }
         let Some(value) = value else {
             return;
         };
@@ -810,21 +830,13 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
                 push_input(&mut queries, value);
             }
             "subject" => push_input(&mut registered, value),
-            "in_pssm" | "in_msa" if read => push_input(&mut read_always, value),
+            "in_pssm" | "in_msa" | "phi_pattern" if read => push_input(&mut read_always, value),
             "window_masker_db" if is_blastn => push_counts(&mut registered, value),
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
             "db" => dbs.push(value.to_string()),
             "filtering_db" if is_blastn && read => filtering_dbs.push(value.to_string()),
-            "outfmt" => outfmt = Some(value.to_string()),
-            "taxids" | "negative_taxids" if read => has_taxids = true,
-            "taxidlist" | "negative_taxidlist" if read => {
-                has_taxids = true;
-                if !value.is_empty() {
-                    list_files.push(value.as_bytes().to_vec());
-                }
-            }
             "gilist" | "negative_gilist" | "ipglist" | "negative_ipglist" | "seqidlist"
-            | "negative_seqidlist"
+            | "negative_seqidlist" | "taxidlist" | "negative_taxidlist"
                 if read =>
             {
                 if !value.is_empty() {
@@ -880,8 +892,6 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
             filtering_dbs: &filtering_db_refs,
             strategy: reads.as_ref(),
         },
-        outfmt.as_deref().unwrap_or("0"),
-        has_taxids && !no_taxid_expansion,
     );
     read.extend_from_slice(&database_files);
     SearchRunFiles {
@@ -910,46 +920,179 @@ enum Next {
     /// It searches (boxed: the arguments are far larger than a text), with the file of
     /// `-export_search_strategy` that the run made (`losat::web_adapter::open_strategy_file`).
     Search(Box<(Program, Commands, Requested)>, Option<StrategyFile>),
+    /// It ends at the import of its search strategy file, which fails (`Parsed::ImportFailed`).
+    ImportFailed(Failure),
 }
 
 /// The argv `words` after the run's start `started`, in the command line's order (`cli::main_entry`):
 /// the version that the start printed (`CallerStart::version`), the arguments parsed
 /// (`parse_printing`: the help that stops the reader is printed), the settings that LOSAT refuses
-/// (`start.settings()?`), the end of a dry run (rc 0), the file of `-export_search_strategy`, made
-/// through the run's files `run_files` (`losat::web_adapter::open_strategy_file`, NCBI's
-/// `GetExportSearchStrategyStream` in `Run`), then `-outfmt`, which NCBI reads after it
-/// (`read_outfmt`: a dry run does not read it), with the error of an argv without subjects.
+/// (`start.settings()?`), the end of a dry run (rc 0), the import of `-import_search_strategy`, which
+/// NCBI makes at the start of `Run` (`Next::ImportFailed` where it fails), the file of
+/// `-export_search_strategy`, made through the run's files `run_files`
+/// (`losat::web_adapter::open_strategy_file`, NCBI's `GetExportSearchStrategyStream` in `Run`),
+/// then `-outfmt`, which NCBI reads after it (`read_outfmt`: a dry run does not read it), with the
+/// error of an argv without subjects.
 /// `validate` and `run` take the argv here. With `to_log` (`run`) the posts of an argument error
 /// go to the run's `-logfile` target, which the run hands over (`CallerStart::finish`), and the
 /// error is the command line's standard error, NCBI's line that points to the error logs included,
 /// as on the command line; without (`validate`, whose start keeps no file) they stay in the error,
 /// the report as the command line writes it without `-logfile`, so that the form names the
 /// refused fields.
+///
+/// An argv that imports a search strategy goes on as the command line's run of the import
+/// (`losat::web_adapter::import_before_inputs`): the import's warnings, the thread count,
+/// `-query_loc`, the formatting handler's errors of `-outfmt` and its warnings, before the database
+/// arguments. `lines` gets the warnings, which the command line has written before any error from
+/// there on: a run that goes on writes them itself, a run that ends here writes them to its messages
+/// and posts NCBI's error after them (`run_started`, `StartError`), and `validate` puts them in
+/// front of its error (`after_lines`). `run` ends here only for an error of the thread count or one
+/// before a refusal of `-outfmt`: its search meets the others of the import where the command line
+/// does, with what it writes for them.
 fn started_command(
     words: &[&str],
     started: &mut CallerStart,
     run_files: &RunFiles,
     to_log: bool,
-) -> Result<Next, String> {
+    lines: &mut Vec<u8>,
+) -> Result<Next, StartError> {
     if let Some(text) = started.version() {
         return Ok(Next::Prints(text.to_string()));
     }
     let logged = to_log.then_some(&mut *started);
-    let (program, command, imported) = match parse_printing(words, logged)? {
+    let parsed = match parse_printing(words, logged)? {
         Parsed::Prints(text) => return Ok(Next::Prints(text)),
-        Parsed::Command(program, command, supplied) => (program, *command, supplied.is_some()),
+        Parsed::Command(program, command, supplied) => Ok((program, *command, supplied.is_some())),
+        Parsed::ImportFailed(failure) => Err(failure),
     };
-    started.settings()?;
+    started.settings().map_err(String::from)?;
     if started.dry_run() {
         return Ok(Next::Ends);
     }
+    let (program, mut command, imported) = match parsed {
+        Ok(parsed) => parsed,
+        Err(failure) => return Ok(Next::ImportFailed(failure)),
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627 (cited at
     // `strategy::open_strategy_file`): the file is made before `-outfmt` is read; an error after it
     // leaves it empty (the receiver gets the file when it is dropped).
     let strategy = losat::web_adapter::open_strategy_file(&command, run_files)
-        .map_err(|error| format!("{error:#}"))?;
-    read_outfmt(words, program, command, imported)
-        .map(|parsed| Next::Search(Box::new(parsed), strategy))
+        .map_err(|error| StartError::of(&error))?;
+    let early = match imported {
+        true => {
+            let outfmt = outfmt_of(&mut command).clone();
+            losat::web_adapter::import_before_inputs(
+                &command,
+                &[outfmt.as_encoded_bytes()],
+                lines,
+                || Ok(()),
+            )
+        }
+        false => Ok(()),
+    };
+    // The run of the import meets an error of `-query_loc` and of the formatting handler itself,
+    // where the command line does (`import::before_database_of_records`), and writes what the
+    // command line writes for it: the error archive of `-outfmt 11` (stream 4) and, in TBLASTX,
+    // the error in the file of `-logfile`. The engine checks the thread count after those, where
+    // the command line checks it before them and writes no archive: that error ends the run here,
+    // as do `validate`'s errors and an error before a refusal of `-outfmt` that ends it here.
+    let threads_refused =
+        early.is_err() && losat::web_adapter::validate_threads(num_threads(&command)).is_err();
+    match (early, read_outfmt(words, program, command, imported)) {
+        (Ok(()), parsed) => parsed.map(|parsed| Next::Search(Box::new(parsed), strategy)),
+        (Err(_), Ok(parsed)) if to_log && !threads_refused => {
+            Ok(Next::Search(Box::new(parsed), strategy))
+        }
+        (Err(error), _) => Err(StartError::of(&error)),
+    }
+}
+
+/// The error that ends a run at its start (`started_command`): the run's error, as the command line
+/// gives it, and NCBI's message where the engine's error is one (`StartError::of`, `native_text`),
+/// which the command line also writes to the file of `-logfile` when the run's messages go there,
+/// as for an error of its search (`run_started`, `CallerStart::post`; review 4 of line WPUB's
+/// strategy errors, S-a: an error of `-outfmt`, of `-export_search_strategy` or of an import's
+/// `-query_loc` was missing from TBLASTX's file). `None` for LOSAT's own errors, which the command
+/// line writes to its standard error whatever `-logfile` is; for the argument parser's errors,
+/// whose posts went there already (`try_parse_cli` in `parse_printing`); and for the other errors
+/// of `parse_printing` (`-out`, a program that LOSAT Web does not run), which come as their text
+/// alone (`From<String>`). A search strategy file that fails to import is no `StartError` but the
+/// run's outcome (`Next::ImportFailed`).
+struct StartError {
+    message: String,
+    native: Option<Vec<u8>>,
+}
+
+impl StartError {
+    /// The engine's error `error`, an `anyhow::Error`, which this crate does not name.
+    fn of<E>(error: &E) -> Self
+    where
+        E: std::ops::Deref<Target = dyn std::error::Error + Send + Sync + 'static>
+            + std::fmt::Display,
+    {
+        Self {
+            message: format!("{error:#}"),
+            native: native_text(error),
+        }
+    }
+}
+
+impl From<String> for StartError {
+    /// LOSAT's own error, the argument parser's, or another error of `parse_printing`.
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            native: None,
+        }
+    }
+}
+
+/// NCBI's message of the engine's error `error` (a `NativeError`), in LOSAT's words
+/// (`NativeError::text`), as the command line writes it to its standard error and to the file of
+/// `-logfile`; `None` for LOSAT's own errors.
+fn native_text<E>(error: &E) -> Option<Vec<u8>>
+where
+    E: std::ops::Deref<Target = dyn std::error::Error + Send + Sync + 'static>,
+{
+    error
+        .downcast_ref::<losat::web_adapter::NativeError>()
+        .map(|native| native.text().into_owned())
+}
+
+/// The error `error` of the command line after the warnings `lines` that it wrote before
+/// (`started_command`), as the two come on its standard error: for an entry that has no stream of
+/// messages (`losat::web_adapter::after_lines`).
+fn after_lines(lines: &[u8], error: String) -> String {
+    let text = losat::web_adapter::after_lines(lines, error.into_bytes());
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// The error `error` of the inputs of a run of the arguments `command`, in the form of a run's error
+/// (with a line end where the text is NCBI's, without one where it is LOSAT's own), as the command
+/// line gives it, without its line end (`store::register_inputs`). The run of an imported strategy
+/// has written the warnings of `started_command` before it reads the subjects, and those of the
+/// options that the strategy replaces before it reads the queries (`query`:
+/// `losat::web_adapter::import_after_database`); an error that ends it before it reads the input is
+/// its error. For other arguments the error alone.
+pub fn input_error(command: &Commands, query: bool, error: String) -> String {
+    let mut lines = Vec::new();
+    let outfmt = outfmt_of(&mut command.clone()).clone();
+    let mut read = losat::web_adapter::import_before_inputs(
+        command,
+        &[outfmt.as_encoded_bytes()],
+        &mut lines,
+        || Ok(()),
+    );
+    if query && read.is_ok() {
+        read = losat::web_adapter::import_after_database(command, &mut lines);
+    }
+    let error = match read {
+        Ok(()) => error,
+        Err(earlier) => format!("{earlier:#}"),
+    };
+    after_lines(&lines, error)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 /// A receiver of the files of a run that keeps none (`validate`, which emits nothing, and the other
@@ -1144,7 +1287,6 @@ pub fn validate_with(
     words: &[&str],
     known: &mut dyn FnMut(Validation),
 ) -> Result<Validation, String> {
-    use losat::web_adapter::{parse_optional_range, RangeRole};
     let registry = crate::files::registry_files();
     let run_names = search_run_files(words, &registry);
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
@@ -1158,6 +1300,8 @@ pub fn validate_with(
             Ok(Parsed::Command(_, command, _)) => {
                 Some(!started.dry_run() && losat::web_adapter::parse_deflines_of(&command))
             }
+            // The run ends at the import, before it reads any input.
+            Ok(Parsed::ImportFailed(_)) => Some(false),
             Err(_) => None,
         }
     };
@@ -1167,8 +1311,10 @@ pub fn validate_with(
             parse_deflines,
         });
     }
-    let next = started_command(words, &mut started, &no_files, false)?;
-    let (program, command, requested) = match next {
+    let mut lines = Vec::new();
+    let next = started_command(words, &mut started, &no_files, false, &mut lines)
+        .map_err(|error| after_lines(&lines, error.message))?;
+    let parsed = match next {
         Next::Search(parsed, _) => *parsed,
         // A run that prints reads no input; the command line prints before it refuses settings.
         Next::Prints(_) => {
@@ -1185,9 +1331,42 @@ pub fn validate_with(
                 parse_deflines: Some(false),
             })
         }
+        // The run ends at the import of its search strategy. Its output is the error archive where
+        // the argv's `-outfmt` is 11, which the run gives (`run_started`): the run is the argv's
+        // outcome then, as for the errors that the engine meets in it. Without an output the
+        // import's error is the argv's.
+        Next::ImportFailed(failure) => {
+            if !failure.has_output() {
+                return Err(failure_text(&failure));
+            }
+            return Ok(Validation {
+                data_loaders: started.settings()?.data_loaders,
+                parse_deflines: Some(false),
+            });
+        }
     };
-    let custom = requested.custom.as_deref();
     let settings = started.settings()?;
+    check_arguments(parsed, settings, &no_files, &mut lines)
+        .map_err(|error| after_lines(&lines, error))?;
+    Ok(Validation {
+        data_loaders: settings.data_loaders,
+        parse_deflines,
+    })
+}
+
+/// `validate`'s checks of the arguments after `-outfmt` (`started_command`). The run of an imported
+/// strategy reads `-subject_loc` with its database arguments, before its other options, and then
+/// writes the warnings of the options that the strategy replaces
+/// (`losat::web_adapter::import_after_database`), which `lines` gets. The names of psiblast's PSSM
+/// files are read against the run's files `run_files`.
+fn check_arguments(
+    (program, command, requested): (Program, Commands, Requested),
+    settings: &ApplicationSettings,
+    run_files: &RunFiles,
+    lines: &mut Vec<u8>,
+) -> Result<(), String> {
+    use losat::web_adapter::{parse_optional_range, RangeRole};
+    let custom = requested.custom.as_deref();
     // The ranges' syntax, in NCBI's order: the subject range where the subjects are read
     // (before the other option handlers), the query range with the query options (the
     // engine's option checks read it). Whether a range fits the records is checked by
@@ -1195,6 +1374,18 @@ pub fn validate_with(
     let subject_range = |subject_loc: Option<&std::ffi::OsStr>| {
         parse_optional_range(subject_loc, RangeRole::Subject).map(|_| ())
     };
+    if losat::web_adapter::strategy_file_name(&command).is_some() {
+        subject_range(match &command {
+            Commands::Blastp(a) => a.subject_loc.as_deref(),
+            Commands::Tblastn(a) => a.subject_loc.as_deref(),
+            Commands::Blastn(a) => a.subject_loc.as_deref(),
+            Commands::Tblastx(a) => a.subject_loc.as_deref(),
+            Commands::Blastx(a) => a.subject_loc.as_deref(),
+            _ => None,
+        })
+        .and_then(|()| losat::web_adapter::import_after_database(&command, lines))
+        .map_err(|error| format!("{error:#}"))?;
+    }
     let groups = search_groups(&outputs(program, &requested), &command);
     let own = &groups[own_search(&groups)];
     let custom_check = || custom_handler_check(program, custom);
@@ -1254,7 +1445,6 @@ pub fn validate_with(
             .and_then(|()| {
                 with_own(&mut args.outfmt);
                 let blastp = args.into_blastp_args()?;
-                losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
                 losat::web_adapter::check_blastp_options(&blastp)?;
                 Ok(blastp)
             })
@@ -1262,7 +1452,7 @@ pub fn validate_with(
             .and_then(|blastp| {
                 custom_check()?;
                 // The run refuses these names last, before it searches.
-                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, &no_files)
+                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, run_files)
                     .map_err(|error| format!("{error:#}"))
             })?,
         Commands::Tblastn(mut args) => subject_range(args.subject_loc.as_deref())
@@ -1281,10 +1471,7 @@ pub fn validate_with(
         }
         _ => {}
     }
-    Ok(Validation {
-        data_loaders: settings.data_loaders,
-        parse_deflines,
-    })
+    Ok(())
 }
 
 /// NCBI's formatting handler's check of the argv's own `-outfmt` (a custom delimiter that a field
@@ -1369,6 +1556,17 @@ struct RecordedPart {
     /// The subjects of the hit list that the engine found as queries, whose ids its outputs show
     /// for them (`FormatObserver::found_subjects`; decision D-53-1).
     found: Vec<losat::web_adapter::FoundSubject>,
+    /// The values of NCBI's description table of the hit list's subjects
+    /// (`FormatObserver::subject_scores`).
+    subject_scores: Vec<losat::web_adapter::SubjectScores>,
+    /// psiblast's PHI-BLAST call (`-phi_pattern`): the result that reports each HSP of the hit
+    /// list, its query and pattern occurrence (1-based), by its index there
+    /// (`FormatObserver::phi_occurrences`); `None` otherwise.
+    occurrences: Option<Vec<losat::web_adapter::PhiOccurrence>>,
+    /// psiblast's PHI-BLAST call: the 1-based positions of every occurrence of the pattern in
+    /// each searched query batch, by the engine's index of the query that heads the batch's
+    /// report (`FormatObserver::phi_pattern_positions`).
+    pattern_positions: Vec<(usize, Vec<u64>)>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
     out0_subject: Vec<Option<(u64, u64)>>,
@@ -1382,10 +1580,19 @@ impl RecordedPart {
             database_oids: None,
             database_listed: false,
             found: Vec::new(),
+            subject_scores: Vec::new(),
+            occurrences: None,
+            pattern_positions: Vec::new(),
             out6: Vec::new(),
             out0: Vec::new(),
             out0_subject: Vec::new(),
         }
+    }
+
+    /// The pattern occurrence (1-based) of the HSP `index` of the hit list; `None` outside a
+    /// PHI-BLAST round.
+    fn occurrence(&self, index: HspIndex) -> Option<u32> {
+        Some(self.occurrences.as_ref()?.get(index)?.number)
     }
 
     fn subject_index(&self, hit_s_idx: u32) -> u32 {
@@ -1393,6 +1600,15 @@ impl RecordedPart {
             .as_deref()
             .and_then(|oids| oids.get(hit_s_idx as usize).copied())
             .unwrap_or(hit_s_idx)
+    }
+
+    /// The registered index of the query `hit_q_idx` of the part's hits; `ordinals`: those of the
+    /// searched queries (`searched_queries`).
+    fn registered_query(&self, hit_q_idx: u32, ordinals: Option<&[usize]>) -> usize {
+        let searched = self.query + hit_q_idx as usize;
+        ordinals
+            .and_then(|ordinals| ordinals.get(searched).copied())
+            .unwrap_or(searched)
     }
 }
 
@@ -1511,6 +1727,30 @@ impl FormatObserver for RangeRecorder {
 
     fn found_subjects(&mut self, subjects: Vec<losat::web_adapter::FoundSubject>) {
         self.current_mut().found = subjects;
+    }
+
+    // The HSP records are the tabular search's (`search_all`), and the subjects' values go with
+    // them (`emit_subject_scores`): the search without outfmt 6 makes none.
+    fn wants_subject_scores(&self) -> bool {
+        self.streams.contains(&6)
+    }
+
+    fn subject_scores(&mut self, scores: Vec<losat::web_adapter::SubjectScores>) {
+        self.current_mut().subject_scores = scores;
+    }
+
+    // The records name each PHI-BLAST HSP's occurrence (`emit_hit_records`), as the library's
+    // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
+    fn phi_occurrences(&mut self, occurrences: Vec<losat::web_adapter::PhiOccurrence>) {
+        self.current_mut().occurrences = Some(occurrences);
+    }
+
+    // With them the records give each occurrence's position, and the occurrences without HSPs,
+    // whose description tables NCBI's outfmt 0 writes empty.
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.current_mut()
+            .pattern_positions
+            .push((query, positions));
     }
 
     fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -1633,87 +1873,38 @@ fn num_threads(command: &Commands) -> usize {
     }
 }
 
-/// The hit list size that the CLI derives for the output format `format` from the options
-/// of `command`, from an imported strategy's `HitlistSize` where it has one, as the engine counts
-/// the format (`losat::web_adapter::report_counts_of`, NCBI `blast_args.cpp:2894-2973`).
-pub fn hit_list_size(command: &Commands, format: u32) -> usize {
-    losat::web_adapter::report_counts_of(command, format as i32).hitlist_size
-}
-
-/// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
-/// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
-/// separate, the archive after a format that cuts after the round's PSSM sharing its search
-/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One
-/// group is one `run_local` call, and every format of it is written from that search, as the CLI
-/// writes it alone: the CLI's search depends on the hit list size, which the engine counts for each
-/// format as the CLI's run of it alone (`hit_list_size`): `-num_descriptions` and
-/// `-num_alignments` (without `-max_target_seqs`) can make it differ between the pairwise format 0
-/// and the tabular formats, and so can an imported strategy's `HitlistSize` above 500, which
-/// format 0 keeps without those two options where `-max_target_seqs` sets the tabular formats'
-/// (WUX-3 W1 review A Low-3).
-/// Without those options and such a strategy (and with the same `ListCut` for `psiblast`) the keys
-/// are equal and the run is one search of every format. The output of the argv's `-outfmt` has the
-/// hit list size of its number's formats (that of the tabular formats above 4, that of format 0 for
-/// 1 to 4), so it joins their group: it adds no search.
+/// The searches of a run: its output formats grouped by the library's one producer
+/// (`losat::web_adapter::search_groups`: by hit list size, which the engine counts for each format
+/// as the CLI's run of it alone from an imported strategy's `HitlistSize` where it has one,
+/// `losat::web_adapter::report_counts_of`, NCBI `blast_args.cpp:2894-2973`, and for `psiblast` by
+/// the cut of the hit lists), one `run_local` call per group, every format of which is written
+/// from that search as the CLI writes it alone. The output of the argv's `-outfmt` has the hit
+/// list size of its number's formats (that of the tabular formats above 4, that of format 0 for 1
+/// to 4), so it joins their group: it adds no search of another hit list size; for `psiblast` a
+/// format of another cut has a search of its own.
 ///
-/// In each group the argv's own format (`Output::requested`) comes first, then the tabular
-/// formats: the first format of a search writes the warnings that its formats share (the
-/// formatting handler's, the queries'), and the argv's are the ones that the CLI writes for the
-/// argv (the handler warns of `-num_descriptions`, `-line_length` and `-sorthits` for formats
-/// above 4 only and of `-sorthsps` for formats other than 0, blast_args.cpp:2947-2989), whatever
-/// the outcome of the run (line WQA's sweep, D3 review r2 M1, 2026-11-19: with the tabular
-/// formats first, a failed run whose argv asks for format 0 to 4 gave their lines). `search_all`
-/// adds the lines that the other formats' handler writes where the run completes.
+/// The formats go to the producer tabular first, so the group of the tabular formats comes first,
+/// and the argv's own format (`Output::requested`) leads its group, then the tabular formats: the
+/// first format of a search writes the warnings that its formats share (the formatting handler's,
+/// the queries'), and the argv's are the ones that the CLI writes for the argv (the handler warns
+/// of `-num_descriptions`, `-line_length` and `-sorthits` for formats above 4 only and of
+/// `-sorthsps` for formats other than 0, blast_args.cpp:2947-2989), whatever the outcome of the run
+/// (line WQA's sweep, D3 review r2 M1, 2026-11-19: with the tabular formats first, a failed run
+/// whose argv asks for format 0 to 4 gave their lines). `search_all` adds the lines that the other
+/// formats' handler writes where the run completes. The producer takes `psiblast`'s cuts in that
+/// order of writing, as the engine checks the cuts of a search's formats.
 pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>> {
-    type GroupKey = (usize, Option<losat::web_adapter::ListCut>);
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
-    let sizes: Vec<usize> = ordered
-        .iter()
-        .map(|format| hit_list_size(command, format.number))
-        .collect();
-    // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
-    // searches write them (the argv's own first, below), so that the archive joins a search only
-    // after a format of that search that cuts the lists after the round's PSSM (the engine
-    // checks the cuts of a search's formats in that order).
-    let mut cuts: Vec<Option<losat::web_adapter::ListCut>> = vec![None; ordered.len()];
-    if matches!(command, Commands::Psiblast(_)) {
-        let mut written: Vec<usize> = (0..ordered.len()).collect();
-        written.sort_by_key(|&position| !ordered[position].requested);
-        let mut seen: Vec<usize> = Vec::new();
-        for &size in &sizes {
-            if seen.contains(&size) {
-                continue;
-            }
-            seen.push(size);
-            let searched: Vec<usize> = written
-                .iter()
-                .copied()
-                .filter(|&position| sizes[position] == size)
-                .collect();
-            let numbers: Vec<i32> = searched
-                .iter()
-                .map(|&position| ordered[position].number as i32)
-                .collect();
-            let searched_cuts = losat::web_adapter::psiblast_search_cuts(command, &numbers);
-            for (position, cut) in searched.into_iter().zip(searched_cuts) {
-                cuts[position] = Some(cut);
-            }
-        }
-    }
-    let mut groups: Vec<(GroupKey, Vec<Output>)> = Vec::new();
-    for ((format, cut), size) in ordered.into_iter().zip(cuts).zip(sizes) {
-        let key = (size, cut);
-        match groups.iter_mut().find(|(group, _)| *group == key) {
-            Some((_, group)) => group.push(format),
-            None => groups.push((key, vec![format])),
-        }
-    }
-    groups
+    let numbers: Vec<i32> = ordered.iter().map(|format| format.number as i32).collect();
+    let lead = ordered.iter().position(|format| format.requested);
+    losat::web_adapter::search_groups(command, &numbers, lead)
         .into_iter()
-        .map(|(_, mut group)| {
-            group.sort_by_key(|format| !format.requested);
+        .map(|group| {
             group
+                .into_iter()
+                .map(|position| ordered[position].clone())
+                .collect()
         })
         .collect()
 }
@@ -1721,9 +1912,11 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
 /// The formatting handler's warnings that the CLI writes for the output format `number` with
 /// the options of `command` (`ReportCounts::warnings_with`, which each program's option handler
 /// writes for the first format of a search), of the counts that the engine takes for the format
-/// (`hit_list_size`: a strategy's kept hit list size has no few-matches line): `search_all` adds
-/// those of the formats after the first where the run completes.
-fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
+/// (`losat::web_adapter::report_counts_of`: a strategy's kept hit list size has no few-matches
+/// line): `search_all` adds those of the formats after the first where the run completes. Public
+/// for the gate of line RG-XT (`examples/web_calls`), which compares what a run adds for each
+/// format with that format's run alone.
+pub fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
     let [_, descriptions, _] = count_options(command);
     let counts = losat::web_adapter::report_counts_of(command, number as i32);
     let warn = |formatting| {
@@ -1780,9 +1973,7 @@ impl Failed {
     {
         // The engine's report as the command line writes it: in LOSAT's words
         // (`NativeError::text`), on stream 3, in the file of `-logfile` and in `message`.
-        let native = error
-            .downcast_ref::<losat::web_adapter::NativeError>()
-            .map(|native| native.text().into_owned());
+        let native = native_text(error);
         let cli_stderr = match &native {
             Some(native) => native.clone(),
             None => format!("Error: {error:?}\n").into_bytes(),
@@ -1914,7 +2105,6 @@ impl Searched {
 /// failed (`emit::discard`), and the host drops what it received of it where a chunk reached it
 /// already (a report that failed after 1 MiB, BLASTX's later query batch).
 fn search(
-    program: Program,
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
@@ -1931,43 +2121,20 @@ fn search(
     set_id_scope(&mut command, id_scope);
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
-    // The archive that the argv does not ask for was read with the argv's reader, which refuses
-    // nothing for it: LOSAT's refusal of its records (`archive_records_refusal`: under
-    // `-parse_deflines`, a first word with a range, which the CLI's reader of the argv's own
-    // `-outfmt 11` refuses as it reads) fails it alone, before the search (D-W1a-6).
-    let mut archive_refusal = formats
-        .iter()
-        .any(|format| !format.requested && format.number == ARCHIVE)
-        .then(|| {
-            losat::web_adapter::archive_records_refusal(
-                program.api(),
-                query,
-                if database { &[] } else { subject },
-            )
-        })
-        .and_then(Result::err);
-    // A call whose every format failed alone before it (that archive in a search of its own,
-    // `psiblast`'s, §7) searches nothing: the CLI's run of the argv's own `-outfmt 11` ends at the
-    // refusal, and the run's other searches write the argv's outputs (D-W1a-6b).
-    let refused_before = archive_refusal.is_some()
-        && formats
-            .iter()
-            .all(|format| !format.requested && format.number == ARCHIVE);
     // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
-    // the formats before it (`BlastpArgs::archive_share`, the engine's one owner of that fact, which
+    // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
     // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`archive_rerun`). Its position in `formats` and
-    // the command of that run.
+    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
+    // command of that run (the search takes the call's).
     let joined = match &command {
-        Commands::Blastp(args) => formats
-            .iter()
-            .position(|format| !format.requested && format.number == ARCHIVE)
-            .filter(|_| {
-                let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
-                args.archive_share(&numbers).is_some()
-            })
-            .map(|position| (position, losat::web_adapter::rerun_command(command.clone()))),
+        Commands::Blastp(args) => {
+            let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
+            losat::web_adapter::joined_archives_of(args, &numbers)
+                .into_iter()
+                .find(|&position| !formats[position].requested)
+                .map(|position| (position, command.clone()))
+        }
         _ => None,
     };
     let mut writers: Vec<StreamWriter> = formats
@@ -2096,12 +2263,9 @@ fn search(
                 .zip(archives.iter_mut())
                 .map(|((format, writer), archive)| FormatOutput {
                     outfmt: format.outfmt.as_bytes(),
-                    refusal: match (format.requested, format.number) {
-                        (true, _) => FormatRefusal::FailsCall,
-                        (false, ARCHIVE) => archive_refusal
-                            .take()
-                            .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
-                        (false, _) => FormatRefusal::FailsAlone,
+                    refusal: match format.requested {
+                        true => FormatRefusal::FailsCall,
+                        false => FormatRefusal::FailsAlone,
                     },
                     sink: match archive {
                         Some((master, files)) => OutputSink::Files(
@@ -2122,17 +2286,8 @@ fn search(
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
         // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let result = match command {
-            _ if refused_before => {
-                ordinals = None;
-                Ok(())
-            }
-            command => {
-                let (result, searched) = run_search(command, &mut outputs);
-                ordinals = searched;
-                result
-            }
-        };
+        let (result, searched) = run_search(command, &mut outputs);
+        ordinals = searched;
         // The refusals of the formats that failed alone, by format.
         let refusals: Vec<_> = outputs
             .formats
@@ -2142,38 +2297,35 @@ fn search(
         (result, refusals)
     };
     let (outcome, mut refusals) = outcome;
-    // The joined archive's end, as `api::run` ends it (`archive_end`): whole; failed on its own (the
+    // The joined archive's end, as `api::run` ends it (`joined_ends`): whole; failed on its own (the
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
-    // run alone, of no other format and with the command of `rerun_command`, writes the rest of it
-    // to the same stream (`SkippingWriter`). The standard error of that run is the archive's run
+    // run alone (`rerun_archives`: of no other format, with the command of the archive's rerun)
+    // writes the rest of it to the same stream. The standard error of that run is the archive's run
     // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
     // (`Searched::later`). An error of that run fails the archive alone.
     if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
         let written = writers[position]
             .position()
             .load(std::sync::atomic::Ordering::SeqCst);
-        match losat::web_adapter::archive_end(refusals[position].take(), written) {
-            ArchiveEnd::Whole => {}
-            ArchiveEnd::Failed(error) => refusals[position] = Some(error),
-            ArchiveEnd::Diverged { written } => {
+        let refused = refusals[position].take().map(|error| (0, error));
+        match losat::web_adapter::joined_ends([(position, refused, written)]) {
+            Err(error) => refusals[position] = Some(error),
+            Ok(stopped) if stopped.is_empty() => {}
+            Ok(_) => {
                 let mut own = Vec::new();
-                let mut writer = SkippingWriter::new(&mut writers[position], written);
-                let mut outputs = ReportOutputs {
-                    other_outfmts: &[],
-                    html_posts: None,
-                    formats: vec![FormatOutput {
-                        outfmt: formats[position].outfmt.as_bytes(),
-                        refusal: FormatRefusal::FailsCall,
-                        sink: OutputSink::Writer(&mut writer),
-                    }],
-                    diagnostics: &mut own,
-                    later_warnings: None,
-                    hits: None,
-                    observer: None,
-                };
-                let (result, _) = run_search(rerun, &mut outputs);
-                drop(outputs);
+                let archive = (
+                    formats[position].outfmt.as_bytes(),
+                    &mut writers[position],
+                    written,
+                );
+                let result = losat::web_adapter::rerun_archives(
+                    rerun,
+                    vec![archive],
+                    &mut own,
+                    None,
+                    |command, outputs| run_search(command, outputs).0,
+                );
                 later[position] = own;
                 refusals[position] = result.err();
             }
@@ -2251,15 +2403,20 @@ fn search(
     })
 }
 
-/// The HSPs of one (query, subject) pair, in the list's order.
-type Pairs = std::collections::HashMap<(u32, u32), Vec<usize>>;
+/// The HSPs of one (query, subject) pair, in the list's order; in a PHI-BLAST round, of one (query,
+/// subject, pattern occurrence).
+type Pairs = std::collections::HashMap<(u32, u32, Option<u32>), Vec<usize>>;
 
 fn pairs(hits: &[PairwiseHit], part: &RecordedPart, only: impl Fn(usize) -> bool) -> Pairs {
     let mut pairs = Pairs::new();
     for (index, record) in hits.iter().enumerate() {
         if only(index) {
             pairs
-                .entry((record.hit.q_idx, part.subject_index(record.hit.s_idx)))
+                .entry((
+                    record.hit.q_idx,
+                    part.subject_index(record.hit.s_idx),
+                    part.occurrence(index),
+                ))
                 .or_default()
                 .push(index);
         }
@@ -2306,7 +2463,9 @@ fn same_hsp(a: &PairwiseHit, a_s_idx: u32, b: &PairwiseHit, b_s_idx: u32) -> boo
 /// (`same_hsp`). A format 0 hit list
 /// of another size can keep other subjects or other HSPs of a subject (the preliminary
 /// list evicts a subject before its alignment is extended), and such a pair stays without
-/// a section. Records, rows and sections that this leaves unlinked are still correct.
+/// a section. A PHI-BLAST round's format 0 is a report per pattern occurrence, whose
+/// `-num_alignments` cuts each on its own, so its HSPs are compared per occurrence. Records, rows
+/// and sections that this leaves unlinked are still correct.
 fn link_format0(
     first_parts: &[Arc<Vec<PairwiseHit>>],
     first_recorder: &mut RangeRecorder,
@@ -2388,8 +2547,10 @@ fn window_masker_counts(command: &Commands) -> Option<Arc<dyn CountsSource>> {
 }
 
 /// Gives a search's command what the run's start and host provide: the counts source
-/// (`window_masker_counts`) and, for BLASTN's `-filtering_db`, the repeat search that looks its
-/// database up with the run's settings.
+/// (`window_masker_counts`), for BLASTN's `-filtering_db` the repeat search that looks its
+/// database up with the run's settings, the run's settings by which a search looks up the file of
+/// a `-matrix` that NCBI's tables do not have, and for a `-subject` search the run's settings,
+/// through which its reports look for the taxonomy database.
 fn give_run_resources(
     command: &mut Commands,
     counts: Option<&Arc<dyn CountsSource>>,
@@ -2400,9 +2561,23 @@ fn give_run_resources(
     }
     // The repeat search of `-filtering_db`, for a `-db` and a `-subject` search alike (a `-db`
     // search's entry makes the same call).
-    if let Commands::Blastn(args) = command {
+    if let Commands::Blastn(args) = &mut *command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
     }
+    // The file of a `-matrix` that NCBI's tables do not have, looked up in the `data` folder of the
+    // run's directory and the folder of a registered registry's `[NCBI] Data`, as the command line
+    // and `api::run`'s call look it up (line RG-XT web-matrix-search-path: the run gave a
+    // `-subject` search none, so it failed with NCBI's error of a name without a file where the
+    // command line refuses the run for the file); a `-db` search's entry looks it up with the same
+    // settings.
+    losat::web_adapter::give_subject_matrix_search(command, settings);
+    // The taxonomy database of a `-subject` search's plural names and organism report (outfmt 18),
+    // looked for along the search path of the run's settings (the run's working directory, the
+    // `BLASTDB` that the host gives a command line that sets it, the registry's `[BLAST]
+    // BLASTDB`), as `api::run`'s call and the command line look for it (line RG-XT X7-2h K9: the
+    // run gave none, and its organism report left out the taxid-0 block that NCBI writes); a `-db`
+    // search asks its database and reads none of it.
+    losat::web_adapter::give_subject_taxdb(command, settings);
 }
 
 /// Gives BLASTN's arguments the counts source, and with `-window_masker_taxid` the registry of
@@ -2680,7 +2855,20 @@ fn run_started(
     // Where the messages written to the sink end up, which the host is told first (stream 10; line
     // WQA's sweep, D7, 2026-11-20).
     crate::emit::messages(crate::emit::place(started.messages_place()));
-    let (parsed, strategy) = match started_command(words, started, run_files, true)? {
+    let mut lines = Vec::new();
+    let next = match started_command(words, started, run_files, true, &mut lines) {
+        Ok(next) => next,
+        // The warnings that the command line's run of an import wrote before the error, then
+        // NCBI's error, as after an error of the search (below).
+        Err(error) => {
+            let _ = std::io::Write::write_all(&mut started.sink(diagnostics), &lines);
+            if let Some(native) = &error.native {
+                started.post(native);
+            }
+            return Err(error.message);
+        }
+    };
+    let (parsed, strategy) = match next {
         Next::Search(parsed, strategy) => (*parsed, strategy),
         // The command line's text on the stream of its standard output (line WQA's D14,
         // 2026-11-20); no search.
@@ -2692,6 +2880,25 @@ fn run_started(
         Next::Ends => {
             diagnostics.finish();
             return Ok(());
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
+        // The command line's output of an import that fails is its error archive where the argv's
+        // `-outfmt` is 11 (`PrintErrorArchive`, `losat::web_adapter::import_strategy`): the
+        // output of the argv's own format, stream 4 (`outputs`), as the command line's run leaves
+        // it before its error (docs/web/abi_v2.md §5).
+        // The warnings that the import wrote before its error go where the run's messages go, and
+        // NCBI's message of the error is posted there after them (the file of TBLASTX's
+        // `-logfile`), as for an error at the run's start (above) or of its search
+        // (`CallerStart::post`); the run's error is the error alone.
+        Next::ImportFailed(failure) => {
+            let _ = std::io::Write::write_all(&mut started.sink(diagnostics), &failure.error.lines);
+            if failure.has_output() {
+                emit(STREAM_CUSTOM, &failure.archive);
+            }
+            if let Some(native) = &failure.native {
+                started.post(native);
+            }
+            return Err(String::from_utf8_lossy(&failure.error.error).into_owned());
         }
     };
     let settings = started.settings()?.clone();
@@ -2731,6 +2938,7 @@ fn run_started(
     diagnostics.finish();
     if let Some((hits, recorder, ordinals)) = records {
         emit_hit_records(&hits, &recorder, ordinals.as_deref());
+        emit_subject_scores(&recorder, ordinals.as_deref());
     }
     // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1), or, for a
     // run of `-db`, whether its list restricted the database (*database*, §9).
@@ -2828,10 +3036,6 @@ fn search_all(
             if let Commands::Psiblast(psi) = command {
                 let mut blastp = psi
                     .into_blastp_args()
-                    .and_then(|args| {
-                        losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                        Ok(args)
-                    })
                     .map_err(|error| format!("{error:#}"))?;
                 let pssm_files = if position == own {
                     run_files.clone()
@@ -2859,7 +3063,6 @@ fn search_all(
             let mut warnings = Vec::new();
             let result = match streamed && position == 0 {
                 true => search(
-                    program,
                     command,
                     group,
                     inputs,
@@ -2869,7 +3072,7 @@ fn search_all(
                         copy: &mut warnings,
                     },
                 ),
-                false => search(program, command, group, inputs, settings, &mut warnings),
+                false => search(command, group, inputs, settings, &mut warnings),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -3187,10 +3390,18 @@ fn emit_hit_records(
     for (part, hits) in recorder.parts.iter().zip(parts_hits) {
         for (local_index, record) in hits.iter().enumerate() {
             let hit = &record.hit;
-            let searched_q = part.query + hit.q_idx as usize;
-            let q_idx = ordinals
-                .and_then(|ordinals| ordinals.get(searched_q).copied())
-                .unwrap_or(searched_q);
+            // A PHI-BLAST HSP is the record of the query whose result reports it, with that
+            // query's length (`PhiOccurrence`: with `-query_loc` the interval's as given, which
+            // `hit.query_length` is in the other searches), as the library's `HspRecord`
+            // (decision D-78-Q1). Null: a query without letters, searched without `-query_loc`.
+            let phi = part
+                .occurrences
+                .as_ref()
+                .and_then(|occurrences| occurrences.get(local_index));
+            let (reported, query_length) = phi.map_or((hit.q_idx, hit.query_length), |phi| {
+                (phi.query, phi.query_length)
+            });
+            let q_idx = part.registered_query(reported, ordinals);
             let rank = ranks.entry((q_idx, part.round)).or_default();
             let s_idx = part.subject_index(hit.s_idx);
             let _ = write!(
@@ -3212,10 +3423,7 @@ fn emit_hit_records(
             lines.push_str(",\"subject_frame\":");
             json::optional(&mut lines, record.subject_frame);
             lines.push_str(",\"query_length\":");
-            json::optional(
-                &mut lines,
-                (hit.query_length > 0).then_some(hit.query_length),
-            );
+            json::optional(&mut lines, (query_length > 0).then_some(query_length));
             lines.push_str(",\"subject_length\":");
             json::optional(&mut lines, record.subject_length);
             lines.push_str(",\"query_aligned\":");
@@ -3234,6 +3442,23 @@ fn emit_hit_records(
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
             }
+            if let Some(phi) = phi {
+                let _ = write!(lines, ",\"occurrence\":{}", phi.number);
+                if let Some((_, positions)) = part
+                    .pattern_positions
+                    .iter()
+                    .find(|(query, _)| *query == phi.query as usize)
+                {
+                    lines.push_str(",\"occurrences\":[");
+                    for (at, position) in positions.iter().enumerate() {
+                        if at > 0 {
+                            lines.push(',');
+                        }
+                        let _ = write!(lines, "{position}");
+                    }
+                    lines.push(']');
+                }
+            }
             lines.push_str("}\n");
             if lines.len() >= crate::emit::CHUNK {
                 emit(STREAM_HITS, lines.as_bytes());
@@ -3242,6 +3467,76 @@ fn emit_hit_records(
         }
     }
     emit(STREAM_HITS, lines.as_bytes());
+}
+
+/// Emits one JSON object per query and subject (and round, and PHI-BLAST pattern occurrence) of the
+/// HSP records on stream 15 (docs/web/abi_v2.md §8), in the order of the pairs' first records and
+/// with their `q_idx`, `s_idx`, `round` and `occurrence`: the numbers of the subject's row in NCBI's
+/// description table and, in `text`, what NCBI writes for each; all null where NCBI has no row for
+/// the subject (`SubjectScores::row`).
+fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
+    let mut lines = String::new();
+    for part in &recorder.parts {
+        for scores in &part.subject_scores {
+            let _ = write!(
+                lines,
+                "{{\"q_idx\":{},\"s_idx\":{}",
+                part.registered_query(scores.q_idx, ordinals),
+                part.subject_index(scores.s_idx)
+            );
+            if let Some(round) = part.round {
+                let _ = write!(lines, ",\"round\":{round}");
+            }
+            if let Some(occurrence) = scores.occurrence {
+                let _ = write!(lines, ",\"occurrence\":{occurrence}");
+            }
+            let row = scores.row;
+            // Each name goes out in one piece with the letters around it: a search of many
+            // subjects writes many of these short lines.
+            for (name, value) in [
+                (",\"max_score\":", row.map(|row| row.max_score)),
+                (",\"total_score\":", row.map(|row| row.total_score)),
+                (",\"e_value\":", row.map(|row| row.e_value)),
+                (
+                    ",\"percent_identity\":",
+                    row.map(|row| row.percent_identity),
+                ),
+            ] {
+                lines.push_str(name);
+                match value {
+                    Some(value) => json::number(&mut lines, value),
+                    None => lines.push_str("null"),
+                }
+            }
+            // Null also for a query without letters (`TableRow::query_cover`), whose text is
+            // `N/A`.
+            lines.push_str(",\"query_cover\":");
+            json::optional(&mut lines, row.and_then(|row| row.query_cover));
+            lines.push_str(",\"text\":");
+            match row.map(|row| row.text()) {
+                Some(text) => {
+                    for (name, value) in [
+                        ("{\"max_score\":", &text.max_score),
+                        (",\"total_score\":", &text.total_score),
+                        (",\"query_cover\":", &text.query_cover),
+                        (",\"e_value\":", &text.e_value),
+                        (",\"percent_identity\":", &text.percent_identity),
+                    ] {
+                        lines.push_str(name);
+                        json::string(&mut lines, value);
+                    }
+                    lines.push('}');
+                }
+                None => lines.push_str("null"),
+            }
+            lines.push_str("}\n");
+            if lines.len() >= crate::emit::CHUNK {
+                emit(STREAM_SUBJECT_SCORES, lines.as_bytes());
+                lines.clear();
+            }
+        }
+    }
+    emit(STREAM_SUBJECT_SCORES, lines.as_bytes());
 }
 
 #[cfg(test)]
@@ -3259,6 +3554,10 @@ mod strategy_tests;
 #[cfg(test)]
 #[path = "run_psiblast_xml2_tests.rs"]
 mod psiblast_xml2_tests;
+
+#[cfg(test)]
+#[path = "run_subject_scores_tests.rs"]
+mod subject_scores_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -3723,7 +4022,8 @@ pub(crate) mod tests {
 
     // A run with `-parse_deflines` writes NCBI's bytes (line WQA's sweep, D7, 2026-11-19): every row
     // of NCBI's frozen outputs of the five programs with the option (LOSAT/tests/outfmt0_manifest.tsv,
-    // rows pd.* and the others), in its format, its inputs registered together for its argv
+    // rows pd.* and the others), in its format (a SAM row without the command line of its `@PG`
+    // line, `as_the_rows_compare`), its inputs registered together for its argv
     // (`registered_streams`), and stream 3 NCBI's standard error. The IDs that the *inputs*
     // response shows for the records are the first two columns of outfmt 6 (`qaccver`, `saccver`),
     // which the application's results show. Stream 0 of a row of another format is NCBI's outfmt 0
@@ -3780,9 +4080,12 @@ pub(crate) mod tests {
                 "7" => 7,
                 _ => STREAM_CUSTOM,
             };
-            let ncbi =
-                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
-            let ours = streams.get(&stream).cloned().unwrap_or_default();
+            let (ncbi, ours) = as_the_rows_compare(
+                id,
+                &words,
+                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out"))),
+                streams.get(&stream).cloned().unwrap_or_default(),
+            );
             assert!(ours == ncbi, "{id}: stream {stream}\n{}", text(&ours));
             let mut stderr = ncbi_output_in_losat_words(
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
@@ -3803,23 +4106,28 @@ pub(crate) mod tests {
                     .iter()
                     .position(|word| *word == "-num_iterations")
                     .is_some_and(|at| words[at + 1] != "1");
-            // A first word with a range, whose record LOSAT's archive does not write
-            // (`archive_records_refusal`, before the search).
-            let range = own_11.as_ref().err().filter(|error| {
-                error.contains("Seq-id with a range under -parse_deflines in the BLAST archive")
-            });
-            ranged += usize::from(range.is_some());
-            if let Some(error) = range {
-                stderr.extend_from_slice(format!("Error: {error}\n").as_bytes());
-            } else if rounds {
+            if rounds {
                 stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
             }
             assert_eq!(
                 own_11.is_err(),
-                rounds || range.is_some(),
+                rounds,
                 "{id}: -outfmt 11: {:?}",
                 own_11.as_ref().err()
             );
+            // A first word with a range: the archive holds the record's Seq-hist alignment, as
+            // NCBI's does (line RG-XT unit U11), and the run's stream 13 is that archive.
+            let hist = streams
+                .get(&STREAM_ARCHIVE)
+                .is_some_and(|archive| text(archive).contains("hist {"));
+            ranged += usize::from(hist);
+            if hist {
+                assert_eq!(
+                    own_11.as_ref().ok().and_then(|own| own.get(&STREAM_CUSTOM)),
+                    streams.get(&STREAM_ARCHIVE),
+                    "{id}: stream 13 is the argv's own -outfmt 11"
+                );
+            }
             assert_eq!(
                 discarded(&streams).contains(&STREAM_ARCHIVE),
                 own_11.is_err(),
@@ -3908,9 +4216,15 @@ pub(crate) mod tests {
         }
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
-        assert!(ranged > 0, "the rows of a ranged first word run");
+        assert!(
+            ranged > 0,
+            "the rows of a ranged first word write the archive"
+        );
+        // The 33 rows of line DI-7 whose outfmt 0 line RG-KB item 12d froze, and the 6 rows
+        // pd.self.gap.tblastx.{1,6} and pd.self.gap.tblastx.s.{1,2,3,4} (line RG-XT item X7-6e),
+        // whose outfmt 0 are the rows pd.self.gap.tblastx.0 and pd.self.gap.tblastx.s.0.
         assert_eq!(
-            self_zero, 33,
+            self_zero, 39,
             "the pd.self rows of another format, each with its frozen outfmt 0"
         );
         eprintln!(
@@ -4081,8 +4395,8 @@ pub(crate) mod tests {
     // 2026-11-19; the texts are those of the native CLI of this branch for the same inputs, less its
     // `Error: ` and line end): the subjects are read before the query, so a subject's error comes
     // first; a query with a gap line runs (line WQA's D13 (a), 2026-11-20); a subject input without
-    // records ends the run before the query is read; a ranged id fails a run that writes the BLAST
-    // archive alone. A dry run reads no input.
+    // records ends the run before the query is read; a ranged id runs, and a run that writes the
+    // BLAST archive writes its Seq-hist alignment. A dry run reads no input.
     #[test]
     fn parse_deflines_errors_are_the_clis() {
         let words = |outfmt: &'static str| {
@@ -4111,7 +4425,9 @@ pub(crate) mod tests {
             try_registered_streams(&words(outfmt), query, subject).unwrap_err()
         };
         let dup_subject = "two subject records have the Seq-id lcl|a under -parse_deflines (NCBI \
-                           BLAST+ shows the first for both); this is not supported by LOSAT's BLASTN";
+                           BLAST+ shows the earlier record of lcl|a in the later one's place, or \
+                           stops with an error where that record is shorter); this is not \
+                           supported by LOSAT's BLASTN";
         assert!(try_registered_streams(&words("6"), dup, good).is_ok());
         assert_eq!(
             error("6", meets, good),
@@ -4152,16 +4468,16 @@ pub(crate) mod tests {
             error("6", no_defline, b"\n"),
             ncbi_in_losat_words("BLAST engine error: Empty CBlastQueryVector")
         );
-        assert_eq!(
-            error("11", good, ranged),
-            "a subject Seq-id with a range under -parse_deflines in the BLAST archive is not \
-             supported by LOSAT's BLASTN"
-        );
-        assert_eq!(
-            error("11", ranged, good),
-            "a query Seq-id with a range under -parse_deflines in the BLAST archive is not \
-             supported by LOSAT's BLASTN"
-        );
+        // The archive of a ranged record holds its Seq-hist alignment, as NCBI's does (line RG-XT
+        // unit U11).
+        for (query, subject) in [(good, ranged), (ranged, good)] {
+            let streams = registered_streams(&words("11"), query, subject);
+            assert!(
+                text(&streams[&STREAM_CUSTOM]).contains("local str \"rs\""),
+                "{}",
+                text(&streams[&STREAM_CUSTOM])
+            );
+        }
         // Without the archive the ranged record runs, and shows the id that NCBI generates for it.
         let streams = registered_streams(&words("6"), good, ranged);
         assert!(text(&streams[&6]).starts_with("s1\tranged\t100.000\t48\t"));
@@ -4594,7 +4910,8 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    // The *database* response (docs/web/abi_v2.md §9; line WPUB item S14, 2026-12-22): a run of
+    // The *database* response (docs/web/abi_v2.md §9; version 22, line WPUB-SEQDL item SEQDL-DB,
+    // 2026-12-23, from line WPUB item S14): a run of
     // `-db` ends with whether its list restricted the database, as the search that applied the
     // list knows it (`SeqDb::is_restricted`), from each program's producer of
     // `FormatObserver::database_subjects`. A list that gives no id restricts nothing, as NCBI then
@@ -4863,6 +5180,7 @@ pub(crate) mod tests {
                     .extend_from_slice(bytes);
             }
         });
+        super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
         streams
     }
 
@@ -5291,6 +5609,7 @@ pub(crate) mod tests {
                     .extend_from_slice(bytes);
             }
         });
+        super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
         Ok((result?, streams))
     }
 
@@ -6358,6 +6677,28 @@ pub(crate) mod tests {
         format!("{}{}", &text[..start], &text[end..]).into_bytes()
     }
 
+    /// NCBI's output `ncbi` and the run's `ours` of the argv `words` as the rows compare them: a
+    /// SAM document (`-outfmt 17`) holds in the CL tag of its `@PG` line the command line of the
+    /// program that ran, NCBI's argv there and the CLI's own here, `losat` and the argv
+    /// (`cli::command_line_bytes`), so both hold the tag, ours that line, and both are compared
+    /// without it (`without_cl`); another format comes back as it is.
+    fn as_the_rows_compare(
+        id: &str,
+        words: &[&str],
+        ncbi: Vec<u8>,
+        ours: Vec<u8>,
+    ) -> (Vec<u8>, Vec<u8>) {
+        let outfmt = words[words.iter().position(|w| *w == "-outfmt").unwrap() + 1];
+        if !outfmt.starts_with("17") {
+            return (ncbi, ours);
+        }
+        let cl = format!("\tCL:losat {} \tPN:blastn\n", words.join(" "));
+        assert!(text(&ours).contains(&cl), "{id}: {cl:?}");
+        let (ncbi_without, ours_without) = (without_cl(&ncbi), without_cl(&ours));
+        assert!(ncbi_without != ncbi, "{id}: NCBI's CL tag");
+        (ncbi_without, ours_without)
+    }
+
     /// The run's archive (stream 13) of the argv without -outfmt (`plain`) is that of the argv with one (`with`), or,
     /// where that is 11, the argv's own output (`own`, stream 4), with no stream 13 beside it.
     fn assert_the_archive_is(
@@ -6392,14 +6733,12 @@ pub(crate) mod tests {
             let (query, subject) = (read(at("-query")), read(at("-subject")));
             let with = registered_streams(words, &query, &subject);
             let plain = registered_streams(&words[..words.len() - 2], &query, &subject);
-            let mut ncbi =
-                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
-            let mut ours = with.get(&STREAM_CUSTOM).cloned().unwrap_or_default();
-            if at("-outfmt").starts_with("17") {
-                let cl = format!("\tCL:losat {} \tPN:blastn\n", words.join(" "));
-                assert!(text(&ours).contains(&cl), "{id}: {cl:?}");
-                (ncbi, ours) = (without_cl(&ncbi), without_cl(&ours));
-            }
+            let (ncbi, ours) = as_the_rows_compare(
+                id,
+                words,
+                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out"))),
+                with.get(&STREAM_CUSTOM).cloned().unwrap_or_default(),
+            );
             assert!(ours == ncbi, "{id}: stream 4");
             let stderr = ncbi_output_in_losat_words(
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
@@ -6425,13 +6764,15 @@ pub(crate) mod tests {
     /// The rows of NCBI's frozen outputs (`LOSAT/tests/outfmt0_manifest.tsv`) for which `keep(program,
     /// format number, files column)` holds, as (fixture id, argv): the arguments of
     /// `run_oracle.search_argv` (none of the rows taken here quotes a value).
-    fn manifest_rows(keep: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, Vec<String>)> {
+    pub(super) fn manifest_rows(
+        keep: impl Fn(&str, &str, &str) -> bool,
+    ) -> Vec<(String, Vec<String>)> {
         manifest_rows_with(|program, number, files, _| keep(program, number, files))
     }
 
     /// `manifest_rows` for which `keep(program, format number, files column, extra arguments)`
     /// holds.
-    fn manifest_rows_with(
+    pub(super) fn manifest_rows_with(
         keep: impl Fn(&str, &str, &str, &str) -> bool,
     ) -> Vec<(String, Vec<String>)> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
@@ -6490,14 +6831,15 @@ pub(crate) mod tests {
     // for `-out results`, and NCBI's master file (`results.json` / `results.xml`), which lists them by
     // those names; stream 3 is NCBI's standard error, then the lines that the run's outfmt 0, 6
     // and 7 add (`and_the_lines_of`), and the other streams are those of the run without -outfmt
-    // (the 23 rows of the manifest with side files; `ungapped.blastp.sc4a.13` is BLASTP's ungapped
-    // search, line NP item O4b).
+    // (the 24 rows of the manifest with side files; `ungapped.blastp.sc4a.13` is BLASTP's ungapped
+    // search, line NP item O4b; `pd.ord.blastn.o7.13` a -subject record named gnl|BL_ORD_ID|7
+    // under -parse_deflines).
     #[test]
     fn outfmt_13_and_14_are_an_archive_of_ncbis_files() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
         let read = |path: &str| std::fs::read(format!("{root}/{path}")).unwrap();
         let rows = manifest_rows(|_, _, files| files == "xinclude");
-        assert_eq!(rows.len(), 23);
+        assert_eq!(rows.len(), 24);
         let programs: std::collections::BTreeSet<&str> =
             rows.iter().map(|(_, argv)| argv[0].as_str()).collect();
         assert_eq!(programs.len(), 5);

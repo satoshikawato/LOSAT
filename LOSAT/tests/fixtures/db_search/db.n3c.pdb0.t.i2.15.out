@@ -1,0 +1,246 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/pdbchain/pdbtagdualx"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "1AB1_A",
+              "query_title": "pssm query",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB600001.1|",
+                      "accession": "AB600001",
+                      "title": "first"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 438.234,
+                      "score": 1126,
+                      "evalue": 3.95042e-163,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 433.226,
+                      "score": 1113,
+                      "evalue": 4.0499e-161,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 15.6701,
+                      "score": 29,
+                      "evalue": 2.91159,
+                      "identity": 0,
+                      "positive": 2,
+                      "query_from": 121,
+                      "query_to": 129,
+                      "hit_from": 12,
+                      "hit_to": 20,
+                      "align_len": 9,
+                      "gaps": 0,
+                      "qseq": "HWMSWCPCT",
+                      "hseq": "YVPTEFFDN",
+                      "midline": "+  +     "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 940,
+                "hsp_len": 31,
+                "eff_space": 142506,
+                "kappa": 0.0442139879986466,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "1AB1_A pssm query:  1AB1_A pssm query: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "1AB1_A",
+              "query_title": "pssm query",
+              "query_len": 220,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|AB600001.1|",
+                      "accession": "AB600001",
+                      "title": "first"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 452.157,
+                      "score": 1162,
+                      "evalue": 1.35884e-168,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 444.453,
+                      "score": 1142,
+                      "evalue": 1.47482e-165,
+                      "identity": 220,
+                      "positive": 220,
+                      "query_from": 1,
+                      "query_to": 220,
+                      "hit_from": 1,
+                      "hit_to": 220,
+                      "align_len": 220,
+                      "gaps": 0,
+                      "qseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "hseq": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM",
+                      "midline": "MNQDKEFGQDWYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "pdb|1AB1|A",
+                      "accession": "1AB1_A",
+                      "title": "pssm query"
+                    }
+                  ],
+                  "len": 220,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.1109,
+                      "score": 30,
+                      "evalue": 2.28008,
+                      "identity": 0,
+                      "positive": 2,
+                      "query_from": 121,
+                      "query_to": 129,
+                      "hit_from": 12,
+                      "hit_to": 20,
+                      "align_len": 9,
+                      "gaps": 0,
+                      "qseq": "HWMSWCPCT",
+                      "hseq": "YVPTEFFDN",
+                      "midline": "+  +     "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 6,
+                "db_len": 940,
+                "hsp_len": 31,
+                "eff_space": 142506,
+                "kappa": 0.0442942701434256,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "1AB1_A pssm query:  1AB1_A pssm query: Frequency ratios for PSSM are all zeros, frequency ratios for BLOSUM62 will be used during traceback in composition based statistics "
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

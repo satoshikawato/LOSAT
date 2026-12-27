@@ -1120,7 +1120,7 @@ impl Drop for XUnitResidues<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-584,844
 // The units of the loop at line 478 run independently here: WordFinder (two-hit pass with its own
 // diagonal array), the gapped score and the common-endpoint purge are computed per (frame, chunk)
-// unit; the merge (581) and the per-frame append (844) then run in NCBI order on one thread. This
+// unit; the merge (:581) and the per-frame append (:844) then run in NCBI order on one thread. This
 // reproduces the order-dependent steps of the serial loop; the units read nothing an earlier unit
 // wrote.
 // The preliminary stage as independent (frame, chunk) units (graduated 2026-10-22, was

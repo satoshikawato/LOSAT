@@ -785,7 +785,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
 
 describe.skipIf(reactors === undefined)('RecordScanner contract: the serial reactor in Node', () => {
   const module = reactors === undefined ? undefined : new WebAssembly.Module(reactors.serial.bytes as BufferSource);
-  const scanner = new ReactorScanner(reopening(async () => (await instantiateSerial(module!)).abi));
+  const scanner = new ReactorScanner(async () => (await instantiateSerial(module!)).abi);
   for (const contractCase of RECORD_SCANNER_CASES) {
     it(contractCase.name, async () => {
       await contractCase.run({ scanner });
@@ -794,7 +794,7 @@ describe.skipIf(reactors === undefined)('RecordScanner contract: the serial reac
 });
 
 describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI reader kinds', () => {
-  const scanner = new ReactorScanner(reopening(async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi));
+  const scanner = new ReactorScanner(async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi);
   const bytes = () => (async function* () {
     yield new TextEncoder().encode('>a desc\nACGT\n>b\nACGTAC\n');
   })();
@@ -1133,17 +1133,16 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
   });
 
   it('reads a compressed source in one pass with its scan as in two: the records, the reader errors, the name and the size', async () => {
-    const abi = reopening(instantiate);
     const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
     const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
     const read = async (file: File, onePass: boolean) => {
       let token = 0;
       const data = new DataService({
         session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-        scanner: new ReactorScanner(abi),
+        scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
-        letters: new ReactorLetterReader(abi),
+        letters: new ReactorLetterReader(instantiate),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
       });

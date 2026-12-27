@@ -154,6 +154,7 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),
@@ -191,7 +192,13 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
         format!("{error:#}").contains("Invalid taxidlist file"),
         "{error:#}"
     );
-    let post = QueryReadFailure::finalize_post("blastp");
+    let read_error = ReadError::Unreadable(crate::seqdb::SeqDbError::Read {
+        path: file.clone(),
+        source: std::io::Error::from_raw_os_error(5),
+    });
+    let post = QueryReadFailure::of(&read_error)
+        .expect("a failed read is SQLite's read error")
+        .finalize_post("blastp");
     assert_eq!(seen, post);
     // The same message as an error post of the text: one message, of severity ERROR.
     let error_post = new_handle();
@@ -202,6 +209,60 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
     assert_eq!(expected.len(), 1);
     assert_eq!(expected[0].0, ERROR);
     assert_eq!(handle.take_messages(), expected);
+}
+
+/// NCBI BLAST+ 2.17.0 (`blastn -db tfe_n -taxids 7742` on a taxonomy file whose index key of a text
+/// parent has its overflow chain cut: line RL4 probe idxtext, 2026-12-22): SQLite finds the file
+/// damaged while the query steps; the statement's destructor posts "[11] database disk image is
+/// malformed", and the list is an invalid taxid list (exit status 1 in NCBI's run).
+#[test]
+fn a_damaged_taxonomy_file_in_the_query_posts_sqlites_corrupt_error() {
+    let bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/seqdb/taxsqlite/index_text.sqlite3"),
+    )
+    .unwrap();
+    let dir = crate::utils::test_dir::TempDir::unique("db-filter-taxonomy-corrupt");
+    let blastdb = crate::utils::test_dir::ncbi_dir(&dir);
+    std::fs::write(blastdb.join(TAXONOMY_FILE), &bytes).unwrap();
+    let settings = ApplicationSettings {
+        blastdb: Some(crate::utils::os_bytes::path_bytes(&blastdb).into_owned()),
+        ..ApplicationSettings::default()
+    };
+    let filter = DbFilterArgs {
+        taxids: Some(OsString::from("7742")),
+        ..DbFilterArgs::default()
+    };
+    let mut seen: Vec<u8> = Vec::new();
+    let error = filter
+        .resolve(
+            &settings,
+            "blastn",
+            &mut RunDiagnostics::new(&mut seen, None),
+        )
+        .expect_err("the damaged index ends the list");
+    assert!(
+        format!("{error:#}").contains("Invalid taxidlist file"),
+        "{error:#}"
+    );
+    let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
+    let place = |line: u32, function: &str| {
+        format!(
+            "    T0 \"{root}/src/db/sqlite/sqlitewrapp.cpp\", line {line}: Error: \
+             (CSQLITE_Exception::eStmtFinalize) ncbi::{function}() - "
+        )
+    };
+    let ncbi = format!(
+        "Error: (1010.3) [blastn] [Error in x_Finalize()] Exception: NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Cannot finalize statement\n\n",
+        place(193, "s_ProcessErrorCode"),
+        place(684, "CSQLITE_Statement::x_Finalize"),
+    );
+    assert_eq!(
+        String::from_utf8(seen).unwrap(),
+        crate::wording::losat_text(&ncbi)
+    );
 }
 
 // NCBI BLAST+ 2.17.0, `blastn -window_masker_taxid N` with each taxid list: the list reads

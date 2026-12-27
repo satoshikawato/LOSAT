@@ -334,26 +334,48 @@ pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
 /// empty for an empty nucleotide one), and its Seq-ids can add a prefix (`TPA: ` for a `tpg`, `tpe`
 /// or `tpd` id) or a generated title (a `patent` or `pdb` id with an empty title).
 pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [ParsedSeqId]> {
-    let replaced = |id: &ParsedSeqId| {
-        let mut fasta_form = Vec::new();
-        fasta(id, &mut fasta_form);
-        (matches!(id, ParsedSeqId::General(_)) && contains(&fasta_form, b"gnl|BL_ORD_ID"))
-            || contains(&fasta_form, b"lcl|Subject_")
-    };
-    if title_word.is_empty() || !ids.iter().any(replaced) {
+    if title_word.is_empty() {
         return Cow::Borrowed(ids);
     }
-    Cow::Owned(
-        ids.iter()
-            .map(|id| {
-                if replaced(id) {
-                    ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()))
-                } else {
-                    id.clone()
-                }
-            })
-            .collect(),
-    )
+    let mut fasta_form = Vec::new();
+    let Some(first) = ids
+        .iter()
+        .position(|id| title_word_replaces(id, &mut fasta_form))
+    else {
+        return Cow::Borrowed(ids);
+    };
+    let word = || ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()));
+    let mut list = Vec::with_capacity(ids.len());
+    list.extend_from_slice(&ids[..first]);
+    list.push(word());
+    list.extend(ids[first + 1..].iter().map(|id| {
+        if title_word_replaces(id, &mut fasta_form) {
+            word()
+        } else {
+            id.clone()
+        }
+    }));
+    Cow::Owned(list)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:218-232
+/// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
+/// (`seq_id_list` with a word that is not empty: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
+pub fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
+    let mut fasta_form = Vec::new();
+    ids.iter()
+        .any(|id| title_word_replaces(id, &mut fasta_form))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:222-225
+/// Whether `GetSeqIdList` puts the title's first word in the place of `id`: a `general` id
+/// whose FASTA form holds `gnl|BL_ORD_ID`, or an id whose FASTA form holds `lcl|Subject_`.
+/// `fasta_form` holds the FASTA form afterwards (its earlier bytes are dropped).
+fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
+    fasta_form.clear();
+    fasta(id, fasta_form);
+    (matches!(id, ParsedSeqId::General(_)) && contains(fasta_form, b"gnl|BL_ORD_ID"))
+        || contains(fasta_form, b"lcl|Subject_")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2417-2437
@@ -464,20 +486,7 @@ fn seqid_in(ids: &[ParsedSeqId], target: &ParsedSeqId) -> bool {
 pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     let yes_no = |matches: bool| if matches { Sic::Yes } else { Sic::No };
     if a.alternative() != b.alternative() {
-        let comparable = |id: &ParsedSeqId| {
-            matches!(
-                id,
-                ParsedSeqId::Genbank(_)
-                    | ParsedSeqId::Embl(_)
-                    | ParsedSeqId::Ddbj(_)
-                    | ParsedSeqId::Tpg(_)
-                    | ParsedSeqId::Tpe(_)
-                    | ParsedSeqId::Tpd(_)
-                    | ParsedSeqId::Gpipe(_)
-                    | ParsedSeqId::NamedAnnotTrack(_)
-            )
-        };
-        if !comparable(a) || !comparable(b) {
+        if !compared_across(a) || !compared_across(b) {
             return Sic::Diff;
         }
         return yes_no(textseq_match(a.textseq().unwrap(), b.textseq().unwrap()));
@@ -503,6 +512,25 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
+/// Whether `compare` compares the text Seq-id `id` with those of other alternatives
+/// (`CSeq_id::Compare`'s alternatives whose Textseq-ids `Match` across): of the others, an id is
+/// compared with ids of its own alternative alone (`Sic::Diff` across).
+#[inline]
+fn compared_across(id: &ParsedSeqId) -> bool {
+    matches!(
+        id,
+        ParsedSeqId::Genbank(_)
+            | ParsedSeqId::Embl(_)
+            | ParsedSeqId::Ddbj(_)
+            | ParsedSeqId::Tpg(_)
+            | ParsedSeqId::Tpe(_)
+            | ParsedSeqId::Tpd(_)
+            | ParsedSeqId::Gpipe(_)
+            | ParsedSeqId::NamedAnnotTrack(_)
+    )
+}
+
 // No NCBI counterpart: a necessary condition of `compare`'s `Yes`, to find the sequences of a
 // database that can be taken for one where a report joins following hits.
 /// Adds to `keys` the keys of `id`: two ids that `compare` finds the same (`Sic::Yes`) share at
@@ -521,53 +549,607 @@ fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
-/// caller compares with keys of the same `H` alone (`blast_formatter::tabular::shown_of`'s index
-/// of one request's queries) can take a hasher faster than [`match_keys`]'s, which other key sets
-/// share (`scope_keys`).
+/// caller compares with keys of the same `H` alone can take a hasher faster than
+/// [`match_keys`]'s, which other key sets share (`scope_keys`).
 pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
     mut emit: impl FnMut(u64),
 ) {
     use std::hash::Hash;
-    let mut key = |parts: &[&[u8]]| {
+    match_key_values(id, |parts, _| {
         let mut hasher = H::default();
         parts.hash(&mut hasher);
         emit(hasher.finish());
-    };
+    });
+}
+
+/// What `compare` checks of two ids beyond the values of a [`match_keys`] key that they share
+/// ([`match_key_values`]), which [`MatchIndex`] keys as well.
+#[derive(Clone, Copy, Default)]
+struct KeyFields<'a> {
+    /// A value that the two ids have equal (0: none): a text Seq-id's alternative where `compare`
+    /// compares it with its own alternative alone (`compared_across`), a patent's kind of number
+    /// (`patent_match`).
+    exact: u8,
+    /// Of a name key: whether its id has an accession (`textseq_match` compares the names where
+    /// one of the two ids has none).
+    accession: Option<bool>,
+    /// The fields that `compare` checks where both ids have them (a text Seq-id's version, a PDB
+    /// id's `chain` and `chain-id`; `textseq_match`, `pdb_match`).
+    optional: [Option<OptionalField<'a>>; 2],
+}
+
+/// A field of [`KeyFields::optional`] as its id has it.
+#[derive(Clone, Copy)]
+enum OptionalField<'a> {
+    Int(Option<i32>),
+    Bytes(Option<&'a [u8]>),
+}
+
+/// Calls `key` for each key of [`match_keys`] with the values it hashes and the fields of `id`
+/// that `compare` checks beyond them ([`KeyFields`]).
+fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_>)) {
     let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
+    let plain = KeyFields::default();
     match id {
-        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)]),
-        ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()]),
-        ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()]),
-        ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()]),
+        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)], plain),
+        ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()], plain),
+        ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()], plain),
+        ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()], plain),
         ParsedSeqId::Patent(patent) => {
-            let number = match &patent.cit.id {
-                PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number,
+            let (number, kind) = match &patent.cit.id {
+                PatentNumber::Number(number) => (number, 1),
+                PatentNumber::AppNumber(number) => (number, 2),
             };
-            key(&[
-                b"patent",
-                &patent.seqid.to_le_bytes(),
-                &upper_part(&patent.cit.country, &mut first),
-                &upper_part(number, &mut second),
-            ])
+            key(
+                &[
+                    b"patent",
+                    &patent.seqid.to_le_bytes(),
+                    &upper_part(&patent.cit.country, &mut first),
+                    &upper_part(number, &mut second),
+                ],
+                KeyFields {
+                    exact: kind,
+                    ..plain
+                },
+            )
         }
-        ParsedSeqId::General(dbtag) => key(&[
-            b"general",
-            &upper_part(&dbtag.db, &mut first),
-            &tag_part(&dbtag.tag, &mut second),
-        ]),
-        ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()]),
-        ParsedSeqId::Pdb(pdb) => key(&[b"pdb", &pdb.mol]),
+        ParsedSeqId::General(dbtag) => key(
+            &[
+                b"general",
+                &upper_part(&dbtag.db, &mut first),
+                &tag_part(&dbtag.tag, &mut second),
+            ],
+            plain,
+        ),
+        ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()], plain),
+        ParsedSeqId::Pdb(pdb) => key(
+            &[b"pdb", &pdb.mol],
+            KeyFields {
+                optional: [
+                    Some(OptionalField::Int(pdb.chain)),
+                    Some(OptionalField::Bytes(pdb.chain_id.as_deref())),
+                ],
+                ..plain
+            },
+        ),
         _ => {
             let text = id
                 .textseq()
                 .expect("the other alternatives are text Seq-ids");
+            let fields = KeyFields {
+                exact: if compared_across(id) {
+                    0
+                } else {
+                    id.alternative()
+                },
+                optional: [Some(OptionalField::Int(text.version)), None],
+                ..plain
+            };
             if let Some(accession) = &text.accession {
-                key(&[b"accession", &upper_part(accession, &mut first)]);
+                key(&[b"accession", &upper_part(accession, &mut first)], fields);
             }
             if let Some(name) = &text.name {
-                key(&[b"name", &upper_part(name, &mut first)]);
+                let accession = Some(text.accession.is_some());
+                let fields = KeyFields {
+                    accession,
+                    ..fields
+                };
+                key(&[b"name", &upper_part(name, &mut first)], fields);
             }
+        }
+    }
+}
+
+// No NCBI counterpart: NCBI scans its lists of Seq-ids for the first that `CSeq_id::Match`es an id
+// (a scope's Bioseqs, the queries of a report); LOSAT asks the ids of a list that it can match.
+/// The entries of a list (by their index in it, added in order) under keys of their Seq-ids, for
+/// the first entry whose Seq-id `compare` finds the same as an id (`Sic::Yes`): two ids that
+/// `compare` finds the same share a key, so [`MatchIndex::first`] tests the entries of the id's
+/// keys alone, each key's in order, and finds the entry that a scan of the whole list in order
+/// finds. A key is a [`match_keys`] key with [`KeyFields::exact`] (its base,
+/// [`MatchIndex::parts`]): its first entry is kept under it alone (`firsts`), and a lookup tests
+/// it (`compare` checks the rest, as a version), so a list of distinct ids is kept and looked up
+/// under one key per [`match_keys`] key. The entries after a key's first are kept under the key
+/// with what `compare` checks beyond it (`others`, [`PartKeys`]), so a lookup tests those that
+/// match the id alone (but for a collision of their tags, [`MatchIndex::tag`]): a field that
+/// `compare` checks only where both ids have it (a version, a PDB chain) keys an entry under its
+/// value (or none) and under any value, and a looked-up id under its value and none where it has
+/// one, else under any value; a name key keys an entry under whether its id has an accession, and
+/// an id with an accession looks up the names of entries without one alone. A lookup thus tests,
+/// of each of its keys, the first entry and the others that match the id, not every version of
+/// an accession or chain of a PDB molecule. An id without a key (a text Seq-id with neither an
+/// accession nor a name, which `compare` finds the same as no id) finds none, as the scan does.
+#[derive(Default)]
+pub(crate) struct MatchIndex {
+    /// Each key's first entry, by the tag of the key's base, with [`MatchIndex::MORE`] set where
+    /// the key has more entries (`others`).
+    firsts: rustc_hash::FxHashMap<u32, u32>,
+    /// The entries after the first of each key, under the key with what `compare` checks beyond
+    /// its base ([`PartKeys::of`]).
+    others: Chains,
+}
+
+/// Entries under keys, each key's in the order added ([`MatchIndex`]'s entries after the first of
+/// a key).
+#[derive(Default)]
+struct Chains {
+    /// Each key's chain, by the key's tag ([`MatchIndex::tag`]): the key's one entry with
+    /// [`Chains::ONE`] set, or its last node (`nodes`) where it has two or more.
+    chains: rustc_hash::FxHashMap<u32, u32>,
+    /// The entries of the keys of two or more entries, each under one of its keys: the entry and
+    /// the key's next node, a ring (after the key's last node its first).
+    nodes: Vec<(u32, u32)>,
+}
+
+/// What a [`MatchIndex`] key adds of a [`KeyFields`] part beyond the hash of its values
+/// ([`MatchIndex::parts`]): a word of each field, made once for both the entry's keys and the
+/// lookup's ([`PartKeys::of`]).
+#[derive(Clone, Copy)]
+struct FieldWords {
+    /// Of a name key: whether its id has an accession.
+    accession: Option<bool>,
+    /// Of each optional field: its value's word ([`FieldWords::ABSENT`]: the id lacks it; 0: not
+    /// one of the key's parts).
+    optional: [u64; 2],
+}
+
+impl FieldWords {
+    /// The word of an optional field that its id lacks.
+    const ABSENT: u64 = 1;
+    /// The word of an optional field of any value (an entry's key for ids that lack the field).
+    const ANY: u64 = 2;
+    /// The word of a name key's id without an accession (with one: the next word).
+    const NO_ACCESSION: u64 = 4;
+
+    /// The words of the fields `fields`: an integer's its value beside a mark, bytes' their hash
+    /// with the high bit set (a value's word is neither 0, [`FieldWords::ABSENT`] nor
+    /// [`FieldWords::ANY`]; two values of one word are a collision, as two keys of one hash).
+    #[inline]
+    fn of(fields: &KeyFields<'_>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let word = |field: Option<OptionalField<'_>>| match field {
+            None => 0,
+            Some(OptionalField::Int(None) | OptionalField::Bytes(None)) => Self::ABSENT,
+            Some(OptionalField::Int(Some(value))) => (3 << 32) | u64::from(value as u32),
+            Some(OptionalField::Bytes(Some(bytes))) => {
+                let mut hasher = rustc_hash::FxHasher::default();
+                bytes.hash(&mut hasher);
+                hasher.finish() | (1 << 63)
+            }
+        };
+        FieldWords {
+            accession: fields.accession,
+            optional: [word(fields.optional[0]), word(fields.optional[1])],
+        }
+    }
+
+    /// The words that a key takes of the optional field of word `own` as an entry's key (its
+    /// value or none, and any value) or a lookup's (`lookup`: its value and none where it has
+    /// one, else any value), and their number: none where the field is not one of the key's
+    /// parts (`own` 0).
+    fn optional_choices(own: u64, lookup: bool) -> ([u64; 2], usize) {
+        match (own, lookup) {
+            (0, _) => ([0, 0], 0),
+            (own, false) => ([own, Self::ANY], 2),
+            (Self::ABSENT, true) => ([Self::ANY, 0], 1),
+            (own, true) => ([own, Self::ABSENT], 2),
+        }
+    }
+
+    /// The words that a name key takes of whether its id has an accession, and their number: an
+    /// entry's its own; a lookup of an id with one reads the names of ids without one alone (two
+    /// accessions are compared where both ids have one), of an id without one both. None for the
+    /// other keys.
+    fn accession_choices(accession: Option<bool>, lookup: bool) -> ([u64; 2], usize) {
+        match (accession, lookup) {
+            (None, _) => ([0, 0], 0),
+            (Some(has), false) => ([Self::NO_ACCESSION + u64::from(has), 0], 1),
+            (Some(true), true) => ([Self::NO_ACCESSION, 0], 1),
+            (Some(false), true) => ([Self::NO_ACCESSION, Self::NO_ACCESSION + 1], 2),
+        }
+    }
+}
+
+/// The keys of a part of [`MatchIndex::parts`] as an entry's or as those that a lookup reads:
+/// at most four (a name key's two accession choices by its version's two, a PDB id's two choices
+/// of each of its two fields; no key has all three fields).
+#[derive(Clone, Copy)]
+struct PartKeys {
+    keys: [u64; 4],
+    count: usize,
+}
+
+impl PartKeys {
+    /// The keys of the part of the hasher `base` and the words `words` as an entry's (`lookup`
+    /// false) or as those that a lookup reads ([`MatchIndex`]): `base` with one word of each
+    /// field that is one of the key's parts, each of the field's choices
+    /// ([`FieldWords::accession_choices`], [`FieldWords::optional_choices`]); `base`'s alone
+    /// where no field is one of the key's parts (the key of most kinds of Seq-id).
+    #[inline]
+    fn of(base: &rustc_hash::FxHasher, words: FieldWords, lookup: bool) -> Self {
+        use std::hash::Hasher;
+        if words.accession.is_none() && words.optional == [0, 0] {
+            return PartKeys {
+                keys: [base.finish(), 0, 0, 0],
+                count: 1,
+            };
+        }
+        let mut states = [base.clone(), base.clone(), base.clone(), base.clone()];
+        let mut count = 1;
+        for (choice, choices) in [
+            FieldWords::accession_choices(words.accession, lookup),
+            FieldWords::optional_choices(words.optional[0], lookup),
+            FieldWords::optional_choices(words.optional[1], lookup),
+        ] {
+            if choices == 2 {
+                for at in 0..count {
+                    let mut other = states[at].clone();
+                    other.write_u64(choice[1]);
+                    states[count + at] = other;
+                }
+            }
+            if choices != 0 {
+                for state in &mut states[..count] {
+                    state.write_u64(choice[0]);
+                }
+            }
+            count *= choices.max(1);
+        }
+        let mut keys = [0; 4];
+        for (key, state) in keys.iter_mut().zip(&states[..count]) {
+            *key = state.finish();
+        }
+        PartKeys { keys, count }
+    }
+
+    /// The keys.
+    fn keys(&self) -> &[u64] {
+        &self.keys[..self.count]
+    }
+}
+
+impl MatchIndex {
+    /// An index for `entries` entries of one key each (more keys grow it; the entries after the
+    /// first of a key are kept apart, [`MatchIndex`]'s `others`).
+    pub(crate) fn with_capacity(entries: usize) -> Self {
+        MatchIndex {
+            firsts: rustc_hash::FxHashMap::with_capacity_and_hasher(entries, Default::default()),
+            others: Chains::default(),
+        }
+    }
+
+    /// Calls `part` for each [`match_key_values`] key of `id` with a hasher of its values and of
+    /// [`KeyFields::exact`] (the key's base) and the fields that [`PartKeys::of`] keys beyond them
+    /// ([`FieldWords::of`]).
+    fn parts(id: &ParsedSeqId, mut part: impl FnMut(&rustc_hash::FxHasher, &KeyFields<'_>)) {
+        use std::hash::{Hash, Hasher};
+        match_key_values(id, |parts, fields| {
+            let mut hasher = rustc_hash::FxHasher::default();
+            parts.hash(&mut hasher);
+            if fields.exact != 0 {
+                hasher.write_u8(fields.exact);
+            }
+            part(&hasher, &fields);
+        });
+    }
+
+    /// Adds the entry `entry` under the keys of its Seq-id `id`. Entries are added in increasing
+    /// order; an entry may be added under several Seq-ids (the ids of one Bioseq), and under a key
+    /// that two of them share once.
+    pub(crate) fn add(&mut self, id: &ParsedSeqId, entry: usize) {
+        let MatchIndex { firsts, others } = self;
+        let entry = Self::small(entry);
+        Self::parts(id, |base, fields| {
+            Self::add_part(firsts, others, base, || FieldWords::of(fields), entry);
+        });
+    }
+
+    /// Adds the entry `entry` under the key of base `base` whose fields beyond it have the words
+    /// that `words` gives ([`MatchIndex::add`]): as the key's first, or after it under the key
+    /// with those fields ([`PartKeys::of`]).
+    fn add_part(
+        firsts: &mut rustc_hash::FxHashMap<u32, u32>,
+        others: &mut Chains,
+        base: &rustc_hash::FxHasher,
+        words: impl FnOnce() -> FieldWords,
+        entry: u32,
+    ) {
+        if Self::take_first(firsts, base, entry).is_some() {
+            for &key in PartKeys::of(base, words(), false).keys() {
+                others.insert(key, entry);
+            }
+        }
+    }
+
+    /// The 32 bits of the key `key` under which its entries are kept: keys of one tag share a
+    /// first entry and a chain (entries added in order, so its ring stays in order), whose entries
+    /// `matches` tests, so a collision of two tags tests more entries and finds the same least
+    /// entry.
+    fn tag(key: u64) -> u32 {
+        (key ^ (key >> 32)) as u32
+    }
+
+    /// The mark of a key's first entry ([`MatchIndex::firsts`]) where the key has more.
+    const MORE: u32 = 1 << 31;
+
+    /// Takes the entry `entry` as the first of the key of base `base` where the key has none, and
+    /// gives the key's first entry where it is another entry, which `entry` comes after
+    /// ([`MatchIndex::MORE`] set): `None` where `entry` is the key's first (taken now, or under
+    /// another Seq-id of its entry before).
+    fn take_first(
+        firsts: &mut rustc_hash::FxHashMap<u32, u32>,
+        base: &rustc_hash::FxHasher,
+        entry: u32,
+    ) -> Option<usize> {
+        use std::hash::Hasher;
+        match firsts.entry(Self::tag(base.finish())) {
+            std::collections::hash_map::Entry::Vacant(first) => {
+                first.insert(entry);
+                None
+            }
+            std::collections::hash_map::Entry::Occupied(mut first) => {
+                let first = first.get_mut();
+                if *first & !Self::MORE == entry {
+                    return None;
+                }
+                debug_assert!(*first & !Self::MORE < entry, "entries are added in order");
+                *first |= Self::MORE;
+                Some((*first & !Self::MORE) as usize)
+            }
+        }
+    }
+
+    /// An entry or a node as a `u32` below 2^31 ([`MatchIndex::MORE`], [`Chains::ONE`]): entry
+    /// 2^31 is in a list of over 2^31 items that the caller holds (8 bytes or more each, so over
+    /// 16 GiB, past wasm32's 4 GiB memory), and 2^31 nodes are 16 GiB made from 2^29 Seq-ids or
+    /// more (an id has at most four keys, a node per key added).
+    fn small(n: usize) -> u32 {
+        u32::try_from(n)
+            .ok()
+            .filter(|&n| n < Self::MORE)
+            .expect("a MatchIndex holds fewer than 2^31 entries and nodes")
+    }
+
+    /// The least entry for which `matches` holds, where `matches` holds only for entries whose
+    /// Seq-id `compare` finds the same as `id` (the test of a scan of the list for the first such
+    /// entry, with any condition of its own): of each of `id`'s keys, its first entry is tested,
+    /// then where it does not match, the others that can match, in order up to the first that
+    /// matches or one not below the least found.
+    pub(crate) fn first(
+        &self,
+        id: &ParsedSeqId,
+        mut matches: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        // No entry: none, as a scan of an empty list finds (`id`'s keys are not hashed).
+        if self.firsts.is_empty() {
+            return None;
+        }
+        let mut least: Option<usize> = None;
+        Self::parts(id, |base, fields| {
+            self.first_under(base, || FieldWords::of(fields), &mut least, &mut matches);
+        });
+        least
+    }
+
+    /// Tests the entries of the key of base `base` whose fields beyond it have the words that
+    /// `words` gives ([`MatchIndex::first`]): its first entry where it is below `least`, and where
+    /// that does not match and the key has more, the entries of the keys with those fields that
+    /// a lookup reads ([`PartKeys::of`]) up to the first that matches, which becomes `least`, or
+    /// one not below `least`.
+    fn first_under(
+        &self,
+        base: &rustc_hash::FxHasher,
+        words: impl FnOnce() -> FieldWords,
+        least: &mut Option<usize>,
+        matches: &mut impl FnMut(usize) -> bool,
+    ) {
+        use std::hash::Hasher;
+        let Some(&first) = self.firsts.get(&Self::tag(base.finish())) else {
+            return;
+        };
+        let entry = (first & !Self::MORE) as usize;
+        // The key's other entries come after its first.
+        if least.is_some_and(|least| least <= entry) {
+            return;
+        }
+        if matches(entry) {
+            *least = Some(entry);
+        } else if first & Self::MORE != 0 {
+            for &key in PartKeys::of(base, words(), true).keys() {
+                self.others.walk(key, least, matches);
+            }
+        }
+    }
+
+    /// [`MatchIndex::add`] of the entry `entry` under `id`, then [`MatchIndex::first`] of `id`
+    /// while `entry` is the last entry, where `matches` holds for `entry` (a list whose entry
+    /// looks its own Seq-id up, which `compare` finds the same as itself): the least entry before
+    /// `entry` for which `matches` holds, else `entry` where `id` has a key, else `None` (an id
+    /// without a key, which `compare` finds the same as no id). One pass over `id`'s keys: their
+    /// values are hashed once for both; a key without entries takes `entry` as its first, with
+    /// none to test; a key with entries has its first tested and keeps `entry` after it, where a
+    /// key with fields that the lookup reads and the entry takes is probed once (its entries
+    /// tested, then `entry` added: the order of the keys does not change the least entry, and
+    /// `entry` matches).
+    pub(crate) fn add_first(
+        &mut self,
+        id: &ParsedSeqId,
+        entry: usize,
+        mut matches: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let MatchIndex { firsts, others } = self;
+        let mut least: Option<usize> = None;
+        let mut keyed = false;
+        let small = Self::small(entry);
+        Self::parts(id, |base, fields| {
+            keyed = true;
+            let Some(first) = Self::take_first(firsts, base, small) else {
+                return;
+            };
+            if least.is_none_or(|least| first < least) && matches(first) {
+                least = Some(first);
+            }
+            let words = FieldWords::of(fields);
+            let (lookup, own) = (
+                PartKeys::of(base, words, true),
+                PartKeys::of(base, words, false),
+            );
+            for &key in lookup.keys() {
+                if !own.keys().contains(&key) {
+                    others.walk(key, &mut least, &mut matches);
+                }
+            }
+            for &key in own.keys() {
+                let walk = lookup.keys().contains(&key);
+                others.walk_then_insert(key, small, walk, &mut least, &mut matches);
+            }
+        });
+        least.or(keyed.then_some(entry))
+    }
+
+    /// [`MatchIndex::first`] of `id`, and where it finds none, [`MatchIndex::add`] of the entry
+    /// `entry` (above every entry added) under `id`: one pass over `id`'s keys, whose values are
+    /// hashed once for both.
+    pub(crate) fn first_or_add(
+        &mut self,
+        id: &ParsedSeqId,
+        entry: usize,
+        mut matches: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let mut least: Option<usize> = None;
+        // An id's keys ([`match_key_values`]): a text Seq-id's of its accession and its name, one
+        // of the others.
+        let mut parts: [Option<(rustc_hash::FxHasher, FieldWords)>; 2] = [None, None];
+        let mut count = 0;
+        Self::parts(id, |base, fields| {
+            let words = FieldWords::of(fields);
+            self.first_under(base, || words, &mut least, &mut matches);
+            parts[count] = Some((base.clone(), words));
+            count += 1;
+        });
+        if least.is_none() {
+            let MatchIndex { firsts, others } = self;
+            let entry = Self::small(entry);
+            for (base, words) in parts.iter().flatten() {
+                Self::add_part(firsts, others, base, || *words, entry);
+            }
+        }
+        least
+    }
+}
+
+impl Chains {
+    /// The mark of a chain ([`Chains::chains`]) that is its key's one entry.
+    const ONE: u32 = 1 << 31;
+
+    /// Adds the entry `entry` under the key `key`.
+    fn insert(&mut self, key: u64, entry: u32) {
+        self.walk_then_insert(key, entry, false, &mut None, &mut |_| false);
+    }
+
+    /// Adds the entry `entry` under the key `key`, where `walk` holds after testing the key's
+    /// entries as [`Chains::walk`] does: one probe of the key for both.
+    fn walk_then_insert(
+        &mut self,
+        key: u64,
+        entry: u32,
+        walk: bool,
+        least: &mut Option<usize>,
+        matches: &mut impl FnMut(usize) -> bool,
+    ) {
+        let Chains { chains, nodes } = self;
+        match chains.entry(MatchIndex::tag(key)) {
+            std::collections::hash_map::Entry::Vacant(chain) => {
+                chain.insert(entry | Self::ONE);
+            }
+            std::collections::hash_map::Entry::Occupied(mut chain) => {
+                let chain = chain.get_mut();
+                if walk {
+                    Self::walk_chain(nodes, *chain, least, matches);
+                }
+                let node = MatchIndex::small(nodes.len() + 1) - 1;
+                if *chain & Self::ONE != 0 {
+                    // The key's one entry and `entry`: a ring of two nodes, `entry`'s the last.
+                    let first = *chain & !Self::ONE;
+                    if first == entry {
+                        return;
+                    }
+                    debug_assert!(first < entry, "entries are added in order");
+                    nodes.extend([(first, node + 1), (entry, node)]);
+                    *chain = node + 1;
+                } else {
+                    let at = *chain as usize;
+                    if nodes[at].0 == entry {
+                        return;
+                    }
+                    debug_assert!(nodes[at].0 < entry, "entries are added in order");
+                    nodes.push((entry, nodes[at].1));
+                    nodes[at].1 = node;
+                    *chain = node;
+                }
+            }
+        }
+    }
+
+    /// Tests the entries of the key `key` in order up to the first for which `matches` holds,
+    /// which becomes `least`, or one not below `least` ([`MatchIndex::first`]).
+    fn walk(&self, key: u64, least: &mut Option<usize>, matches: &mut impl FnMut(usize) -> bool) {
+        if let Some(&chain) = self.chains.get(&MatchIndex::tag(key)) {
+            Self::walk_chain(&self.nodes, chain, least, matches);
+        }
+    }
+
+    /// [`Chains::walk`] of the key whose chain is `chain` ([`Chains::chains`]).
+    fn walk_chain(
+        nodes: &[(u32, u32)],
+        chain: u32,
+        least: &mut Option<usize>,
+        matches: &mut impl FnMut(usize) -> bool,
+    ) {
+        if chain & Self::ONE != 0 {
+            let entry = (chain & !Self::ONE) as usize;
+            if least.is_none_or(|least| entry < least) && matches(entry) {
+                *least = Some(entry);
+            }
+            return;
+        }
+        let last = chain;
+        let mut node = nodes[last as usize].1;
+        loop {
+            let (entry, next) = nodes[node as usize];
+            let entry = entry as usize;
+            if least.is_some_and(|least| entry >= least) {
+                break;
+            }
+            if matches(entry) {
+                *least = Some(entry);
+                break;
+            }
+            if node == last {
+                break;
+            }
+            node = next;
         }
     }
 }

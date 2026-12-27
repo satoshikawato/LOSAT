@@ -1,0 +1,24 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastn] Overriding megablast BLAST DB indexed options
+ in saved strategy"
+    },
+    {
+      code 2,
+      message "BLAST query/options error: Failed to read search strategy"
+    },
+    {
+      code 2,
+      message "Please refer to the BLAST+ user manual."
+    }
+  }
+}

@@ -1,7 +1,7 @@
 // The words of a run that has not finished (RunStatus.vue). A run that prints the command line's help or version in place of a
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
-import type { AnyRunView, FormatJobView, LettersJobView } from '../application/coordinator';
+import type { AnyRunView, AppState, FormatJobView, LettersJobView } from '../application/coordinator';
 import { isTerminal, type RunStatus } from '../domain/run';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
@@ -35,19 +35,50 @@ export function tabWarning(printed: boolean, tool = false): string {
 }
 
 /**
- * What waits for the engine waits for (runs, the outputs made from runs' archives and the letters read from runs'
- * databases take it one at a time): the output being made (`Waiting for outfmt 5 of run 3`), the letters being read
- * (`Waiting for the sequences of run 3`), else the run that has it (`Waiting for run 3`); undefined when none has it.
+ * What waits for the engine waits for (runs, the outputs made from runs' archives, the letters read from runs' databases
+ * and the self-test take it one at a time): the self-test, the output being made (`Waiting for outfmt 5 of run 3`), or the
+ * alignments that the results screen shows of a run past its stored outfmt 0 (`Waiting for the alignments of run 3`,
+ * `FormatJobView.alignments`), the letters being read (`Waiting for the sequences of run 3`), else the run that has it
+ * (`Waiting for run 3`); undefined when none has it.
  */
 export function waitingFor(
   runs: readonly AnyRunView[],
   formats: readonly FormatJobView[] | undefined,
   letters: readonly LettersJobView[] | undefined,
+  selfTest?: AppState['selfTest'],
 ): string | undefined {
+  if (selfTest !== undefined) return 'Waiting for the self-test';
   const making = formats?.find((job) => job.startedAt !== undefined);
+  if (making?.alignments === true) return `Waiting for the alignments of run ${making.runNumber}`;
   if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
   const reading = letters?.find((job) => job.startedAt !== undefined);
   if (reading !== undefined) return `Waiting for the sequences of run ${reading.runNumber}`;
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
   return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
+}
+
+/**
+ * What `Make database` waits for (MakeDatabase.vue), else undefined ("Making the database…"): what has the engine
+ * (`waitingFor`) while the job's run is queued, and also from the press, before the job has a run, since a run asked for while
+ * anything has the engine is queued (`Coordinator.enqueueTool`). The job has its run from the step that queues it (`onQueued`),
+ * so what has the engine before is never its own run. Once its run has the engine, it waits for nothing.
+ */
+export function makeDatabaseWaiting(
+  job: { readonly runId?: string; readonly queued?: true },
+  app: Pick<AppState, 'runs' | 'formats' | 'letters' | 'selfTest'>,
+): string | undefined {
+  if (job.queued !== true && job.runId !== undefined) return undefined;
+  const words = waitingFor(app.runs, app.formats, app.letters, app.selfTest);
+  return job.queued === true ? (words ?? 'Waiting') : words;
+}
+
+/**
+ * What the alignments that the results screen makes of run `runId` past its stored outfmt 0 (`FormatJobView.alignments`)
+ * wait for while their job is in the queue (`waitingFor`; `Waiting` while nothing has the engine yet); undefined while
+ * the job has the engine, and when it is not asked.
+ */
+export function alignmentsWaiting(runId: string, app: Pick<AppState, 'runs' | 'formats' | 'letters' | 'selfTest'>): string | undefined {
+  const job = app.formats?.find((each) => each.alignments === true && each.runId === runId);
+  if (job === undefined || job.startedAt !== undefined) return undefined;
+  return waitingFor(app.runs, app.formats, app.letters, app.selfTest) ?? 'Waiting';
 }

@@ -49,6 +49,7 @@ use std::sync::atomic::AtomicU64;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::{x_few_subj, MAX_DBSEQ_LEN};
+use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
 
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
@@ -252,6 +253,14 @@ pub(super) struct ScanBatch<'a> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742 (the same at
     /// 910-912)
     pub(super) exact_ungapped: bool,
+    /// LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): the bound of the seeds of a table that is
+    /// not two-stage (the key is the whole word, `safe_k` letters) under the exact extension,
+    /// built once from the matrix (`ScanBatch::seed_bound_of`) and read through a reference, so that
+    /// the copy of these values for a subject with statistics of its own (`special_subject`) leaves its
+    /// table where it is; `None` with the switch off, with a two-stage table, with the
+    /// approximate extension, and with the trace lines or the debug window, which print each
+    /// extension's score (the debug counters count a rejected seed as a failed extension).
+    pub(super) seed_bound: Option<&'a SeedBound>,
     /// The words: the word size capped at 31 letters (`safe_k`, the na tables' word), the word and
     /// lookup word lengths (the two-stage table's, else `safe_k`), the scan step, the off-diagonal
     /// range, the window and whether it is a two-hit search, the size at which a batch of offset
@@ -316,8 +325,38 @@ pub(super) struct SpecialFinders<'a> {
 }
 
 impl<'a> ScanBatch<'a> {
-    /// The word finder's values of `batch` with its lookup tables `tables`.
-    pub(super) fn new(batch: &'a PrelimBatch<'a>, tables: &'a LookupTables) -> Self {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
+    /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
+    fn exact_ungapped_of(batch: &PrelimBatch<'_>, word_length: usize) -> bool {
+        batch.matrix_only || word_length < 11
+    }
+
+    /// No NCBI counterpart: `ScanBatch::seed_bound` of `batch` with its lookup tables `tables`, for
+    /// the caller of `new` to hold.
+    pub(super) fn seed_bound_of(
+        batch: &PrelimBatch<'_>,
+        tables: &LookupTables,
+    ) -> Option<SeedBound> {
+        let safe_k = batch.effective_word_size.min(31);
+        if tables.two_stage_lookup.is_none()
+            && Self::exact_ungapped_of(batch, safe_k)
+            && !batch.blastn_trace_enabled
+            && batch.debug_window.is_none()
+            && x_ungap_count::seed_bound_on()
+        {
+            SeedBound::new(safe_k, batch.score_matrix)
+        } else {
+            None
+        }
+    }
+
+    /// The word finder's values of `batch` with its lookup tables `tables` and its bound of the
+    /// seeds (`seed_bound_of`).
+    pub(super) fn new(
+        batch: &'a PrelimBatch<'a>,
+        tables: &'a LookupTables,
+        seed_bound: Option<&'a SeedBound>,
+    ) -> Self {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_nalookup.h:131-156
         let two_stage_lookup_ref = tables.two_stage_lookup.as_ref();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
@@ -333,7 +372,7 @@ impl<'a> ScanBatch<'a> {
         let window_size = batch.window_size;
         let two_hits = window_size > 0;
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
-        let exact_ungapped = batch.matrix_only || word_length < 11;
+        let exact_ungapped = Self::exact_ungapped_of(batch, word_length);
         ScanBatch {
             batch,
             two_stage_lookup_ref,
@@ -350,6 +389,7 @@ impl<'a> ScanBatch<'a> {
             score_matrix: batch.score_matrix,
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
+            seed_bound,
             safe_k,
             word_length,
             lut_word_length,
@@ -602,18 +642,20 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // through `pair_extend::extend_offset_pairs`, for a two-stage table,
         // `na_scan::scan_na_lookup` for the other tables) skip the walk of
         // a bucket whose cells all lie below the level bound, unless diagnostics print what
-        // they read.
+        // they read (the walk is what they print). It has no rule of its own, so it is not
+        // recorded (`LOSAT_X_REACH`): the diagonal array (`use_array_indexing`, NCBI's other
+        // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
+        // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
-        // The sides are recorded only when LOSAT_X_REACH is set (`xreach::recording`, one test for
-        // the two marks of every chunk).
-        if crate::utils::xreach::recording() && diag_hash.x_lv_on() {
-            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV", !use_array_indexing && x_lv_ref);
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
-            // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read
-            // the memo (the strips stage of dc-megablast records its own side).
-            if x_diag_lv::lv2_on() {
-                crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
-            }
+        if crate::utils::xstats::on() && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
+        }
+        // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
+        // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo (the
+        // strips stage of dc-megablast records its own side). Recorded only when LOSAT_X_REACH is
+        // set (`xreach::recording`, one test for every chunk).
+        if crate::utils::xreach::recording() && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
+            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
         }
         if use_array_indexing {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-149
@@ -792,6 +834,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
+                    seed_bound: scan.seed_bound,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,
@@ -953,7 +996,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
     // query group tasks (LOSAT_X_QGROUPPAR), and counted
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_counts, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         ungapped_hits,
         batch.query_contexts,
         batch.x_qgroup_batch,
@@ -992,7 +1035,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     prelim_hsp_list::gapped_hsp_list(
         &gapped,
         &prelim_hsp_list::GappedDrive {
-            x_counts: &x_counts,
+            x_census: &x_census,
             x_order: &x_order,
             gapped_start_time,
         },

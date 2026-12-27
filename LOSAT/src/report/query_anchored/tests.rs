@@ -1459,6 +1459,39 @@ fn per_hsp_and_per_row_entries_keep_dev_sizes() {
     assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
 }
 
+// A row of one residue maps every mask position that meets it to its one column on either strand
+// (`LocRow::of_ends`'s doc): as the row of the list and as the other row of a matching Seq-id. The
+// minus strand is set by hand, as equal ends cannot say it (NCBI's `IsPositiveStrand` is false for
+// the minus-strand row of an HSP of one residue; line RG-KB item bf-minus-loc, review round 2 LOW-B).
+#[test]
+fn a_one_residue_row_holds_the_same_masks_on_either_strand() {
+    let residue = |_: usize| true;
+    let row = |position: u64, plus: bool| LocRow {
+        letters: &b"A"[..],
+        residue,
+        seq_range: (position, position),
+        plus,
+        width: 1,
+    };
+    let mut masks = HspMasks::default();
+    for plus in [true, false] {
+        for (from, to, held) in [
+            (59, 59, true),
+            (55, 70, true),
+            (58, 58, false),
+            (60, 60, false),
+        ] {
+            let want = held.then(|| vec![(0, 0, 0)]);
+            masks.set_row(1, 0, row(59, plus), Some(row(10, true)), [(from, to, 0)]);
+            let own = masks.row(1).map(|(list, _)| list.to_vec());
+            assert_eq!(own, want, "plus {plus}, own row, {from}..={to}");
+            masks.set_row(0, 0, row(10, true), Some(row(59, plus)), [(from, to, 0)]);
+            let other = masks.row(0).map(|(list, _)| list.to_vec());
+            assert_eq!(other, want, "plus {plus}, other row, {from}..={to}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
 // `x_FillLocList`'s row for a mask (`HspMasks::set_row`): the first row, 0 then 1, whose id
 // matches the mask's (the other row is given where the two rows' ids match) and whose range meets
@@ -1675,8 +1708,10 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         title: b"q",
         length: 8,
         letters: b"ACGTACGT",
+        source: None,
     };
-    let bioseq = crate::report::shown_bioseq::FoundBioseq::of_generated(record, false);
+    let bioseq =
+        crate::report::shown_bioseq::FoundBioseq::of_generated(record, false).expect("titles made");
     assert!(subject_is_query_record(
         apart,
         subject,
@@ -1708,6 +1743,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
             title: b"t",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         })
     };
     let mut own_ids = FoundShown::default();
@@ -2239,4 +2275,50 @@ fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
             .collect();
         assert_eq!(read, expected, "{query_offset} {subject_offset}");
     }
+}
+
+// The query's row where the query repeats the Seq-id of an earlier, longer record: the query's
+// record holds its own interval of that record's Bioseq, and the positions past it (of the subject
+// that is the same Bioseq, `Hsps::set_query_bioseq`) are read from the Bioseq that the scope finds
+// for that subject. Without such a subject the row ends with the query's letters.
+#[test]
+fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
+    struct Repeat;
+    impl ReportSequences for Repeat {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx == 1
+        }
+        fn query_letters(&self, _q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
+            out.extend(b"MKV".iter().take(to as usize + 1).skip(from as usize));
+        }
+        fn subject_letters(&self, _: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+            assert_eq!(s_idx, 1);
+            out.extend(b"MKVLA".iter().take(to as usize + 1).skip(from as usize));
+        }
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+        fn query_seq_id(&self, _q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+            unreachable!("no label is read")
+        }
+        fn subject_seq_id(&self, _s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+            unreachable!("no label is read")
+        }
+    }
+    let row = |own: Option<u32>, from: u64, to: u64| {
+        let mut hsps = Hsps::default();
+        if let Some(own) = own {
+            hsps.set_query_bioseq(own);
+        }
+        let mut of_query = OfQuery::new(&Repeat, 0);
+        of_query.set_query_bioseq(&hsps);
+        let mut out = b"row ".to_vec();
+        of_query.letters(SeqKey::Query, from, to, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(row(Some(1), 0, 2), "row MKV");
+    assert_eq!(row(Some(1), 1, 4), "row KVLA");
+    assert_eq!(row(Some(1), 3, 4), "row LA");
+    assert_eq!(row(None, 1, 4), "row KV");
 }

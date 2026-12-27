@@ -151,6 +151,52 @@ export interface HspRecord {
   readonly out0_subject: readonly [number, number] | null;
   /** 1-based PSI-BLAST iteration round number, present for multi-round `psiblast` searches. */
   readonly round?: number;
+  /** psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose result holds the HSP. */
+  readonly occurrence?: number;
+  /** With `occurrence`: the 1-based query positions of every occurrence of the pattern, as outfmt 0 writes them. */
+  readonly occurrences?: readonly number[];
+}
+
+/**
+ * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
+ * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
+ * records (and pattern occurrence of psiblast's PHI-BLAST round), in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
+ * null for a subject for which NCBI's table has no row. One case is not NCBI's (§8): with `-sorthits` 1 to 4, copies of one
+ * record (`-db` with the record in two databases) that only the sort brings next to each other keep a row each, where NCBI
+ * joins them into one row.
+ */
+export interface SubjectScores {
+  /** The numbers of the HSP records of the subject (`HspRecord`). */
+  readonly q_idx: number;
+  readonly s_idx: number;
+  readonly round?: number;
+  /**
+   * psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose description table the row is in
+   * (outfmt 0 has a table per occurrence); the values are those of the subject's HSPs in that occurrence.
+   */
+  readonly occurrence?: number;
+  /** The highest bit score of the subject's HSPs. */
+  readonly max_score: number | null;
+  /** The sum of their bit scores. */
+  readonly total_score: number | null;
+  /**
+   * The part of the query that they cover together, in percent. Also null, alone, for a query without letters (psiblast's
+   * PHI-BLAST results under a record of length 0): `text` has `N/A`, as NCBI's tabular writes its qcovs without `-query_loc`.
+   */
+  readonly query_cover: number | null;
+  /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */
+  readonly e_value: number | null;
+  readonly percent_identity: number | null;
+  readonly text: SubjectScoresText | null;
+}
+
+/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover (`N/A` for a query without letters). */
+export interface SubjectScoresText {
+  readonly max_score: string;
+  readonly total_score: string;
+  readonly query_cover: string;
+  readonly e_value: string;
+  readonly percent_identity: string;
 }
 
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';

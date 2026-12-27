@@ -1,17 +1,15 @@
 // Coordinates of records and HSPs (design §11.3, plan §5.7): the one place that turns the
-// coordinates of an HSP record into intervals of the original record, with their strand, and
-// that applies flanks and the record's ends. The HSP record's coordinates are those that
-// outfmt 6 writes (docs/web/abi_v2.md §8): 1-based, both ends included, start > end on the
-// minus strand, in the letters of the record: the nucleotides of a translated sequence (the
-// BLASTX query, the TBLASTN subject, both of TBLASTX; docs/web/results_columns.md), so a frame
-// changes no coordinate here. Nothing here computes a BLAST value. Drawing transforms (the dot
-// plot's view, plot-geometry.ts) stay with the drawing; no other module turns an HSP's start and
-// end into an interval or a strand (`orientation` of result-index.ts and `subjectSpan` of
-// hsp-table.ts ask here).
-import type { InputRole, ProgramId, SequenceKind } from 'losat/domain';
-
-/** How an HSP runs along a sequence; unknown where the record does not say (a BLASTN HSP of one letter). */
-export type Strand = 'plus' | 'minus' | 'unknown';
+// coordinates of an HSP record into intervals of the original record, with their strand (`strandOf`
+// of hsp-table.ts, which the results' views also ask), and that applies flanks and the record's
+// ends. The HSP record's coordinates are those that outfmt 6 writes (docs/web/abi_v2.md §8):
+// 1-based, both ends included, start > end on the minus strand, in the letters of the record: the
+// nucleotides of a translated sequence (the BLASTX query, the TBLASTN subject, both of TBLASTX;
+// docs/web/results_columns.md), so a frame changes no coordinate here. Nothing here computes a
+// BLAST value. Drawing transforms (the dot plot's view, plot-geometry.ts) stay with the drawing.
+// Only the FASTA files of hits use these intervals, so this module loads with their writing, on
+// the first Download (application/sequence-writing.ts).
+import type { InputRole, SequenceKind } from 'losat/domain';
+import { strandOf, type Strand } from './hsp-table';
 
 /** An interval of a record: 1-based positions, both ends included, `from` <= `to`, on the record's forward strand. */
 export interface Interval {
@@ -42,25 +40,6 @@ export const intervalText = (interval: Interval): string => `${interval.from}-${
 /** The positions of an HSP record on one sequence, the smaller first; the strand is dropped. */
 export function interval(start: number, end: number): Interval {
   return start <= end ? { from: start, to: end } : { from: end, to: start };
-}
-
-/**
- * Whether the program translates the sequences of this kind, so that its HSP records' frames
- * mean something: the nucleotide sequences of every program but BLASTN (docs/web/results_columns.md
- * "Frames"). The engine's BLASTP records carry frame 1 for both sequences, which is not a frame.
- */
-export const translates = (program: ProgramId, kind: SequenceKind): boolean => kind === 'nucleotide' && program !== 'blastn';
-
-/**
- * The strand of an HSP on a sequence: the coordinates tell it (start > end is the minus strand);
- * for one letter (start = end) the frame's sign tells it, and a protein runs forward. A BLASTN
- * HSP of one letter has neither, so its strand is unknown from the record (only the `Strand=`
- * line of its outfmt 0 section shows it). A frame of 0, null or undefined is no frame.
- */
-export function strandOf(start: number, end: number, frame: number | null | undefined, kind: SequenceKind): Strand {
-  if (start !== end) return start < end ? 'plus' : 'minus';
-  if (frame !== undefined && frame !== null && frame !== 0) return frame > 0 ? 'plus' : 'minus';
-  return kind === 'protein' ? 'plus' : 'unknown';
 }
 
 /** The span of an HSP on one sequence from its record's coordinates. */

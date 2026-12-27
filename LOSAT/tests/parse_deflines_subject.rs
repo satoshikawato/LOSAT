@@ -2,15 +2,22 @@
 //! object manager would show as another sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 12),
 //! on a whole run of the binary of each search program.
 //!
-//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
-//! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and a subject's accession without a version is one sequence with the
-//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id. Of
+//! two subjects with one id without an accession it shows the earlier record for both (its id,
+//! title, length and letters); of one accession given twice as the same `gb` or `emb` Seq-id
+//! (`gb|X.1|` twice) it reads the first's letters for the second and shows the second's title and
+//! length for both; in both cases it stops with an error instead (exit status 3) where
+//! the earlier record is shorter. Other pairs of one accession differ again
+//! (`believed::subject_pair_reason`). A subject with the id of a query is shown with the query's
+//! title, and a subject's accession without a version is one sequence with the query's version of
+//! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
 //! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
 //! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
+//!
+//! The last test is of two queries with one id: the order of the messages of the second.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -324,26 +331,69 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
     }
 }
 
+// NCBI reads `-subject` into a scope without a data loader, so a subject `gnl|BL_ORD_ID|n` names
+// no sequence of a database or of the subject set: its reports show the title's first word in its
+// place and keep the id among `sall*` (NCBI BLAST+ 2.17.0, probe of 2026-12-23; the rows
+// `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named is still refused, in every run:
+// with `-db` NCBI's database loader finds it as the database's sequence n; how NCBI reads one
+// beside `-subject`, as here, is not compared.
 #[test]
-fn a_subject_named_as_a_database_ordinal_is_refused() {
+fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "ordinal",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["gnl|BL_ORD_ID|7 s1 x"],
+            "6 sseqid sallseqid sacc saccver",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(!stdout.is_empty(), "{program}: no hit");
+        for line in stdout.lines() {
+            assert_eq!(line, "s1\tgnl|BL_ORD_ID|7\ts1\ts1", "{program}");
+        }
+    }
     refused(
-        "ordinal",
-        &["q1 a"],
-        &["gnl|BL_ORD_ID|7 x"],
+        "ordinal-query",
+        &["gnl|BL_ORD_ID|7 a"],
+        &["s1 x"],
         "6",
-        "the subject Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
+        "the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
     );
 }
 
+// Line RG-XT unit U11: every program writes a subject whose first word has a range into the
+// archive with its generated id and the Seq-hist alignment to the defline's id, as NCBI BLAST+
+// 2.17.0 does (`CFastaReader::xCreateAlignment`; the bytes: rows `db.pd.*.range.s.11` of
+// tests/db_search_manifest); LOSAT refused it before.
 #[test]
-fn a_subject_with_a_range_in_the_archive_is_refused() {
-    refused(
-        "range",
-        &["q1 a"],
-        &["s1:20-50 x"],
-        "11",
-        "a subject Seq-id with a range under -parse_deflines in the BLAST archive",
-    );
+fn a_subject_with_a_range_is_written_in_the_archive() {
+    for &(program, query_letters, subject_letters) in &PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "range",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["s1:20-50 x"],
+            "11",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        let text: String = String::from_utf8_lossy(&stdout)
+            .split_whitespace()
+            .collect();
+        assert!(
+            text.contains(
+                "hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr\"Subject_1\",\
+                 localstr\"s1\"},starts{0,19},lens{31}}}}}"
+            ),
+            "{program}: {text}"
+        );
+    }
 }
 
 // DECISIONS 15, 19: outfmt 6 of the programs whose NCBI reports do not change; the rows of this
@@ -1244,12 +1294,12 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
 }
 
 /// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
-/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
-/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
-/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
-/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+/// whose letters differ from the query's inside the HSP: NCBI writes the batch's report, then
+/// `ComputePssmForNextPsiBlastIteration` reads the found query's letters from the scope for the
+/// saved PSSM (`deltablast_app.cpp:353-398`). LOSAT writes the same report and saves the same PSSM
+/// (NCBI 2.17.0's bytes of row db.x7.dl.save.sub).
 #[test]
-fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+fn deltablast_save_last_pssm_reads_the_found_querys_letters() {
     let dir = temp_dir("deltablast_save_last_pssm_x7");
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let pssm_path = dir.path().join("out.pssm");
@@ -1271,19 +1321,16 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
         ])
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let frozen =
+        |name: &str| std::fs::read(tests_dir.join("fixtures/db_search").join(name)).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
-    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
-    assert!(
-        stderr.contains(
-            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
-        ),
-        "unexpected stderr: {stderr}"
-    );
-    assert!(
-        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
-        "round-1 CDD PSSM should have been written before the batch's reports"
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(output.stdout, frozen("db.x7.dl.save.sub.out"));
+    assert_eq!(output.stdout, b"anything\tQuery_1\t8.31e-63\n");
+    assert!(output.stderr.is_empty(), "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read(&pssm_path).unwrap(),
+        frozen("db.x7.dl.save.sub.pssm")
     );
 }
 
@@ -1419,5 +1466,89 @@ fn lower_case_of_a_kept_found_subject_under_subject_loc_is_kept_at_the_searched_
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1027-1054
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
+/// The messages of a query that repeats an earlier query's id with more letters, in the order of
+/// NCBI BLAST+ 2.17.0 (`ncbi`: its words, `{read}` for the message of the read past the earlier
+/// record's end; probe of 2026-12-26, the same with `-db`): in the warning of outfmt 6 and in the
+/// `Iteration_message` of outfmt 5.
+#[test]
+fn the_messages_of_a_query_read_past_its_earlier_record_are_in_ncbi_s_order() {
+    let not_computed = "Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options";
+    let reset = "Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0";
+    let protein = "MKVLAAGIVGLLLAQWERTYHKDENPSTCWFGRRKLMDEVQ";
+    let nucleotides = "ATGAAAGTTCTGGCGGCGGGTATTGTGGGTCTGCTGCTGGCGCAGTGGGAACGTACC";
+    let identity: &[&str] = &["-matrix", "IDENTITY"];
+    let twice = |letters: &str| format!(">q1 a\n{letters}\n>q1 b\n{letters}{letters}\n");
+    let unknown = twice(&"X".repeat(30));
+    let valid = twice(protein);
+    let mixed = format!("{valid}>q4\n{}\n", "X".repeat(30));
+    let translated = twice(&"N".repeat(30));
+    // A batch that is not searched; IDENTITY's reset with a batch of valid queries, with a query
+    // of X beside them, and with a batch that is not searched.
+    let not_searched = format!("{not_computed} {{read}}");
+    let around = format!("{{read}} {reset} {{read}}");
+    let before = format!("{{read}} {reset}");
+    let after = format!("{reset} {{read}}");
+    let dir = temp_dir("message-order");
+    for (name, program, queries, end, options, ncbi) in [
+        ("n", "blastx", &translated, 30, &[][..], &not_searched),
+        ("n", "tblastx", &translated, 30, &[][..], &not_searched),
+        ("valid", "blastp", &valid, 41, identity, &around),
+        ("mixed", "blastp", &mixed, 41, identity, &before),
+        ("x", "blastp", &unknown, 30, identity, &after),
+        ("valid", "tblastn", &valid, 41, identity, &around),
+        ("mixed", "tblastn", &mixed, 41, identity, &before),
+        ("x", "tblastn", &unknown, 30, identity, &after),
+    ] {
+        let case = format!("{program}.{name}");
+        let letters = match program {
+            "tblastn" | "tblastx" => nucleotides,
+            _ => protein,
+        };
+        let (query, subject) = (dir.join(format!("{case}.q")), dir.join(format!("{case}.s")));
+        std::fs::write(&query, queries).unwrap();
+        std::fs::write(&subject, format!(">s1 s\n{letters}\n")).unwrap();
+        let read = format!("CSeqVector_CI: cannot locate segment at {end}");
+        let messages = ncbi.replace("{read}", &read);
+        let search = |outfmt: &str| {
+            let output = losat()
+                .arg(program)
+                .arg("-query")
+                .arg(&query)
+                .arg("-subject")
+                .arg(&subject)
+                .args(["-parse_deflines", "-num_threads", "1", "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{case} outfmt {outfmt}: {stderr}");
+            (String::from_utf8(output.stdout).unwrap(), stderr)
+        };
+        // The second query's line; NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+        let (_, stderr) = search("6");
+        assert_eq!(
+            stderr.lines().nth(1),
+            Some(&*losat::wording::losat_text(&format!(
+                "Warning: [{program}] q1 a: {messages} "
+            ))),
+            "{case} outfmt 6"
+        );
+        let (stdout, _) = search("5");
+        assert_eq!(
+            stdout
+                .lines()
+                .filter(|line| line.contains("<Iteration_message>"))
+                .nth(1)
+                .map(str::trim_start),
+            Some(&*losat::wording::losat_text(&format!(
+                "<Iteration_message>q1 a:  q1 a: {messages}  No hits found</Iteration_message>"
+            ))),
+            "{case} outfmt 5"
+        );
     }
 }

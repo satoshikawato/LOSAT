@@ -275,6 +275,50 @@ mod par_tests {
         Ok(())
     }
 
+    /// A job's redo of the kept match `entry` (`run_match` on `cases`): its heap test answered
+    /// from `heaps` with the query's `before` matches still to be replayed ahead of it
+    /// (`x_sw_heap_test`), `Known(true)` where deferred, and a FALSE for certain kept in
+    /// `sw_false`. The windows' jobs run it with the heaps of the window's start, a redo at the
+    /// replay with the replay's heaps and `before` 0.
+    fn job_match(
+        cases: &[Vec<Case>],
+        lists: &[Option<BlastpHitList>],
+        heaps: &[BlastCompoHeap],
+        entry: SwC0Entry,
+        before: usize,
+    ) -> par::TestComputed {
+        let SwC0Kind::Kept { position } = entry.kind else {
+            unreachable!("only kept entries are redone")
+        };
+        let local_match = local_match_of(lists, entry.q_idx, position);
+        let mut deferred = None;
+        let mut sw_false = None;
+        let result = eval_case(
+            cases[entry.q_idx][position],
+            local_match.oid,
+            entry.q_idx,
+            &mut |ev, sc| {
+                let inserts = x_sw_heap_test(
+                    &heaps[entry.q_idx],
+                    before,
+                    (ev, sc, local_match.oid),
+                    &mut deferred,
+                );
+                if deferred.is_some() {
+                    SwHeapAnswer::Known(true)
+                } else {
+                    sw_false = (!inserts).then_some((ev, sc));
+                    SwHeapAnswer::Known(inserts)
+                }
+            },
+        );
+        par::TestComputed {
+            result,
+            deferred,
+            sw_false,
+        }
+    }
+
     fn heap_snapshot(heaps: &[BlastCompoHeap], limit: usize) -> Vec<Vec<(u32, i32, u64)>> {
         let mut copy = heaps.to_vec();
         fill_results_from_compo_heaps(limit, &mut copy)
@@ -298,7 +342,8 @@ mod par_tests {
     // Randomized stress test: compares `sw_c0_run_windows` against `one_thread_model` across 1,500
     // random multi-batch searches with interleaved OID order, non-monotone preliminary E-values,
     // excluded marks, speculative deferred heap tests (turned vs kept), failures, endless redos,
-    // and tiny window/at-risk limits.
+    // tiny window/at-risk limits, and NaN E-values, whose matches the replay redoes where an
+    // answer of the window's start does not hold (`redos`).
     #[test]
     fn c0_windows_match_one_thread_model_on_random_interleaved_searches() {
         let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
@@ -307,6 +352,7 @@ mod par_tests {
         let first_round = [1e-30, 1e-5, ECUTOFF, 0.004, 0.01, 0.5, 2.0];
         let (mut turned, mut continued, mut ended) = (0usize, 0usize, 0usize);
         let (mut batch_failures, mut endless, mut clean) = (0usize, 0usize, 0usize);
+        let mut redos = 0usize;
         let notes = FetchNotes::none();
 
         for run in 0..1500 {
@@ -353,10 +399,13 @@ mod par_tests {
                             30 if run % 4 == 0 => Kind::Endless,
                             _ => Kind::Kept,
                         };
-                        let final_evalue = match final_rng.below(first_round.len() + 2) {
+                        // A NaN E-value can make a window's answers wrong at their replay,
+                        // where they are asked again and the match redone.
+                        let final_evalue = match final_rng.below(first_round.len() + 3) {
                             pick if pick < first_round.len() => first_round[pick],
                             pick if pick == first_round.len() => first_evalue * 3.0,
-                            _ => first_evalue / 7.0,
+                            pick if pick == first_round.len() + 1 => first_evalue / 7.0,
+                            _ => f64::NAN,
                         };
                         let final_score = first_score - 3 + final_rng.below(7) as i32;
                         q_cases.push(Case {
@@ -413,26 +462,13 @@ mod par_tests {
                         .jobs
                         .iter()
                         .map(|&at| {
-                            let entry = window.entries[at];
-                            let SwC0Kind::Kept { position } = entry.kind else {
-                                unreachable!()
-                            };
-                            let local_match = local_match_of(lists, entry.q_idx, position);
-                            let case = cases[entry.q_idx][position];
-                            let mut deferred = None;
-                            let result =
-                                eval_case(case, local_match.oid, entry.q_idx, &mut |ev, sc| {
-                                    let ins = x_sw_heap_test(
-                                        &heaps[entry.q_idx],
-                                        window.before[at],
-                                        (ev, sc, local_match.oid),
-                                        &mut deferred,
-                                    );
-                                    SwHeapAnswer::Known(if deferred.is_some() { true } else { ins })
-                                });
-                            par::TestComputed { result, deferred }
+                            job_match(&cases, lists, heaps, window.entries[at], window.before[at])
                         })
                         .collect()
+                },
+                &mut |lists, heaps, entry| {
+                    redos += 1;
+                    job_match(&cases, lists, heaps, entry, 0)
                 },
             );
             let mut model_heaps: Vec<BlastCompoHeap> = (0..queries)
@@ -474,8 +510,97 @@ mod par_tests {
                 && endless > 20
                 && turned > 100
                 && continued > 100
-                && ended > 50,
-            "clean={clean} fail={batch_failures} endless={endless} turned={turned} cont={continued} ended={ended}"
+                && ended > 50
+                && redos > 40,
+            "clean={clean} fail={batch_failures} endless={endless} turned={turned} cont={continued} ended={ended} redos={redos}"
+        );
+    }
+
+    // A NaN E-value turns two answers of a window's start (review 1, S2). One query, heap
+    // threshold 1, windows of up to 4 matches with an at-risk cap of 1: window 1 holds m0 alone
+    // (the heap's fill deficit), window 2 m1, m2 and m3. m1 inserts (NaN, 50), which replaces m0's
+    // root (the comparison falls to the scores) and leaves the heap not filled to its cutoff. m2's
+    // heap test (0.6, 60) was FALSE for certain at window 2's start (root m0, 1e-5) and is TRUE at
+    // its replay (root m1, score 60 above 50): the replay redoes m2, which inserts (0.3, 60). m3
+    // (preliminary 1.0) was left out at window 2's start (the early termination test true on the
+    // heap that m0 filled) and its test is false at its replay: the replay redoes m3, whose heap
+    // test (0.4, 70) is FALSE on root m2. The heap is the one-thread loop's (m2). The replay before
+    // the redo stopped at m3 (`unreachable!`); a replay that kept m2's FALSE would redo m3 with
+    // TRUE (root m1) and end with m3.
+    #[test]
+    fn a_nan_evalue_makes_the_replay_redo_a_false_for_certain_and_a_match_left_out() {
+        let kept = |first_evalue, first_score, final_evalue| Case {
+            first_evalue,
+            first_score,
+            final_evalue,
+            final_score: first_score,
+            kind: Kind::Kept,
+        };
+        let cases = vec![vec![
+            kept(1e-20, 40, 1e-5),
+            kept(1e-20, 50, f64::NAN),
+            kept(0.6, 60, 0.3),
+            kept(0.4, 70, 0.2),
+        ]];
+        let lists = vec![make_hit_list(
+            [1e-30, 1e-30, 1e-30, 1.0]
+                .into_iter()
+                .enumerate()
+                .map(|(oid, evalue)| make_hsp_list(oid as u32, 0, evalue, false))
+                .collect(),
+        )];
+        let batches = [0..1];
+        let limits = par::TestWindowLimits {
+            matches: 4,
+            at_risk: 1,
+        };
+        let mut heaps = vec![BlastCompoHeap::new(1, ECUTOFF)];
+        let mut lists_copy = lists.clone();
+        let mut compact: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
+        let mut redone = Vec::new();
+        let counts = par::test_run_windows(
+            &mut lists_copy,
+            &mut compact,
+            &mut heaps,
+            &batches,
+            &[],
+            None,
+            &FetchNotes::none(),
+            limits,
+            false,
+            &mut |lists, heaps, window: &par::TestWindow| {
+                window
+                    .jobs
+                    .iter()
+                    .map(|&at| {
+                        job_match(&cases, lists, heaps, window.entries[at], window.before[at])
+                    })
+                    .collect()
+            },
+            &mut |lists, heaps, entry| {
+                redone.push(entry.ordinal);
+                job_match(&cases, lists, heaps, entry, 0)
+            },
+        )
+        .expect("the windows replay without error");
+        let mut model_heaps = vec![BlastCompoHeap::new(1, ECUTOFF)];
+        one_thread_model(&lists, &cases, &mut model_heaps, &batches, &[], None)
+            .expect("the one-thread loop runs without error");
+        assert_eq!(
+            heap_snapshot(&heaps, 1),
+            heap_snapshot(&model_heaps, 1),
+            "the heap differs from the one-thread loop's"
+        );
+        assert_eq!(heap_snapshot(&heaps, 1), [vec![(2, 60, 0.3f64.to_bits())]]);
+        assert_eq!(redone, [2, 3], "m2 and m3 are redone at their replay");
+        assert_eq!(
+            (counts.windows, counts.jobs, counts.skipped + counts.wasted),
+            (2, 3, 0)
+        );
+        assert_eq!(
+            (counts.turned, counts.continued),
+            (0, 1),
+            "m2's redo defers"
         );
     }
 

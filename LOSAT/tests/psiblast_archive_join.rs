@@ -1,6 +1,6 @@
 //! `LOSAT_X_PSIARCH` (`BlastpApp::search_cuts` and `BlastpArgs::archive_joins`,
 //! `src/algorithm/blastp/args.rs`) through the library API (`run_collect`) and the grouping that
-//! the Web adapter reads (`web_adapter::psiblast_search_cuts`). With the switch on (the default),
+//! the Web adapter reads (`web_adapter::search_groups`). With the switch on (the default),
 //! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
 //! round's PSSM joins that format's search, which keeps the lists before the cut for it
 //! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no PSSM file,
@@ -8,7 +8,7 @@
 //! formatting options whose handler warnings differ by format, as the archive saves those of
 //! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
 //! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::archive_rerun`,
+//! differ from the shared search, and runs alone from there (`api::alone`,
 //! `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
@@ -28,7 +28,7 @@ use std::process::Command;
 use losat::api::{
     read_fasta, read_inputs, run, run_collect, validate, Inputs, Outcome, Program, Role, Search,
 };
-use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
+use losat::web_adapter::{search_groups, try_parse_cli, Commands};
 
 mod reach_support;
 mod temp_support;
@@ -63,7 +63,7 @@ const CASE_OPTIONS: [(&[&str], &[&[&str]]); 4] = [
     (&["-sorthsps", "1"], &[&["4", "6", "11"]]),
 ];
 const ITERATIONS: [&str; 3] = ["1", "2", "3"];
-/// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
+/// The options whose grouping each child writes, with `CUT_LISTS` (`groups<o>-<n>`).
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: outfmt 6 and the archive at one round and at three, where the rule
@@ -118,9 +118,10 @@ struct Rounds {
     /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
     /// says "may differ").
     reach: (bool, bool),
-    /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
-    /// before it at every round, which writes it of the report's reads (the path of dev): each
-    /// format is compared with a call of that format alone, not with `=0`.
+    /// Each format is compared with a call of that format alone, not with `LOSAT_X_PSIARCH=0`:
+    /// there the archive shares the search of the organism report (outfmt 18) before it at every
+    /// round, which writes it of the report's reads, and a format after the archive (outfmt 6 or 0)
+    /// has a search of its own whose call alone may search another PSSM than the archive's.
     own_shares: bool,
     /// The options of the PSSM files (`-out_pssm`, `-out_ascii_pssm`), each given a file in the
     /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
@@ -188,10 +189,10 @@ const TAXIDS: Rounds = Rounds {
 /// round a run of the archive alone posts the warning of the UTF8String once, at the second query,
 /// where its Seq-align reads OID 0 (as NCBI BLAST+ 2.17.0's `-outfmt 11` does), while NCBI's
 /// prefetch of outfmt 6 reads OID 0's header for that id at the first query already and posts it
-/// there. The joined search must not let that read of the first format (muted for the archive)
-/// take the post from the archive. LOSAT's psiblast does not post that warning at the first query
-/// yet, so these cases pass also without such a guard; they turn red if the first format's read
-/// comes to post it there and the archive then loses its own.
+/// there, as LOSAT's psiblast does too. The joined search must not let that read of the first
+/// format (muted for the archive) take the post from the archive: the archive keeps its own once
+/// (`SeqDb::take_archive_utf8_post`), and these cases turn red where the first format's read takes
+/// it and the archive loses its own.
 const UTF8_LATER: Rounds = Rounds {
     database: Some("tests/db_search/t5/pdo_none tests/db_search/t5/pds"),
     query: &[
@@ -252,7 +253,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 48] = [
+const ROUNDS: [Rounds; 51] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -537,14 +538,37 @@ const ROUNDS: [Rounds; 48] = [
         formats: &["18", "11"],
         ..TAXIDS
     },
-    // Unchanged: the archive before the organism report (the search reads as its own run does),
-    // and one round (no PSSM after it).
+    // Each format after the archive as its call alone: the organism report rides the archive's
+    // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
+    // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
+    // (psiblast [11,18], line PSIR).
     Rounds {
         name: "organisms_after_archive",
         formats: &["11", "18"],
+        envs: &["pf0", "pf1000", "plain"],
         reach: (false, false),
+        own_shares: true,
         ..WEAK
     },
+    Rounds {
+        name: "table_after_archive",
+        formats: &["11", "6"],
+        envs: &["pf0", "pf1000", "plain"],
+        reach: (false, false),
+        own_shares: true,
+        ..WEAK
+    },
+    // The pairwise report after the archive, in a search of its own: its call alone reads the PSSM
+    // of round 1 without a refusal (`HELD_ID` at pf0), and so does it in the call.
+    Rounds {
+        name: "pairwise_after_archive",
+        formats: &["11", "0"],
+        envs: &["pf0"],
+        reach: (false, false),
+        own_shares: true,
+        ..HELD_ID
+    },
+    // Unchanged: the organism report before the archive at one round (no PSSM after it).
     Rounds {
         name: "organisms_one_round",
         formats: &["18", "11"],
@@ -648,6 +672,19 @@ const ROUNDS: [Rounds; 48] = [
         name: "utf8_post_later_rounds",
         options: &["-evalue", "1e-5", "-num_iterations", "2"],
         reach: (true, true),
+        ..UTF8_LATER
+    },
+    // The same post where the search then fails: the second query's Seq-aligns read OID 0 after
+    // the first query's prefetch posted the warning, then a header that NCBI's read fails on
+    // (`pz_dmg`). The archive of the joined call is the error archive of a call of it alone, with
+    // the warning where its own read posts it (NCBI 2.17.0's `-outfmt 11` alone: 803.10 once,
+    // exit status 255); with `LOSAT_X_PSIARCH=0` the call ends before the archive's own search.
+    Rounds {
+        name: "utf8_post_later_then_search_fails",
+        database: Some(
+            "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
+        ),
+        end: End::SearchFails("unexpected tag: GeneralString (27)"),
         ..UTF8_LATER
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
@@ -854,7 +891,7 @@ fn child_test_name(test: &str) -> String {
 }
 
 /// The calls of one child process (`CHILD` holds the directory to write to): the grouping of each
-/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`cuts<o>-<n>`), and of each case (`case<n>-`) the
+/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`groups<o>-<n>`), and of each case (`case<n>-`) the
 /// reports (`report<i>`), the diagnostics and the rest of the outcome (`rest`, its `Debug` text);
 /// without `CHILD` it does nothing.
 #[test]
@@ -868,8 +905,8 @@ fn child_outcomes() {
         let command = command(options);
         for (index, numbers) in CUT_LISTS.into_iter().enumerate() {
             write(
-                &format!("cuts{option_index}-{index}"),
-                format!("{:?}", psiblast_search_cuts(&command, numbers)).as_bytes(),
+                &format!("groups{option_index}-{index}"),
+                format!("{:?}", search_groups(&command, numbers, None)).as_bytes(),
             );
         }
     }
@@ -1095,47 +1132,45 @@ fn child_reach() {
 
 #[test]
 fn the_archive_joining_a_search_changes_no_output() {
-    use losat::web_adapter::ListCut::{AfterPssm as After, Uncut};
     let joined = Child::run("joined", "child_outcomes", None, &[]);
     let own = Child::run("own", "child_outcomes", Some("0"), &[]);
     // The default joins the archive to the search of the format before it where the options'
     // rule holds; `=0` does not.
-    let cuts =
-        |child: &Child, options: usize, list: usize| child.text(&format!("cuts{options}-{list}"));
-    let after_after = format!("{:?}", [After, After]);
-    let after_uncut = format!("{:?}", [After, Uncut]);
-    let uncut_after = format!("{:?}", [Uncut, After]);
-    let with_organisms = format!("{:?}", [After, Uncut, Uncut]);
+    let groups =
+        |child: &Child, options: usize, list: usize| child.text(&format!("groups{options}-{list}"));
+    let one_search = format!("{:?}", vec![vec![0usize, 1]]);
+    let apart = format!("{:?}", vec![vec![0usize], vec![1]]);
+    let with_organisms = format!("{:?}", vec![vec![0usize], vec![1, 2]]);
     for options in 0..CUT_OPTIONS.len() {
         assert_eq!(
-            cuts(&own, options, 0),
-            after_uncut,
+            groups(&own, options, 0),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         assert_eq!(
-            cuts(&own, options, 3),
-            after_uncut,
+            groups(&own, options, 3),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         // The archive first, or with the organism report: its own search either way.
         for child in [&joined, &own] {
-            assert_eq!(cuts(child, options, 1), uncut_after);
-            assert_eq!(cuts(child, options, 2), with_organisms);
+            assert_eq!(groups(child, options, 1), apart);
+            assert_eq!(groups(child, options, 2), with_organisms);
         }
     }
     // One round: joined after format 6 and after format 0.
-    assert_eq!(cuts(&joined, 0, 0), after_after);
-    assert_eq!(cuts(&joined, 0, 3), after_after);
+    assert_eq!(groups(&joined, 0, 0), one_search);
+    assert_eq!(groups(&joined, 0, 3), one_search);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
-    // (Q-PSIARCH-ROUNDS=A, `api::archive_rerun`).
-    assert_eq!(cuts(&joined, 1, 0), after_after);
-    assert_eq!(cuts(&joined, 1, 3), after_after);
+    // (Q-PSIARCH-ROUNDS=A, `api::alone`).
+    assert_eq!(groups(&joined, 1, 0), one_search);
+    assert_eq!(groups(&joined, 1, 3), one_search);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the
     // archive's (it saves those of `-outfmt 11` alone).
-    assert_eq!(cuts(&joined, 2, 0), after_after);
-    assert_eq!(cuts(&joined, 2, 3), after_after);
+    assert_eq!(groups(&joined, 2, 0), one_search);
+    assert_eq!(groups(&joined, 2, 3), one_search);
     for (index, case) in cases().into_iter().enumerate() {
         let context = &case.context;
         for (report_index, outfmt) in case.formats.iter().enumerate() {

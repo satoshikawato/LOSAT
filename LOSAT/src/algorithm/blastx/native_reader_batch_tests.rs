@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::thread_wait_tests::Signal;
 
 fn record(letters: usize) -> FastaRecord {
     FastaRecord {
@@ -154,9 +155,10 @@ fn units_of_one_place_start_beside_a_scan_under_a_cap_of_k_live() {
     one_place_unit_starts_beside_a_scan(2, 2, 2);
 }
 
-/// Unit 0 (`first_places` places) holds its scan until unit 1 (one place) has started.
+/// Unit 0 (`first_places` places) holds its scan until unit 1 (one place) has started (`Signal`:
+/// the wait gives up only after a minute, and the test then fails).
 fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first_places: usize) {
-    use std::sync::{Condvar, Mutex};
+    use std::sync::Mutex;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
@@ -168,7 +170,7 @@ fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first
             vec![query]
         })
         .collect();
-    let started = (Mutex::new(Vec::<usize>::new()), Condvar::new());
+    let started = Signal::<Vec<usize>>::default();
     let written = Mutex::new(Vec::<usize>::new());
     let result = pool.install(|| {
         let split = |queries: &[FastaRecord]| {
@@ -186,20 +188,13 @@ fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first
          -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
         let search = |unit: &XUnit, _alone: bool, scan_end: &dyn Fn()| {
             let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
-            let (lock, wake) = &started;
-            let mut state = lock.lock().expect("the units started");
-            state.push(index);
-            wake.notify_all();
+            started.update(|started| started.push(index));
             if index == 0 {
-                let (state, waited) = wake
-                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |state| {
-                        !state.contains(&1)
-                    })
-                    .expect("the units started");
-                drop(state);
-                assert!(!waited.timed_out(), "unit 1 waited for the scan of unit 0");
-            } else {
-                drop(state);
+                started.wait_until(|started| started.contains(&1));
+                assert!(
+                    started.read(|started| started.contains(&1)),
+                    "unit 1 waited for the scan of unit 0"
+                );
             }
             scan_end();
             Ok(unit_results(1, false))
@@ -236,18 +231,20 @@ fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first
 }
 
 /// How long a unit of the one-at-a-time tests holds its scan for the next unit, which must not start
-/// before the scan ends. On a correct flow the next unit cannot start before the search returns, so
-/// the wait always times out and these tests cannot fail on it, however loaded the runner. A flow
-/// that started the next unit beside the scan does so within this time unless the runner delays it by
-/// more: the tests then fail on it, but they can also miss it (never fail a correct flow); they
-/// are not a guarantee against a broken flow (line RG item X-K1, PR #1893 reviews 2 and 3).
+/// before the scan ends (the unit sleeps, then looks whether the next one started). On a correct flow
+/// the next unit cannot start during the hold, so these tests cannot fail on it, however loaded the
+/// runner. A flow that started the next unit beside the scan does so within this time unless the
+/// runner delays it by more: the tests then fail on it, but they can also miss it (never fail a
+/// correct flow); they are not a guarantee against a broken flow (line RG item X-K1, PR #1893
+/// reviews 2 and 3).
 const SCAN_HOLD: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Units of `places` places each, `max_live` and `max_places` as `x_flow`'s: every unit but the last
 /// holds its scan for `SCAN_HOLD` and checks that the next one did not start during it, then waits in
-/// its batch end until the next one starts; the reports are written in the reader's order.
+/// its batch end until the next one starts (`Signal`: the wait gives up only after a minute, and
+/// the test then fails); the reports are written in the reader's order.
 fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
-    use std::sync::{Condvar, Mutex};
+    use std::sync::Mutex;
     const UNITS: usize = 3;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
@@ -261,7 +258,7 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
         })
         .collect();
     // The units whose search started, and the number whose scan has not ended.
-    let started = (Mutex::new((Vec::<usize>::new(), 0usize)), Condvar::new());
+    let started = Signal::<(Vec<usize>, usize)>::default();
     let written = Mutex::new(Vec::<usize>::new());
     let result = pool.install(|| {
         let split = |queries: &[FastaRecord]| {
@@ -278,21 +275,18 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
          -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
         let search = |unit: &XUnit, _alone: bool, scan_end: &dyn Fn()| {
             let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
-            let (lock, wake) = &started;
-            let mut state = lock.lock().expect("the units started");
-            state.0.push(index);
-            state.1 += 1;
-            let scans = state.1;
-            wake.notify_all();
+            let scans = started.update(|(started, scans)| {
+                started.push(index);
+                *scans += 1;
+                *scans
+            });
             if scans == 1 && index + 1 < UNITS {
-                state = wake
-                    .wait_timeout_while(state, SCAN_HOLD, |state| !state.0.contains(&(index + 1)))
-                    .expect("the units started")
-                    .0;
+                std::thread::sleep(SCAN_HOLD);
             }
-            let next_started = state.0.contains(&(index + 1));
-            state.1 -= 1;
-            drop(state);
+            let next_started = started.update(|(started, scans)| {
+                *scans -= 1;
+                started.contains(&(index + 1))
+            });
             assert_eq!(scans, 1, "unit {index} scans beside another");
             assert!(
                 !next_started,
@@ -301,15 +295,9 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
             );
             scan_end();
             if index + 1 < UNITS {
-                let state = lock.lock().expect("the units started");
-                let (state, waited) = wake
-                    .wait_timeout_while(state, std::time::Duration::from_secs(60), |state| {
-                        !state.0.contains(&(index + 1))
-                    })
-                    .expect("the units started");
-                drop(state);
+                started.wait_until(|(started, _)| started.contains(&(index + 1)));
                 assert!(
-                    !waited.timed_out(),
+                    started.read(|(started, _)| started.contains(&(index + 1))),
                     "unit {} waited for the batch end of unit {index}",
                     index + 1
                 );
@@ -345,7 +333,7 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     });
     result.expect("the flow's run");
     assert_eq!(*written.lock().unwrap(), [0, 1, 2]);
-    assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
+    assert_eq!(started.read(|(started, _)| started.clone()), [0, 1, 2]);
 }
 
 /// Under the bounds the batch flow's call site passes for the K of `LOSAT_X_BXW4CAP`'s tables
@@ -359,7 +347,7 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
 #[test]
 fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Condvar, Mutex};
+    use std::sync::Mutex;
 
     use super::super::search::x_bx_mem::{flow_bounds, W4_UNIT_CAP};
 
@@ -381,7 +369,7 @@ fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
         .collect();
     let active_live = AtomicUsize::new(0);
     let max_live_seen = AtomicUsize::new(0);
-    let started = (Mutex::new(Vec::<usize>::new()), Condvar::new());
+    let started = Mutex::new(Vec::<usize>::new());
     let written = Mutex::new(Vec::<usize>::new());
     let result = pool.install(|| {
         let split = |queries: &[FastaRecord]| {
@@ -400,11 +388,7 @@ fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
             let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
             let live_now = active_live.fetch_add(1, Ordering::AcqRel) + 1;
             max_live_seen.fetch_max(live_now, Ordering::AcqRel);
-            {
-                let (lock, wake) = &started;
-                lock.lock().expect("started").push(index);
-                wake.notify_all();
-            }
+            started.lock().expect("started").push(index);
             // Inner pool work on every unit.
             let sums: Vec<usize> = crate::utils::xitems::x_map(8, |i| index + i);
             assert_eq!(sums.len(), 8);
@@ -412,12 +396,8 @@ fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
             // Hold the batch end: under K live the next unit is not spawned before this search
             // returns, though `scan_end` gave back the place.
             let next_started = index < HELD && {
-                let (lock, wake) = &started;
-                let state = lock.lock().expect("started");
-                let (state, _) = wake
-                    .wait_timeout_while(state, SCAN_HOLD, |s| !s.contains(&(index + 1)))
-                    .expect("started");
-                state.contains(&(index + 1))
+                std::thread::sleep(SCAN_HOLD);
+                started.lock().expect("started").contains(&(index + 1))
             };
             assert_eq!(live_now, 1, "unit {index} was searched beside another");
             assert!(

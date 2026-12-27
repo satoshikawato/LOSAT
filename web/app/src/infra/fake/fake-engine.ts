@@ -12,7 +12,6 @@ import {
   type PrintedKind,
   type ProgramId,
   type RecordKey,
-  type RunOutput,
   type ToolDescription,
 } from 'losat/domain';
 import {
@@ -20,6 +19,7 @@ import {
   HITS_STREAM,
   InputMismatchError,
   RunCancelledError,
+  SUBJECT_SCORES_STREAM,
   withRunOutputFailed,
   type EngineGateway,
   type EnginePhase,
@@ -29,6 +29,7 @@ import {
   type RunOutputSink,
   type RuntimeInfo,
   type StartResult,
+  type SubjectScores,
   type ToolEngine,
   type ToolFile,
   type ToolRunOptions,
@@ -38,7 +39,7 @@ import {
 } from 'losat/ports';
 import { optionValue } from '../../domain/argv';
 import { seqdbNames } from '../../domain/list-flags';
-import { archiveOutput, customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
+import { archiveOutput, customOutfmt, isFilesFormat, OUTFMT_FLAG, outfmtOption, ownRunOutput } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
 import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
 import { WINDOWMASKER_HELP_FLAGS, WINDOWMASKER_VERSION_FLAGS } from '../../domain/tools';
@@ -50,6 +51,7 @@ import MAKEBLASTDB_XMLHELP_DOC from './makeblastdb-xmlhelp.json';
 import SEGMASKER_XMLHELP_DOC from './segmasker-xmlhelp.json';
 import WINDOWMASKER_XMLHELP_DOC from './windowmasker-xmlhelp.json';
 import { fakeReaderError, fakeRecordKeys } from './fake-fasta';
+import { WIDE, WIDE_QUERY } from './fake-wide';
 
 /** The sequences of the database that the fake's `-db` runs search, whatever its files; an OID is a place in them. */
 const FAKE_DATABASE: readonly RecordKey[] = [
@@ -105,7 +107,7 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
     const names = seqdbNames(toolOptionValue(argv, '-db') ?? '');
     for (const name of names) {
       if ((await fakeDatabaseOids(name, protein, directory)) === undefined) {
-        return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+        return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
       }
     }
     const letters = FAKE_DATABASE.reduce((sum, { length }) => sum + length, 0);
@@ -125,7 +127,7 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
   for (const name of seqdbNames(toolOptionValue(argv, '-db') ?? '')) {
     const oids = await fakeDatabaseOids(name, protein, directory);
     if (oids === undefined) {
-      return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+      return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
     }
     for (const oid of oids) found.add(oid);
   }
@@ -270,14 +272,22 @@ export function fakeAlignedRows(query: number, subject: number): Pick<HspRecord,
 export interface FakeEngineOptions {
   /** Milliseconds spent in each phase, so tests can cancel a running job. */
   readonly phaseDelayMs?: number;
+  /**
+   * The standard output of blast_formatter for its argv, in place of the marker text, where a test gives one (the outfmt 0
+   * text of a run's archive from which the results screen reads its alignments, `Coordinator.alignments`); undefined
+   * leaves the marker text.
+   */
+  readonly formatterText?: (argv: readonly string[]) => string | undefined;
 }
 
 export class FakeEngine implements EngineGateway, ToolEngine {
   private readonly cancelled = new Set<string>();
   private readonly phaseDelayMs: number;
+  private readonly formatterText: FakeEngineOptions['formatterText'];
 
   constructor(options: FakeEngineOptions = {}) {
     this.phaseDelayMs = options.phaseDelayMs ?? 0;
+    this.formatterText = options.formatterText;
   }
 
   /**
@@ -406,7 +416,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
 
     const outName = toolOptionValue(argv, '-out');
     const logName = toolOptionValue(argv, '-logfile');
-    const bodyText = `# ${FAKE_MARKER}\n# losat ${argv.join(' ')}\n`;
+    const bodyText = (toolName === 'blast_formatter' ? this.formatterText?.(argv) : undefined) ?? `# ${FAKE_MARKER}\n# losat ${argv.join(' ')}\n`;
     const logText = `Warning: ${FAKE_MARKER}\n`;
     // The run's files are named as the engine names them (`runFileName`), in the run's directory (`options.directory`;
     // none given is an empty directory, as the engine's): `-out sub/../m.asnb` makes `m.asnb` where the run has a folder
@@ -476,10 +486,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         return finish(1);
       }
     }
-    // blast_formatter's -outfmt 13 and 14 write several files under -out's name, which the engine gives as one ZIP file of
-    // them, `<out>.zip` (`.zip` again while that names the file of -logfile; ABI v2 §5 row 12): here the marker.
-    const formatValue = toolName === 'blast_formatter' ? toolOptionValue(argv, '-outfmt')?.trim() : undefined;
-    if (outFile !== undefined && (formatValue === '13' || formatValue === '14')) {
+    // blast_formatter's -outfmt 13 and 14 (`isFilesFormat`, which reads the number as the engine does: `013` is 13) write
+    // several files under -out's name, which the engine gives as one ZIP file of them, `<out>.zip` (`.zip` again while that
+    // names the file of -logfile; ABI v2 §5 row 12): here the marker.
+    if (outFile !== undefined && toolName === 'blast_formatter' && isFilesFormat(toolOptionValue(argv, '-outfmt') ?? '')) {
       let zipName = `${outFile}.zip`;
       while (zipName === logFile) zipName = `${zipName}.zip`;
       await writeFile(zipName, [bodyText]);
@@ -583,7 +593,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       // argv's own, with the others dropped (line WQA's sweep, D15, 2026-11-20): here marked lines.
       const writer = new RunOutputWriter(output);
       const encoder = new TextEncoder();
-      const own = ownOutput(request.argv);
+      const own = ownRunOutput(request.argv);
       writer.write(own, encoder.encode(`# ${FAKE_MARKER}\n`));
       for (const format of OUTPUT_FORMATS) if (format !== own) writer.discard(format, 'run');
       // The archive goes too, as the adapter discards it; an own -outfmt 11 is the archive, kept above.
@@ -652,8 +662,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    * and tested without the engine: up to 200 queries, each but every fourth with HSPs on
    * up to three subjects (the third subject is left out of outfmt 0, as subjects past
    * -num_alignments are), a reverse HSP on a nucleotide subject and, for BLASTN, a one-letter HSP. Every text
-   * says that it is not a search result, and the values are marked FAKE. The first HSP of each pair has fake aligned rows
-   * (`fakeAlignedRows`), the second none, so that the gapped alignments of the candidates meet both.
+   * says that it is not a search result, and the values are marked FAKE, apart from those of the query
+   * WIDE_QUERY, which are wide values that NCBI's outfmt 6 can write (fake-wide.ts). The first HSP of each pair has fake
+   * aligned rows (`fakeAlignedRows`), but for the wide ones, whose ranges are too long for them, and the second none, so
+   * that the gapped alignments of the candidates meet both.
    */
   private writeOutputs(request: EngineRunRequest, writer: RunOutputWriter): void {
     const encoder = new TextEncoder();
@@ -674,6 +686,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     let out6 = `# ${FAKE_MARKER}\n`;
     let out7 = `# ${FAKE_MARKER}\n`;
     let hits = '';
+    let scores = '';
     const iterations =
       program === 'psiblast'
         ? Math.max(1, Math.min(5, Number.parseInt(optionValue(request.argv, '-num_iterations') ?? '1', 10) || 1))
@@ -695,16 +708,33 @@ export class FakeEngine implements EngineGateway, ToolEngine {
           const headingStart = length(out0);
           if (shown) out0 += heading;
           const count = 1 + ((qIdx + sIdx) % 2);
+          const first = 50 - index / 2;
+          const subjectScores: SubjectScores = {
+            q_idx: qIdx,
+            s_idx: sIdx,
+            ...(program === 'psiblast' ? { round } : {}),
+            max_score: first,
+            total_score: count === 1 ? first : 2 * first - 0.5,
+            query_cover: 50,
+            e_value: index * 1e-5,
+            percent_identity: 100,
+            text: { max_score: 'FAKE', total_score: 'FAKE', query_cover: 'FAKE', e_value: 'FAKE', percent_identity: 'FAKE' },
+          };
+          scores += `${JSON.stringify(subjectScores)}\n`;
           for (let j = 0; j < count; j++) {
             const single = program === 'blastn' && qIdx === 2 && sIdx === 0 && j === 0;
+            const wide = query.id === WIDE_QUERY;
             const span = (total: number) => (single ? 1 : Math.max(1, Math.floor(total / 2)));
-            const qStart = 1 + j;
-            const qEnd = Math.min(query.length, qStart + span(query.length) - 1);
+            const qStart = wide ? WIDE.from : 1 + j;
+            const qEnd = wide ? WIDE.to : Math.min(query.length, qStart + span(query.length) - 1);
             const reverse = nucleotide.subject && j === 1;
-            const sFrom = 1 + j;
-            const sTo = Math.min(subject.length, sFrom + span(subject.length) - 1);
+            const sFrom = wide ? WIDE.from : 1 + j;
+            const sTo = wide ? WIDE.to : Math.min(subject.length, sFrom + span(subject.length) - 1);
             const [sStart, sEnd] = reverse ? [sTo, sFrom] : [sFrom, sTo];
-            const row = [query.id, subject.id, 'FAKE', String(qEnd - qStart + 1), '0', '0', qStart, qEnd, sStart, sEnd, 'FAKE', 'FAKE'].join('\t') + '\n';
+            const [pident, mismatch, gapopen, evalue, bitscore] = wide
+              ? [WIDE.pident, WIDE.mismatch, WIDE.gapopen, WIDE.evalue, WIDE.bitscore]
+              : ['FAKE', '0', '0', 'FAKE', 'FAKE'];
+            const row = [query.id, subject.id, pident, String(qEnd - qStart + 1), mismatch, gapopen, qStart, qEnd, sStart, sEnd, evalue, bitscore].join('\t') + '\n';
             const out6Start = length(out6);
             out6 += row;
             out7 += row;
@@ -716,17 +746,17 @@ export class FakeEngine implements EngineGateway, ToolEngine {
               s_idx: sIdx,
               rank,
               raw_score: 100 - index,
-              bit_score: 50 - index / 2,
-              e_value: index * 1e-5,
+              bit_score: wide ? 1.213e6 : 50 - index / 2,
+              e_value: wide ? 1.02e-129 : index * 1e-5,
               q_start: qStart,
               q_end: qEnd,
               s_start: sStart,
               s_end: sEnd,
               query_frame: translated.query ? 1 : null,
               subject_frame: translated.subject ? (reverse ? -1 : 1) : null,
-              query_length: query.length,
-              subject_length: subject.length,
-              ...(j === 0 ? fakeAlignedRows(qEnd - qStart + 1, sTo - sFrom + 1) : { query_aligned: null, subject_aligned: null }),
+              query_length: Math.max(query.length, qEnd),
+              subject_length: Math.max(subject.length, sFrom, sTo),
+              ...(j === 0 && !wide ? fakeAlignedRows(qEnd - qStart + 1, sTo - sFrom + 1) : { query_aligned: null, subject_aligned: null }),
               out6: [out6Start, length(out6)],
               out0: shown ? [sectionStart, length(out0)] : null,
               out0_subject: shown ? [headingStart, headingStart + length(heading)] : null,
@@ -751,6 +781,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     // -outfmt 11 is the archive, written above.
     if (archiveOutput(request.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, marked('11'));
     writer.write(HITS_STREAM, encoder.encode(hits));
+    writer.write(SUBJECT_SCORES_STREAM, encoder.encode(scores));
     writer.write(DIAGNOSTICS_STREAM, encoder.encode(`Warning: ${FAKE_MARKER}\n`));
   }
 
@@ -836,14 +867,6 @@ function outputNotAccessible(argv: readonly string[], name: string): string | un
     default:
       return undefined;
   }
-}
-
-/** The output that the CLI's run of the argv writes: the argv's own -outfmt output, else the format of its number (0 without one). */
-function ownOutput(argv: readonly string[]): RunOutput {
-  if (customOutfmt(argv) !== undefined) return CUSTOM_OUTPUT;
-  const value = outfmtOption(argv)?.value.trim();
-  const number = value === undefined ? 0 : Number(value.split(/\s+/)[0]);
-  return number === 6 || number === 7 ? number : 0;
 }
 
 /** The program of a run: the first word of its argv. */

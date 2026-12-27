@@ -310,21 +310,20 @@ fn only_a_search_pool_of_two_threads_acts() {
 /// With the switch on, both steps run on the threads of the search pool, and on more than one
 /// of them: the probe that each parallel map calls once per item sees a rayon worker of a pool
 /// of three threads, and the items are spread over at least two workers. (Each probe call waits
-/// until a second worker has called it, the first call that waits 10 s in vain ends all
-/// waiting, so that the spread does not depend on the scheduler; a serial map has no second
-/// worker and fails after those 10 s.) With the switch off, on a pool of one thread, or for one
-/// item, the probe is never called. Only where the pool has threads, as `place`: wasm32 without
-/// `wasm-threads` has no second worker to find.
+/// until a second worker has called it (`Signal`), the first call that waits a minute in vain
+/// ends all waiting, so that the spread does not depend on the scheduler; a serial map has no
+/// second worker and fails after that minute.) With the switch off, on a pool of one thread, or
+/// for one item, the probe is never called. Only where the pool has threads, as `place`: wasm32
+/// without `wasm-threads` has no second worker to find.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn steps_run_on_the_pool_threads() {
+    use crate::utils::thread_wait_tests::Signal;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::AtomicUsize;
 
     let mut rng = Rng(0x0bad_cafe_1234_5678);
     let (queries, offsets, total) = batch(&mut rng, 30);
@@ -335,30 +334,25 @@ fn steps_run_on_the_pool_threads() {
     let want_blocks = serial_blocks(&contexts, &spec);
 
     let calls = AtomicUsize::new(0);
-    let workers = Mutex::new(BTreeSet::new());
+    let workers = Signal::<BTreeSet<usize>>::default();
     let in_pool_of_three = AtomicUsize::new(0);
-    let gave_up = AtomicBool::new(false);
     let probe = || {
         calls.fetch_add(1, Ordering::SeqCst);
         if let Some(index) = rayon::current_thread_index() {
-            workers.lock().unwrap().insert(index);
+            workers.update(|workers| {
+                workers.insert(index);
+            });
             if rayon::current_num_threads() == 3 {
                 in_pool_of_three.fetch_add(1, Ordering::SeqCst);
             }
         }
-        let start = Instant::now();
-        while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
-            if start.elapsed() > Duration::from_secs(10) {
-                gave_up.store(true, Ordering::SeqCst);
-            }
-            std::thread::yield_now();
-        }
+        workers.wait_until(|workers| workers.len() >= 2);
     };
+    // A wait that gave up fails the run's assertions, so `gave_up` is false where this is called.
     let reset = || {
         calls.store(0, Ordering::SeqCst);
         in_pool_of_three.store(0, Ordering::SeqCst);
-        workers.lock().unwrap().clear();
-        gave_up.store(false, Ordering::SeqCst);
+        workers.update(BTreeSet::clear);
     };
     // The queries that have a placed context: the probe is called once for each of them.
     let placed = letters
@@ -375,25 +369,21 @@ fn steps_run_on_the_pool_threads() {
         assert_eq!(got, want_buffer);
         assert_eq!(calls.load(Ordering::SeqCst), placed);
         assert_eq!(in_pool_of_three.load(Ordering::SeqCst), placed);
-        {
-            let workers = workers.lock().unwrap();
-            assert!(
-                workers.len() >= 2 && workers.iter().all(|&index| index < 3),
-                "workers {workers:?}"
-            );
-        }
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
+        );
         reset();
         let got = blocks_with_probe(&contexts, &spec, pool, true, &probe);
         assert!(got.iter().zip(&want_blocks).all(|(a, b)| same_bits(a, b)));
         assert_eq!(calls.load(Ordering::SeqCst), contexts.len());
         assert_eq!(in_pool_of_three.load(Ordering::SeqCst), contexts.len());
-        {
-            let workers = workers.lock().unwrap();
-            assert!(
-                workers.len() >= 2 && workers.iter().all(|&index| index < 3),
-                "workers {workers:?}"
-            );
-        }
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
+        );
         // Not acted on: switch off, one query, one context.
         reset();
         assert_eq!(

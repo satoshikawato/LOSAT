@@ -1644,11 +1644,12 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // Dispatch point of LOSAT_X_MBLUTKEEP: the batch loop's kept table when it has at least
-    // `table_size` cells, with every cell 0 (`x_resident`: its pages are mapped; the table is its
-    // first `table_size` cells, `hashtable[..table_size]` below), otherwise a fresh zeroed table
-    // as before (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
-    // words (`hashtable[..x_table_words]`).
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, with every cell 0 (`x_resident`:
+    // its pages are mapped; the table is its first `table_size` cells, `hashtable[..table_size]`
+    // below); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
+    // the kept one has fewer cells (freed first: the keep's growth) or without a keep
+    // (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
+    // (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, x_dirty) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, 0),
@@ -1686,7 +1687,7 @@ fn build_mb_lookup(
     let x_on_pool = if x_csr_layout {
         None
     } else {
-        x_mb_lookup_par::parts(db_word_counts.is_none() && !debug_mode)
+        x_mb_lookup_par::parts(!debug_mode, db_word_counts.is_some())
     };
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
@@ -1721,6 +1722,10 @@ fn build_mb_lookup(
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,
+            db_word_counts.map(|counts| x_mb_lookup_par::WordCounts {
+                counts,
+                max: max_db_word_count,
+            }),
             x_mb_lookup_par::Tables {
                 hashtable: &mut hashtable[..x_table_words],
                 next_pos: &mut next_pos,

@@ -111,8 +111,9 @@ pub enum WinMaskError {
     SequenceTooLong { length: usize },
     /// `CSeqMaskerUsetHash::eBadIndex` (`seq_masker_uset_hash.cpp:95-99`).
     BadIndex { key: u32, value: u32 },
-    /// A `##pct:` line whose reading by NCBI (`pct::count_map`) depends on the C++ library or
-    /// is undefined, `why` (a verb phrase): LOSAT refuses it.
+    /// A binary `##pct:` line that LOSAT refuses (`pct::count_map`), `why` (a verb phrase): its
+    /// largest count is 4294967295, for which NCBI's table is undefined (`PctWhy::MaxCountWraps`),
+    /// or its table does not fit this host's memory (`PctWhy::NoMemory`).
     PctLine { line: String, why: PctWhy },
 }
 

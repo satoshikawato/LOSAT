@@ -183,7 +183,9 @@ fn the_inflated_copy_goes_beside_the_input_first_and_then_under_temp_dir() {
 
 // No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that
 // format, or are cut short (for `.gz`: where makeblastdb's decompressor fails), is refused
-// with the file's name and the format; a file that does not open keeps NCBI's error.
+// with the file's name and the format; a file that does not open keeps NCBI's error. A `.zst`
+// file cut short inside its first frame gives the bytes makeblastdb 2.17.0 reads from it, those
+// libzstd gave out before the cut (`zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
 fn a_compressed_name_without_that_data_is_refused() {
     for compression in Compression::ALL {
@@ -206,16 +208,23 @@ fn a_compressed_name_without_that_data_is_refused() {
             "{error}"
         );
         std::fs::remove_file(&plain).unwrap();
-        let whole = compressed(
-            compression,
-            &[b">q1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n"],
-        );
+        let text: &[u8] = b">q1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+        let whole = compressed(compression, &[text]);
         let cut = temporary(
             &format!("cut.fa{}", compression.suffix()),
             &whole[..whole.len() - 12],
         );
-        let error = open_file_input(&cut, "subject").unwrap_err().to_string();
-        assert!(error.starts_with("-subject: '"), "{error}");
+        if compression == Compression::Zstd {
+            let mut read = Vec::new();
+            open_file_input(&cut, "subject")
+                .unwrap()
+                .read_to_end(&mut read)
+                .unwrap();
+            assert_eq!(read, &text[..text.len() - 12]);
+        } else {
+            let error = open_file_input(&cut, "subject").unwrap_err().to_string();
+            assert!(error.starts_with("-subject: '"), "{error}");
+        }
         std::fs::remove_file(&cut).unwrap();
     }
     let missing = crate::utils::test_dir::temp_dir().join("losat-input-files-missing.fa.gz");

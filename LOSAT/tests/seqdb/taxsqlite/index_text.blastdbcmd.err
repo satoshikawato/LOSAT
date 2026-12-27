@@ -1,0 +1,8 @@
+Error: (1010.3) [blastdbcmd] [Error in x_Finalize()] Exception: NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 193: Error: (CSQLITE_Exception::eStmtFinalize) ncbi::s_ProcessErrorCode() - Error from sqlite3: [11] database disk image is malformed
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 684: Error: (CSQLITE_Exception::eStmtFinalize) ncbi::CSQLITE_Statement::x_Finalize() - Cannot finalize statement
+
+Error: NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 193: Error: (CSQLITE_Exception::eStmtStep) ncbi::s_ProcessErrorCode() - Error from sqlite3: [11] database disk image is malformed
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 762: Error: (CSQLITE_Exception::eStmtStep) ncbi::CSQLITE_Statement::Step() - Error stepping through statement results
+

@@ -1,0 +1,18 @@
+{
+  "version": "1.2",
+  "dbname": "dtn",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "dtn.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-22T16:20:00",
+  "number-of-volumes": 1,
+  "bytes-total": 408,
+  "bytes-to-cache": 160,
+  "files": [
+    "dtn.phr",
+    "dtn.pin",
+    "dtn.psq"
+  ]
+}

@@ -85,6 +85,8 @@ pub(crate) fn write_psiblast_round_report(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     loads: &crate::report::db_subject::HitLoads,
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -114,6 +116,7 @@ pub(crate) fn write_psiblast_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        subject_oids,
         loads,
         found,
         round,
@@ -136,6 +139,13 @@ pub(crate) fn write_psiblast_round_report(
     writer.flush()
 }
 
+/// The call's query of a group and the parsed subjects as its report reads them
+/// (`RoundSections::parsed_of`).
+type ParsedOf<'a> = (
+    usize,
+    std::borrow::Cow<'a, [Option<Arc<crate::report::db_subject::ParsedSubject>>]>,
+);
+
 /// The parts of one round's query report (`BlastpSections` with the round).
 struct RoundSections<'a> {
     config: &'a PairwiseConfig,
@@ -146,6 +156,8 @@ struct RoundSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs (`pairwise::stored_source`).
     subject_sources: &'a [crate::report::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&'a [u32]>,
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
     /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
@@ -156,12 +168,11 @@ struct RoundSections<'a> {
 }
 
 impl<'a> RoundSections<'a> {
-    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`), of
-    /// the subjects `parsed` as the query's report reads them (`parsed_of`).
-    fn html_rows<'p>(
-        &self,
-        parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    ) -> Option<HtmlRows<'p>>
+    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`) of the
+    /// call's query `query`, of the subjects `parsed` as the query's report reads them
+    /// (`parsed_of`, which gives both), with the loads of its report (`HitLoads::in_report`, as
+    /// `thrown`).
+    fn html_rows<'p>(&self, (query, parsed): &'p ParsedOf<'a>) -> Option<HtmlRows<'p>>
     where
         'a: 'p,
     {
@@ -169,18 +180,17 @@ impl<'a> RoundSections<'a> {
             report,
             after,
             parsed,
-            loads: self.loads,
+            loads: self.loads.in_report(*query),
         })
     }
 
-    /// The parsed subjects as the report of `group`'s query reads them, a found query's record
-    /// in its subject's place (line RG item X7-3, `pairwise::FoundRecords::parsed_of`).
-    fn parsed_of(
-        &self,
-        group: &QueryGroup<'_>,
-    ) -> std::borrow::Cow<'a, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
-        self.found
-            .parsed_of(self.parsed_subjects, super::group_query(group))
+    /// The call's query of `group` (`pairwise::group_query`, read once for the table's records and
+    /// its `-html` loads, `html_rows`) and the parsed subjects as its report reads them, a found
+    /// query's record in its subject's place (line RG item X7-3,
+    /// `pairwise::FoundRecords::parsed_of`).
+    fn parsed_of(&self, group: &QueryGroup<'_>) -> ParsedOf<'a> {
+        let query = super::group_query(group);
+        (query, self.found.parsed_of(self.parsed_subjects, query))
     }
 
     /// The description-table label of the subject `s_idx` of `group` (`BlastpSections::head`):
@@ -355,6 +365,7 @@ impl<'a> RoundSections<'a> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -435,11 +446,11 @@ impl QuerySections for RoundSections<'_> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
-    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// `BlastpSections::given_scores`: blast_formatter sorts an archive's psiblast round as any
     /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
     /// its Seq-aligns; a search's rounds carry none.
-    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
-        &self.config.seq_scores
+    fn given_scores(&self) -> crate::report::hit_sort::GivenScores<'_> {
+        self.config.given_scores()
     }
 
     /// `BlastpSections::joins`.
@@ -494,6 +505,12 @@ impl QuerySections for RoundSections<'_> {
             }
             return Ok(());
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         match self.round.found_before {
             Some(found_before) => self.write_two_part_table(writer, group, found_before, place)?,
             None => write_description_table(
@@ -505,10 +522,7 @@ impl QuerySections for RoundSections<'_> {
                 // `blast_formatter` takes a row from its subject's first Seq-align's scores in a
                 // round as in any other report (`x_GetScoreInfoForTable`); a search's rounds
                 // carry none (`table_values` empty).
-                crate::report::pairwise::GivenRows::of(
-                    &self.config.table_values,
-                    &group.subject_hit_indices,
-                ),
+                crate::report::pairwise::GivenRows::of(self.config, &group.subject_hit_indices),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
                 // its `config.sort` sorts nothing; blast_formatter hands its own
@@ -544,6 +558,7 @@ impl QuerySections for RoundSections<'_> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -568,8 +583,13 @@ impl QuerySections for RoundSections<'_> {
     }
 
     /// `BlastpSections::thrown`.
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        super::thrown_load(self.loads, self.parsed_subjects, s_idx)
+    // In the scope of the query's batch (`HitLoads::thrown_in`).
+    fn thrown(
+        &self,
+        group: &QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        super::group_thrown_load(self.loads, group, self.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -579,10 +599,9 @@ impl QuerySections for RoundSections<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     /// `BlastpSections::alignment_id_texts`.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+        self.config.unconverted.is_some().then(|| {
+            super::subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
@@ -648,3 +667,7 @@ pub(crate) fn write_psiblast_epilog(
     super::write_blastp_final_footer(writer, report, database, html)?;
     writer.flush()
 }
+
+#[cfg(test)]
+#[path = "psiblast_round_tests.rs"]
+mod tests;

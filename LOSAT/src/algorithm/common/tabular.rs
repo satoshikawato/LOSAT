@@ -69,7 +69,8 @@ pub(crate) enum TabularSubjects<'a> {
     /// read (empty without the option).
     Records {
         ids: &'a [SubjectId],
-        length: &'a dyn Fn(usize) -> usize,
+        /// `Sync`, so that the subjects are shared by the threads of a parallel writer.
+        length: &'a (dyn Fn(usize) -> usize + Sync),
         parsed: &'a [Option<Arc<ParsedSubject>>],
         /// The records, by subject index: the Seq-align id (`FastaRecord::local_id`) of one whose
         /// lookup fails (`None` in `ids`) and the first word of the title that `sall*` print.
@@ -144,7 +145,7 @@ impl<'a> FailedValues<'a> {
     /// The failure of a `-subject` record or a database sequence with parsed Seq-ids whose
     /// `SetSubjectId` throws where `subject_id` (`ParsedSubject::tabular_ids` gave none) and whose
     /// `x_SetSubjectIds` throws where `all_ids` (`AllTabularIds::failed`), `None` where neither.
-    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::scope_finds_none`)
+    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::empty_handle`)
     /// fails on its empty handle instead (`FailedLookup::empty_handle`): `SetSubjectId` throws,
     /// and `GetBioseqLength` before `x_SetSubjectIds`.
     pub(crate) fn of_parsed(
@@ -152,7 +153,7 @@ impl<'a> FailedValues<'a> {
         subject_id: bool,
         all_ids: bool,
     ) -> Option<Self> {
-        let empty_handle = subject.scope_finds_none();
+        let empty_handle = subject.empty_handle();
         (subject_id || all_ids || empty_handle).then(|| {
             let [full, accession] = subject.alignment_tabular_ids();
             FailedValues {
@@ -418,7 +419,7 @@ impl<'a> SubjectValues<'a> {
             },
             titles: None,
             length: bioseq.length(),
-            taxonomy: Cow::Owned(bioseq.taxonomy()),
+            taxonomy: Cow::Borrowed(bioseq.taxonomy()),
             failed: None,
             index,
         }
@@ -468,12 +469,26 @@ impl SubjectValues<'_> {
         }
     }
 
+    /// The taxonomy of the subject (`TabularSubject::taxonomy`), whose taxids its rows look up.
+    pub(crate) fn taxonomy(&self) -> &TabularTaxonomy {
+        &self.taxonomy
+    }
+
     /// The lookup of the subject (`TabularSubject::lookup`).
     pub(crate) fn lookup(&self) -> crate::report::tabular::SubjectLookup<'_> {
         match &self.failed {
             Some(failed) => failed.lookup(&self.all_ids),
             None => crate::report::tabular::SubjectLookup::Found,
         }
+    }
+
+    /// Whether every lookup of the subject's rows finds what it asks, whatever the fields: its
+    /// lookup is `SubjectLookup::Found` (no load throws, no id fails) and none of its definition
+    /// lines lacks a Seq-id (where `sallacc` stops a row, `RowRefusal::LinelessAccession`). Its
+    /// rows then neither stop nor read the subject of an earlier row (`TabularRows::last_found`).
+    pub(crate) fn finds_every_lookup(&self) -> bool {
+        matches!(self.lookup(), crate::report::tabular::SubjectLookup::Found)
+            && !self.all_ids.iter().any(|ids| ids.lineless)
     }
 }
 
@@ -611,7 +626,19 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
     ) -> Result<SubjectValues<'a>> {
-        match self.seen_at(q_idx, s_idx) {
+        self.values_seen(self.seen_at(q_idx, s_idx), s_idx, spec, program)
+    }
+
+    /// [`values_for`](Self::values_for) of subject `s_idx` whose `seen_at` in the query's report
+    /// is `seen`: a writer that reads `seen` for its rows' letters too looks it up once.
+    pub(crate) fn values_seen(
+        &self,
+        seen: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+        s_idx: usize,
+        spec: &TabularSpec,
+        program: &str,
+    ) -> Result<SubjectValues<'a>> {
+        match seen {
             Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,

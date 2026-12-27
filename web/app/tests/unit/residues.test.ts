@@ -1,12 +1,15 @@
-// The letters of the records of this session's runs (application/residues.ts): of an input, from the FASTA that the run
-// keeps, and of a database's subjects, through the coordinator's queue and blastdbcmd (`Coordinator.lettersTurn`).
-// The engine is the fake: its database has two sequences, whose letters `fakeDatabaseLetters` gives.
+// The letters and titles of the records of this session's runs (application/residues.ts): of an input, from the FASTA that
+// the run keeps, read by the engine's reader (here the fake's) in the Data worker, and of a database's subjects, through the
+// coordinator's queue and blastdbcmd (`Coordinator.lettersTurn`). The engine is the fake: its database has two sequences,
+// whose letters `fakeDatabaseLetters` gives.
+import { effectScope, shallowRef, watch } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type LettersRequest, type RecordLetterReader, type RecordLetters, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
 import { openRunResidues, type RunResidues } from '../../src/application/residues';
+import { SequenceFiles } from '../../src/application/sequence-files';
 import { DATABASE_RUN_LETTERS, oidList } from '../../src/domain/database-letters';
 import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type RecordTitle, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
@@ -14,7 +17,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { told } from '../../src/ui/announcer';
+import { fastaFiles } from '../../src/ui/fasta-files';
 import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
+import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
 
@@ -167,6 +173,7 @@ const FILES: readonly DirectoryFile[] = ['pin', 'phr', 'psq'].map((ext) => ({ na
 const databaseSearch: SearchRequest = { program: 'blastp', query: { text: QUERY }, database: DATABASE, files: FILES, parameters: [], requestedThreads: 'auto' };
 /** The search of `databaseSearch` on the database made with -parse_seqids (version 5): its IDs of each OID too. */
 const idsSearch: SearchRequest = { ...databaseSearch, files: [...FILES, { name: 'my dbs/nr.pos', file: new File(['pos'], 'nr.pos') }] };
+const proteinSearch: SearchRequest = { program: 'blastp', query: { text: QUERY }, subject: { text: '>s1\nMKVLAAGIVG\n' }, parameters: [], requestedThreads: 'auto' };
 const PROTEIN = [fakeDatabaseLetters(0, true), fakeDatabaseLetters(1, true)] as const;
 const subject = (runId: string, oid: number, ...intervals: Array<readonly [number, number]>): ResidueRequest => ({
   runId, source: 'database', position: oid, id: '', length: PROTEIN[oid]!.length, intervals: intervals.map(([from, to]) => ({ from, to })),
@@ -315,7 +322,6 @@ describe('the letters of the records of a run\'s inputs', () => {
       const file = open();
       const made = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }), file.read, undefined, maxRecords);
       expect((await text(made)).split('\n').filter((line) => /^[A-Z]/.test(line))).toEqual(['GG', 'AC', 'AA', 'AC']);
-      file.close();
       const readings = opened.mock.calls.flatMap(([, reads]) => reads);
       expect(readings.map(({ records: wanted }) => wanted.map(({ record }) => record))).toEqual(passes);
       // Each call's Blob is the input once, which each of its readings reads whole.
@@ -367,15 +373,15 @@ describe('the letters of the records of a run\'s inputs', () => {
 
   it('names what it cannot read: no such run, no FASTA record', async () => {
     const { coordinator, read } = setup();
-    const runId = await search(coordinator, databaseSearch);
+    const runId = await search(coordinator, proteinSearch);
     await expect(text(read()([query('gone', 0, 10, 1, 2)]))).rejects.toThrow('not in this session');
     await expect(text(read()([query(runId, 2, 10, 1, 2)]))).rejects.toThrow('the query of run 1 has no FASTA record 3');
-    await expect(text(read()([{ ...query(runId, 0, 10, 1, 2), source: 'subject' }]))).rejects.toThrow('the subject of run 1 has no FASTA record 1');
+    await expect(text(read()([{ ...query(runId, 1, 10, 1, 2), source: 'subject' }]))).rejects.toThrow('the subject of run 1 has no FASTA record 2');
   });
 
   it('reads nothing once its signal is aborted, and ends with its reason', async () => {
     const { coordinator, read, data } = setup();
-    const runId = await search(coordinator, databaseSearch);
+    const runId = await search(coordinator, proteinSearch);
     const stop = new AbortController();
     const open = vi.spyOn(data, 'openResidues');
     const reading = read(stop.signal)([query(runId, 0, 10, 1, 5), query(runId, 1, 4, 1, 4)])[Symbol.asyncIterator]();
@@ -504,8 +510,7 @@ describe('the letters of the subjects of a -db run', () => {
     expect(await reading).toBe('FAKE');
     expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([true, true]);
     file.close();
-    await vi.waitFor(() => expect(coordinator.isBusy()).toBe(false));
-    expect(coordinator.hasStarted()).toBe(false);
+    await vi.waitFor(() => expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([false, false]));
   });
 
   it('takes no turn of the engine for a file that reads no database', async () => {
@@ -544,6 +549,55 @@ describe('the letters of the subjects of a -db run', () => {
     expect(await letters).toBe('FAKE');
     await reached(coordinator, waiting, 'completed');
     expect(engine.order).toEqual([runId, running, 'blastdbcmd', 'blastdbcmd', waiting]);
+  });
+
+  it('is told to a screen reader as "Waiting for run N" first, while a run has the engine, then as read, then as saved', async () => {
+    const { coordinator, engine, data } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.holdSearches = true;
+    const running = await search(coordinator, databaseSearch, 'preparing');
+    const saved: SavedFile[] = [];
+    const files = new SequenceFiles({
+      runs: coordinator.state,
+      residues: { run: (id) => find(coordinator, id), lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
+      data,
+      downloader: memoryDownloader((file) => saved.push(file)),
+    });
+    // The page's state, as useStore gives it, and what the status region is told, each telling once.
+    const state = shallowRef(files.state.get());
+    const app = shallowRef(coordinator.state.get());
+    const unsubscribe = [files.state.subscribe((now) => (state.value = now)), coordinator.state.subscribe((now) => (app.value = now))];
+    const toldTexts: string[] = [];
+    const scope = effectScope();
+    const page = scope.run(() => {
+      watch(told.status, ({ text }) => text !== '' && toldTexts.push(text), { flush: 'sync' });
+      return fastaFiles(files, state, app, shallowRef({ resultsHeld: true, candidatesHeld: false }));
+    })!;
+    try {
+      const source = {
+        id: { runId, qIdx: 0, round: 0, rank: 1 },
+        run: { runId, number: 1, program: 'blastp', database: true },
+        query: { position: 0, id: 'q1', length: 10, unit: 'aa' },
+        subject: { position: 0, id: 's0', length: PROTEIN[0].length, unit: 'aa' },
+        coordinates: { q_start: 1, q_end: 4, s_start: 1, s_end: 4, query_frame: null, subject_frame: null },
+      } as const;
+      page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' }, form: 'ncbi' });
+      // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
+      expect(files.state.get()).not.toHaveProperty('busy');
+      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', form: 'ncbi' })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+      await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1 }]));
+      const waiting = `Waiting for run ${find(coordinator, running)!.snapshot.number}`;
+      await vi.waitFor(() => expect(toldTexts).toEqual([waiting]));
+      engine.holdSearches = false;
+      engine.release();
+      await vi.waitFor(() => expect(page.asked.value?.result?.ok).toBe(true));
+      await vi.waitFor(() => expect(toldTexts.at(-1)).toMatch(/^Saved run-1\.aligned\.fa: 1 sequence, /));
+      expect(toldTexts.slice(0, -1)).toEqual([waiting, 'Reading the sequences…']);
+      expect(new TextDecoder().decode(saved[0]!.bytes).split('\n')[1]).toBe('FAKE');
+    } finally {
+      scope.stop();
+      for (const stop of unsubscribe) stop();
+    }
   });
 
   it('is ended by its signal while it waits, and while it runs; the queue goes on', async () => {
@@ -835,7 +889,7 @@ describe('the fake\'s blastdbcmd, as NCBI\'s answers', () => {
     expect((await run(['-db', 'b', ...all], listed(new Uint8Array([0, 0, 0, 0, 0xc0, 0, 0, 0])))).stdout).toBe(`0 500 ${DNA[0]}\n`);
     const { stdout, stderr, status } = await run(['-db', '"my dbs/nt" a0', '-info']);
     expect([stdout.slice(stdout.indexOf('\nVolumes:\n')), stderr, status]).toEqual(['\nVolumes:\n\tmy dbs/nt\n', '', 0]);
-    expect(await run(['-db', 'b', '-info'])).toEqual({ stdout: '', stderr: 'BLAST Database error: No alias or index file found for nucleotide database [b]\n', status: 2 });
+    expect(await run(['-db', 'b', '-info'])).toEqual({ stdout: '', stderr: 'LOSAT database error: No alias or index file found for nucleotide database [b]\n', status: 2 });
   });
 
   it('gives the FASTA of a database without IDs, a range before the definition line', async () => {

@@ -1,0 +1,8 @@
+Error: (802.5) [rpsblast] CObjectOStream: error at line 36: BlastOutput2.report.results.search.hits.E.hsps.E.bit-score: invalid double: infinite
+Error: [rpsblast] line 36: invalid double: infiniteNCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrjson.cpp", line 216: Error: (CSerialException::eInvalidData) ncbi::CObjectOStreamJson::WriteDouble2() - line 36: invalid double: infinite ( at BlastOutput2.report.results.search.hits.[].[].hsps.[].[].bit-score)
+
+Error: (802.5) [rpsblast] CObjectOStream: error at line 36: BlastOutput2.report.results.search.hits.E.hsps.E.bit-score: invalid double: infinite
+Error: [rpsblast] line 36: invalid double: infiniteNCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrjson.cpp", line 216: Error: (CSerialException::eInvalidData) ncbi::CObjectOStreamJson::WriteDouble2() - line 36: invalid double: infinite ( at BlastOutput2.report.results.search.hits.[].[].hsps.[].[].bit-score)
+

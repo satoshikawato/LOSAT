@@ -1,9 +1,11 @@
 // WindowMasker counts doubles for the tests (ports/counts.ts): a store that keeps the files in
 // memory (or keeps nothing, as a browser without OPFS does) with the real store's rules (one
 // writing at a time, a continued part must be the saved one), a downloader that answers from a
-// table by taxonomy ID and keeps the requests, and the deletions between tabs.
+// table by taxonomy ID and keeps the requests, and the deletions between tabs (which wait for the
+// Deletes that the store holds, as the Web Lock of a copy).
 import { COUNTS_FILE, countsEntryOf } from '../../domain/counts';
 import type {
+  CountsChangeMessage,
   CountsChanges,
   CountsCopy,
   CountsDownloader,
@@ -17,6 +19,7 @@ import type {
 } from '../../ports/counts';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_EXISTS, COUNTS_IN_USE } from '../../ports/counts';
 import type { DownloadProgress } from '../../ports/example';
+import { HeldDeletes } from './fake-examples';
 
 interface Entry {
   copy: CountsCopy;
@@ -124,9 +127,14 @@ export class MemoryCountsStore implements CountsStore {
     this.writings.delete(token);
   }
 
-  async deleteCounts(taxid: number): Promise<void> {
+  /** The Deletes that hold a copy; `deletes.gate` holds them before they remove it. */
+  readonly deletes = new HeldDeletes<number>();
+
+  async deleteCounts(taxid: number, onHeld?: () => void): Promise<void> {
     if (this.inUse.has(taxid)) throw named(COUNTS_IN_USE, 'in use');
-    this.entries.delete(taxid);
+    // A store that keeps nothing holds no lock: it never tells that it holds the copy.
+    if (!this.options.persistent) this.entries.delete(taxid);
+    else await this.deletes.run(taxid, onHeld, () => this.entries.delete(taxid));
   }
 
   private isLocked(taxid: number): boolean {
@@ -203,14 +211,22 @@ export class FakeCountsDownloader implements CountsDownloader {
 }
 
 export class FakeCountsChangeChannel {
-  private readonly listeners = new Set<{ readonly tab: number; readonly listener: (taxid: number) => void }>();
+  private readonly listeners = new Set<{ readonly tab: number; readonly listener: (message: CountsChangeMessage) => void }>();
   private tabs = 0;
+
+  /** `deletes`: those of the store that the tabs share, which `settled` waits for; without it, `settled` resolves at once. */
+  constructor(private readonly deletes?: Pick<HeldDeletes<number>, 'released'>) {}
 
   tab(): CountsChanges {
     const tab = ++this.tabs;
+    const post = (message: CountsChangeMessage) => {
+      for (const entry of this.listeners) if (entry.tab !== tab) entry.listener(message);
+    };
     return {
-      announce: (taxid) => {
-        for (const entry of this.listeners) if (entry.tab !== tab) entry.listener(taxid);
+      announce: (taxid) => post({ kind: 'changed', taxid }),
+      deleting: (taxid) => post({ kind: 'deleting', taxid }),
+      settled: async (taxid) => {
+        await this.deletes?.released(taxid);
       },
       subscribe: (listener) => {
         const entry = { tab, listener };

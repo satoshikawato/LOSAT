@@ -82,7 +82,7 @@ describe('the subjects that a run found as queries', () => {
   });
 });
 
-describe("the database response of a run of -db (ABI v2 §9, version 21)", () => {
+describe("the database response of a run of -db (ABI v2 §9, version 22)", () => {
   it("says whether the run's list restricted the database, and nothing else", () => {
     expect(fakeRun(['{"list_applied":true}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: true });
     expect(fakeRun(['{"list_applied":', 'false}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: false });

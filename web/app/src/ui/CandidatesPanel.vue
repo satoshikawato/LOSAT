@@ -4,9 +4,10 @@
 // sequences, and their gapped alignments), and the runs that they come from. A window for phones shows a card for each, and
 // one that the table is too wide for shows its rows in two lines.
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
-import { sequencesNotWritten, type Candidate, type CandidateOrder, type Candidates, type CandidatesState } from '../application/candidates';
+import type { Candidate, CandidateOrder, Candidates, CandidatesState } from '../application/candidates';
 import type { AnyRunView } from '../application/coordinator';
 import type { HspId } from '../application/results';
+import { sequencesNotWritten } from '../application/sequence-files';
 import type { InputRole } from 'losat/domain';
 import { interval, spanOn } from '../domain/coordinates';
 import { recordLabel } from '../domain/dataset';
@@ -44,8 +45,6 @@ const heading = ref<HTMLElement>();
 const list = ref<InstanceType<typeof VirtualRows>>();
 const gutter = ref(0);
 
-// The list and the selection by themselves: what is worked out over all candidates is not worked out again while a file is
-// written, when only its progress changes.
 const all = computed(() => props.state.candidates);
 const selected = computed(() => props.state.selected);
 const count = computed(() => all.value.length);
@@ -185,15 +184,16 @@ const letterWords = computed(() =>
 /** The candidates whose sequences cannot be written, and why, before a file is asked. */
 const notWritten = computed(() => sequencesNotWritten(chosen.value, role.value));
 const noSequences = computed(() => notWritten.value.reduce((sum, entry) => sum + entry.hsps.length, 0) === chosen.value.length);
-const ready = computed(() => chosen.value.length > 0 && props.state.busy === undefined);
+const ready = computed(() => chosen.value.length > 0 && props.files.state.value.busy === undefined);
 const sequencesReady = computed(() => ready.value && region.value !== undefined && !noSequences.value);
 const downloadButton = ref<HTMLButtonElement>();
 function downloadSequences(): void {
   if (!sequencesReady.value) return;
-  props.files.extract(CANDIDATES_PLACE, { role: role.value, region: region.value!, join: whole.value ? 'separate' : join.value, form: 'candidates' });
+  const options = { role: role.value, region: region.value!, join: whole.value ? 'separate' : join.value } as const;
+  props.files.write(CANDIDATES_PLACE, () => props.candidates.extract(options));
 }
 function downloadAlignments(): void {
-  if (ready.value) props.files.exportAlignments(CANDIDATES_PLACE);
+  if (ready.value) props.files.write(CANDIDATES_PLACE, () => props.candidates.exportAlignments());
 }
 
 const origins = computed(() => {

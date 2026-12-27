@@ -102,8 +102,10 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
     inputs.seg = args.seg.as_deref().and_then(|v| {
         crate::report::archive::options::seg_filter(crate::utils::os_bytes::os_str_bytes(v))
     });
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = hitlist_size;
     if let Ok((mode, unified_p)) = crate::blastinput::app::parse_comp_based_stats(
         crate::utils::os_bytes::os_str_bytes(&args.comp_based_stats),
@@ -531,6 +533,7 @@ impl import::StrategyArgs for BlastpArgs {
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
             formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

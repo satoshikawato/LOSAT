@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::thread_wait_tests::{wait_for, Signal, GUARD};
 use std::sync::atomic::AtomicU64;
 
 fn work(s: usize, i: usize) -> u64 {
@@ -106,7 +107,11 @@ fn drained_and_lowest_pass_closed_slots_once() {
 }
 
 // An item that panics on another thread counts as run, so its owner returns, and the panic
-// reaches the caller (a hang here would stop the test at the watchdog).
+// reaches the caller. The owner's items wait until the other thread has taken one (`Signal`), and
+// that item panics: the other thread takes items from the board until the owner is done, so it
+// takes one while the owner's item waits, whatever the scheduling. The waits give up only after a
+// minute, and the test then fails; an owner that waits for the panicked item for ever stops the
+// test after two.
 #[test]
 fn a_panicking_item_on_another_thread_does_not_hang_its_owner() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -116,7 +121,7 @@ fn a_panicking_item_on_another_thread_does_not_hang_its_owner() {
             .build()
             .expect("test pool");
         let board = XBoard::default();
-        let other_took = AtomicBool::new(false);
+        let other_took = Signal::<bool>::default();
         let owner_done = AtomicBool::new(false);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             pool.install(|| {
@@ -126,15 +131,10 @@ fn a_panicking_item_on_another_thread_does_not_hang_its_owner() {
                             4,
                             &|_, _| {
                                 if rayon::current_thread_index() != Some(0) {
-                                    other_took.store(true, Ordering::SeqCst);
+                                    other_took.update(|took| *took = true);
                                     panic!("an item panics on the other thread");
                                 }
-                                let start = std::time::Instant::now();
-                                while !other_took.load(Ordering::SeqCst)
-                                    && start.elapsed() < std::time::Duration::from_secs(5)
-                                {
-                                    std::hint::spin_loop();
-                                }
+                                other_took.wait_until(|&took| took);
                             },
                             false,
                         );
@@ -150,19 +150,25 @@ fn a_panicking_item_on_another_thread_does_not_hang_its_owner() {
                 });
             });
         }));
-        let _ = tx.send((result.is_err(), other_took.load(Ordering::SeqCst)));
+        let _ = tx.send((
+            result.is_err(),
+            other_took.read(|&took| took),
+            other_took.gave_up(),
+        ));
     });
-    let (panicked, other_took) = rx
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the owner returned");
-    if other_took {
-        assert!(panicked, "the item's panic reaches the caller");
-    }
+    let (panicked, other_took, gave_up) = rx.recv_timeout(GUARD * 2).expect("the owner returned");
+    assert!(!gave_up && other_took, "the other thread took no item");
+    assert!(panicked, "the item's panic reaches the caller");
 }
 
 // An owner whose own item panics while another thread runs an item of its set waits for that
 // item (it borrows the owner's frame), then unwinds: an item that ends below the set's length
-// notifies nobody, so a wait without a timeout would hang here.
+// notifies nobody, so a wait without a timeout would hang here. The owner's item panics only once
+// the other thread's item has started (`Signal`): the other thread takes items from the board
+// until one of them has started, so it does while the owner's item waits, whatever the
+// scheduling. The other item then runs 50 ms, which an owner that unwinds without waiting would
+// have to outlast to pass: that time can only let such an owner pass unseen, never fail one that
+// waits. The wait gives up only after a minute, and the test then fails.
 #[test]
 fn an_owner_that_unwinds_waits_for_the_item_on_another_thread() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -172,7 +178,7 @@ fn an_owner_that_unwinds_waits_for_the_item_on_another_thread() {
             .build()
             .expect("test pool");
         let board = XBoard::default();
-        let other_running = AtomicBool::new(false);
+        let other_running = Signal::<bool>::default();
         let other_ended = AtomicBool::new(false);
         let owner_done = AtomicBool::new(false);
         let ended_at_unwind = AtomicBool::new(false);
@@ -193,17 +199,12 @@ fn an_owner_that_unwinds_waits_for_the_item_on_another_thread() {
                             4,
                             &|_, _| {
                                 if rayon::current_thread_index() != Some(0) {
-                                    other_running.store(true, Ordering::SeqCst);
+                                    other_running.update(|running| *running = true);
                                     std::thread::sleep(std::time::Duration::from_millis(50));
                                     other_ended.store(true, Ordering::SeqCst);
                                     return;
                                 }
-                                let start = std::time::Instant::now();
-                                while !other_running.load(Ordering::SeqCst)
-                                    && start.elapsed() < std::time::Duration::from_secs(5)
-                                {
-                                    std::hint::spin_loop();
-                                }
+                                other_running.wait_until(|&running| running);
                                 panic!("the owner's own item panics");
                             },
                             false,
@@ -211,7 +212,7 @@ fn an_owner_that_unwinds_waits_for_the_item_on_another_thread() {
                     } else {
                         let mut taker = XTaker::default();
                         while !owner_done.load(Ordering::SeqCst) {
-                            if !other_running.load(Ordering::SeqCst) {
+                            if !other_running.read(|&running| running) {
                                 let _ = board.take_one(&mut taker);
                             }
                             std::thread::yield_now();
@@ -222,20 +223,19 @@ fn an_owner_that_unwinds_waits_for_the_item_on_another_thread() {
         }));
         let _ = tx.send((
             result.is_err(),
-            other_running.load(Ordering::SeqCst),
+            other_running.read(|&running| running),
+            other_running.gave_up(),
             ended_at_unwind.load(Ordering::SeqCst),
         ));
     });
-    let (panicked, other_ran, ended_at_unwind) = rx
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the owner returned");
+    let (panicked, other_ran, gave_up, ended_at_unwind) =
+        rx.recv_timeout(GUARD * 2).expect("the owner returned");
     assert!(panicked, "the owner's panic reaches the caller");
-    if other_ran {
-        assert!(
-            ended_at_unwind,
-            "the owner waited for the other thread's item"
-        );
-    }
+    assert!(!gave_up && other_ran, "the other thread ran no item");
+    assert!(
+        ended_at_unwind,
+        "the owner waited for the other thread's item"
+    );
 }
 
 // Subject after subject puts a group set on the board inside a subject loop, whose threads take
@@ -267,37 +267,35 @@ fn group_sets_leave_one_helper_job_in_the_queues() {
     });
 }
 
-// A thread that helps stays, asleep, until a subject puts its units on the board, and takes one
-// (the owner's first unit waits for it, up to a bound); a stopped loop wakes it without a ring.
+// A thread that helps stays, asleep, until a subject puts its units on the board, and takes one;
+// a stopped loop wakes it without a ring. The units come only once the helper sleeps (the board's
+// bell counts it), and the owner's units wait until the helper has taken one (`Signal`); the stop
+// comes only once the other board's helper sleeps. The waits give up only after a minute, and the
+// test then fails.
 #[test]
 fn a_helper_sleeps_until_the_units_come() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let board = XBoard::default();
         let batch = board.batch(2);
-        let helper_took = AtomicBool::new(false);
+        let helper_took = Signal::<bool>::default();
         let helper = std::sync::Mutex::new(None);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 *helper.lock().unwrap() = Some(std::thread::current().id());
                 board.help(&batch, &AtomicBool::new(false));
             });
-            while helper.lock().unwrap().is_none() {
-                std::thread::yield_now();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            let helper_id = helper.lock().unwrap().expect("set above");
+            wait_for(
+                || board.bell.sleepers.load(Ordering::SeqCst) > 0,
+                "the helper to sleep",
+            );
+            let helper_id = helper.lock().unwrap().expect("set before it helps");
             board.run_units(&batch, 0, 8, &|_, _: &mut XTaker| {
                 if std::thread::current().id() == helper_id {
-                    helper_took.store(true, Ordering::SeqCst);
+                    helper_took.update(|took| *took = true);
                     return;
                 }
-                let start = std::time::Instant::now();
-                while !helper_took.load(Ordering::SeqCst)
-                    && start.elapsed() < std::time::Duration::from_secs(20)
-                {
-                    std::thread::yield_now();
-                }
+                helper_took.wait_until(|&took| took);
             });
             batch.close_without_units(1);
         });
@@ -306,13 +304,14 @@ fn a_helper_sleeps_until_the_units_come() {
         let stopped = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| stopped_board.help(&stopped_batch, &stopped));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            wait_for(
+                || stopped_board.bell.sleepers.load(Ordering::SeqCst) > 0,
+                "the stopped loop's helper to sleep",
+            );
             stopped.store(true, Ordering::SeqCst);
         });
-        let _ = tx.send(helper_took.load(Ordering::SeqCst));
+        let _ = tx.send((helper_took.read(|&took| took), helper_took.gave_up()));
     });
-    let helper_took = rx
-        .recv_timeout(std::time::Duration::from_secs(60))
-        .expect("the helpers returned");
-    assert!(helper_took, "the helper stayed for the units");
+    let (helper_took, gave_up) = rx.recv_timeout(GUARD * 2).expect("the helpers returned");
+    assert!(!gave_up && helper_took, "the helper stayed for the units");
 }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-// A FASTA file of the Descriptions, of the Alignments or of the Candidates tab (fasta-files.ts): while one is written, what
-// it does, how far it is, and its Cancel, in each place, as the next file waits for it; then its result where it was
-// asked: its name, size and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
-import type { NotWritten } from '../application/candidates';
+// A FASTA file of the Descriptions, of the Alignments or of the Candidates tab (fasta-files.ts): while one is written, what it does, how far it
+// is, and its Cancel, in every place (each table of a PHI-BLAST round has one), as the next file waits for it; then its result where it was asked: its name, size
+// and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
+import { computed, ref } from 'vue';
+import type { NotWritten } from '../application/sequence-files';
 import type { Interval } from '../domain/coordinates';
 import { savedText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ files: FastaFiles; place: string }>();
 /** The focus was on Cancel, which left: the parent moves it to its download button (WA2-AX-04). */
@@ -24,9 +25,9 @@ const far = computed(() => {
 });
 const result = computed(() => (props.files.asked.value?.place === props.place ? props.files.asked.value.result : undefined));
 const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
-const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
 const clipped = computed(() => (summary.value?.output === 'sequences' ? summary.value.clipped : []));
 const notes = computed(() => (summary.value?.output === 'sequences' ? summary.value.notes : []));
+const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
 
 const hspsText = (hsps: readonly string[]) =>
   `${hsps.length === 1 ? 'HSP' : 'HSPs'} ${hsps.slice(0, LISTED).join(', ')}${hsps.length > LISTED ? ` and ${formatCount(hsps.length - LISTED)} more` : ''}`;
@@ -34,12 +35,7 @@ const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'rou
   `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hspsText(hsps)}`;
 const range = ({ from, to }: Interval) => `${from} to ${to}`;
 
-const hasFocus = () => root.value?.contains(document.activeElement) === true;
-let focusInside = false;
-onBeforeUpdate(() => (focusInside = hasFocus()));
-onUpdated(() => {
-  if (focusInside && !hasFocus() && (document.activeElement === null || document.activeElement === document.body)) emit('focus-lost');
-});
+useKeepFocus(root, () => emit('focus-lost'));
 </script>
 
 <template>

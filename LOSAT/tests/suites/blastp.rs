@@ -6,6 +6,8 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
+#[path = "../archive_utf8_post.rs"]
+mod archive_utf8_post;
 #[path = "../blastp_batch_refusal.rs"]
 mod blastp_batch_refusal;
 #[path = "../blastp_culling.rs"]
@@ -82,6 +84,8 @@ mod psiblast_pssm_files;
 mod psiblast_pssm_read_order;
 #[path = "../psiblast_taxdb_blocks.rs"]
 mod psiblast_taxdb_blocks;
+#[path = "../pssm_cell_build.rs"]
+mod pssm_cell_build;
 #[path = "../run_local_blastp.rs"]
 mod run_local_blastp;
 #[path = "../run_local_blastp_blocks.rs"]

@@ -110,13 +110,14 @@ impl EngineCounts {
 
 /// Writes the documents of every query of `hit_lists` (indexed by query) to `writer`, each
 /// query's warnings before it (`write_hit_list_seqaligns`). `program_type` is the app's
-/// (`BlastpApp::program_type`: psiblast's, rpsblast's; `None` for BLASTP's). `gapped` is
-/// `!args.ungapped`: an ungapped search's HSPs are Dense-diag Seq-aligns
-/// (`report::serial::seqalign`).
+/// (`BlastpApp::program_type`: psiblast's, rpsblast's; `None` for BLASTP's) and `app` its name in
+/// the posts (`BlastpApp::post_name`: `[rpsblast]`). `gapped` is `!args.ungapped`: an ungapped
+/// search's HSPs are Dense-diag Seq-aligns (`report::serial::seqalign`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_blastp_seqalign(
     format: SerialFormat,
     program_type: Option<crate::report::record::ProgramType>,
+    app: &str,
     gapped: bool,
     hit_lists: &[Option<BlastpHitList>],
     queries: &QueryNames<'_>,
@@ -139,7 +140,7 @@ pub(crate) fn write_blastp_seqalign(
     write_hit_list_seqaligns(
         format,
         &run,
-        "blastp",
+        app,
         hit_lists,
         queries,
         writer,

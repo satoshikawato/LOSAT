@@ -1,85 +1,23 @@
 // The candidates (plan §5.7, design §11.4, REQ-14): HSPs that the user collects from the results of several runs. Each is
 // held by its identity (run, query record, round, rank) with the values that the list shows, a note and when it was
-// added; the list has an order that the user changes, and a selection. Two files are made of candidates, kept apart:
-// the letters of their records (domain/extraction.ts plans the intervals, `residues` gives the letters), one sequence for
-// each HSP or one from the smallest to the largest position on each record; and their gapped alignments, the aligned rows
-// of their HSP records. What cannot be written is listed with its reason (`notWritten`), and the rest is written.
+// added; the list has an order that the user changes, and a selection. Two files are made of the selected ones, kept
+// apart: the letters of their records and their gapped alignments. SequenceFiles (sequence-files.ts) writes both.
 //
 // Candidates are plain data and no run's tables: they stay, with their notes, when the browser removes the stored results
 // of their run (`resultsLost`). Their sequences can still be written then, as the letters come from the run's own input or
 // its database; their alignments cannot. Only a completed run has HSP records to take candidates from (REQ-10). Each
-// operation is linear in the number of candidates (sorting n log n), and both files are written as they are read,
-// through the writer of the exports (design §12.1), so that neither a file nor a long record is held whole. The writing
-// itself (sequence-writing.ts) loads on the first file, so that the page's first load does not carry it: a load that fails
-// is a file that could not be written, and the screen gives the remedy.
-import { failureText, type InputRole, type ProgramId } from 'losat/domain';
-import { isUnavailable, UnavailableError } from 'losat/ports';
-import type { HspCoordinates, Interval } from '../domain/coordinates';
-import type { ExtractionJoin, ExtractionRegion, ResidueSource, SequenceForm } from '../domain/extraction';
-import { hspLabel } from '../domain/hsp-table';
+// operation is linear in the number of candidates (sorting n log n).
 import type { Outfmt6Row } from '../domain/outfmt6';
-import type { ResidueUnit } from '../domain/programs';
-import type { QueryFileSnapshot } from '../domain/run';
-import type { RunStore, StoredResultsCheck } from '../ports/data';
-import type { Downloader } from '../ports/download';
+import type { StoredResultsCheck } from '../ports/data';
 import type { AppState, RunView } from './coordinator';
-import type { ResidueSources } from './residues';
 import { unavailableMessage, type HspId } from './results';
 import { isToolRun } from './run-kept';
+import type { AlignedSource, AlignmentsSummary, ExtractOptions, HitRun, OutputResult, SequenceFiles, SequencesSummary } from './sequence-files';
 import { Store } from './store';
 
 /** The names of the two files; they never name an input (an application choice). */
 export const SEQUENCES_FILE = 'losat-candidates.fa';
 export const ALIGNMENTS_FILE = 'losat-candidates-aligned.fa';
-export const FASTA_MIME = 'text/plain';
-/** The HSP records that `exportAlignments` reads together at most. */
-export const HSP_RECORD_BATCH = 1_000;
-/** The aligned letters (both rows, by the HSPs' alignment lengths) that it reads together at most, but for one longer HSP. */
-export const HSP_RECORD_LETTERS = 8 * 1024 * 1024;
-
-/** How often the page is told how far a file is, at most (ms): each time, it draws the candidates again. */
-export const PROGRESS_MS = 100;
-
-/** A record of a run that an HSP lies on, as the run's results show it. */
-export interface CandidateRecord {
-  /** The HSP's `q_idx` or `s_idx`: the record's position in the run's input, or its OID in the database of a run of -db. */
-  readonly position: number;
-  /** The ID that the results show (`recordName`, or the outfmt 6 ID of a record of no FASTA input). */
-  readonly id: string;
-  /** The length that the results show, in `unit`. */
-  readonly length: number;
-  readonly unit: ResidueUnit;
-  /** For a subject that the run found as a query: that query's position, or null where the run's queries do not tell which (`foundQueries`). */
-  readonly foundAs?: number | null;
-}
-
-/** The run that a candidate comes from. */
-export interface CandidateRun {
-  readonly runId: string;
-  /** The run's number in the working session (`RunSnapshot.number`). */
-  readonly number: number;
-  /** The run's name (NCBI's "Job Title"), if it has one. */
-  readonly title?: string;
-  readonly program: ProgramId;
-  /** The run searched a database (`-db`), whose OIDs its subjects' positions are. */
-  readonly database?: true;
-  /** The run's query is the file of this option, not FASTA records. */
-  readonly queryFile?: QueryFileSnapshot['flag'];
-}
-
-/** What a candidate is made of (`ResultsBrowser.candidateSources`). */
-export interface CandidateSource {
-  readonly id: HspId;
-  /** The engine's HSP index (docs/web/abi_v2.md §8): its position in the run's final hit list. */
-  readonly index: number;
-  readonly run: CandidateRun;
-  readonly query: CandidateRecord;
-  readonly subject: CandidateRecord;
-  /** The HSP record's coordinates and frames, as written (domain/coordinates.ts). */
-  readonly coordinates: HspCoordinates;
-  /** The HSP's outfmt 6 row, split into its fields as the engine wrote them. */
-  readonly row: Outfmt6Row;
-}
 
 export interface Candidate extends CandidateSource {
   /** `candidateKey(id)`: the same HSP has the same key. */
@@ -101,70 +39,19 @@ export type CandidateOrder =
   /** The subject's ID, then the HSP's position on it (its smaller, then larger coordinate), then the run. */
   | 'subject';
 
-/** HSPs of one result list (a run's, or a PSI-BLAST round's) that a file does not have, and why. */
-export interface NotWritten {
-  readonly runNumber: number;
-  /** The PSI-BLAST round, 0 without rounds. */
-  readonly round: number;
-  /** The labels `Q.R` of the HSPs (`hspLabel`), in the order of the candidates. */
-  readonly hsps: readonly string[];
-  /** One sentence. */
-  readonly reason: string;
+/** The run that a candidate comes from. */
+export interface CandidateRun extends HitRun {
+  /** The run's name (NCBI's "Job Title"), if it has one. */
+  readonly title?: string;
 }
 
-/** A sequence that a record's end cut. */
-export interface ClippedSequence {
-  /** The record's name in the header (`recordLabel`). */
-  readonly name: string;
-  readonly runNumber: number;
-  readonly round: number;
-  readonly role: InputRole;
-  /** As the header's `{role}_record` (this plus 1) or `subject_oid` (`source` 'database') counts it. */
-  readonly position: number;
-  readonly source: ResidueSource;
-  readonly hsps: readonly string[];
-  readonly requested: Interval;
-  readonly actual: Interval;
-  readonly recordLength: number;
-  readonly unit: ResidueUnit;
+/** What a candidate is made of (`ResultsBrowser.candidateSources`). */
+export interface CandidateSource extends AlignedSource {
+  readonly run: CandidateRun;
+  /** The HSP's outfmt 6 row, split into its fields as the engine wrote them. */
+  readonly row: Outfmt6Row;
 }
 
-/** What `extract` wrote. */
-export interface SequencesSummary {
-  readonly output: 'sequences';
-  readonly fileName: string;
-  readonly role: InputRole;
-  /** The HSPs asked for, `notWritten` among them. */
-  readonly candidates: number;
-  /** FASTA records written. */
-  readonly sequences: number;
-  readonly bytes: number;
-  readonly notWritten: readonly NotWritten[];
-  /** The sequences that a record's end cut, with the interval asked for and the one written. */
-  readonly clipped: readonly ClippedSequence[];
-  /** What the extraction did not decide: the strand of an HSP of one letter (`ExtractionPlan.notes`). */
-  readonly notes: readonly string[];
-}
-
-/** What `exportAlignments` wrote. */
-export interface AlignmentsSummary {
-  readonly output: 'alignments';
-  readonly fileName: string;
-  /** The HSPs asked for, `notWritten` among them. */
-  readonly candidates: number;
-  /** HSPs written (a query and a subject record each). */
-  readonly alignments: number;
-  readonly bytes: number;
-  readonly notWritten: readonly NotWritten[];
-}
-
-/**
- * `cancelled`: the user ended it (`cancel`), and no message is shown. `unavailable`: a part of LOSAT could not be loaded or
- * stopped (an UnavailableError), and the screen gives the remedy with what a reload loses (`withRemedy`).
- */
-export type OutputResult<S> =
-  | { readonly ok: true; readonly summary: S }
-  | { readonly ok: false; readonly message: string; readonly cancelled?: true; readonly unavailable?: true };
 export type AddResult =
   | { readonly ok: true; readonly added: number; /** In the list before, or given twice. */ readonly already: number }
   | { readonly ok: false; readonly message: string };
@@ -176,13 +63,6 @@ export interface CandidatesState {
   readonly selected: ReadonlySet<string>;
   /** The runs whose stored results cannot be read back (`resultsLost`), by run ID: the browser removed them, or their reading failed. */
   readonly lost: ReadonlyMap<string, 'removed' | 'unreadable'>;
-  /** The file being written; another waits until it ends. */
-  readonly busy?: 'sequences' | 'alignments';
-  /**
-   * How far the file being written is: of the records whose letters it needs, each once (`records`), those that have been
-   * read, or of the HSPs of the alignments. None until that is known.
-   */
-  readonly progress?: { readonly read: number; readonly records: number };
   /** Why the last addition or file was refused or failed. */
   readonly message?: string;
   /** The last file written. */
@@ -196,102 +76,22 @@ export interface CandidateOrigin {
   readonly candidates: number;
 }
 
-export interface AlignmentOptions {
-  /** The HSPs to write; the selected candidates by default. */
-  readonly sources?: readonly CandidateSource[];
-  readonly fileName?: string;
-}
-
-export interface ExtractOptions extends AlignmentOptions {
-  /** The records to read: the subjects' (default) or the queries'. */
-  readonly role?: InputRole;
-  /** The HSP's interval (default), with flanks, or the whole record. */
-  readonly region?: ExtractionRegion;
-  /** One sequence for each HSP (default), or one region spanning them for each record. */
-  readonly join?: ExtractionJoin;
-  /** The file's form (domain/extraction.ts `SequenceForm`): the Candidates tab's, or NCBI's, of the "Download" of the Descriptions and the Alignments; each caller names it (no default). */
-  readonly form: SequenceForm;
-}
-
 export interface CandidatesDeps {
   /** The coordinator's state: which runs completed. */
   readonly runs: Store<AppState>;
-  /** Where the letters and the titles of the runs' records and of their databases are, read for one file by `openRunResidues`. */
-  readonly residues: ResidueSources;
-  readonly data: Pick<RunStore, 'readHspRecords'>;
-  readonly downloader: Pick<Downloader, 'open'>;
+  /** The one writer of the FASTA files of HSPs (sequence-files.ts); the screen reads its state, and cancels it. */
+  readonly files: Pick<SequenceFiles, 'extract' | 'exportAlignments'>;
   readonly now: () => number;
-  /** The letters read together at most (`EXTRACTION_READ_RESIDUES`, a whole number of lines); tests lower it. */
-  readonly readResidueLimit?: number;
-  /** `HSP_RECORD_BATCH` and `HSP_RECORD_LETTERS`; tests lower them. */
-  readonly hspRecordBatch?: number;
-  readonly hspRecordLetters?: number;
-  /** `PROGRESS_MS`; tests lower it, and 0 tells every count. */
-  readonly progressMs?: number;
 }
 
 /** The key of an HSP in the list: `runId/qIdx/round/rank`. */
 export const candidateKey = (id: HspId): string => `${id.runId}/${id.qIdx}/${id.round}/${id.rank}`;
-
-/**
- * The HSPs whose `role` sequences cannot be written, whatever the region, and why: known before anything is read, so that
- * the screen can say it beside the button (every HSP listed: nothing can be written).
- */
-export function sequencesNotWritten(sources: readonly CandidateSource[], role: InputRole): readonly NotWritten[] {
-  const list = new NotWrittenList();
-  for (const source of sources) {
-    const reason = noSequence(source, role);
-    if (reason !== undefined) list.add(source, reason);
-  }
-  return list.entries;
-}
-
-export function noSequence({ run, subject }: CandidateSource, role: InputRole): string | undefined {
-  if (role === 'query') return run.queryFile === undefined ? undefined : `The query of the run is the file of ${run.queryFile}, not a FASTA sequence.`;
-  return subject.foundAs === null
-    ? 'The results show the subject as a query of the run, but its ID and length do not tell which query, so its letters cannot be read.'
-    : undefined;
-}
-
-export const NO_ALIGNED_ROWS = 'The HSP record has no aligned sequences.';
-
-/** HSPs that a file does not have, those of one result list and one reason together. */
-export class NotWrittenList {
-  readonly entries: Array<NotWritten & { readonly hsps: string[] }> = [];
-  private readonly byReason = new Map<string, string[]>();
-
-  add({ id, run }: CandidateSource, reason: string): void {
-    const key = JSON.stringify([id.runId, id.round, reason]);
-    let hsps = this.byReason.get(key);
-    if (hsps === undefined) {
-      hsps = [];
-      this.byReason.set(key, hsps);
-      this.entries.push({ runNumber: run.number, round: id.round, hsps, reason });
-    }
-    hsps.push(hspLabel(id.qIdx, id.rank));
-  }
-}
-
-/** The reasons, each once, for the message of a file that has nothing to write. */
-export const reasonsOf = (entries: readonly NotWritten[]): string => [...new Set(entries.map((entry) => entry.reason))].join(' ');
-
-/** Why a file could not be written when the code that writes it (sequence-writing.ts) could not be loaded. */
-export const WRITING_NOT_LOADED = 'the code that writes them could not be loaded';
-
-/** The code that writes the files (sequence-writing.ts), loaded on the first of them; a load that fails is an UnavailableError. */
-const writing = () =>
-  import('./sequence-writing').catch((error: unknown) => {
-    throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });
-  });
-type SequenceWriting = Awaited<ReturnType<typeof writing>>;
 
 const INITIAL: CandidatesState = Object.freeze<CandidatesState>({ candidates: Object.freeze([]), selected: new Set<string>(), lost: new Map<string, never>() });
 
 export class Candidates {
   readonly state = new Store<CandidatesState>(INITIAL);
   private serial = 0;
-  /** Ends the writing of the file being written (`cancel`). */
-  private writing: AbortController | undefined;
 
   constructor(private readonly deps: CandidatesDeps) {}
 
@@ -385,69 +185,26 @@ export class Candidates {
       .sort((a, b) => a.run.snapshot.number - b.run.snapshot.number);
   }
 
-  /**
-   * Saves the letters of the HSPs' records as one FASTA file (domain/extraction.ts), in the order of the candidates.
-   * A failure to read saves nothing, leaves the candidates as they were, and says why.
-   */
-  async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
-    return this.write('sequences', options.sources, ({ writeSequences }, chosen, signal, tell) => writeSequences(this.deps, chosen, options, signal, tell));
+  /** Saves the letters of the selected candidates' records as one FASTA file, in the order of the list (`SequenceFiles.extract`). */
+  async extract(options: Omit<ExtractOptions, 'sources' | 'fileName' | 'form'> = {}): Promise<OutputResult<SequencesSummary>> {
+    return this.write((sources) => this.deps.files.extract({ ...options, sources, fileName: SEQUENCES_FILE, form: 'candidates' }));
   }
 
-  /**
-   * Saves the gapped alignments of the HSPs, in the order of the candidates: the query and subject rows of each HSP
-   * record as the engine wrote them (design §11.4), never mixed with extracted letters. The HSP records are read some at
-   * a time; those of a run whose stored results cannot be read are listed, and the other runs' are written.
-   */
-  async exportAlignments(options: AlignmentOptions = {}): Promise<OutputResult<AlignmentsSummary>> {
-    return this.write('alignments', options.sources, ({ writeAlignments }, chosen, signal, tell) =>
-      writeAlignments(this.deps, () => this.runs(), chosen, options, signal, tell),
-    );
+  /** Saves the gapped alignments of the selected candidates, in the order of the list (`SequenceFiles.exportAlignments`). */
+  async exportAlignments(): Promise<OutputResult<AlignmentsSummary>> {
+    return this.write((sources) => this.deps.files.exportAlignments({ sources, fileName: ALIGNMENTS_FILE }));
   }
 
-  /** Ends the writing of the file being written, if one is: nothing is saved, and the candidates stay as they are. */
-  cancel(): void {
-    this.writing?.abort(new Error('cancelled'));
-  }
-
-  /**
-   * Writes one file at a time of the HSPs given or, without them, of the selected candidates. `write` tells how far it is as
-   * often as it likes: the state has it at most once in `PROGRESS_MS`. The file is under way from the call (`writing`; a
-   * second one is refused) and `busy` from when the code that writes it has loaded, in the same task as `write`'s first
-   * request: the screen says what the file does from `busy` and the engine's queue, so a database's letters that wait for a
-   * run are told as "Waiting for run N" first, not as "Reading the sequences…" while the code loads.
-   */
-  private async write<S extends SequencesSummary | AlignmentsSummary>(
-    output: S['output'],
-    sources: readonly CandidateSource[] | undefined,
-    write: (code: SequenceWriting, chosen: readonly CandidateSource[], signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<S>,
-  ): Promise<OutputResult<S>> {
-    const state = this.state.get();
-    if (state.busy !== undefined || this.writing !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
-    const chosen = sources ?? state.candidates.filter((candidate) => state.selected.has(candidate.key));
+  /** Writes a file of the selected candidates, and keeps what it wrote or why it failed; a cancelled one leaves both as they were. */
+  private async write<S extends SequencesSummary | AlignmentsSummary>(write: (sources: readonly Candidate[]) => Promise<OutputResult<S>>): Promise<OutputResult<S>> {
+    const { candidates, selected } = this.state.get();
+    const chosen = candidates.filter((candidate) => selected.has(candidate.key));
     if (chosen.length === 0) return this.refuse('Select one or more candidates.');
-    const refused = this.refusal(chosen);
-    if (refused !== undefined) return this.refuse(refused);
-    const { signal } = (this.writing = new AbortController());
-    const ended = { busy: undefined, progress: undefined };
-    try {
-      const code = await writing();
-      signal.throwIfAborted();
-      this.set({ busy: output, message: undefined });
-      const progress = lastOfEach<NonNullable<CandidatesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
-      const summary = await write(code, chosen, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
-      this.set({ ...ended, last: summary });
-      return { ok: true, summary };
-    } catch (error) {
-      if (signal.aborted) {
-        this.set(ended);
-        return { ok: false, cancelled: true, message: `The ${output} were not written: cancelled.` };
-      }
-      const message = `The ${output} could not be written: ${failureText(error).message}`;
-      this.set({ ...ended, message });
-      return { ok: false, message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
-    } finally {
-      this.writing = undefined;
-    }
+    this.set({ message: undefined });
+    const result = await write(chosen);
+    if (result.ok) this.set({ last: result.summary });
+    else if (result.cancelled !== true) this.set({ message: result.message });
+    return result;
   }
 
   /** Why HSPs are refused (REQ-10), or undefined when every run of theirs has completed. */
@@ -474,31 +231,6 @@ export class Candidates {
     const next = Object.entries({ ...this.state.get(), ...change }).filter(([, value]) => value !== undefined);
     this.state.set(Object.fromEntries(next) as unknown as CandidatesState);
   }
-}
-
-/**
- * Passes on the first of the values given at once, then in each `ms` the last of those given meanwhile, until `end`: what is
- * passed on is never older than `ms`.
- */
-function lastOfEach<T>(ms: number, pass: (value: T) => void): { give(value: T): void; end(): void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let waiting: { readonly value: T } | undefined;
-  const give = (value: T): void => {
-    if (timer !== undefined) {
-      waiting = { value };
-      return;
-    }
-    if (ms > 0) {
-      timer = setTimeout(() => {
-        timer = undefined;
-        const next = waiting;
-        waiting = undefined;
-        if (next !== undefined) give(next.value);
-      }, ms);
-    }
-    pass(value);
-  };
-  return { give, end: () => clearTimeout(timer) };
 }
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

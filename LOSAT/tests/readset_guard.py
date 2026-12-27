@@ -10,9 +10,9 @@ does not find, named by `-logfile`, is created as the log and then read as an in
 a prediction of a file the run never opens refuses a command NCBI runs (over-predictions: D26, D41).
 
 For each row of readset_guard_rows.tsv, in a fresh copy of a corpus that the binary itself builds
-(databases with hash indexes, an alias, lists, counts, a PSSM, a strategy, an archive) and copies of
-test data (a taxdb, a taxonomy database, a domain database, profiles, an rpsblast archive and CDD
-data), the row runs once under `strace -f -y -e trace=%file`:
+(databases with hash indexes, an alias, a database with GI masks, lists, counts, a PSSM, a strategy,
+an archive) and copies of test data (a taxdb, a taxonomy database, a domain database, profiles, an
+rpsblast archive and CDD data), the row runs once under `strace -f -y -e trace=%file`:
 1. the files of the corpus it opened without O_WRONLY, O_DIRECTORY or O_PATH are its reads; the row
    runs once per regular file F of the corpus with `-logfile F` added, and F counts as predicted when
    the run is refused for it. A read not predicted is a leak; a predicted file not read is an
@@ -53,6 +53,7 @@ TAXONOMY = TESTS / "db_search/taxfilter/taxonomy4blast.sqlite3"
 DELTA = TESTS / "db_search/delta"
 PROFILES = TESTS / "fixtures/makeprofiledb/in"
 RPSBPROC = TESTS / "fixtures/rpsbproc"
+GI_MASK_IN = TESTS / "seqdb/gi_mask/in"
 REFUSED = b"that is also an input file read by this run"
 STRACE = ["strace", "-f", "-qq", "-y", "-e", "trace=%file"]
 # The `-logfile` of the run that step 2 compares with: a name no row looks for.
@@ -82,6 +83,9 @@ SETUP = [
     "psiblast -db p5 -query pq.fa -num_iterations 2 -out_pssm q.pssm",
     "blastn -db n5 -query nq.fa -export_search_strategy s.asn",
     "blastn -db n5 -query nq.fa -outfmt 11 -out a.asn",
+    # A database whose alias file names GI masks (MASKLIST gm1: gm1.gni, .gno, .gnd; the GI of each
+    # OID in gm.nog), for the masks that a search's mask option reads (row blastn-gimask-13).
+    "makeblastdb -dbtype nucl -in gm.fa -out gm -parse_seqids -mask_data gm.asnb -gi_mask -gi_mask_name gm1",
 ]
 
 
@@ -103,6 +107,9 @@ def write_inputs(root: Path) -> None:
         "ids5.txt": "x:n3\n",
         "gis.txt": "1\n2\n",
         "fa.list": "n.fa\n",
+        # An alias whose total length is 0: the statistics read OID 0's length from n4.nsq, where
+        # the search makes its formatter (line D35-E1, row blastn-l0-13).
+        "n0.nal": "TITLE n0\nDBLIST n4\nLENGTH 0\n",
         ".ncbirc": "[BLAST]\n",
     }
     (root / "dbs").mkdir()
@@ -119,6 +126,8 @@ def write_inputs(root: Path) -> None:
     (root / "in").mkdir()
     for name in ("l_p3.lst", "pc.smp", "pe.smp", "pf.smp"):
         shutil.copyfile(PROFILES / name, root / "in" / name)
+    shutil.copyfile(GI_MASK_IN / "nucl.fa", root / "gm.fa")
+    shutil.copyfile(GI_MASK_IN / "dust_nucl.asnb", root / "gm.asnb")
     shutil.copytree(RPSBPROC / "data", root / "data")
     shutil.copyfile(RPSBPROC / "arch/three.asn", root / "three.asn")
 

@@ -246,10 +246,12 @@ pub struct TaxDefline {
 
 impl TaxDefline {
     /// The definition line of a `-subject` record read without `-parse_deflines` (or of a Bioseq
-    /// of a blast_formatter request shown as one): its Bioseq has the local id `Subject_N`
-    /// (`local_id`) and no `Blast-def-line`, so its title is its Bioseq's generated title
-    /// `generated` (flags 0: `generate_defline` of a record's title, `BioseqTitles` of a whole
-    /// Bioseq), and its taxid 0: the report never reads a Bioseq's own BioSource or Org-ref.
+    /// of a blast_formatter request shown as one, or of a query Bioseq that NCBI's scope finds for
+    /// a database sequence): its Bioseq has the local id `Subject_N` (`local_id`) and no
+    /// `Blast-def-line`, so its title is its Bioseq's generated title `generated` (flags 0:
+    /// `generate_defline` of a record's title, `BioseqTitles` of a whole Bioseq, a PSSM's query
+    /// Bioseq's among them, `report::query_bioseq::QuerySource::titles`), and its taxid 0: the
+    /// report never reads a taxid of a Bioseq's own BioSource or Org-ref.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-929
     pub fn of_record(
@@ -363,7 +365,7 @@ pub trait TaxSubjects {
     /// (`db_subject::HitLoads::thrown`), or at every load where a file of the taxonomy database
     /// does not open and the load looks a positive taxid up
     /// (`SubjectTable::with_loads_that_throw`), or gives an empty handle (a database sequence
-    /// whose Bioseq the scope does not get, `ParsedSubject::scope_finds_none`, also where the
+    /// whose Bioseq the scope does not get, `ParsedSubject::empty_handle`, also where the
     /// lookup gives another sequence first, `ParsedSubject::scope_finds_none_of_other`): the
     /// report leaves its HSPs out (`organism_report`).
     fn throws(&self, _subject: usize) -> bool {
@@ -687,9 +689,9 @@ impl TaxSubjects for SubjectTable<'_> {
             || self
                 .loads
                 .is_some_and(|loads| loads.thrown(subject).is_some())
-            || self.parsed(subject).is_some_and(|parsed| {
-                parsed.scope_finds_none() || parsed.scope_finds_none_of_other()
-            })
+            || self
+                .parsed(subject)
+                .is_some_and(crate::report::db_subject::ParsedSubject::empty_handle)
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {

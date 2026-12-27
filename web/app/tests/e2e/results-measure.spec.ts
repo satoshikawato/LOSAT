@@ -526,7 +526,7 @@ async function repetition(page: Page, count: number): Promise<Repetition> {
   const wideSubjects = Number(await page.getByTestId('subject-list').getAttribute('data-count'));
   const subjectRowsDrawn = await rowsDrawn(page, 'subject-row-');
   const sortSubjects: Record<string, Timing> = {};
-  for (const key of ['length', 'bitScore', 'eValue', 'hsps', 'order']) {
+  for (const key of ['length', 'max_score', 'total_score', 'query_cover', 'e_value', 'percent_identity', 'order']) {
     sortSubjects[key] = rounded(
       await step(page, { kind: 'click', testid: `subject-sort-${key}` }, [
         {

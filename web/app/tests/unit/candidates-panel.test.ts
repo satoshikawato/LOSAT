@@ -3,8 +3,9 @@
 // tests (tests/e2e/candidates.spec.ts) do the same with a page, its keys and real files.
 import { computed, nextTick, shallowRef } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Candidates, type CandidatesDeps, type CandidateSource } from '../../src/application/candidates';
+import { ALIGNMENTS_FILE, Candidates, SEQUENCES_FILE, type CandidateSource } from '../../src/application/candidates';
 import type { AppState, RunView } from '../../src/application/coordinator';
+import type { SequenceFiles, SequenceFilesState } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
 import type { ProgramId } from 'losat/domain';
 import { told } from '../../src/ui/announcer';
@@ -66,6 +67,7 @@ interface HspSpec {
 const hsp = (run: RunSpec, { rank, s = [1, 60], subject, round = 0 }: HspSpec): CandidateSource => ({
   id: { runId: run.runId, qIdx: 0, round, rank },
   index: rank,
+  alignmentLength: 60,
   run: {
     runId: run.runId,
     number: run.number,
@@ -83,16 +85,24 @@ const hsp = (run: RunSpec, { rank, s = [1, 60], subject, round = 0 }: HspSpec): 
 /** The list with these HSPs, and the props of the tab over it. */
 function tab(runs: readonly RunSpec[], ...added: readonly CandidateSource[]) {
   const views = runs.map(runView);
-  const candidates = new Candidates({ runs: new Store<AppState>({ runs: views }), now: () => 0 } as unknown as CandidatesDeps);
+  // What the list asks of the writer of the files, which writes nothing here.
+  const ended = { ok: false, cancelled: true, message: 'not written in this test' } as const;
+  const extract = vi.fn<SequenceFiles['extract']>(async () => ended);
+  const exportAlignments = vi.fn<SequenceFiles['exportAlignments']>(async () => ended);
+  const candidates = new Candidates({ runs: new Store<AppState>({ runs: views }), files: { extract, exportAlignments }, now: () => 0 });
   if (added.length > 0) expect(candidates.add(added).ok).toBe(true);
   const state = shallowRef(candidates.state.get());
   candidates.state.subscribe((now) => (state.value = now));
-  const extract = vi.fn<FastaFiles['extract']>();
-  const exportAlignments = vi.fn<FastaFiles['exportAlignments']>();
-  const files: FastaFiles = { state, asked: shallowRef(), phase: computed(() => undefined), extract, exportAlignments, cancel: () => {}, problem: () => undefined };
+  const writing = shallowRef<SequenceFilesState>({});
+  const places: string[] = [];
+  const write: FastaFiles['write'] = (place, file) => {
+    places.push(place);
+    void file();
+  };
+  const files: FastaFiles = { state: writing, asked: shallowRef(), phase: computed(() => undefined), extract: () => {}, write, cancel: () => {}, problem: () => undefined };
   const open = shallowRef(true);
   const props = () => ({ candidates, state: state.value, files, runs: views, shown: open.value });
-  return { candidates, state, open, extract, exportAlignments, props, html: () => renderHtml(CandidatesPanel, props()) };
+  return { candidates, state, writing, places, open, extract, exportAlignments, props, html: () => renderHtml(CandidatesPanel, props()) };
 }
 const three = () => tab([RUN], ...[0, 1, 2].map((rank) => hsp(RUN, { rank })));
 
@@ -362,7 +372,7 @@ describe('selecting and removing candidates', () => {
 
 describe('the files of the selected candidates', () => {
   it('asks the hit ranges, flanks in whole numbers, or complete sequences, for this tab', () => {
-    const { panel, extract, exportAlignments } = shown(three());
+    const { panel, extract, exportAlignments, places, candidates } = shown(three());
     panel.downloadSequences();
     panel.flanks.left = ' 10 ';
     panel.join = 'spanning';
@@ -370,15 +380,17 @@ describe('the files of the selected candidates', () => {
     panel.downloadSequences();
     panel.whole = true;
     panel.downloadSequences();
+    // The tab's own file form (FastaDownload asks NCBI's), of the selected candidates.
+    const given = { sources: candidates.state.get().candidates, fileName: SEQUENCES_FILE };
     expect(extract.mock.calls).toEqual([
-      // The tab's own file form (FastaDownload asks NCBI's).
-      [CANDIDATES_PLACE, { role: 'subject', region: { kind: 'hit' }, join: 'separate', form: 'candidates' }],
-      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'flanked', flanks: { left: 10, right: 0 } }, join: 'spanning', form: 'candidates' }],
+      [{ ...given, role: 'subject', region: { kind: 'hit' }, join: 'separate', form: 'candidates' }],
+      [{ ...given, role: 'query', region: { kind: 'flanked', flanks: { left: 10, right: 0 } }, join: 'spanning', form: 'candidates' }],
       // Complete sequences have no flanks and nothing to join.
-      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'whole' }, join: 'separate', form: 'candidates' }],
+      [{ ...given, role: 'query', region: { kind: 'whole' }, join: 'separate', form: 'candidates' }],
     ]);
     panel.downloadAlignments();
-    expect(exportAlignments.mock.calls).toEqual([[CANDIDATES_PLACE]]);
+    expect(exportAlignments.mock.calls).toEqual([[{ sources: given.sources, fileName: ALIGNMENTS_FILE }]]);
+    expect(places).toEqual(Array.from({ length: extract.mock.calls.length + 1 }, () => CANDIDATES_PLACE));
   });
 
   it.each([
@@ -433,7 +445,7 @@ describe('the files of the selected candidates', () => {
     made.panel.downloadSequences();
     made.panel.downloadAlignments();
     made.candidates.selectAll(true);
-    made.state.value = { ...made.state.value, busy: 'sequences' };
+    made.writing.value = { busy: 'sequences' };
     await nextTick();
     made.panel.downloadSequences();
     made.panel.downloadAlignments();

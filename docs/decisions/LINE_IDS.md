@@ -6,7 +6,12 @@ Code comments, tests, changelog entries and documents in this repository cite th
 lines and their stages by short IDs: "line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3".
 The working records of those lines (plans, state, decision logs) are kept outside the repository.
 This file gives each cited ID one row: what it is, its state, its main pull requests, and the document
-in this repository that holds its fullest record ("external" when there is none).
+in this repository that holds its fullest record ("external" when there is none). A record "changelog
+entry `x`" is the file `changelog.d/x.md` that a pull request of the row added: a release moves the
+entries into its list of changes, `docs/release/<version>-changes.md`, without their names, and
+deletes the files ([`RELEASE.md`](../../RELEASE.md)), so the text of an entry released in v0.2.0 is in
+[`docs/release/v0.2.0-changes.md`](../release/v0.2.0-changes.md), and `git log -- changelog.d/x.md`
+gives the commits that wrote the file.
 
 As of dev b2217b2b9 with line PS's PS12c (2026-11-23): 241 IDs cited in the tree, 147 of them in
 `CHANGELOG.md`, `changelog.d/` and `docs/`; 196 rows below. State: 154 done, 42 in progress, 0 stopped.

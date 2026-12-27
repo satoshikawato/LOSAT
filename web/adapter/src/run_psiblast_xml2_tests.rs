@@ -3,7 +3,8 @@
 //! words (the rows `db.ps15b4.*` of `LOSAT/tests/db_search_manifest/psiblast.ps15b4.tsv`, their
 //! files under `LOSAT/tests/fixtures/db_search`), while the run's outfmt 0, 6 and 7, which a run
 //! writes too in searches of their own (`search_groups`: psiblast's list cut of 13 to 16,
-//! `psiblast_search_cuts`), are those of the run without `-outfmt`. Review S2 of PS15b-4.
+//! `losat::web_adapter::search_groups`), are those of the run without `-outfmt`. Review S2 of
+//! PS15b-4.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -35,6 +36,7 @@ fn emitted() -> BTreeMap<u32, Vec<u8>> {
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     streams
 }
 
@@ -69,6 +71,14 @@ pub(super) fn database_run(
     words: &[&str],
     query: &str,
 ) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    database_run_of(words, &read(query))
+}
+
+/// `database_run` of the query bytes `query`.
+pub(super) fn database_run_of(
+    words: &[&str],
+    query: &[u8],
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
     let dir = losat_dir();
     let words: Vec<String> = words
         .iter()
@@ -82,7 +92,7 @@ pub(super) fn database_run(
         .collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let loaders = data_loaders(&words).unwrap();
-    let (handle, _) = crate::store::register(words[0], 0, loaders, false, &read(query)).unwrap();
+    let (handle, _) = crate::store::register(words[0], 0, loaders, false, query).unwrap();
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
     let program = Program::parse(words[0]).unwrap();
     let result = crate::store::with_inputs(

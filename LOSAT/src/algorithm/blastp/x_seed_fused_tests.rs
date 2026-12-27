@@ -1515,6 +1515,65 @@ fn the_branch_free_scan_finds_the_cells_of_the_presence_test() {
     assert!(compared > 1_000, "{compared} cells compared");
 }
 
+// No NCBI counterpart: no subject holds a letter code above 27 (BLASTAA_SIZE is 28). Both scans
+// read such a byte into the word's masked index alike, so the branch-free scan gives the cells
+// of the presence test for any bytes (it stopped on such a byte before, where the presence test
+// found the cells of the masked indexes).
+#[test]
+fn the_branch_free_scan_equals_the_presence_test_on_letters_past_the_alphabet() {
+    use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
+    use crate::algorithm::tblastx::translation::QueryFrame;
+    use crate::config::ScoringMatrix;
+    use crate::stats::lookup_protein_params_ungapped;
+
+    let mut seed = 0x0bad_5eed_u64;
+    let mut compared = 0usize;
+    for word_length in [3, 2, 4] {
+        let seq: Vec<u8> = (0..400)
+            .map(|_| 1 + (u64::from(next(&mut seed)) % 22) as u8)
+            .collect();
+        let mut aa_seq = vec![0u8];
+        aa_seq.extend_from_slice(&seq);
+        aa_seq.push(0);
+        let frames = vec![vec![QueryFrame {
+            frame: 1,
+            aa_seq,
+            aa_seq_nomask: None,
+            aa_len: seq.len(),
+            orig_len: seq.len(),
+            seg_masks: Vec::new(),
+        }]];
+        let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+        let (lookup, _) = build_ncbi_lookup_for_profile(
+            &frames,
+            11,
+            &params,
+            false,
+            ScoringMatrix::Blosum62,
+            word_length,
+        );
+        for (low, span) in [(28u64, 228u64), (0, 256)] {
+            for length in [1, 2, 300, 2_000] {
+                let mut subject: Vec<u8> = (0..length)
+                    .map(|_| (low + u64::from(next(&mut seed)) % span) as u8)
+                    .collect();
+                subject.push(0);
+                let mut want: Vec<(i32, Vec<i32>)> = Vec::new();
+                let mut got: Vec<(i32, Vec<i32>)> = Vec::new();
+                x_scan_cells(&lookup, &subject, length, |s, hits| {
+                    want.push((s, hits.to_vec()))
+                });
+                x_scan_cells_with::<true, _, _>(&lookup, &subject, length, |s, hits| {
+                    got.push((s, hits.to_vec()))
+                });
+                assert_eq!(got, want, "word {word_length} length {length} from {low}");
+                compared += want.len();
+            }
+        }
+    }
+    assert!(compared > 1_000, "{compared} cells compared");
+}
+
 #[test]
 fn the_pack_table_lists_the_set_lanes_in_order() {
     for (mask, order) in X_PACK_LANES.iter().enumerate() {

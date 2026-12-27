@@ -1252,6 +1252,17 @@ fn edge_cases() -> Vec<Vec<u8>> {
     .iter()
     .map(|case| case.to_vec())
     .collect();
+    // A record's first data line of more than 70 bytes, white space after its third: whether a
+    // byte after the 70th is other than white space decides the check (`CheckDataLine`).
+    for tail in [&b"\n"[..], b" X\n", b"X\n"] {
+        let mut case = b">a\nAB!".to_vec();
+        case.extend(std::iter::repeat_n(
+            b' ',
+            if tail == b"X\n" { 67 } else { 68 },
+        ));
+        case.extend_from_slice(tail);
+        cases.push(case);
+    }
     for window in 1..=2 {
         for offset in 1..=4 {
             for tail in [0, 1, 2, 23, 255, 256, 257, 4100] {
@@ -1448,9 +1459,22 @@ fn a_record_longer_than_losat_reads_is_refused_in_the_cli_words() {
     let lengths: Vec<u64> = scanned.iter().map(|record| record.length).collect();
     assert_eq!(lengths, [4, 2_147_483_647, 2]);
     assert_eq!(scanned[1].residue_counts.get(b'N'), 2_147_483_647);
+    // The bytes that the reader does not store are no letters of the record.
+    let more_bytes = b">b\n>?2147483640\nACG 12--\ntacg;ACGT\n--\n>c\nGG\n";
+    let scanned = scan_ncbi(more_bytes, ReaderConfig::query("BLASTN", false, true))
+        .unwrap()
+        .records;
+    assert_eq!(scanned[0].length, 2_147_483_647);
+    assert_eq!(scanned[0].residue_counts.get(b'N'), 2_147_483_640);
+    assert_eq!(scanned[0].residue_counts.get(b'A'), 2);
     for (input, config, message) in [
         (
-            &b">a\nACGT\n>b\n>?2147483647\nA\n>c\nGG\n"[..],
+            &b">a\nACGT\n>b\n>?2147483640\nACG 12--\ntacg;ACGT\n--\nA\n>c\nGG\n"[..],
+            ReaderConfig::query("BLASTN", false, true),
+            "a query record longer than 2147483647 letters is not supported by LOSAT's BLASTN",
+        ),
+        (
+            b">a\nACGT\n>b\n>?2147483647\nA\n>c\nGG\n",
             ReaderConfig::query("BLASTN", false, true),
             "a query record longer than 2147483647 letters is not supported by LOSAT's BLASTN",
         ),

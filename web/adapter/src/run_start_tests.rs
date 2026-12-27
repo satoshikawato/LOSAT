@@ -75,6 +75,7 @@ fn run_on(
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -106,6 +107,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -1163,6 +1165,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "taxdb.bti",
             true,
         ),
+        // The Web writes outfmt 13 and 14 as the files of `-out results`, which its shown
+        // command carries: that command reads the taxonomy name database and is refused, as on the
+        // command line (`blastp -outfmt 13 -out results -logfile taxdb.bti`), where one without a
+        // file `-out` ends at NCBI's XInclude error first (line WQA D35, WQA DECISIONS 187).
         (
             "db -outfmt 13 -logfile taxdb.bti",
             "blastp",
@@ -1230,32 +1236,20 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         };
         assert_eq!(run_err, want, "{label}: run");
     }
-    // Finding 1: formats that do not read `taxdb.bti` when absent (`-outfmt 6`, `0`, `5`,
-    // `6 ... staxids`, `6 ... ssciname`, `18`) pass `validate` and `run` with `-logfile taxdb.bti`
-    // and return the exact same hits as `-logfile run.log`.
-    let prot_ctrl = [
-        "blastp",
-        "-query",
-        "q.fa",
-        "-db",
-        prot_db,
-        "-outfmt",
-        "6",
-        "-num_threads",
-        "1",
-        "-logfile",
-        "run.log",
-    ];
-    let (ctrl_res, ctrl_streams) = run_db_of(&prot_ctrl);
-    ctrl_res.unwrap();
-    let prot_ctrl_hits = stream_text(&ctrl_streams, 6);
-    assert!(!prot_ctrl_hits.is_empty(), "prot db control returns hits");
+    // Line WQA D35 (WQA DECISIONS 62): a search of a database looks for `taxdb.bti` along its
+    // search path whatever its report (the native open trace), so `-logfile taxdb.bti` is refused
+    // with every format, as on the command line; a `-subject` search looks for it only where its
+    // report looks every taxid up (the plural names above, the organism report), so the other
+    // formats run with `-logfile taxdb.bti` and give the hits of `-logfile run.log`.
     for fmt in [
         "6",
         "0",
         "5",
         "6 qseqid sseqid staxids",
         "6 qseqid sseqid ssciname",
+        "6 qseqid pident",
+        "8",
+        "11",
         "18",
     ] {
         let words = [
@@ -1271,13 +1265,70 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "-logfile",
             "taxdb.bti",
         ];
-        validate(&words).unwrap_or_else(|e| panic!("outfmt {fmt} validate: {e}"));
-        let (res, streams) = run_db_of(&words);
-        res.unwrap_or_else(|e| panic!("outfmt {fmt} run: {e}"));
+        let want = refusal("blastp", "taxdb.bti");
+        assert_eq!(
+            validate(&words).unwrap_err(),
+            want,
+            "db outfmt {fmt}: validate"
+        );
+        assert_eq!(
+            run_db_of(&words).0.unwrap_err(),
+            want,
+            "db outfmt {fmt}: run"
+        );
+    }
+    let subject_18 = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-outfmt",
+        "18",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxdb.bti",
+    ];
+    let want = refusal("blastp", "taxdb.bti");
+    assert_eq!(
+        validate(&subject_18).unwrap_err(),
+        want,
+        "subject 18: validate"
+    );
+    assert_eq!(run_of(&subject_18).0.unwrap_err(), want, "subject 18: run");
+    let subject_with = |fmt: &'static str, log: &'static str| {
+        vec![
+            "blastp",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-outfmt",
+            fmt,
+            "-num_threads",
+            "1",
+            "-logfile",
+            log,
+        ]
+    };
+    for fmt in [
+        "6",
+        "0",
+        "5",
+        "6 qseqid sseqid staxids",
+        "6 qseqid sseqid ssciname",
+    ] {
+        let (ctrl, ctrl_streams) = run_of(&subject_with(fmt, "run.log"));
+        ctrl.unwrap();
+        let words = subject_with(fmt, "taxdb.bti");
+        validate(&words).unwrap_or_else(|e| panic!("subject outfmt {fmt} validate: {e}"));
+        let (res, streams) = run_of(&words);
+        res.unwrap_or_else(|e| panic!("subject outfmt {fmt} run: {e}"));
         assert_eq!(
             stream_text(&streams, 6),
-            prot_ctrl_hits,
-            "outfmt {fmt} with -logfile taxdb.bti returns the same hits as CLI"
+            stream_text(&ctrl_streams, 6),
+            "subject outfmt {fmt} with -logfile taxdb.bti returns the hits of -logfile run.log"
         );
     }
     // Control: `-db` with `-logfile run.log` succeeds and returns hits.
@@ -1307,9 +1358,42 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         run_files(&streams),
         Some(vec![("run.log".to_string(), String::new())])
     );
-    // Controls that CLI does NOT read back when the companion file is absent:
-    // `-logfile taxdb.btd` without `taxdb.bti`, and `-logfile taxonomy4blast.sqlite3` without one
-    // on the search path.
+    // Controls that the command line does not read: `-logfile taxdb.btd` without a `taxdb.bti`
+    // on the search path (the data file is looked for only beside the index found), and
+    // `-logfile taxonomy4blast.sqlite3` of a search that does not widen a taxonomy filter
+    // (`-no_taxid_expansion`; line WQA D35: with the widening the run looks for the file along
+    // its search path even when there is none, and finds its own log there).
+    let sqlite_absent = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-db",
+        prot_db,
+        "-taxids",
+        "9606",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxonomy4blast.sqlite3",
+    ];
+    let want = refusal("blastp", "taxonomy4blast.sqlite3");
+    assert_eq!(
+        validate(&sqlite_absent).unwrap_err(),
+        want,
+        "sqlite absent: validate"
+    );
+    assert_eq!(
+        run_db_of(&sqlite_absent).0.unwrap_err(),
+        want,
+        "sqlite absent: run"
+    );
+    // A version 5 database with taxids: a version 4 one refuses `-taxids` itself.
+    let taxid_db = format!(
+        "{}/../../LOSAT/tests/db_search/taxfilter/tfp",
+        env!("CARGO_MANIFEST_DIR")
+    );
     for (label, words) in [
         (
             "taxdb.btd without taxdb.bti",
@@ -1328,15 +1412,16 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             ],
         ),
         (
-            "taxonomy4blast.sqlite3 when absent",
+            "taxonomy4blast.sqlite3 with -no_taxid_expansion",
             vec![
                 "blastp",
                 "-query",
                 "q.fa",
                 "-db",
-                prot_db,
+                taxid_db.as_str(),
                 "-taxids",
                 "9606",
+                "-no_taxid_expansion",
                 "-outfmt",
                 "6",
                 "-num_threads",
@@ -1458,12 +1543,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
-    // When `taxdb.bti` exists in BLASTDB, `-outfmt 18`, singular `-outfmt "6 ... ssciname"`, and
-    // default `-outfmt 6` (whose `saccver` column uses `GenerateDefline` on databases without
-    // `-parse_seqids`) refuse `-logfile taxdb.bti` (which would shadow BLASTDB's file), while a
-    // tabular format without subject id or taxonomy-name columns (`-outfmt "6 qseqid pident"`)
-    // passes.
-    for fmt in ["18", "6 qseqid sseqid ssciname", "6"] {
+    // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
+    // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
+    // D35).
+    for fmt in ["18", "6 qseqid sseqid ssciname", "6", "6 qseqid pident"] {
         let shadow_bti = [
             "blastp",
             "-conffile",
@@ -1490,7 +1573,9 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "shadow taxdb.bti under BLASTDB for outfmt {fmt}: run"
         );
     }
-    let no_tax_under_blastdb = [
+    // A `-logfile` named like BLASTDB's own data file is that file: refused; one named like a
+    // data file beside no index found is not read (above).
+    let blastdb_btd = [
         "blastp",
         "-conffile",
         "d19b_tax_conf.ini",
@@ -1503,12 +1588,13 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         "-num_threads",
         "1",
         "-logfile",
-        "taxdb.bti",
+        btd_str,
     ];
-    validate(&no_tax_under_blastdb).unwrap();
-    run_db_of(&no_tax_under_blastdb)
-        .0
-        .expect("outfmt without subject id or tax names passes with taxdb in BLASTDB");
+    assert_eq!(
+        validate(&blastdb_btd).unwrap_err(),
+        refusal("blastp", btd_str),
+        "BLASTDB's taxdb.btd with outfmt 6 qseqid pident: validate"
+    );
 
     // Finding 2 (GXR R1 cases B and C):
     // - Case B: alias in BLASTDB (`B/dbs/a.pal` with `DBLIST v1`, volume `B/dbs/v1.pin`),
@@ -2071,6 +2157,104 @@ fn the_conffile_is_a_registered_registry_file() {
     drop((good, bad));
 }
 
+// NCBI BLAST+ 2.17.0 (rows `db.of18.{bp.s.d1,tn.s.d1,tx.s.d1,bx.s,bn.s.d1pd}.of18` of
+// LOSAT/tests/db_search_manifest, frozen with `BLASTDB=tests/seqdb/taxdb/of18`; NCBI's run of
+// `db.of18.bp.s.d1.of18` with that folder as the `[BLAST] BLASTDB` of a `-conffile` registry and
+// no `BLASTDB` writes the same bytes, line RG-XT U6 probe of 2026-12-23): the organism report
+// (outfmt 18) of a `-subject` search looks each subject's taxid, 0, up in the taxonomy database of
+// the search path, and writes the block of taxid 0 (`Zero taxid sp. (zero common) [zeroblast]`)
+// where the database names it. The run gives its search the settings of its start for that
+// (`give_run_resources`; line RG-XT X7-2h K9: the run gave none, so its report looked no taxid up
+// and left the block and its rows out).
+#[test]
+fn a_subject_search_looks_its_taxids_up_along_the_search_path_of_its_start() {
+    let folder = losat_dir().join("tests/seqdb/taxdb/of18");
+    let registry = format!("[BLAST]\nBLASTDB={}\n", folder.display());
+    let conf = Registered::new("u6_of18_taxdb.ini", registry.as_bytes());
+    let of18 = |name: &str| read(&format!("tests/db_search/of18/{name}"));
+    for (row, program, query, subject, options) in [
+        (
+            "db.of18.bp.s.d1.of18",
+            "blastp",
+            "pq.faa",
+            "d1_p.faa",
+            &[][..],
+        ),
+        ("db.of18.tn.s.d1.of18", "tblastn", "pq.faa", "d1_n.fna", &[]),
+        ("db.of18.tx.s.d1.of18", "tblastx", "nq.fna", "d1_n.fna", &[]),
+        ("db.of18.bx.s.of18", "blastx", "nq.fna", "ps_plain.faa", &[]),
+        (
+            "db.of18.bn.s.d1pd.of18",
+            "blastn",
+            "nq.fna",
+            "d1pd_n.fna",
+            &["-task", "blastn", "-parse_deflines"],
+        ),
+    ] {
+        let mut words = vec![program, "-query", "q", "-subject", "s"];
+        words.extend_from_slice(options);
+        words.extend(["-conffile", "u6_of18_taxdb.ini", "-outfmt", "18"]);
+        validate(&words).unwrap_or_else(|error| panic!("{row}: {error}"));
+        let streams = super::tests::registered_streams(&words, &of18(query), &of18(subject));
+        let ncbi = read(&format!("tests/fixtures/db_search/{row}.out"));
+        assert_eq!(
+            text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice)),
+            text(&losat::web_adapter::losat_output_bytes(&ncbi)),
+            "{row}"
+        );
+    }
+    drop(conf);
+}
+
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/fixtures/subject_taxdb/<program>.{plur,csv20}.taxdb`, frozen with
+// `BLASTDB=tests/seqdb/taxdb/good`; NCBI's runs of the six programs with that folder as the
+// `[BLAST] BLASTDB` of a `-conffile` registry and no `BLASTDB` write the same bytes, line RG-XT U6
+// probe of 2026-12-23, review round 1): the plural names of the taxonomy database (`x_CheckTaxDB`)
+// of a `-subject` search warn that the database is missing once per formatter (outfmt 20 once more,
+// for its line of field names) unless `taxdb.bti` is on the search path, and name no subject (`N/A`:
+// the records have no taxid). The run gives its search the settings of its start for that
+// (`give_run_resources`; psiblast's search as BLASTP's arguments), as for the organism report above
+// (line RG-XT X7-2h K9: the run gave none, so stream 3 held the warnings with the database on the
+// path). Without the database the warnings are NCBI's: rows `tab.bn.tax.7` and
+// `tab.bx.delim_comma.6` of `a_custom_outfmt_is_written_as_the_cli_writes_it`.
+#[test]
+fn the_plural_names_of_a_subject_search_find_the_taxonomy_database_on_its_start_s_path() {
+    let folder = losat_dir().join("tests/seqdb/taxdb/good");
+    let registry = format!("[BLAST]\nBLASTDB={}\n", folder.display());
+    let conf = Registered::new("u6_plur_taxdb.ini", registry.as_bytes());
+    let psiblast = ("psiblast", "arch_bp_q.faa", "arch_bp_s.faa");
+    for (program, query, subject) in SEARCHES.into_iter().chain([psiblast]) {
+        for (format, outfmt) in [
+            ("plur", "6 qseqid sseqid sscinames"),
+            ("csv20", "20 qseqid sscinames"),
+        ] {
+            let row = format!("{program}.{format}.taxdb");
+            let words = [
+                program,
+                "-query",
+                query,
+                "-subject",
+                subject,
+                "-conffile",
+                "u6_plur_taxdb.ini",
+                "-outfmt",
+                outfmt,
+            ];
+            validate(&words).unwrap_or_else(|error| panic!("{row}: {error}"));
+            let streams = super::tests::registered_streams(&words, &input(query), &input(subject));
+            for (stream, extension) in [(STREAM_CUSTOM, "out"), (STREAM_DIAGNOSTICS, "err")] {
+                let ncbi = read(&format!("tests/fixtures/subject_taxdb/{row}.{extension}"));
+                assert_eq!(
+                    text(streams.get(&stream).map_or(&[][..], Vec::as_slice)),
+                    text(&losat::web_adapter::losat_output_bytes(&ncbi)),
+                    "{row}: stream {stream}"
+                );
+            }
+        }
+    }
+    drop(conf);
+}
+
 // NCBI BLAST+ 2.17.0 (line RG `E/SURVEY_E1b.md`): `-dryrun` ends the program after its start, its
 // arguments and the settings, with exit status 0 and no output; the arguments' errors are still
 // errors.
@@ -2368,6 +2552,52 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
             .into_owned()
         )])
     );
+}
+
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a; review
+// 5, nit d): an error that ends TBLASTX's run before its search is in the file of `-logfile` too,
+// with nothing on the standard error: `-outfmt 99` (exit status 255), and with exit status 1 a file
+// of `-export_search_strategy` that cannot be made, an argv without `-subject` and `-db`
+// (`missing_subject_error`, which `read_outfmt` gives) and a format that the formatting handler
+// refuses without an import (`-outfmt 19`; after an import, an error of `-query_loc` comes first:
+// `tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import`). The last two are NCBI's
+// files, in LOSAT's words. In LOSAT Web the file was empty.
+#[test]
+fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
+    let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    let no_subjects = losat::web_adapter::losat_text(
+        "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    let airr = losat::web_adapter::losat_text(
+        "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    for (words, error) in [
+        (
+            argv("tblastx", &["-outfmt", "99"]),
+            "Error: Formatting choice is out of range\n",
+        ),
+        (
+            argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
+            missing,
+        ),
+        (
+            vec!["tblastx", "-query", "arch_tbx_q.fna"],
+            no_subjects.as_str(),
+        ),
+        (argv("tblastx", &["-outfmt", "19"]), airr.as_str()),
+    ] {
+        let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
+        let (result, streams) = run_of(&failed);
+        assert_eq!(result.unwrap_err(), error, "{words:?}");
+        assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");
+        assert_eq!(
+            run_files(&streams),
+            Some(vec![("run.log".to_string(), error.to_string())]),
+            "{words:?}"
+        );
+    }
 }
 
 // Line WQA's sweep, D7 (2026-11-20): each output that a run could not write is signalled with the
@@ -3096,6 +3326,7 @@ fn pssm_run(
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -3235,105 +3466,746 @@ fn psiblast_in_pssm_runs_without_its_refused_archive() {
     );
 }
 
-// A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
-// query or both: the CLI's reader of the argv's own `-outfmt 11` refuses it as it reads, the reader
-// of the argv's `-outfmt 6` reads it, so the default run is the CLI's run of the argv (status 0,
-// outfmt 6) with its archive discarded (stream 9 (13, 3), no stream 13) and the error of the argv's
-// own `-outfmt 11` on stream 3: LOSAT's refusal of the records (`archive_records_refusal`), as for
-// an archive that LOSAT refuses before the search (D-W1a-6). The argv's own `-outfmt 11` fails the
-// run with that refusal, as the CLI does.
-#[test]
-fn a_ranged_seq_id_runs_without_its_refused_archive() {
-    use super::tests::{registered_streams, try_registered_streams};
-    let words = |outfmt: &'static str| {
-        [
-            "blastn",
-            "-query",
-            "q",
-            "-subject",
-            "s",
-            "-parse_deflines",
-            "-outfmt",
-            outfmt,
-        ]
+/// The PHI-BLAST pattern file of the run tests (`LOSAT/tests/fixtures/phi`, the rows `db.phi.*`).
+const PHI_PATTERN: &str = "tests/fixtures/phi/ploop.pat";
+
+/// The library's run (`losat::api::run`) of psiblast's `options` with the PHI-BLAST pattern of
+/// the file bytes `pattern` (`Inputs::phi_pattern`), the FASTA query `query` and the subjects
+/// `target`, in the format `outfmt` alone: the report or the error, and the standard error. The
+/// library reads the bytes as the command line reads the file of `-phi_pattern`, so this is the
+/// CLI's run of the argv with that `-outfmt` (a `-subject` named `s`).
+fn library_phi_search(
+    options: &[&str],
+    pattern: &[u8],
+    query: &[u8],
+    target: Target,
+    outfmt: &str,
+) -> (Result<Vec<u8>, String>, Vec<u8>) {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(Program::Psiblast, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
     };
-    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
-    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
-    for (query, subject, role) in [
-        (good, ranged, "subject"),
-        (ranged, good, "query"),
-        (ranged, ranged, "subject"),
-    ] {
-        let error = try_registered_streams(&words("11"), query, subject).unwrap_err();
-        assert_eq!(
-            error,
-            format!(
-                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
-                 supported by LOSAT's BLASTN"
-            )
-        );
-        let streams = registered_streams(&words("6"), query, subject);
-        assert!(!streams.contains_key(&STREAM_ARCHIVE), "{role}: stream 13");
-        assert_eq!(
-            signals(&streams),
-            [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
-            "{role}"
-        );
-        assert_eq!(
-            text(&streams[&STREAM_DIAGNOSTICS]),
-            format!("Error: {error}\n"),
-            "{role}: stream 3"
-        );
+    let inputs = match target {
+        Target::Subject(_) => Inputs::new(&queries, &subjects).named("q", "s"),
+        Target::Database(name) => Inputs::database(&queries, name),
+    }
+    .phi_pattern(pattern);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    let result = losat::api::run(
+        &search,
+        inputs,
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    );
+    let result = match result {
+        Ok(_) => Ok(report),
+        Err(error) => Err(error.to_string_lossy().into_owned()),
+    };
+    (result, diagnostics)
+}
+
+/// Asserts that the default run's `streams` of the `-phi_pattern` search `words` are the CLI's
+/// runs of the argv (`library`: the report or error and the standard error of a format number):
+/// outfmt 0, 6 and 7, and the archive (stream 13) the CLI's `-outfmt 11` of the argv, with the
+/// standard error of its outfmt 0 on stream 3 and nothing discarded.
+fn phi_run_is_the_cli_s(
+    words: &[&str],
+    streams: &BTreeMap<u32, Vec<u8>>,
+    library: impl Fn(&str) -> (Result<Vec<u8>, String>, Vec<u8>),
+) {
+    for format in ["0", "6", "7"] {
+        let (report, _) = library(format);
+        let report = report.unwrap_or_else(|error| panic!("{words:?}: outfmt {format}: {error}"));
+        assert!(!report.is_empty(), "{words:?}: outfmt {format}");
+        let stream: u32 = format.parse().unwrap();
         assert!(
-            streams.get(&6).is_some_and(|rows| !rows.is_empty()),
-            "{role}: stream 6"
+            streams.get(&stream) == Some(&report),
+            "{words:?}: stream {format}\n{}",
+            text(streams.get(&stream).map_or(&[][..], Vec::as_slice))
         );
     }
-    // psiblast's archive of two rounds, in a search of its own (§7), searches nothing: its error is
-    // the refusal of the argv's own `-outfmt 11`, not that of its search (NCBI's `Empty reference
-    // for CSearchDatabase` of a `-subject` run of two rounds).
-    let words = |outfmt: &'static str| {
-        [
+    let (archive, _) = library("11");
+    let archive = archive.unwrap_or_else(|error| panic!("{words:?}: outfmt 11: {error}"));
+    assert!(!archive.is_empty(), "{words:?}: outfmt 11");
+    assert!(
+        streams.get(&STREAM_ARCHIVE) == Some(&archive),
+        "{words:?}: stream 13\n{}",
+        text(streams.get(&STREAM_ARCHIVE).map_or(&[][..], Vec::as_slice))
+    );
+    assert_eq!(signals(streams), [], "{words:?}");
+    let (_, stderr) = library("0");
+    assert_eq!(
+        text(
+            streams
+                .get(&STREAM_DIAGNOSTICS)
+                .map_or(&[][..], Vec::as_slice)
+        ),
+        text(&stderr),
+        "{words:?}: stream 3"
+    );
+}
+
+/// Asserts that the HSP records of the `-phi_pattern` search `words` (stream 1) name the pattern
+/// occurrence of each HSP of its PHI-BLAST round as the library's records do
+/// (`HspRecord::occurrence`, by `index`), and none in its other rounds: the Web's page shows a
+/// description table per occurrence, as NCBI's outfmt 0 does (abi_v2.md §8).
+fn phi_records_name_the_occurrences(
+    words: &[&str],
+    streams: &BTreeMap<u32, Vec<u8>>,
+    options: &[&str],
+    pattern: &[u8],
+    query: &[u8],
+    database: &str,
+) {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let inputs = Inputs::database(&queries, database).phi_pattern(pattern);
+    let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let expected: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| match hsp.occurrence {
+            Some(occurrence) => format!("{} {occurrence}", hsp.index),
+            None => format!("{} -", hsp.index),
+        })
+        .collect();
+    let records =
+        String::from_utf8(streams.get(&STREAM_HITS).cloned().unwrap_or_default()).unwrap();
+    let field = |record: &str, name: &str| {
+        let key = format!("\"{name}\":");
+        record.find(&key).map(|at| {
+            let rest = &record[at + key.len()..];
+            rest[..rest.find([',', '}']).unwrap()].to_owned()
+        })
+    };
+    let given: Vec<String> = records
+        .lines()
+        .map(|record| {
+            let index = field(record, "index").unwrap();
+            format!(
+                "{index} {}",
+                field(record, "occurrence").unwrap_or_else(|| "-".into())
+            )
+        })
+        .collect();
+    assert_eq!(given, expected, "{words:?}: the records' occurrences");
+    assert!(
+        expected.iter().any(|line| line.ends_with(" 2")),
+        "{words:?}: the query has two occurrences with HSPs"
+    );
+    // Each record of an occurrence gives the positions of all the query's occurrences, those that
+    // outfmt 0 writes (`Significant alignments for pattern occurrence N at position P`).
+    let text = String::from_utf8(streams.get(&0).cloned().unwrap_or_default()).unwrap();
+    let written: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Significant alignments for pattern occurrence "))
+        .map(|rest| rest.split_once(" at position ").unwrap().1)
+        .collect();
+    assert_eq!(
+        written,
+        ["20", "209"],
+        "{words:?}: the occurrences of outfmt 0"
+    );
+    let positions = format!("\"occurrences\":[{}]", written.join(","));
+    for record in records.lines() {
+        assert_eq!(
+            record.contains(&positions),
+            field(record, "occurrence").is_some(),
+            "{words:?}: {record}"
+        );
+    }
+}
+
+// Line WUX's WUX-WEB-PHI: psiblast's PHI-BLAST search (`-phi_pattern`, line PS's PS8a) on LOSAT
+// Web. The run reads the pattern file from its working directory as it reads `-in_pssm` and
+// `-in_msa` (the engine's reader of the command line, `BlastpArgs::check_options`), so the default
+// run of a `-db` search (rows `db.phi.*`: `paja`, `tk.faa`, `ploop.pat`; one round and three) and
+// of a `-subject` search (row `db.phi.subj.0`) is the CLI's run of the argv: outfmt 0, 6 and 7 and
+// the archive (the CLI's `-outfmt 11`: PHI-BLAST's round as its pairwise report, then the archives
+// of the later rounds). The argv's own `-outfmt 13` is the CLI's master file and side files of
+// `-out results`, in the ZIP archive of stream 4.
+#[test]
+fn psiblast_phi_pattern_runs_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let pattern = read(PHI_PATTERN);
+    for rounds in ["1", "3"] {
+        let options = ["-num_iterations", rounds];
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+        ]
+        .concat();
+        validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        phi_run_is_the_cli_s(&words, &streams, |outfmt| {
+            library_phi_search(
+                &options,
+                &pattern,
+                &read(query),
+                Target::Database(&absolute),
+                outfmt,
+            )
+        });
+        phi_records_name_the_occurrences(
+            &words,
+            &streams,
+            &options,
+            &pattern,
+            &read(query),
+            &absolute,
+        );
+    }
+
+    let (query_bytes, subject) = (read(query), read("tests/fasta/psiblast/ps5_subj_two.faa"));
+    let pattern_path = losat_dir().join(PHI_PATTERN).to_string_lossy().into_owned();
+    let options = ["-num_iterations", "1"];
+    let words = [
+        &["psiblast", "-query", "q", "-subject", "s"][..],
+        &["-phi_pattern", &pattern_path],
+        &options,
+    ]
+    .concat();
+    validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    let (result, streams) = run_on(&words, &query_bytes, &subject);
+    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    phi_run_is_the_cli_s(&words, &streams, |outfmt| {
+        library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Subject(&subject),
+            outfmt,
+        )
+    });
+
+    // The argv's own `-outfmt 13` and `14`: the CLI's run of the argv with `-out results` (the
+    // library's `run_to_file`), whose master file names its side files `results_<n>.json` (13) or
+    // `results_<n>.xml` (14).
+    for (format, extension) in [("13", "json"), ("14", "xml")] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let folder =
+            std::env::temp_dir().join(format!("wux-web-phi-{format}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let out = folder.join("results");
+        {
+            use losat::api::{read_fasta, validate, Inputs, Program, Role};
+            let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
+            let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
+            let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
+            losat::api::run_to_file(&search, inputs, format, &out, &mut std::io::sink()).unwrap();
+        }
+        let prefix = format!("{}/", folder.to_string_lossy());
+        let mut expected = Vec::new();
+        for n in 1.. {
+            let side = folder.join(format!("results_{n}.{extension}"));
+            let Ok(bytes) = std::fs::read(&side) else {
+                break;
+            };
+            expected.push((format!("results_{n}.{extension}"), text(&bytes)));
+        }
+        assert!(!expected.is_empty(), "{words:?}: side files");
+        let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
+        expected.push((master_name(SIDE_FILE_BASE, format.parse().unwrap()), master));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
+            .into_iter()
+            .map(|(name, bytes)| (text(&name), text(&bytes)))
+            .collect();
+        assert_eq!(files, expected, "{words:?}: stream 4");
+    }
+}
+
+// Line WUX's WUX-PHI-QIDX (decisions D-78-Q1 and D-78-Q2): a record without letters before a
+// query joins its PHI-BLAST batch, whose results NCBI's reports name by that record (rows
+// `db.phi.e1.*`: `Query= e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). The HSP records (stream
+// 1) are under it as the library's records are (`HspRecord::q_idx`), with its length (0: null),
+// and so are the values of their subjects (stream 15), whose Query Cover has no value there: null,
+// with the text `N/A`, as NCBI's tabular writes `qcovs` of these subjects. At the default E value
+// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1; with `-evalue 1e-3`, `db.phi.e1.0`, none).
+#[test]
+fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let query = "tests/fasta/psiblast/ps8_e1_q3.faa";
+    let database = "tests/db_search/paja";
+    let pattern = "tests/fixtures/phi/c2c.pat";
+    let options = ["-num_iterations", "1"];
+    let words = [
+        &["psiblast", "-db", database, "-query", "q"][..],
+        &["-phi_pattern", pattern],
+        &options,
+    ]
+    .concat();
+    let (result, streams) = database_run(&words, query);
+    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, &read(query)).unwrap();
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let pattern = read(pattern);
+    let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
+    let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let expected: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| {
+            let length = (hsp.query_length > 0).then(|| hsp.query_length.to_string());
+            format!(
+                "{} {} {}",
+                hsp.index,
+                hsp.q_idx,
+                length.as_deref().unwrap_or("null")
+            )
+        })
+        .collect();
+    assert!(
+        outcome.hsps.iter().any(|hsp| hsp.q_idx == 0)
+            && outcome.hsps.iter().all(|hsp| hsp.q_idx != 1),
+        "the batch of the record without letters has HSPs, under it"
+    );
+    let field = |record: &str, name: &str| {
+        let key = format!("\"{name}\":");
+        let rest = &record[record
+            .find(&key)
+            .unwrap_or_else(|| panic!("{name}: {record}"))
+            + key.len()..];
+        rest[..rest.find([',', '}']).unwrap()].to_owned()
+    };
+    let records = text(&streams[&STREAM_HITS]);
+    let given: Vec<String> = records
+        .lines()
+        .map(|record| {
+            format!(
+                "{} {} {}",
+                field(record, "index"),
+                field(record, "q_idx"),
+                field(record, "query_length")
+            )
+        })
+        .collect();
+    assert_eq!(given, expected, "the records' queries and lengths");
+    let pairs = |lines: &str| -> std::collections::BTreeSet<(String, String)> {
+        lines
+            .lines()
+            .map(|line| (field(line, "q_idx"), field(line, "s_idx")))
+            .collect()
+    };
+    let values = text(&streams[&STREAM_SUBJECT_SCORES]);
+    assert_eq!(
+        pairs(&values),
+        pairs(&records),
+        "stream 15 follows the records"
+    );
+    for line in values.lines() {
+        let texts = &line[line.find("\"text\":").unwrap() + 7..];
+        let (cover, cover_text) = (field(line, "query_cover"), field(texts, "query_cover"));
+        if field(line, "q_idx") == "0" {
+            assert_eq!((&*cover, &*cover_text), ("null", "\"N/A\""), "{line}");
+        } else {
+            assert_eq!(cover_text, format!("\"{cover}%\""), "{line}");
+        }
+    }
+}
+
+// `-num_alignments` alone makes outfmt 0 a second search, which cuts the alignments of each pattern
+// occurrence on its own: a record has its section where outfmt 0 shows the subject under the record's
+// occurrence, whatever it shows of the subject under another (`link_format0`; review 8 of #2242, M2:
+// BDT63550.1, the best hit, had none). The rows are those of NCBI BLAST+ 2.17.0's outfmt 0 and 6.
+#[test]
+#[allow(clippy::type_complexity)]
+fn psiblast_phi_pattern_links_outfmt_0_per_occurrence() {
+    let expected: [(&str, &[(&str, &str, bool)]); 2] = [
+        (
+            "1",
+            &[("BDT63550.1", "116", true), ("BDT63550.1", "3.9", false)],
+        ),
+        (
+            "2",
+            &[
+                ("BDT63550.1", "116", true),
+                ("BDT63556.1", "3.6", true),
+                ("BDT63556.1", "1.3", true),
+                ("BDT63556.1", "5.8", true),
+                ("BDT63556.1", "4.5", true),
+                ("BDT63550.1", "3.9", false),
+            ],
+        ),
+    ];
+    for (alignments, rows) in expected {
+        let words = [
+            &["psiblast", "-db", "tests/db_search/paja", "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-num_alignments", alignments],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, "tests/fasta/psiblast/tk.faa");
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (records, out0) = (text(&streams[&STREAM_HITS]), text(&streams[&0]));
+        let part = |record: &str, name: &str, output: &str| {
+            let (_, rest) = record
+                .split_once(&format!("\"{name}\":["))
+                .unwrap_or(("", ""));
+            let (start, end) = rest.split_once(']')?.0.split_once(',')?;
+            let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+            Some(output[start..end].to_owned())
+        };
+        let out6 = text(&streams[&6]);
+        let second = out0
+            .find("Significant alignments for pattern occurrence 2 at")
+            .unwrap();
+        let mut given = Vec::new();
+        for record in records.lines() {
+            let row = part(record, "out6", &out6).unwrap();
+            let columns: Vec<&str> = row.trim_end().split('\t').collect();
+            let (subject, bits) = (columns[1].to_owned(), columns[11].trim().to_owned());
+            let section = part(record, "out0", &out0);
+            let heading = part(record, "out0_subject", &out0);
+            assert_eq!(section.is_some(), heading.is_some(), "{words:?}: {record}");
+            if let (Some(section), Some(heading)) = (&section, &heading) {
+                assert!(heading.contains(&subject), "{words:?}: {heading}");
+                let score = section.split_once("Score =").unwrap().1.trim_start();
+                assert!(
+                    score.starts_with(&format!("{bits} bits")),
+                    "{words:?}: {section}"
+                );
+                assert_eq!(
+                    out0.find(section.as_str()).unwrap() > second,
+                    record.contains("\"occurrence\":2"),
+                    "{words:?}: {record}"
+                );
+            }
+            given.push((subject, bits, section.is_some()));
+        }
+        let given: Vec<(&str, &str, bool)> = given
+            .iter()
+            .map(|(subject, bits, shown)| (subject.as_str(), bits.as_str(), *shown))
+            .collect();
+        assert_eq!(given, rows, "{words:?}");
+    }
+}
+
+// Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
+// then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
+// (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run
+// of the argv (the library's run of that format alone). The CLI refuses four of these formats, and
+// the run fails with the CLI's error, as the library's run does, with nothing on stream 4 or 3 (the
+// CLI writes nothing to its standard output, and its standard error is the error alone; LOSAT
+// 0.2.0's CLI, 2026-12-22, exit status in brackets): the Seq-align formats 8, 9 and 12 of a PHI-BLAST
+// round with an alignment (NCBI's engine error `Program type 'phiblastp' not supported`, frozen in row
+// `db.phi.8`, [3]), and SAM (17), which only blastn writes (NCBI's error of every other program, [1]).
+#[test]
+fn psiblast_phi_pattern_writes_each_format_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let (pattern, query_bytes) = (read(PHI_PATTERN), read(query));
+    let options = ["-num_iterations", "2"];
+    let seqalign = text(&losat::web_adapter::losat_output_bytes(&read(
+        "tests/fixtures/db_search/db.phi.8.err",
+    )));
+    let sam = "LOSAT query/options error: SAM format is only applicable to blastn\n\
+               Please refer to the LOSAT user manual.\n";
+    for format in [
+        "1", "2", "3", "4", "5", "8", "9", "10", "11", "12", "15", "16", "17", "18",
+    ] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (library, stderr) = library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Database(&absolute),
+            format,
+        );
+        let (result, streams) = database_run(&words, query);
+        let refusal = match format {
+            "8" | "9" | "12" => Some(seqalign.as_str()),
+            "17" => Some(sam),
+            _ => None,
+        };
+        let Some(cli) = refusal else {
+            let report = library.unwrap_or_else(|error| panic!("{words:?}: the library: {error}"));
+            result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            assert!(!report.is_empty(), "{words:?}");
+            assert!(
+                streams.get(&STREAM_CUSTOM) == Some(&report),
+                "{words:?}: stream 4\n{}",
+                text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice))
+            );
+            continue;
+        };
+        assert_eq!(result.expect_err(format), cli, "{words:?}");
+        assert!(
+            streams.get(&STREAM_CUSTOM).is_none_or(Vec::is_empty),
+            "{words:?}: stream 4"
+        );
+        assert_eq!(
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+            None,
+            "{words:?}: stream 3"
+        );
+        assert_eq!(
+            library.expect_err(format),
+            cli,
+            "{words:?}: the library's error"
+        );
+        assert_eq!(text(&stderr), "", "{words:?}: the library's standard error");
+    }
+}
+
+// The errors of `-phi_pattern` on LOSAT Web are the CLI's: the error of the run is all that the CLI
+// writes to its standard error for the same argv, and stream 3 holds nothing (an error that ends the
+// run is the error of `run`, abi_v2.md §5; LOSAT 0.2.0's CLI, 2026-12-22, exit status in brackets;
+// the ABI gives a failed run's message, not its status): a file that the run's directory
+// does not hold (NCBI's `File is not accessible`, [1]); a file without a pattern (`PHI pattern not
+// read`, [1]); an `ID` or `PA` line of two or three bytes (the standard exception of
+// `basic_string::substr`, [255]); a pattern that the query does not hold (row `db.phi.notq.6`,
+// NCBI's frozen standard error, [3]). `-phi_pattern` with `-in_msa` or `-in_pssm` is the parser's
+// error ([1]).
+// The library's run of the same pattern bytes (`library_phi_search`) fails with the same error and
+// writes nothing to its diagnostics.
+#[test]
+fn psiblast_phi_pattern_errors_are_the_cli_s() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let folder = std::env::temp_dir().join(format!("wux-web-phi-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let run = |pattern: &str| {
+        let words = [
             "psiblast",
+            "-db",
+            database,
             "-query",
             "q",
-            "-subject",
-            "s",
-            "-parse_deflines",
             "-num_iterations",
-            "2",
+            "1",
             "-outfmt",
-            outfmt,
-        ]
+            "6",
+            "-phi_pattern",
+            pattern,
+        ];
+        let (result, streams) = database_run(&words, query);
+        let error = result.expect_err(pattern);
+        assert!(
+            streams.get(&6).is_none_or(Vec::is_empty),
+            "{pattern}: stream 6"
+        );
+        (
+            error,
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        )
     };
-    let letters = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
-    let good = format!(">s1 x\n{letters}\n");
-    let ranged = format!(">rs:3-20 ranged\n{letters}\n");
-    let error =
-        try_registered_streams(&words("11"), ranged.as_bytes(), good.as_bytes()).unwrap_err();
-    assert_eq!(
-        error,
-        "a query Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
-         by LOSAT's PSIBLAST"
+    let missing = folder.join("missing.pat").to_string_lossy().into_owned();
+    let cli = format!(
+        "Command line argument error: Argument \"phi_pattern\". File is not accessible:  `{missing}'\n"
     );
-    let streams = registered_streams(&words("6"), ranged.as_bytes(), good.as_bytes());
-    assert!(
-        !streams.contains_key(&STREAM_ARCHIVE),
-        "psiblast: stream 13"
+    let (error, on_3) = run(&missing);
+    assert_eq!(error, cli, "missing file");
+    assert_eq!(on_3, None, "missing file: stream 3");
+
+    for (name, bytes, cli) in [
+        (
+            "not_read.pat",
+            &b"ID  X\n"[..],
+            "LOSAT query/options error: PHI pattern not read\nPlease refer to the LOSAT user manual.\n"
+                .to_string(),
+        ),
+        (
+            "substr.pat",
+            &b"PA\n"[..],
+            "Error: Substring: position (which is 4) > the string's length (which is 2)\n"
+                .to_string(),
+        ),
+        (
+            "notq.pat",
+            &read("tests/fixtures/phi/notq.pat")[..],
+            text(&losat::web_adapter::losat_output_bytes(&read(
+                "tests/fixtures/db_search/db.phi.notq.6.err",
+            ))),
+        ),
+    ] {
+        let file = folder.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let (error, on_3) = run(file.to_str().unwrap());
+        let (library, stderr) = library_phi_search(
+            &["-num_iterations", "1"],
+            bytes,
+            &read(query),
+            Target::Database(&absolute),
+            "6",
+        );
+        assert_eq!(error, cli, "{name}");
+        assert_eq!(on_3, None, "{name}: stream 3");
+        assert_eq!(library.expect_err(name), error, "{name}: the library's error");
+        assert_eq!(text(&stderr), "", "{name}: the library's standard error");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    for (option, file) in [("-in_msa", "m.aln"), ("-in_pssm", "q.pssm")] {
+        let words = [
+            "psiblast",
+            option,
+            file,
+            "-db",
+            database,
+            "-phi_pattern",
+            PHI_PATTERN,
+        ];
+        let cli = losat::web_adapter::try_parse_cli(std::iter::once("losat").chain(words), None)
+            .unwrap_err();
+        let error = validate(&words).err().unwrap();
+        assert_eq!(error, losat::web_adapter::argv_message(&cli), "{option}");
+        let incompatible = format!(
+            "Argument \"phi_pattern\". Incompatible with argument:  `{}'",
+            &option[1..]
+        );
+        assert!(error.contains(&incompatible), "{error}");
+    }
+}
+
+// A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
+// query or both (line RG-XT unit U11): the CLI's `-outfmt 11` writes it with its generated id and the
+// Seq-hist alignment to the defline's id, as NCBI BLAST+ 2.17.0 does, so the default run is the CLI's
+// run of the argv (status 0, outfmt 6) and its archive (stream 13) is the argv's own `-outfmt 11`,
+// with nothing on stream 3 and no signal; psiblast's archive too (one round, `-subject`). LOSAT
+// refused such an archive before (D-W1a-6c).
+#[test]
+fn a_ranged_seq_id_writes_its_archive() {
+    use super::tests::registered_streams;
+    let nucleotides = "ACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT";
+    let protein = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
+    for (program, letters) in [("blastn", nucleotides), ("psiblast", protein)] {
+        let words = |outfmt: &'static str| {
+            [
+                program,
+                "-query",
+                "q",
+                "-subject",
+                "s",
+                "-parse_deflines",
+                "-outfmt",
+                outfmt,
+            ]
+        };
+        let good = format!(">s1 x\n{letters}\n");
+        let ranged = format!(">rs:3-20 ranged\n{letters}\n");
+        for (query, subject, role) in [
+            (&good, &ranged, "subject"),
+            (&ranged, &good, "query"),
+            (&ranged, &ranged, "both"),
+        ] {
+            let own = registered_streams(&words("11"), query.as_bytes(), subject.as_bytes());
+            let archive = text(&own[&STREAM_CUSTOM]);
+            assert!(
+                archive.contains("hist {") && archive.contains("local str \"rs\""),
+                "{program} {role}: {archive}"
+            );
+            let streams = registered_streams(&words("6"), query.as_bytes(), subject.as_bytes());
+            assert_eq!(
+                streams.get(&STREAM_ARCHIVE),
+                own.get(&STREAM_CUSTOM),
+                "{program} {role}: stream 13"
+            );
+            assert!(signals(&streams).is_empty(), "{program} {role}");
+            assert!(
+                streams.get(&STREAM_DIAGNOSTICS).is_none_or(Vec::is_empty),
+                "{program} {role}: stream 3"
+            );
+            assert!(
+                streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+                "{program} {role}: stream 6"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at
+// `ncbi_environment::ApplicationSettings::matrix_file`)
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/ncbi_lookup_paths.rs`, env parity S4; line RG-XT
+// web-matrix-search-path probe of 2026-12-24 with the `[NCBI] Data` of a `-conffile`): the
+// `-matrix` of an ungapped search (TBLASTX's always) that NCBI's tables do not have is looked for
+// as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds
+// (it aborts, exit status 134, on a matrix, and fails with "Unknown error code 2", exit status 3,
+// on this file, which is not one), which LOSAT refuses, naming the file, and without a file the
+// search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
+// looks the file up with the settings of its start, its `-subject` search as its `-db` search and
+// the command line (`give_run_resources`; line RG-XT web-matrix-search-path: the run gave the
+// `-subject` search none, so it failed with NCBI's error of a name without a file).
+#[test]
+fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
+    let folder = std::env::temp_dir().join(format!("losat-wms-matrix-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("none")).unwrap();
+    std::fs::write(folder.join("MYMAT"), "# any text\n").unwrap();
+    let registry = |data: &std::path::Path| format!("[NCBI]\nData={}\n", data.display());
+    let found = Registered::new("wms_matrix_found.ini", registry(&folder).as_bytes());
+    let missing = Registered::new(
+        "wms_matrix_missing.ini",
+        registry(&folder.join("none")).as_bytes(),
     );
-    assert_eq!(
-        signals(&streams),
-        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
-        "psiblast"
-    );
-    let diagnostics = text(&streams[&STREAM_DIAGNOSTICS]);
-    assert!(
-        diagnostics.ends_with(&format!("Error: {error}\n"))
-            && !diagnostics.contains("CSearchDatabase"),
-        "psiblast: stream 3\n{diagnostics}"
-    );
-    assert!(
-        streams.get(&6).is_some_and(|rows| !rows.is_empty()),
-        "psiblast: stream 6"
-    );
+    let file = folder.join("MYMAT").display().to_string();
+    let protein_db = format!("{}/tests/db_search/acbs", losat_dir().display());
+    let nucleotide_db = format!("{}/tests/windowmasker/db/wm", losat_dir().display());
+    let ungapped = ["-ungapped", "-comp_based_stats", "0"];
+    for (program, options, db) in [
+        ("blastp", &ungapped[..], &protein_db),
+        ("blastx", &ungapped[..], &protein_db),
+        ("tblastn", &ungapped[..], &nucleotide_db),
+        ("tblastx", &[][..], &nucleotide_db),
+    ] {
+        let name = program.to_uppercase();
+        for conffile in ["wms_matrix_found.ini", "wms_matrix_missing.ini"] {
+            let mut words = argv(program, options);
+            words.extend([
+                "-matrix",
+                "mymat",
+                "-num_threads",
+                "1",
+                "-conffile",
+                conffile,
+            ]);
+            // The same search of a database: `-db` in place of `-subject`.
+            let mut db_words = words.clone();
+            db_words[3] = "-db";
+            db_words[4] = db.as_str();
+            validate(&words).unwrap_or_else(|error| panic!("{program} {conffile}: {error}"));
+            let subject = run_of(&words).0.unwrap_err();
+            let database = run_db_of(&db_words).0.unwrap_err();
+            for (search, error) in [("-subject", &subject), ("-db", &database)] {
+                let case = format!("{program} {search} {conffile}: {error}");
+                if conffile == "wms_matrix_found.ini" {
+                    assert!(
+                        error.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
+                            && error.contains(&file)
+                            && error.contains(&format!("not supported by LOSAT's {name}")),
+                        "{case}"
+                    );
+                } else {
+                    assert!(error.contains("Unknown error code -1"), "{case}");
+                }
+            }
+        }
+    }
+    drop((found, missing));
+    let _ = std::fs::remove_dir_all(&folder);
 }

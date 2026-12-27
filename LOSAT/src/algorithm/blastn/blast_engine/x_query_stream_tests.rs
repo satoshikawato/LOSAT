@@ -75,7 +75,8 @@ impl Drop for TempFile {
     }
 }
 
-/// The store of `path` as `search_cli` makes it (`IsIStreamEmpty`, then `Store::read`)
+/// The store of `path` as the command line makes it (`search_cli`'s `IsIStreamEmpty`, then
+/// `Store::read` in `CliQueries::read`)
 /// with the switch on (one thread -> one-pass `Mode::Live`; the reading in parts,
 /// `x_query_scan_par.rs`, has its own tests).
 fn store(path: &Path, range: Option<&SequenceRange>) -> (Store, QueryEnd) {
@@ -87,7 +88,7 @@ fn store(path: &Path, range: Option<&SequenceRange>) -> (Store, QueryEnd) {
     Store::read(opening, source, config(), range, 1).expect("open the query stream")
 }
 
-/// The records as `search_cli` reads them without the switch.
+/// The records as the command line reads them without the switch (`CliQueries::read`).
 fn old(path: &Path) -> QueryRecords {
     let mut source = FastaInputSource::from_file(File::open(path).unwrap(), config());
     assert!(!source.stream_is_empty());

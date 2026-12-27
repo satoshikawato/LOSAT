@@ -314,9 +314,7 @@ pub(crate) trait XHead {
     type Ring<'a, T: Copy + Default>: XRing<T>
     where
         Self: 'a;
-    /// The 1-based query offsets of the cell's chain, in its order.
-    fn run(&self, cell: usize) -> &[u32];
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the head's element `e` (`offsets[e] ..
+    /// No NCBI counterpart: the run of the head's element `e` (`offsets[e] ..
     /// offsets[e + 1]`): a cell of a head of one element per cell, a rank of a packed head; the
     /// element the head's ring hands `emit` with each word (`XRing::push`).
     fn run_at(&self, e: usize) -> &[u32];
@@ -324,8 +322,9 @@ pub(crate) trait XHead {
 }
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `Ring`'s `push` and `flush`, for a scan generic over `XHead`.
-/// EXPERIMENT (LOSAT_X_BNRANKONCE): `emit` gets each word with its run's element of the head
-/// (`XHead::run_at`), so a packed head's word is ranked once, where it enters.
+/// `emit` gets each word with its run's element of the head (`XHead::run_at`), so a packed head's
+/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before #2294, now the scans' one
+/// form).
 pub(crate) trait XRing<T> {
     /// `Ring::push`: whether a word left through `emit`.
     fn push(&mut self, w: T, cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) -> bool;
@@ -334,11 +333,6 @@ pub(crate) trait XRing<T> {
 
 impl XHead for Csr {
     type Ring<'a, T: Copy + Default> = Ring<'a, T>;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        Csr::run(self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, e: usize) -> &[u32] {
@@ -369,6 +363,14 @@ impl<'a> XPacked<'a> {
         std::mem::size_of_val(self.bits)
     }
 
+    /// The words of presence bits (even elements, one for 64 cells: `cell`'s is bit `cell % 64` of
+    /// element `(cell >> 6) << 1`) with their ranks between them, for the tile scan, which reads a
+    /// tile's bits in one loop (`two_stage_scan`'s `XTileReads::bits`).
+    #[inline(always)]
+    pub(crate) fn x_bits(self) -> &'a [u64] {
+        self.bits
+    }
+
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
     /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`).
     #[inline(always)]
@@ -385,7 +387,7 @@ impl<'a> XPacked<'a> {
         }
     }
 
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the non-empty cell of rank `r`.
+    /// No NCBI counterpart: the run of the non-empty cell of rank `r`.
     #[inline(always)]
     pub(crate) fn run_at(self, r: usize) -> &'a [u32] {
         &self.qs[self.offsets[r] as usize..self.offsets[r + 1] as usize]
@@ -397,11 +399,6 @@ impl XHead for XPacked<'_> {
         = XRingPacked<'a, T>
     where
         Self: 'a;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        XPacked::run(*self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, r: usize) -> &[u32] {
@@ -886,7 +883,10 @@ pub(super) unsafe fn x_assemble_packed(
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
 /// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one.
+/// empty vector). A build writes every element it uses before it reads one. A kept table has the
+/// room already (`take_buffer` gives one out only with room for the most its builds ask here), so
+/// it keeps its allocation and its elements past those the build writes, which
+/// `Keep::give_back_buffer` counts on.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
     buffer.clear();
     buffer.reserve_exact(len);
@@ -981,11 +981,12 @@ pub(super) fn build(
 }
 
 /// No NCBI counterpart (scheduling only): a barrier for the `n` threads of one
-/// `rayon::broadcast` (`x_disc_lookup_par::csr`, `x_mb_lookup_once`'s pool builds): the last of
-/// the `n` arrivals resets the count and bumps the generation, the others wait until it changes
-/// (spinning `SPINS` times, then yielding the CPU on native targets until they have yielded for
-/// `YIELDING`, and then asleep on `woken` until the last arrival wakes them; WebAssembly only
-/// spins). The last arrival takes the lock only when a thread sleeps
+/// `rayon::broadcast` (`barrier_broadcast`: the CSR builds of `x_disc_lookup_par::csr` and
+/// `x_mb_lookup_once::csr`, and the chained fill of `x_mb_lookup_once` with LOSAT_X_MBONCEBAR):
+/// the last of the `n` arrivals resets the count and bumps the generation, the others wait until
+/// it changes (spinning `SPINS` times, then yielding the CPU on native targets until they have
+/// yielded for `YIELDING`, and then asleep on `woken` until the last arrival wakes them;
+/// WebAssembly only spins). The last arrival takes the lock only when a thread sleeps
 /// (`sleepers`), so a pass where no waiter sleeps costs it one atomic load. A thread that panics
 /// between barriers (`Poison`, unwinding builds only: the release profile aborts) makes the
 /// waiting threads panic instead of waiting for it forever.
@@ -1038,13 +1039,13 @@ const SPINS: u32 = 1 << 8;
 ))]
 const YIELDING: std::time::Duration = std::time::Duration::from_micros(300);
 
-/// Held by each thread of a build that waits at a `SpinBarrier`: poisons the barrier when the
-/// thread unwinds.
+/// Held by each thread of a build that waits at a `SpinBarrier` (`barrier_broadcast`): poisons
+/// the barrier when the thread unwinds.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-pub(super) struct Poison<'a>(pub(super) &'a SpinBarrier);
+struct Poison<'a>(&'a SpinBarrier);
 
 #[cfg(all(
     feature = "parallel",
@@ -1064,7 +1065,7 @@ impl Drop for Poison<'_> {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 impl SpinBarrier {
-    pub(super) fn new(n: usize) -> Self {
+    fn new(n: usize) -> Self {
         Self {
             n,
             count: AtomicUsize::new(0),
@@ -1089,7 +1090,7 @@ impl SpinBarrier {
         let mut yielding: Option<std::time::Instant> = None;
         while self.generation.load(Ordering::Acquire) == g {
             if self.poisoned.load(Ordering::Acquire) {
-                panic!("DCCSR: another thread of the table's build panicked");
+                panic!("barrier_broadcast: another job of the broadcast panicked");
             }
             if spins < SPINS {
                 std::hint::spin_loop();
@@ -1135,6 +1136,47 @@ impl SpinBarrier {
             self.woken.notify_all();
         }
     }
+}
+
+/// No NCBI counterpart (scheduling only): whether `barrier_broadcast` can run `parts` jobs from
+/// the calling thread: it is a worker of a pool of exactly `parts` threads, 2 to 255 (the owners
+/// of a table's blocks are `u8`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn on_pool_of(parts: usize) -> bool {
+    (2..=255).contains(&parts)
+        && rayon::current_thread_index().is_some()
+        && rayon::current_num_threads() == parts
+}
+
+/// No NCBI counterpart (scheduling only): `job(i, barrier)` once on each thread `i` of the calling
+/// worker's pool of `parts` threads (`on_pool_of`, checked), as one `rayon::broadcast` whose jobs
+/// share one `SpinBarrier` of `parts` and each hold its `Poison`; returns when every job has
+/// returned. A job that panics poisons the barrier, so the jobs that wait at it, or reach it
+/// later, panic instead of waiting for it, and `rayon::broadcast` resumes the panic on the caller
+/// after every job has ended. Each pool thread runs its job when it is idle or waits in a join
+/// (rayon takes a thread's broadcast jobs before it steals), so the barrier needs every thread of
+/// the pool to come free: the callers run where nothing else is queued on the pool (their
+/// documentation), and their jobs wait for nothing but the barrier.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn barrier_broadcast<F: Fn(usize, &SpinBarrier) + Sync>(parts: usize, job: F) {
+    // A barrier of more threads than the pool has would never open, one of fewer would open
+    // before every job has arrived.
+    assert!(
+        on_pool_of(parts),
+        "a barrier of {parts} threads needs a pool of {parts} threads"
+    );
+    let bar = SpinBarrier::new(parts);
+    let (bar, job) = (&bar, &job);
+    rayon::broadcast(|ctx| {
+        let _poison = Poison(bar);
+        job(ctx.index(), bar)
+    });
 }
 
 /// No NCBI counterpart (scheduling only): the depth of the scans' FIFO of words (module comment).

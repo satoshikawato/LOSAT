@@ -5,6 +5,12 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::seqdb::SeqDbError;
 use crate::stats::lookup_protein_params;
 
+/// Every subject loaded by the run (`ListedTitles::check_reported_titles`; `shared::RunReads`
+/// answers so where no subject may be read by no load).
+fn every_loaded(_: usize) -> shared::RankReads {
+    shared::RankReads::Loaded
+}
+
 /// NCBIstdaa code of pyrrolysine (O).
 const NCBISTDAA_O: u8 = 26;
 
@@ -205,23 +211,29 @@ fn prot_v4_at_the_page_end(
 }
 
 /// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
-/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
-/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
-/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
-/// the same file with its total opens. With only the last offset past the page, the statistics
-/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+/// which BLASTP takes where NCBI makes its formatter (`read_at_formatter`; line RG item T8n,
+/// line D35-E1), not where it opens its database: with the header array and the start of OID 0
+/// inside the page and its end past it, the open succeeds and the reads at the formatter refuse
+/// that read with the one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its
+/// mapping there); the same file with its total opens. With only the last offset past the page,
+/// the statistics hold the length of OID 0 and 1 sequence, as NCBI's setup does.
 #[test]
-fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+fn a_total_of_0_reads_oid_0_where_blastp_makes_its_formatter() {
     let settings = ApplicationSettings::default();
     let count = open("prot_v4").num_sequences() as usize;
     assert!(count >= 2);
     let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
-    let error = format!(
-        "{:#}",
-        BlastpDatabase::open(&path, &settings, "BLASTP")
-            .err()
-            .unwrap()
-    );
+    let opened = BlastpDatabase::open_restricted(
+        path.as_bytes(),
+        &settings,
+        "BLASTP",
+        None,
+        None,
+        crate::seqdb::SearchProfiles::None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .expect("the opening reads no length of OID 0");
+    let error = format!("{:#}", opened.read_at_formatter().err().unwrap());
     assert!(
         error.contains(
             "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
@@ -311,14 +323,54 @@ fn a_database_without_a_title_shows_its_name() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// The first header of each volume is read when the database is opened (`shared::
-// check_seqids`), as before line DBID ID2a: a header that LOSAT does not read is refused
-// there, and only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header
-// that NCBI's read fails on is not refused: NCBI reads no header at the opening, and fails
-// where a report reads it (RG-T5d G3); the volume is classified by its next header.
+// DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal of the
+// blastp family's database (BLASTP, PSIBLAST, RPSBLAST, DELTABLAST) comes where NCBI makes its
+// formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
+#[test]
+fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
+    let settings = ApplicationSettings {
+        seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
+        ..ApplicationSettings::default()
+    };
+    let open_restricted = |name: &str, program: &'static str| {
+        BlastpDatabase::open_restricted(
+            fixture(name).as_bytes(),
+            &settings,
+            program,
+            None,
+            None,
+            crate::seqdb::SearchProfiles::None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    open("prot_ids_v4");
+    for program in ["BLASTP", "PSIBLAST"] {
+        let database = open_restricted("prot_ids_v4", program)
+            .expect("the opening of a database with parsed Seq-ids reads no header");
+        let Err(error) = database.read_at_formatter() else {
+            panic!("{program}: a database with parsed Seq-ids was read with SEQ_ID_AVOID_GI")
+        };
+        assert_eq!(
+            format!("{error:#}"),
+            format!("the environment variable SEQ_ID_AVOID_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's {program}")
+        );
+        open_restricted("prot_v4", program)
+            .expect("a database without parsed Seq-ids opens with SEQ_ID_AVOID_GI")
+            .read_at_formatter()
+            .expect("a database without parsed Seq-ids is read with SEQ_ID_AVOID_GI");
+    }
+}
+
+// The first header of each volume is read where NCBI makes its formatter (`shared::
+// check_seqids` in `BlastpDatabase::read_at_formatter`, which the tests' `open` makes; line
+// D35-E1), as before line DBID ID2a: a header that LOSAT does not read is refused there, and
+// only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header that NCBI's read
+// fails on is not refused: NCBI reads no header at the opening, and fails where a report reads
+// it (RG-T5d G3); the volume is classified by its next header.
 #[cfg(unix)]
 #[test]
-fn the_first_header_of_each_volume_is_read_at_open() {
+fn the_first_header_of_each_volume_is_read_at_the_formatter() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-db-badheader-{}-{:?}",
         crate::utils::test_dir::process_id(),
@@ -600,6 +652,15 @@ fn a_rejected_search_block_of_a_restricted_database_names_the_oid() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The counts of `wanted` that this build can run: one thread only without a pool.
+fn thread_counts(wanted: &[usize]) -> Vec<usize> {
+    let pool = cfg!(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ));
+    wanted.iter().copied().filter(|&n| pool || n == 1).collect()
+}
+
 /// A kernel that records what it is given and "finds" every third sequence.
 fn recording_kernel(
     window: i32,
@@ -724,10 +785,6 @@ fn run_blocks(
 // the diagonal offset of the one-thread order, whatever the block size and the thread
 // count, across the six volumes of the fixture.
 #[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
 fn blocks_give_every_sequence_the_diagonal_offset_of_the_one_thread_order() {
     let database = open("prot_mv");
     let single = open("prot_v4");
@@ -753,7 +810,7 @@ fn blocks_give_every_sequence_the_diagonal_offset_of_the_one_thread_order() {
     assert_eq!(reference_listed.len(), 4);
     // The same sequences from the single-volume fixture.
     assert_eq!(run_blocks(&single, 1, u64::MAX, window).0, reference);
-    for threads in [1usize, 2, 4] {
+    for threads in thread_counts(&[1, 2, 4]) {
         for block_bytes in [1u64, 64, 200, 1 << 20] {
             for db in [&database, &single] {
                 let (seen, listed) = run_blocks(db, threads, block_bytes, window);
@@ -801,10 +858,6 @@ fn the_offset_recurrence_of_a_block_is_the_one_of_the_scratch() {
 
 /// EXPERIMENT (LOSAT_X_BPDBCUT): the blocks cut by the database size and the thread count
 /// (`database/x_db_cut.rs`) against the blocks of `BLOCK_BYTES`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 mod x_db_cut_blocks {
     use super::super::x_db_cut::{
         x_count_blocks, x_cut_block_bytes, x_db_cut_block_bytes, x_search_blocks_cut,
@@ -843,11 +896,19 @@ mod x_db_cut_blocks {
         Kept(u64),
         /// `search_blocks_made` (without LOSAT_X_BPDBKEEP) with blocks of this many bytes.
         Made(u64),
-        /// `x_db_keep::x_search_window` with blocks of this many bytes, the window and the hook.
-        Window(u64, super::super::x_db_keep::XWindowSize, Option<XHook>),
+        /// `x_db_window::x_search_window` with blocks of this many bytes, the window and the hook.
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        Window(u64, super::super::x_db_window::XWindowSize, Option<XHook>),
     }
 
     /// What the kernel does before it records a sequence (`Driver::Window`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     #[derive(Clone, Copy, Debug)]
     enum XHook {
         /// Sleeps 50 ms at this ordinal id.
@@ -857,6 +918,10 @@ mod x_db_cut_blocks {
     }
 
     /// `kernel` after the hook `hook`.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     fn hooked_kernel<'a>(
         kernel: impl Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult)
             + Sync
@@ -891,11 +956,7 @@ mod x_db_cut_blocks {
         let mut hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
         crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
             let new_scratch = || BlastpSubjectScratch::new(16, 64, window, 21);
-            let hook = match driver {
-                Driver::Window(_, _, hook) => hook,
-                _ => None,
-            };
-            let kernel = hooked_kernel(recording_kernel(window, &seen), hook);
+            let kernel = recording_kernel(window, &seen);
             let mut sink = crate::algorithm::blastp::blast_engine::PrelimCollector {
                 x_compact_hit_lists: &mut hit_lists,
                 prelim_hitlist_size: 500,
@@ -940,16 +1001,22 @@ mod x_db_cut_blocks {
                     &kernel,
                     &mut sink,
                 ),
-                Driver::Window(block_bytes, size, _) => super::super::x_db_keep::x_search_window(
-                    database,
-                    pool,
-                    window,
-                    block_bytes,
-                    size,
-                    &new_scratch,
-                    &kernel,
-                    &mut sink,
-                ),
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                Driver::Window(block_bytes, size, hook) => {
+                    super::super::x_db_window::x_search_window(
+                        database,
+                        pool,
+                        window,
+                        block_bytes,
+                        size,
+                        &new_scratch,
+                        &hooked_kernel(kernel, hook),
+                        &mut sink,
+                    )
+                }
             }
         })?;
         let mut seen = seen.into_inner().unwrap();
@@ -1104,7 +1171,7 @@ mod x_db_cut_blocks {
         assert_eq!(x_sequence_bytes(&volumes), x_sequence_bytes(&single));
         assert_eq!(cut_of(&single, 1), x_keep_cut(BLOCK_BYTES));
         assert_eq!(cut_of(&volumes, 1), x_keep_cut(BLOCK_BYTES));
-        for threads in [2, 3, 4, 8] {
+        for threads in thread_counts(&[2, 3, 4, 8]) {
             assert_eq!(cut_of(&single, threads), x_cut_block_bytes(812, threads));
             assert_eq!(cut_of(&single, threads), 4096);
             assert_eq!(cut_of(&volumes, threads), 4096);
@@ -1137,7 +1204,7 @@ mod x_db_cut_blocks {
         assert_eq!(reference.len(), lengths.len());
         assert_eq!(reference_listed.len(), 100);
         assert_eq!(x_count_blocks(&single.db, BLOCK_BYTES), 1);
-        for threads in [1usize, 2, 3, 7] {
+        for threads in thread_counts(&[1, 2, 3, 7]) {
             let cut = cut_of(&single, threads);
             if threads == 1 {
                 assert_eq!(cut, x_keep_cut(BLOCK_BYTES));
@@ -1183,7 +1250,7 @@ mod x_db_cut_blocks {
         let (reference, reference_listed) =
             search_with(&single, 1, 2, Driver::Made(BLOCK_BYTES)).unwrap();
         assert_eq!(reference.len(), generated_lengths().len());
-        for threads in [1usize, 2, 3, 7] {
+        for threads in thread_counts(&[1, 2, 3, 7]) {
             for block_bytes in [BLOCK_BYTES, 4096] {
                 for blocks_per_thread in [2, BLOCKS_PER_THREAD] {
                     for (what, db) in [("one volume", &single), ("volumes", &multi)] {
@@ -1221,16 +1288,26 @@ mod x_db_cut_blocks {
         assert!(stored.protein(2).contains(&NCBISTDAA_O));
         let volumes = open("prot_mv");
         for (what, db) in [("one volume", &single), ("volumes", &volumes)] {
-            for threads in [1usize, 3] {
-                let [narrow, wide] = waiting_windows(threads);
-                for driver in [
+            for threads in thread_counts(&[1, 3]) {
+                let drivers = vec![
                     Driver::Cut,
                     Driver::Of(BLOCK_BYTES),
                     Driver::Made(BLOCK_BYTES),
                     Driver::Kept(BLOCK_BYTES),
-                    Driver::Window(BLOCK_BYTES, narrow, None),
-                    Driver::Window(4096, wide, None),
-                ] {
+                ];
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                let drivers = {
+                    let [narrow, wide] = waiting_windows(threads);
+                    let windows = vec![
+                        Driver::Window(BLOCK_BYTES, narrow, None),
+                        Driver::Window(4096, wide, None),
+                    ];
+                    [drivers, windows].concat()
+                };
+                for driver in drivers {
                     let context = format!("{what}, {threads} threads, {driver:?}");
                     let (seen, _) = search_with(db, threads, 2, driver).unwrap();
                     assert_eq!(seen.len(), stored.len(), "{context}");
@@ -1249,15 +1326,19 @@ mod x_db_cut_blocks {
 
     /// The windows that wait on the database of the tests: of 2 blocks per thread, and wider
     /// with bytes that narrow it to those 2 per thread as soon as any result waits.
-    fn waiting_windows(threads: usize) -> [super::super::x_db_keep::XWindowSize; 2] {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn waiting_windows(threads: usize) -> [super::super::x_db_window::XWindowSize; 2] {
         let floor = 2 * threads;
         [
-            super::super::x_db_keep::XWindowSize {
+            super::super::x_db_window::XWindowSize {
                 floor,
                 width: floor,
                 max_waiting_bytes: usize::MAX,
             },
-            super::super::x_db_keep::XWindowSize {
+            super::super::x_db_window::XWindowSize {
                 floor,
                 width: 64 * threads,
                 max_waiting_bytes: 1,
@@ -1265,13 +1346,17 @@ mod x_db_cut_blocks {
         ]
     }
 
-    // No NCBI counterpart: the window of LOSAT_X_BPDBKEEP and LOSAT_X_BPDBWIDE (`x_db_keep.rs`)
+    // No NCBI counterpart: the window of LOSAT_X_BPDBKEEP and LOSAT_X_BPDBWIDE (`x_db_window.rs`)
     // with a slow block, the oldest one (the later blocks fill the window and their takers wait
     // for its merge) or a later one: the kernel sees the same sequences from the same diagonal
     // offsets and the hit lists receive the same updates as with a scratch and a buffer per
     // task. A panic of the kernel in either block ends the search with the panic (the waiting
     // workers stop). At 2, 3 and 7 threads, blocks of 4 KiB, windows that wait
     // (`waiting_windows`; the default window is wider than this database).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     #[test]
     fn the_window_waits_for_its_oldest_block_and_ends_on_a_panic() {
         let (dir, name) = generated_database("keepw", "3GB");
@@ -1307,6 +1392,66 @@ mod x_db_cut_blocks {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // The default takes the kept path: `search_blocks`, which every BLASTP search with `-db`
+    // calls, runs its stage in `x_search_blocks_kept` in every build and at every thread count.
+    // LOSAT_X_BPDBKEEP has no rule of its own, so only `=0` in the environment of the tests
+    // turns it off (and skips this test).
+    #[test]
+    fn a_search_of_blocks_takes_the_kept_path_by_default() {
+        if std::env::var("LOSAT_X_BPDBKEEP").is_ok_and(|value| value.trim() == "0") {
+            return;
+        }
+        let database = open("prot_v4");
+        let window = 40;
+        for threads in thread_counts(&[1, 3]) {
+            let seen = std::sync::Mutex::new(Vec::new());
+            let mut hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
+            let stages = crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                let stages = &super::super::x_db_keep::X_KEPT_STAGES;
+                let before = stages.get();
+                search_blocks(
+                    &database,
+                    pool,
+                    window,
+                    &|| BlastpSubjectScratch::new(16, 64, window, 21),
+                    &recording_kernel(window, &seen),
+                    &mut crate::algorithm::blastp::blast_engine::PrelimCollector {
+                        x_compact_hit_lists: &mut hit_lists,
+                        prelim_hitlist_size: 500,
+                    },
+                )?;
+                Ok(stages.get() - before)
+            })
+            .unwrap();
+            assert_eq!(stages, 1, "{threads} threads");
+            assert_eq!(seen.into_inner().unwrap().len(), 10, "{threads} threads");
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A sequence of negative length (sequence 199: the next one starts where it does) stops the
+    // one-thread loop with the kept buffer where it stops the loop without it, in a block of all
+    // the sequences and in blocks of 4 KiB.
+    #[test]
+    fn the_kept_buffer_stops_at_a_negative_length_as_a_new_one() {
+        let (dir, name) = generated_database("negative", "3GB");
+        let pin = Path::new(&name).with_extension("pin");
+        let mut index = std::fs::read(&pin).unwrap();
+        // The sequence offsets end the index of a protein volume: 301 big-endian numbers.
+        let offsets = index.len() - 4 * (generated_lengths().len() + 1);
+        index.copy_within(offsets + 4 * 199..offsets + 4 * 200, offsets + 4 * 200);
+        std::fs::write(&pin, &index).unwrap();
+        let database = open_path(&name).with_mt_stop_at_negative(true);
+        for block_bytes in [BLOCK_BYTES, 4096] {
+            let made = search_with(&database, 1, 2, Driver::Made(block_bytes)).unwrap();
+            let kept = search_with(&database, 1, 2, Driver::Kept(block_bytes)).unwrap();
+            assert_eq!(made.0.len(), 199, "{block_bytes}-byte blocks");
+            assert!(kept.0 == made.0, "{block_bytes}-byte blocks");
+            assert_eq!(kept.1, made.1, "{block_bytes}-byte blocks");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn error_text(result: Result<(Seen, Vec<u32>)>) -> String {
         match result {
             Ok(_) => panic!("the search of the damaged database succeeded"),
@@ -1314,7 +1459,7 @@ mod x_db_cut_blocks {
         }
     }
 
-    // A damaged database fails as with one thread at every thread count: a sequence file 500
+    // A damaged database fails as with one thread at every thread count: a sequence file 5,000
     // bytes shorter than its index says (the byte range of the read names the block), and
     // then also a byte 28 in sequence 100 (a refusal of the search block that a smaller block
     // meets before the read that fails, while the one-thread order's 1 MiB block fails to read
@@ -1341,12 +1486,18 @@ mod x_db_cut_blocks {
                 expected.contains("passes the end of the file"),
                 "{expected}"
             );
-            assert_eq!(
-                error_text(search(&database, 4, 2, Some(BLOCK_BYTES))),
-                expected
-            );
-            for threads in [2usize, 4, 7] {
-                let cut = cut_of(&database, threads);
+            for threads in thread_counts(&[1, 2, 4, 7]) {
+                assert_eq!(
+                    error_text(search(&database, threads, 2, Some(BLOCK_BYTES))),
+                    expected
+                );
+                // At one thread the kept buffer's blocks, also where the environment of the tests
+                // turns the switch off.
+                let cut = if threads == 1 {
+                    super::super::x_db_keep::X_KEEP_BLOCK_BYTES
+                } else {
+                    cut_of(&database, threads)
+                };
                 // Without the one-thread order's error, the cut's own error differs.
                 let own = error_text(search(&database, threads, 2, Some(cut)));
                 assert_ne!(own, expected, "{threads} threads");
@@ -1368,6 +1519,10 @@ mod x_db_cut_blocks {
                         "{threads} threads, {block_bytes}-byte blocks"
                     );
                     // Windows whose workers wait when the failed block stops the search.
+                    #[cfg(all(
+                        feature = "parallel",
+                        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                    ))]
                     for size in waiting_windows(threads) {
                         assert_eq!(
                             error_text(search_with(
@@ -1450,8 +1605,8 @@ fn excluded_lists_leave_marks_of_their_places() {
         "BLASTP",
         Some(&negative),
         None,
+        crate::seqdb::SearchProfiles::None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .unwrap();
     let mut lists = make();
@@ -1488,6 +1643,195 @@ fn excluded_lists_leave_marks_of_their_places() {
     assert_eq!(listed.ordinals, [0, 1, 2, 3]);
     assert_eq!(oids(&lists), [vec![0, 1, 3], vec![3, 2]]);
     assert!(listed.fetch_excluded.is_empty());
+}
+
+/// A copy of `x4excl/fwd` (in a directory of its own, named by `tag`, returned with it) under
+/// its negative list (whose reads decode the lines, so that they see the strings), in which
+/// sexact (ordinal 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read;
+/// sx_frag (3) has no line with a Seq-id.
+#[cfg(unix)]
+fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path::PathBuf) {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-db-{tag}-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/x4excl/fwd");
+    for ext in [
+        "pdb", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ] {
+        std::fs::copy(format!("{source}.{ext}"), dir.join(format!("fwd.{ext}"))).unwrap();
+    }
+    // Each record starts with the set, its first line and the line's title (tag 0x1a at byte 6).
+    let mut header = std::fs::read(format!("{source}.phr")).unwrap();
+    let starts: Vec<usize> = (0..header.len().saturating_sub(7))
+        .filter(|&at| header[at..at + 7] == [0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a])
+        .collect();
+    assert_eq!(starts.len(), 4);
+    header[starts[0] + 6] = 0x0c;
+    header[starts[2] + 6] = 0x0c;
+    // NCBI's `Unexpected tag: 17, expected: 16` at sfail's first byte.
+    header[starts[1]] = 0x31;
+    std::fs::write(dir.join("fwd.phr"), &header).unwrap();
+    let name = dir.join("fwd").to_str().unwrap().to_string();
+    let mut warnings = Vec::new();
+    let negative = crate::seqdb::DbList::Seqids(crate::seqdb::SeqidList {
+        negative: true,
+        file: crate::seqdb::seqidlist::read_si_list(b"XX999999.1\n", &mut warnings).unwrap(),
+    });
+    let database = BlastpDatabase::open_restricted(
+        name.as_bytes(),
+        &ApplicationSettings::default(),
+        "BLASTP",
+        Some(&negative),
+        None,
+        crate::seqdb::SearchProfiles::None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .unwrap();
+    // As a search that makes a formatter: the names opened again, then the first headers read
+    // (`open_at_formatter`, `read_at_formatter`; line D35-E1), before the batches' checks.
+    database
+        .open_at_formatter(None, "BLASTP", None, None, &mut std::io::sink())
+        .unwrap();
+    database.read_at_formatter().unwrap();
+    (database, dir)
+}
+
+/// A query's hit list of the subjects `oids`, in that order (rising e-values).
+#[cfg(unix)]
+fn hit_list_in_order(oids: &[u32]) -> BlastpHitList {
+    let mut hit_list = BlastpHitList::new(10);
+    for (i, &oid) in oids.iter().enumerate() {
+        let best_evalue = 1e-30 * 10f64.powi(i as i32);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                e_value: best_evalue,
+                ..test_hsp(oid, 400 - i as i32)
+            }],
+            best_evalue,
+        });
+    }
+    hit_list
+}
+
+// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
+// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
+// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
+// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
+// reads another UTF8String or the failed header first (`x4excl_with_utf8_and_failed_headers`;
+// sx_frag leaves).
+#[cfg(unix)]
+#[test]
+fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("readahead");
+    let aligned = |oids: &[u32]| {
+        let mut lists = vec![Some(hit_list_in_order(oids))];
+        // An ungapped search fetches no subject: every hit list reaches the Seq-aligns.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], false).unwrap();
+        listed.drop_unaligned(&database, &mut lists, false);
+        let kept: Vec<u32> = lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| listed.ordinals[list.oid as usize])
+            .collect();
+        let first = listed.earlier_utf8.lock().unwrap().aligned;
+        (kept, first)
+    };
+    let at = |ordinal| database.db.location_of(ordinal).unwrap();
+    // sok1 before sexact: sok1's read notes, though sexact's comes first in ordinal order.
+    assert_eq!(aligned(&[2, 0, 3]), (vec![2, 0], Some((0, at(2)))));
+    // sok1 before sfail: sok1's read notes, though sfail's fails first in ordinal order.
+    assert_eq!(aligned(&[2, 1]), (vec![2, 1], Some((0, at(2)))));
+    // sfail first: nothing notes after its failed read, which keeps it (the reports' read of
+    // its header fails there).
+    assert_eq!(aligned(&[1, 0, 2]), (vec![1, 0, 2], None));
+    assert_eq!(aligned(&[3, 0]), (vec![0], Some((0, at(0)))));
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-HDR-SERIAL: under a list whose fetches exclude the sequences without a line
+// (`-negative_seqidlist`, `-gilist`, `-negative_gilist`), a gapped search's fetch check
+// (`exclude_fetched`) reads the headers of the preliminary lists' subjects in ordinal order first
+// (`shared::FetchExcluded::read_in_file_order`), then decides them query by query in the redo's
+// order: the lists kept, the marks of the excluded ones and the subjects whose header holds a
+// UTF8String or cannot be read (with their queries, the kept lists before them and their order)
+// are the same, also where the ordinal order reads the failed header or another UTF8String first
+// (`x4excl_with_utf8_and_failed_headers`; sx_frag is excluded and leaves a mark).
+#[cfg(unix)]
+#[test]
+fn fetches_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("fetch-order");
+    // The hit lists of queries 0 and 2 (query 1 has none): the kept subjects by query, the marks
+    // (query, place, subject), and the UTF8String and unreadable reads (query, subject, kept,
+    // kept lists before it in the redo's order).
+    let fetched = |first: &[u32], third: &[u32]| {
+        let mut lists = vec![
+            Some(hit_list_in_order(first)),
+            None,
+            Some(hit_list_in_order(third)),
+        ];
+        // A gapped search: the redo's or the traceback's fetches check every listed subject.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], true).unwrap();
+        let kept: Vec<Vec<u32>> = lists
+            .iter()
+            .flatten()
+            .map(|hit_list| {
+                hit_list
+                    .hsplist_array
+                    .iter()
+                    .map(|list| listed.ordinals[list.oid as usize])
+                    .collect()
+            })
+            .collect();
+        let marks: Vec<(usize, usize, u32)> = listed
+            .fetch_excluded
+            .iter()
+            .map(|mark| (mark.query, mark.position, mark.ordinal))
+            .collect();
+        let reads = |reads: &[XFetchedRead]| -> Vec<(usize, u32, bool, usize)> {
+            reads
+                .iter()
+                .map(|read| (read.query, read.key.ordinal, read.kept, read.before))
+                .collect()
+        };
+        (
+            kept,
+            marks,
+            reads(&listed.fetched_utf8.reads),
+            reads(&listed.fetched_utf8.unreadable),
+        )
+    };
+    // The ordinal order reads sexact (query 2's), then sfail, then sok1: query 0's sok1 is the
+    // first UTF8String read, sfail's list stays in its place.
+    assert_eq!(
+        fetched(&[2, 1, 3], &[3, 0]),
+        (
+            vec![vec![2, 1], vec![0]],
+            vec![(0, 2, 3), (2, 0, 3)],
+            vec![(0, 2, true, 0), (2, 0, true, 0)],
+            vec![(0, 1, true, 1)],
+        )
+    );
+    // sfail first in its query: the UTF8String reads after it come too (each fetch reads its
+    // own subject), in the lists' order.
+    assert_eq!(
+        fetched(&[1, 0, 2], &[2]),
+        (
+            vec![vec![1, 0, 2], vec![2]],
+            vec![],
+            vec![(0, 0, true, 1), (0, 2, true, 2), (2, 2, true, 0)],
+            vec![(0, 1, true, 0)],
+        )
+    );
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // `x_list` lists the subjects and renames them to their ranks with the stored lengths and no
@@ -1764,7 +2108,7 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     );
     assert_eq!(listed.encoded[3].aa_len, 300);
     // The tabular ids of the subjects with rows, the stored titles for `stitle`.
-    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true).unwrap();
+    let (ids, accessions) = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
     assert!(accessions.is_empty());
     assert_eq!(
         ids.iter().map(|id| id.as_deref()).collect::<Vec<_>>(),
@@ -1775,14 +2119,15 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
         b"p01 first protein [Test organism]"
     );
     titles
-        .check_shown_titles(
-            &database,
-            &[0usize, 1, 2, 3].into_iter().collect(),
-            &HitLoads::default(),
-        )
+        .check_shown_titles(&database, [0usize, 1, 2, 3], &HitLoads::default())
         .unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
 }
 
@@ -1915,17 +2260,18 @@ fn lean_titles_are_the_records_titles_and_letters() {
     assert!(lean.title(2).is_empty() && lean.title(3).is_empty());
     assert!(Arc::ptr_eq(&lean_titles[2], &lean_titles[3]));
     assert_eq!(
-        lean.tabular_subject_ids(&hit_lists, true).unwrap(),
-        records.tabular_subject_ids(&hit_lists, true).unwrap()
+        lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
+        records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
     );
-    lean.check_shown_titles(
+    lean.check_shown_titles(&database, [0usize, 1], &HitLoads::default())
+        .unwrap();
+    lean.check_reported_titles(
         &database,
-        &[0usize, 1].into_iter().collect(),
-        &HitLoads::default(),
+        &hit_lists,
+        shared::TitleReads::Reports,
+        every_loaded,
     )
     .unwrap();
-    lean.check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
-        .unwrap();
     assert_eq!(lean.stitles(), records.stitles());
     // Titles, flags and every letter against the stored residues.
     x_assert_same_titles_and_letters(&lean, &records);
@@ -2038,6 +2384,85 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Line RG-XT item X7-2h-U12 (K-B): LOSAT's refusal of a read of the call's titles (z1 of
+// `tests/db_search/tchar/tc_v5z_p`, whose `lcl|` id holds the byte 0xE9) ends the reads and is held
+// with the first query of the read's batch (`ParsedSubjects::hold`), taken once: the
+// reads of the batches before it are made, none after it; NCBI's run may end before that batch.
+// The lean reader (EXPERIMENT LOSAT_X_BPLISTEDLEAN) holds it alike.
+#[test]
+fn a_refused_title_read_ends_the_reads_and_is_held_with_its_batch() {
+    let tchar = |name: &str| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/tchar")
+            .join(name)
+            .display()
+            .to_string()
+    };
+    let name = format!("{} {}", tchar("tc_v5_p"), tchar("tc_v5z_p"));
+    let database = BlastpDatabase::open(&name, &ApplicationSettings::default(), "BLASTP").unwrap();
+    let list = |oid: u32| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![test_hsp(oid, 60)],
+        best_evalue: 1e-9,
+    };
+    let hit_list = |oid: u32| {
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.hsplist_array = vec![list(oid)];
+        hit_list.hsplist_count = 1;
+        Some(hit_list)
+    };
+    // Queries 0 and 2 report w1 (ordinal id 0, `tc_v5_p`), query 1 z1 (ordinal id 1).
+    let mut hit_lists = vec![hit_list(0), hit_list(1), hit_list(0)];
+    let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
+    assert_eq!(listed.ordinals, [0, 1]);
+    const REFUSAL: &str = "database sequence 1 has a stored Seq-id with a byte outside";
+    // A batch per query: the refused read is of the batch of query 1; w1's read before it is made.
+    for lean in [false, true] {
+        let titles = if lean {
+            listed.x_read_titles_lean(&database, &hit_lists, &[0, 1, 2])
+        } else {
+            listed.read_titles(&database, &hit_lists, &[0, 1, 2])
+        }
+        .unwrap();
+        assert_eq!(titles.refused_batch(), Some(1), "lean {lean}");
+        assert!(titles.title(0).starts_with(b"w1 fam"), "lean {lean}");
+        assert_eq!(titles.title(1), b"", "lean {lean}");
+        let refusal = titles.take_title_refusal().unwrap().to_string();
+        assert!(refusal.starts_with(REFUSAL), "{refusal}");
+        assert!(titles.take_title_refusal().is_none());
+    }
+    // One batch of queries 0 to 2: the refused batch is the first.
+    let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
+    assert_eq!(titles.refused_batch(), Some(0));
+    // The call's reads (`CallTitles::titles`): the refusal of a read of its first batch comes at
+    // once; a later batch's is held for the run's end.
+    let batch = |searched: std::ops::Range<usize>| crate::blastinput::seq_range::RangedBatch {
+        input: searched.clone(),
+        searched,
+    };
+    let one = [batch(0..3)];
+    let refusal = CallTitles::new(Some(&database), &one)
+        .titles(Some(&listed), &hit_lists, false)
+        .err()
+        .expect("the first batch's refusal at once")
+        .to_string();
+    assert!(refusal.starts_with(REFUSAL), "{refusal}");
+    let each = [batch(0..1), batch(1..2), batch(2..3)];
+    let held = CallTitles::new(Some(&database), &each)
+        .titles(Some(&listed), &hit_lists, false)
+        .unwrap()
+        .expect("a database's titles");
+    assert_eq!(held.refused_batch(), Some(1));
+    assert!(held.take_title_refusal().is_some());
+    // Without the refused subject, nothing is held.
+    let mut hit_lists = vec![hit_list(0)];
+    let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
+    assert_eq!(titles.refused_batch(), None);
+    assert!(titles.take_title_refusal().is_none());
+}
+
 // NCBI BLAST+ 2.17.0 writes `Error: (803.7) [blastp] Blast-def-line-set.E.title`,
 // `Bad char [0xE9] in string at byte 24` and the stored title to standard error
 // each time it reads such a definition line past SeqDB's header cache
@@ -2078,7 +2503,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
     // The subject with the bad byte: read as `#`, and rejected when it is reported.
     let mut bad = BlastpHitList::new(10);
@@ -2089,7 +2519,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     assert_eq!(titles.records()[1].title(), b"p10 l#st protein");
     let error = titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert!(
         format!("{error:#}")
@@ -2103,14 +2538,24 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     assert_eq!(lean.title(1), b"p10 l#st protein");
     let lean_error = lean
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert_eq!(format!("{lean_error:#}"), format!("{error:#}"));
     // Where only the Seq-aligns read the definition lines (outfmt 8, 9, 11 and 12), NCBI's
     // posts are written instead: one per bad byte at the first read of the subject, none at a
     // read that SeqDB's header cache answers.
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::SeqAligns,
+            every_loaded,
+        )
         .unwrap();
     let posts = titles
         .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
@@ -2129,7 +2574,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     // and a batch after finds its blob in NCBI's cache of released blobs (nothing). Each row
     // that reads the definition line posts it again (`title_decodes`, by rank).
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Prefetched)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Prefetched,
+            every_loaded,
+        )
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
@@ -2271,6 +2721,10 @@ fn titles_and_taxids_in_one_pass_give_the_answers_of_the_two_checks() {
 // in a pool. (A path in the system's temporary directory: Unix spelling.)
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
 fn blocks_are_allowed_only_when_every_title_reads_and_is_reported() {
     let allowed = |database: &BlastpDatabase| -> [bool; 2] {
         [1, 4].map(|threads| {
@@ -2437,7 +2891,10 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
         let db =
             SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            statistics: db.statistics().unwrap(),
+            formatter_reads: shared::FormatterReads::filled(
+                db.has_parsed_seqids().unwrap(),
+                db.statistics().unwrap(),
+            ),
             db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),
@@ -2520,6 +2977,577 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
     // Only the call's first `queries` queries.
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-66
+/// `LoaderAnswers` (line DBID item dlzpdb) in one query batch: two PDB ids that differ only in the
+/// case of the molecule name are one handle, so a domain hit `pdb|2XYZ|B` answered by its own
+/// domain sequence and a main report's `pdb|2xyz|B` answered by `-db` join, in either order
+/// (probes `pr.dm2.*`, `pp.dm3.*`); a chain's case gives another handle (probe `pt.dm6.*`), the
+/// same sequence answers any id, and two asks of the main reports that `-db` answers are the
+/// walk's.
+#[test]
+fn loader_answers_join_asks_of_one_handle() {
+    let main_own = loader_ask(false, false, 0, true);
+    let section_own = loader_ask(true, true, 1, false);
+    for (first, second) in [(section_own, main_own), (main_own, section_own)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(one_ask(&mut answers, b"pdb|2XYZ|B", first), None);
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", second), Some(first));
+    }
+    let mut answers = LoaderAnswers::default();
+    answers.next_batch(false, false, LastReport::InBatch);
+    assert_eq!(one_ask(&mut answers, b"pdb|1ABC|A", section_own), None);
+    assert_eq!(one_ask(&mut answers, b"pdb|1ABC|a", main_own), None);
+    // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
+    assert_eq!(one_ask(&mut answers, b"sp|P00002.1|", section_own), None);
+    assert_eq!(
+        one_ask(
+            &mut answers,
+            b"sp|p00002.1|",
+            loader_ask(false, true, 1, true)
+        ),
+        None
+    );
+    // Two -db sequences of one handle in the main reports: the walk's, not a join here.
+    let main_db = |ordinal| loader_ask(false, false, ordinal, true);
+    assert_eq!(one_ask(&mut answers, b"pdb|3DEF|C", main_db(2)), None);
+    assert_eq!(one_ask(&mut answers, b"pdb|3def|C", main_db(3)), None);
+    // A domain sequence for one of them is a join.
+    assert_eq!(
+        one_ask(
+            &mut answers,
+            b"pdb|3DEF|C",
+            loader_ask(false, true, 4, true)
+        ),
+        Some(main_db(2))
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// `LoaderAnswers` across query batches (review 1 of line DBID item dlzpdb, S1): NCBI resets the
+/// scope after each batch but with `-outfmt 5`, and each loader answers a later ask by the
+/// sequence that it found for an earlier one of the handle; the domain loader is asked first. So
+/// `-db`'s `pdb|2xyz|B` of batch 1 and the domain hit `pdb|2XYZ|B` of batch 2 each show their own
+/// (`xb.ab.*`), while the domain hit of batch 1 answers `-db`'s id of batch 2 (`xb.ba.*`), and
+/// `-outfmt 5` joins both orders (`xb.ab.f5`).
+#[test]
+fn loader_answers_join_across_batches() {
+    let main_db = |ordinal| loader_ask(false, false, ordinal, true);
+    let section_own = loader_ask(true, true, 1, false);
+    let section_db = loader_ask(true, false, 5, false);
+    let asks = |keeps_scope: bool, first: (&[u8], LoaderAsk), second: (&[u8], LoaderAsk)| {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        assert_eq!(one_ask(&mut answers, first.0, first.1), None);
+        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        one_ask(&mut answers, second.0, second.1)
+    };
+    let lower = b"pdb|2xyz|B".as_slice();
+    let upper = b"pdb|2XYZ|B".as_slice();
+    assert_eq!(asks(false, (lower, main_db(0)), (upper, section_own)), None);
+    assert_eq!(
+        asks(true, (lower, main_db(0)), (upper, section_own)),
+        Some(main_db(0))
+    );
+    assert_eq!(
+        asks(false, (upper, section_own), (lower, main_db(0))),
+        Some(section_own)
+    );
+    // `-db`'s loader answers its later ask by its earlier sequence where the domain's declines.
+    assert_eq!(
+        asks(false, (lower, main_db(0)), (upper, section_db)),
+        Some(main_db(0))
+    );
+}
+
+/// `LoaderAnswers` of the other ids of a domain Bioseq (`sp|P00002.1|MAIN2|pdb|2XYZ|B`; probes
+/// `px.dm7.*` of line DBID item dlzpdb): they join an ask of their handle made after the Bioseq's
+/// load (the main reports' loads without a prefetch, `px.dm7.pf0`; rounds, whose domain sections
+/// come first, `px.dm7.it2`; a later batch), not one made before it (the prefetch of one round,
+/// `px.dm7.f6c`; an earlier batch), and are the ones named.
+#[test]
+fn loader_answers_join_other_ids_of_a_domain_bioseq() {
+    let (main2, upper, lower) = (
+        test_id(b"sp|P00002.1|MAIN2"),
+        test_id(b"pdb|2XYZ|B"),
+        test_id(b"pdb|2xyz|B"),
+    );
+    let section_own = loader_ask(true, true, 1, false);
+    let held = [&main2, &main2, &upper];
+    // (rounds follow, the main report's ask is prefetched, the two asks are of two batches, they
+    // join in one batch)
+    for (sections_first, prefetched, batches, joins) in [
+        (false, true, false, false),
+        (false, false, false, true),
+        (true, true, false, true),
+        (false, true, true, false),
+    ] {
+        let main_db = loader_ask(false, false, 0, prefetched);
+        for section_first in [true, false] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(sections_first, false, LastReport::InBatch);
+            let ask = |answers: &mut LoaderAnswers, section: bool| match section {
+                true => answers.ask_joins(&main2, held, section_own),
+                false => answers.ask_joins(&lower, [], main_db),
+            };
+            assert_eq!(ask(&mut answers, section_first), None);
+            if batches {
+                answers.next_batch(sections_first, false, LastReport::InBatch);
+            }
+            let named = match section_first {
+                true => (&lower, section_own, true),
+                false => (&upper, main_db, true),
+            };
+            // Across batches only the main report's ask after the section's load joins.
+            let expected = (joins || (batches && section_first)).then_some(named);
+            assert_eq!(
+                ask(&mut answers, !section_first),
+                expected,
+                "{sections_first} {prefetched} {batches} {section_first}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// `LoaderAnswers` keeps one record per handle and answer (review 2 of line DBID item dlzpdb, S1),
+/// as each NCBI loader keeps one sequence per handle (`m_Ids`): 2000 query batches of one query
+/// (`BATCH_SIZE=1`) that ask the same ids with the same answers join nothing and leave one record
+/// per handle.
+#[test]
+fn loader_answers_keep_one_record_per_handle() {
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let lower = test_id(b"pdb|1abc|A");
+    let mut answers = LoaderAnswers::default();
+    for _ in 0..2000 {
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], section_own),
+            None
+        );
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+    }
+    assert_eq!(answers.by_handle.len(), 3);
+    assert!(answers.by_handle.values().all(|records| records.len() == 1));
+}
+
+/// A record's ask that a later batch makes again joins the asks of that batch that the record's
+/// first ask does not (`AskRecord::record`): `-db`'s `pdb|2xyz|B` reported in batches 1 to 3 and,
+/// in batch 3, the domain section's hit `pdb|2XYZ|B` (one scope: review 1 of line DBID item
+/// dlzpdb, `xb.*`) or, where rounds follow, the other id `pdb|2XYZ|B` of the domain sequence
+/// `sp|P00002.1|MAIN2` that the batch's domain section loads before the main report's ask.
+#[test]
+fn loader_answers_join_the_latest_batch_of_a_record() {
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    for sections_first in [false, true] {
+        let mut answers = LoaderAnswers::default();
+        for _ in 0..3 {
+            answers.next_batch(sections_first, false, LastReport::InBatch);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        }
+        let joined = match sections_first {
+            false => answers.ask_joins(&upper, [], section_own),
+            true => answers.ask_joins(&main2, [&main2, &upper], section_own),
+        };
+        assert_eq!(joined, Some((&upper, main_db, sections_first)));
+        assert_eq!(answers.by_handle.values().map(Vec::len).sum::<usize>(), 1);
+    }
+}
+
+/// `LoaderAnswers`' records give the answers of the registry of fix round 1 of line DBID item
+/// dlzpdb, which kept each batch's ask of a handle (`EveryBatchAsk`), for asks of ids of a few
+/// handles by both databases and both kinds of call over many query batches, in each scope rule:
+/// whether an ask joins one and the id that does, with one of the asks that it joins (a later one
+/// than the registry's first may be named: `AskRecord::first_join`).
+#[test]
+fn loader_answers_records_answer_as_every_batch_ask() {
+    let ids: Vec<_> = [
+        b"pdb|2xyz|B".as_slice(),
+        b"pdb|2XYZ|B",
+        b"pdb|1ABC|A",
+        b"pdb|1abc|A",
+        b"pdb|1ABC|a",
+        b"sp|P00002.1|MAIN2",
+        b"sp|p00002.1|",
+    ]
+    .into_iter()
+    .map(test_id)
+    .collect();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let (mut joined, mut asked) = (0, 0);
+    let last_reports = [LastReport::InBatch, LastReport::NextBatch, LastReport::Both];
+    let rules = [false, true]
+        .into_iter()
+        .flat_map(|keeps_scope| last_reports.map(|last_report| (keeps_scope, last_report)));
+    for (keeps_scope, last_report) in rules {
+        // Short runs, so that the asks of a later batch also find records whose first ask does
+        // not join them.
+        for _ in 0..400 {
+            let mut answers = LoaderAnswers::default();
+            let mut reference = EveryBatchAsk::default();
+            for _ in 0..24 {
+                if answers.batch == 0 || next(3) == 0 {
+                    answers.next_batch(next(2) == 0, keeps_scope, last_report);
+                }
+                let id = &ids[next(ids.len() as u64) as usize];
+                let pssm_read = next(3) == 0;
+                let ask = LoaderAsk {
+                    last_report: next(2) == 0,
+                    batch_load: pssm_read || next(2) == 0,
+                    pssm_read,
+                    ..loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0)
+                };
+                let held: Vec<_> = match ask.domain && next(2) == 0 {
+                    true => vec![&ids[5], &ids[next(5) as usize]],
+                    false => Vec::new(),
+                };
+                let expected = reference.ask_joins(&answers, id, &held, ask);
+                match (answers.ask_joins(id, held.iter().copied(), ask), &expected) {
+                    (None, None) => {}
+                    (Some((named_id, earlier, either_held)), Some((joined_id, joining))) => {
+                        assert_eq!(named_id, *joined_id);
+                        let named = (earlier, either_held);
+                        assert!(joining.contains(&named), "{named:?} {joining:?}");
+                    }
+                    (named, reference) => panic!("{named:?} {reference:?}"),
+                }
+                (joined, asked) = (joined + usize::from(expected.is_some()), asked + 1);
+            }
+        }
+    }
+    assert!(
+        joined > asked / 10 && joined < asked * 9 / 10,
+        "{joined} of {asked}"
+    );
+}
+
+/// The registry of fix round 1 of line DBID item dlzpdb (each batch's ask of a handle kept and
+/// scanned), the reference of `loader_answers_records_answer_as_every_batch_ask`: the first id
+/// with an earlier ask of its handle that joins, with every such ask.
+#[derive(Default)]
+struct EveryBatchAsk(
+    std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskEntry>>,
+);
+
+impl EveryBatchAsk {
+    fn ask_joins<'a>(
+        &mut self,
+        answers: &LoaderAnswers,
+        id: &'a crate::seqid::ParsedSeqId,
+        held: &[&'a crate::seqid::ParsedSeqId],
+        ask: LoaderAsk,
+    ) -> Option<(&'a crate::seqid::ParsedSeqId, Vec<(LoaderAsk, bool)>)> {
+        use crate::report::db_subject::handle_key;
+        let entry = |held| answers.entry(ask, held);
+        let asked = handle_key(id);
+        let keyed: Vec<_> = (asked.map(|key| (id, key, entry(false))).into_iter())
+            .chain(held.iter().filter_map(|&id| {
+                let key = handle_key(id).filter(|key| Some(*key) != asked)?;
+                Some((id, key, entry(true)))
+            }))
+            .collect();
+        for &(id, key, later) in &keyed {
+            let entries = self.0.get(&key).map_or(&[][..], Vec::as_slice);
+            let joining: Vec<_> = (entries.iter())
+                .filter(|&&earlier| answers.joins(earlier, later))
+                .map(|earlier| (earlier.ask, earlier.held || later.held))
+                .collect();
+            if !joining.is_empty() {
+                return Some((id, joining));
+            }
+        }
+        for (_, key, later) in keyed {
+            let entries = self.0.entry(key).or_default();
+            if !entries.contains(&later) {
+                entries.push(later);
+            }
+        }
+        None
+    }
+}
+
+/// With outfmt 13 to 16 (`LastReport::NextBatch`), NCBI makes the batch's last report in the next
+/// batch's scope, after its prefetches, or in the epilog's after the last batch
+/// (`AskEntry::scopes`): batch 1's ask of `-db`'s `pdb|2xyz|B` joins batch 2's domain hit
+/// `pdb|2XYZ|B` or `sp|P00002.1|MAIN2|pdb|2XYZ|B` where it is the last report's (probes `xb.ab.f13`
+/// and `xh.ab.f15` of fix round 2 of line DBID item dlzpdb, `BATCH_SIZE=1`), not where an earlier
+/// query of the batch asks it (a 3-query batch: `b1.a3z`, `y.a3z`), nor batch 3's.
+#[test]
+fn loader_answers_join_the_next_scope_of_the_last_report() {
+    let section_own = loader_ask(true, true, 1, false);
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    let of = |defers: bool| match defers {
+        true => LastReport::NextBatch,
+        false => LastReport::InBatch,
+    };
+    for (defers, last_report, gap) in [
+        (false, true, 1),
+        (true, false, 1),
+        (true, true, 1),
+        (true, true, 2),
+    ] {
+        let main_db = LoaderAsk {
+            last_report,
+            ..loader_ask(false, false, 0, true)
+        };
+        let joins = defers && last_report && gap == 1;
+        let batch_one = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, of(defers));
+            // An earlier query of the batch.
+            let earlier = loader_ask(false, false, 2, true);
+            assert_eq!(one_ask(&mut answers, b"pdb|1abc|A", earlier), None);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+            for _ in 0..gap {
+                answers.next_batch(false, false, of(defers));
+            }
+            answers
+        };
+        assert_eq!(
+            one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
+            joins.then_some(main_db)
+        );
+        assert_eq!(
+            batch_one().ask_joins(&main2, [&main2, &upper], section_own),
+            joins.then_some((&upper, main_db, true))
+        );
+        // The batch's earlier queries' asks: batch 2's ask of their handle does not join them.
+        assert_eq!(one_ask(&mut batch_one(), b"pdb|1ABC|A", section_own), None);
+    }
+    // One batch (`px.dm7.f15`): the domain section that the prefetch loads after `-db`'s
+    // `pdb|2xyz|B` holds its id where NCBI makes the report in the epilog's scope.
+    for (defers, last_report) in [(false, true), (true, false), (true, true)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, of(defers));
+        let ask = |ask: LoaderAsk| LoaderAsk { last_report, ..ask };
+        let main_db = ask(loader_ask(false, false, 0, true));
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], ask(section_own)),
+            (defers && last_report).then_some((&upper, main_db, true))
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-748
+/// With outfmt 13 to 16, NCBI's `x_PrintXML2Report` only stores the batch's last report, so its
+/// batch's scope asks for the report's ids only through a load of the batch (`LoaderAsk::batch_load`,
+/// `LoaderAnswers::entry`; review 3 of line DBID item dlzpdb, B2): batch 1's `-db` hit
+/// `pdb|2xyz|B` and batch 2's domain hit `pdb|2XYZ|B` (or the other id of the domain sequence
+/// `sp|P00002.1|MAIN2|pdb|2XYZ|B`), each the last report's, join where batch 2's prefetch loads the
+/// domain hit before batch 1's report is made there (`xb.ab.f15`), not with
+/// `PRE_FETCH_SEQS_LIMIT=0` (`xb.ab.f15.pf0`) nor where rounds follow, whose domain sections no
+/// prefetch loads (`it.xb.ab.f15`: the sections' `BatchPrefetch` runs none, `DomainPrefetch::None`,
+/// while the main reports' runs); where another format of the call makes the report in its batch
+/// (`LastReport::Both`), they join. A main report's domain answer of batch 2 joins too where a
+/// PSSM reads it there.
+#[test]
+fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    // (rounds follow, the main reports' and the sections' loads of the batch run, the call's
+    // formats, the two asks join)
+    for (sections_first, (loads, section_loads), last_report, joins) in [
+        (false, (true, true), LastReport::NextBatch, true),
+        (false, (false, false), LastReport::NextBatch, false),
+        (true, (true, false), LastReport::NextBatch, false),
+        (true, (false, false), LastReport::NextBatch, false),
+        (false, (false, false), LastReport::Both, true),
+        (true, (true, false), LastReport::Both, true),
+    ] {
+        let last = |ask: LoaderAsk, batch_load| LoaderAsk {
+            last_report: true,
+            batch_load,
+            ..ask
+        };
+        let main_db = last(loader_ask(false, false, 0, loads), loads);
+        let section_own = last(loader_ask(true, true, 1, false), section_loads);
+        let batch_one = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(sections_first, false, last_report);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+            answers.next_batch(sections_first, false, last_report);
+            answers
+        };
+        let case = format!("{sections_first} {loads} {section_loads} {last_report:?}");
+        assert_eq!(
+            one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
+            joins.then_some(main_db),
+            "{case}"
+        );
+        assert_eq!(
+            batch_one().ask_joins(&main2, [&main2, &upper], section_own),
+            joins.then_some((&upper, main_db, true)),
+            "{case}"
+        );
+    }
+    // Rounds, no prefetch of batch 2's subjects: its main report's subject `pdb|2XYZ|B`, which
+    // the domain database answers, is asked in batch 2's scope where a PSSM reads it.
+    for pssm_read in [false, true] {
+        let main_db = LoaderAsk {
+            last_report: true,
+            ..loader_ask(false, false, 0, true)
+        };
+        let main_domain = LoaderAsk {
+            batch_load: pssm_read,
+            pssm_read,
+            last_report: true,
+            ..loader_ask(false, true, 1, false)
+        };
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::NextBatch);
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        answers.next_batch(true, false, LastReport::NextBatch);
+        assert_eq!(
+            one_ask(&mut answers, b"pdb|2XYZ|B", main_domain),
+            pssm_read.then_some(main_db)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// In one batch of one round NCBI's main reports' prefetch loads their subjects before the domain
+/// prefetch loads the domain hits, and with outfmt 13 to 16 the batch's last report is made in the
+/// next batch's scope (here the epilog's), so a load of the batch for that report answers only the
+/// batch's asks that come after it (`AskEntry::shows_load_of`; review 4 of line DBID item dlzpdb,
+/// S2, `1b.ab.f15`: `lcl|qa`'s `-db` hit `pdb|2xyz|B`, which the main prefetch loads, and the last
+/// report's domain hit `pdb|2XYZ|B`, `lcl|zzq`'s, each show their own sequence). It joins an ask
+/// made after it: `lcl|qa`'s `-db` hit where no prefetch loads it, `lcl|qa`'s domain hit where the
+/// main prefetch loads the last report's `-db` hit; and the two join where the batch's scope makes
+/// the last report too (outfmt 6, `1b.ab.f6`; a library call of outfmt 6 and 15).
+#[test]
+fn loader_answers_join_a_load_for_the_next_scope_only_to_later_asks_of_its_batch() {
+    let last = |ask: LoaderAsk| LoaderAsk {
+        last_report: true,
+        batch_load: true,
+        ..ask
+    };
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let main_read = loader_ask(false, false, 0, false);
+    // (the first query's ask, the last report's, the call's formats, the two join)
+    for (first, last_ask, last_report, joins) in [
+        (main_db, last(section_own), LastReport::NextBatch, false),
+        (main_read, last(section_own), LastReport::NextBatch, true),
+        (section_own, last(main_db), LastReport::NextBatch, true),
+        (main_db, last(section_own), LastReport::InBatch, true),
+        (main_db, last(section_own), LastReport::Both, true),
+    ] {
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[first, last_ask], [last_ask, first]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-539
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:569-577
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// Where rounds follow in a batch of several queries (`-num_iterations 0`), NCBI formats every
+/// query's domain section first, and from round 2 on the first query's rounds make the batch's
+/// last report, which outfmt 13 to 16 write in the next batch's scope; the PSSM of the next round
+/// reads each round's subjects in the batch's scope after the round's prefetch, and so does the
+/// PSSM that `-save_pssm_after_last_round` saves after the last round (`LoaderAsk::pssm_read`,
+/// `InBatch::Shown`; review 5 of line DBID item dlzpdb, S1): a later query's domain hit
+/// `pdb|2xyz|B` that `-db` answers, loaded first, and the first query's round 2 subject
+/// `pdb|2XYZ|B` that the domain database answers join where a PSSM reads that subject, not where
+/// nothing of the batch reads it (the last round without `-save_pssm_after_last_round`, fix
+/// round 4's rule), and with outfmt 6, whose scope makes every report in the batch.
+#[test]
+fn loader_answers_join_the_last_report_where_a_pssm_reads_it_in_its_batch() {
+    let section_db = loader_ask(true, false, 0, false);
+    // (a PSSM of the batch reads the round's subject, the call's formats, the two join)
+    for (pssm_read, last_report, joins) in [
+        (true, LastReport::NextBatch, true),
+        (false, LastReport::NextBatch, false),
+        (true, LastReport::InBatch, true),
+        (false, LastReport::InBatch, true),
+        (true, LastReport::Both, true),
+    ] {
+        let round_two = LoaderAsk {
+            last_report: true,
+            pssm_read,
+            ..loader_ask(false, true, 1, true)
+        };
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[section_db, round_two], [round_two, section_db]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(true, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
+fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
+    crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
+        .clone()
+        .expect("a parsed id")
+}
+
+/// An ask that is not the batch's last report's, whose batch's load makes it where its prefetch
+/// does (`prefetched`), and that no PSSM reads.
+fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> LoaderAsk {
+    LoaderAsk {
+        section,
+        domain,
+        ordinal,
+        prefetched,
+        batch_load: prefetched,
+        pssm_read: false,
+        last_report: false,
+    }
+}
+
+/// The earlier ask that the ask `later` of the one id `text` joins.
+fn one_ask(answers: &mut LoaderAnswers, text: &[u8], later: LoaderAsk) -> Option<LoaderAsk> {
+    answers
+        .ask_joins(&test_id(text), [], later)
+        .map(|(_, earlier, _)| earlier)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
@@ -2770,6 +3798,23 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     };
     refuse(&pairwise).unwrap();
     refuse(&[]).unwrap();
+    // So do the tables of ids, titles and lengths (line DBID hlb step 2c); a table of a taxonomy
+    // name reads it by rank.
+    let custom = |outfmt: &str| {
+        BlastpReport::CustomTabular(
+            crate::algorithm::blastp::tabular::custom_tabular_spec(
+                outfmt,
+                crate::algorithm::blastp::args::BlastpApp::Blastp,
+            )
+            .unwrap(),
+        )
+    };
+    refuse(&[
+        BlastpReport::Text(crate::report::outfmt6::OutputFormat::Tabular),
+        custom("10 sseqid stitle slen staxids"),
+    ])
+    .unwrap();
+    assert!(refuse(&[custom("6 sseqid sscinames")]).is_err());
     let error = refuse(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Xml,
@@ -2789,4 +3834,124 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         "BLASTP",
     )
     .unwrap();
+}
+
+// Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
+// holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
+// record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the
+// second batch write (NCBI's scope of that batch loads the subject's own Bioseq), though the
+// call's answer of every batch's loads (`HitLoads::loaded`) does not load it; none where only the
+// holder's batch reports it (its rows read the holder's, `tabular::holder_values`).
+#[test]
+fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loads_it() {
+    use crate::report::tabular::TabularTaxonomy;
+    let db = open("prot_v4");
+    let list = |query_index: u32| {
+        let mut list = BlastpHitList::new(10);
+        list.update(BlastpHspList {
+            oid: 0,
+            query_index,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+        Some(list)
+    };
+    let own = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
+    let source = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+        source,
+    };
+    let scoped = [(0, vec![0], holder)];
+    let loads = HitLoads::writing_holder_then_own(0, source, 1, &own);
+    let expected = TabularTaxonomy::of_deflines(own.deflines());
+    assert_ne!(expected, TabularTaxonomy::default());
+    let taxonomy =
+        |hit_lists: &mut Vec<Option<BlastpHitList>>,
+         scoped: &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)]| {
+            let listed = ListedSubjects::read(&db, hit_lists, &mut []).unwrap();
+            let titles = listed.read_titles(&db, hit_lists, &[0, 1]).unwrap();
+            titles
+                .tabular_taxonomy(&db, hit_lists, (&loads, scoped))
+                .unwrap()
+        };
+    // Both batches report the subject: the second's rows write its own record's taxids.
+    assert_eq!(taxonomy(&mut vec![list(0), list(1)], &scoped), [expected]);
+    // The call's answer alone (no scoped record) leaves the rank empty.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), list(1)], &[]),
+        [TabularTaxonomy::default()]
+    );
+    // Only the holder's batch reports it.
+    assert_eq!(
+        taxonomy(&mut vec![list(0), None], &scoped),
+        [TabularTaxonomy::default()]
+    );
+}
+
+// Line DBID hlb step 2c: the tables of a batch's queries read the ids of the holder that the
+// reports of that batch only write for a subject (`report_prep::HeldLetters::batch_holder`), so
+// one whose ids LOSAT cannot write as NCBI is refused before any format is written, with a rank's
+// own refusal of the subject (`ListedTitles::tabular_subject_ids`), where a table reads the
+// subject; a holder whose ids LOSAT writes changes none of the ranks' ids.
+#[test]
+fn a_batch_holder_whose_tabular_ids_throw_is_refused_as_a_ranks_own() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let db = open("prot_v4");
+    let mut first = BlastpHitList::new(10);
+    first.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![test_hsp(0, 60)],
+        best_evalue: 1e-5,
+    });
+    let mut hit_lists = vec![Some(first)];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let holder = |record: ParsedSubject| crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(record),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    // A source that LOSAT refuses refuses the first word of the title made from it, the id.
+    let failed = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()))],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+    .with_source(true, |_| {
+        crate::report::defline::SourceTaxname::Refused("a failed lookup")
+    });
+    let thrown = [(0, vec![1], holder(failed))];
+    let error = titles
+        .tabular_subject_ids(&hit_lists, true, &thrown)
+        .unwrap_err();
+    let own = crate::algorithm::common::database::parsed_refusal(
+        crate::seqdb::Oid::of_unrestricted(0),
+        "has a failed lookup",
+        "BLASTP",
+    );
+    assert_eq!(format!("{error:#}"), format!("{own:#}"));
+    let ids = titles.tabular_subject_ids(&hit_lists, true, &[]).unwrap();
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, false, &thrown)
+            .unwrap(),
+        titles.tabular_subject_ids(&hit_lists, false, &[]).unwrap()
+    );
+    let written = [(
+        0,
+        vec![1],
+        holder(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
+    )];
+    assert_eq!(
+        titles
+            .tabular_subject_ids(&hit_lists, true, &written)
+            .unwrap(),
+        ids
+    );
 }

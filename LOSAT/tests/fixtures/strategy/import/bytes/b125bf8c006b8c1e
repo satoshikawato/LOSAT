@@ -1,0 +1,16 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "Command line argument error: Argument ""import_search_strategy
+"". File is not accessible: `nosuch.ss'"
+    }
+  }
+}

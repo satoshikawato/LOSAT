@@ -27,6 +27,9 @@ use super::{ArchiveEncoding, ArchiveHandle};
 use crate::report::diag_log::Message;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::encoder::{BufferPiece, Encoder, PassSink, ReplacedChar, Traced};
 use crate::report::serial::pssm::PssmWithParameters;
 use crate::report::serial::xml::XmlEncoder;
@@ -595,8 +598,14 @@ impl RequestSource for BatchRequest<'_> {
         self.batch.subjects.len()
     }
 
-    /// A subject of the command line (`BioseqInput`), whose parts do not nest.
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize, _: &mut dyn FnMut(&mut E)) {
+    /// The subject of the command line that the archive lists for the subject `index`: the
+    /// record's Bioseq (`BioseqInput`), or the strategy's own (`ArchiveRequest::subjects`).
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        hand_on: &mut dyn FnMut(&mut E),
+    ) {
         let listed = self.batch.listed_subjects.listed(index);
         let found = self.batch.found_subjects;
         // NCBI's scope gives the slot the found query's Bioseq where the subject's own id finds a
@@ -612,9 +621,13 @@ impl RequestSource for BatchRequest<'_> {
             };
             at(index).or_else(|| at(listed))
         };
-        match query {
-            Some(at) => write_bioseq(enc, &found[at].1),
-            None => write_bioseq(enc, &self.batch.subjects[listed]),
+        match (query, &self.request.subjects) {
+            (Some(at), _) => write_bioseq(enc, &found[at].1),
+            (None, Some(bioseqs)) => {
+                debug_assert_eq!(bioseqs.len(), self.batch.subjects.len());
+                write_read(enc, V::new(named::BIOSEQ, &bioseqs[listed]), hand_on);
+            }
+            (None, None) => write_bioseq(enc, &self.batch.subjects[listed]),
         }
     }
 
@@ -678,6 +691,15 @@ impl RequestSource for BatchRequest<'_> {
     fn step_number(&self) -> Option<i32> {
         self.request.step_number
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// A value of a file as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
+/// one writer of blast_formatter's Seq-aligns too, which calls `hand_on` (the request's `flush`)
+/// before a step once the encoder holds `FLUSH_BYTES`: a value nested to any depth is handed on
+/// while it is written, not held whole.
+pub(crate) fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
+    ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }
 
 /// The search programs' results of one query batch: its Seq-aligns, masks, blocks and statistics.

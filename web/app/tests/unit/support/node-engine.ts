@@ -8,9 +8,9 @@ import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutp
 import { workerInput } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
-import { Candidates } from '../../../src/application/candidates';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
 import { ResultsBrowser } from '../../../src/application/results';
+import { SequenceFiles } from '../../../src/application/sequence-files';
 import { DataService } from '../../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
 import { memoryDownloader, type SavedFile } from './memory-downloader';
@@ -112,18 +112,18 @@ export class NodeEngine implements EngineGateway {
   }
 }
 
-/** A working session on the serial reactor `bytes`: the data layer with the engine's readers, the queue and the candidates. */
+/** A working session on the serial reactor `bytes`: the data layer with the engine's readers, the queue and the files of hit sequences. */
 export function engineSession(bytes: Uint8Array) {
   const module = new WebAssembly.Module(bytes as BufferSource);
   const engine = new NodeEngine(module);
   const instantiate = async () => (await instantiateSerial(module)).abi;
-  // As in the Data worker: the check of an input on an instance of its own, the rest on the shared one.
+  // As in the Data worker: the check and the scan of an input on an instance of their own, the rest on the shared one.
   const reactor = reopening(instantiate);
   let token = 0;
   let id = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new ReactorScanner(reactor),
+    scanner: new ReactorScanner(instantiate),
     inflater: new NodeInflater(),
     checker: new ReactorInputChecker(instantiate),
     letters: new ReactorLetterReader(reactor),
@@ -140,12 +140,11 @@ export function engineSession(bytes: Uint8Array) {
   });
   const find = (runId: string) => coordinator.state.get().runs.find((run) => run.snapshot.runId === runId) as SearchRunView | undefined;
   const saved: SavedFile[] = [];
-  const candidates = new Candidates({
+  const files = new SequenceFiles({
     runs: coordinator.state,
     residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
     data,
     downloader: memoryDownloader((file) => saved.push(file)),
-    now: () => 1000,
   });
 
   /** Runs a search to its end, and gives the completed run. */
@@ -159,14 +158,19 @@ export function engineSession(bytes: Uint8Array) {
     return run;
   }
 
-  /** The HSPs of a run in its results' order, as the results screen gives them to the candidates. */
+  /** The HSPs of a run in its results' order, as the results screen gives them to the files. */
   async function sources(runId: string) {
-    const results = new ResultsBrowser({ data, describe: (program) => engine.describe(program), runs: coordinator.state });
+    const results = new ResultsBrowser({
+      data,
+      describe: (program) => engine.describe(program),
+      runs: coordinator.state,
+      alignments: (id, alignments) => coordinator.alignments(id, alignments),
+    });
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
     const hits = await data.readHits(runId);
     return results.candidateSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
-  return { engine, data, coordinator, candidates, saved, search, sources };
+  return { engine, data, coordinator, files, saved, search, sources };
 }

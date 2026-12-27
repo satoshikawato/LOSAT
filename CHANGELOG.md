@@ -7,7 +7,7 @@ pull request, until a release moves them into its list of changes.
 
 ## [Unreleased]
 
-## [v0.2.0] - 2026-12-20
+## [v0.2.0] - 2026-12-22
 
 LOSAT v0.2.0 expands v0.1.0 (FASTA-only `blastn`, `blastp`, and `tblastx`) to the local search
 programs and database utilities of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one `losat` executable
@@ -23,7 +23,7 @@ every `-num_threads`, refusing unsupported options explicitly.
 - **WebAssembly and LOSAT Web:** WASI and browser builds write the same full-precision E values (`-outfmt 11`, `8`) and `psiblast` PSSMs as native LOSAT and NCBI BLAST+ (LOSAT's own `exp`, `log`, `log10`, and `pow` give the same bits on every platform); serial WASI matches Linux x86_64 on the release test set, threaded WASI is CI-tested, and LOSAT Web ships as a browser preview.
 - **Packaging, tests and documentation:** adds Linux aarch64 and `wasm32-wasip1-threads` release archives, the CycloneDX SBOM, GitHub attestations, `losat` on crates.io, `pylosat` on PyPI, the repository-built npm package, and the user manual.
 
-**Known differences:** v0.2.0 ships with 96 open known differences from NCBI BLAST+ 2.17.0,
+**Known differences:** v0.2.0 ships with 100 open known differences from NCBI BLAST+ 2.17.0,
 alongside the intentional differences recorded in eight active product decisions. See the
 [v0.2.0 release record](docs/release/v0.2.0.md#differences-from-ncbi-blast-2170-that-ship-with-v020)
 for the full list, measurements, and platform status, and the manual for

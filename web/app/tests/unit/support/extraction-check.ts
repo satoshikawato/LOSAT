@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 import type { InputRole, ProgramId } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import type { SearchRequest } from '../../../src/application/coordinator';
-import type { CandidateSource, ExtractOptions } from '../../../src/application/candidates';
+import type { ExtractOptions, HitSource } from '../../../src/application/sequence-files';
 import { recordLabel } from '../../../src/domain/dataset';
 import { headingTitle } from '../../../src/domain/outfmt0';
 import { reverseComplement, translate } from './genetic-code';
@@ -53,7 +53,7 @@ export interface Searched {
   readonly letters: RecordLetters;
   readonly hsps: readonly HspRecord[];
   readonly rows: readonly Row[];
-  readonly sources: readonly CandidateSource[];
+  readonly sources: readonly HitSource[];
 }
 
 /** The sides whose letters the program translates. */
@@ -85,7 +85,7 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
 
 /** The sequences of the NCBI-form file that `options` make of a run's HSPs. */
 async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName' | 'form'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
-  const made = await session.candidates.extract({ form: 'ncbi', sources, fileName: 'run.sequences.fa', ...options });
+  const made = await session.files.extract({ form: 'ncbi', sources, fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);
   const file = new TextDecoder().decode(session.saved.at(-1)!.bytes);

@@ -1,4 +1,4 @@
-// The files of the candidates of real searches (support/extraction-check.ts) whose letters come from one reading of a whole
+// The FASTA files of the hits of real searches (support/extraction-check.ts) whose letters come from one reading of a whole
 // input: files with other line ends, joined into one -subject, where NCBI's line reader reads a line by what came before it
 // (`recordReadings`, losat/domain). The expected letters are the test's own (support/fasta-writer.ts).
 // It needs LOSAT_WEB_REACTORS.

@@ -15,12 +15,13 @@ export interface Profile {
   readonly dir: string;
 }
 
-/** Starts the browser with the profile in `dir`, which it makes if it does not exist. */
-export function openProfile(browser: BrowserType, dir: string): Promise<BrowserContext> {
+/** Starts the browser with the profile in `dir`, which it makes if it does not exist; `proxy`: every request goes through it. */
+export function openProfile(browser: BrowserType, dir: string, proxy?: { readonly server: string }): Promise<BrowserContext> {
   return browser.launchPersistentContext(dir, {
     baseURL: ORIGIN,
     viewport: { width: 1280, height: 720 },
     acceptDownloads: true,
+    ...(proxy === undefined ? {} : { proxy }),
   });
 }
 

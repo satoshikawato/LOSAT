@@ -906,7 +906,8 @@ fn every_list_tests_each_line_as_ncbis() {
 
 /// NCBI BLAST+ 2.17.0's texts of an LMDB file and of a lookup file that does not open or whose
 /// bytes cannot be had (line WQA D18 probes 5-7, 2026-11-21): the LMDB error for every code,
-/// EMFILE included, and `CMemoryFile`'s exception for the lookup files.
+/// EMFILE included, and `CMemoryFile`'s exception for the lookup files, also for a lookup file
+/// that is missing or a directory (`DbFile::open_memory_file`).
 #[cfg(target_os = "linux")]
 #[test]
 fn unreadable_lmdb_and_lookup_files_give_ncbis_errors() {
@@ -936,7 +937,7 @@ fn unreadable_lmdb_and_lookup_files_give_ncbis_errors() {
         lmdb(read(5)),
         "LMDB runtime error: mdb_env_open: Input/output error"
     );
-    let lookup = |error: SeqDbError| match lookup_file_error(error) {
+    let lookup = |error: SeqDbError| match error.into_memory_file_error() {
         SeqDbError::Ncbi(exception) => String::from_utf8(exception.what()).unwrap(),
         other => panic!("{other:?}"),
     };
@@ -972,16 +973,43 @@ fn unreadable_lmdb_and_lookup_files_give_ncbis_errors() {
         len: 1234,
         source: std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
     };
-    assert!(matches!(lookup_file_error(short), SeqDbError::Map { .. }));
+    assert!(matches!(
+        short.into_memory_file_error(),
+        SeqDbError::Map { .. }
+    ));
     let later = || SeqDbError::Read {
         path: PathBuf::from("/d/tm_psi.pos"),
         source: std::io::Error::from_raw_os_error(5),
     };
     assert!(matches!(
-        lookup_file_error(later()),
+        later().into_memory_file_error(),
         SeqDbError::Read { .. }
     ));
     assert!(matches!(lmdb_file_error(later()), SeqDbError::Read { .. }));
+    // A lookup file that is missing or a directory: the exception of `CMemoryFileMap`'s
+    // constructor, before any open.
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_lookup_missing_{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(dir.join("tm_psi.pto")).unwrap();
+    for name in ["tm_psi.pos", "tm_psi.pto"] {
+        let path = dir.join(name);
+        let error = DbFile::open_memory_file(&path).map(|_| ()).unwrap_err();
+        assert_eq!(
+            lookup(error),
+            report(
+                5754,
+                "CMemoryFileMap::CMemoryFileMap",
+                &format!(
+                    "To be memory mapped the file must exist: '{}'",
+                    path.display()
+                )
+            ),
+            "{name}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A read of an LMDB or lookup file that fails after the file opened (its first byte was read) is

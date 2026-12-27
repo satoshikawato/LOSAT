@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "bx_html_ver",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "bx html ver subjects",
+  "number-of-letters": 160,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-23T05:48:00",
+  "number-of-volumes": 1,
+  "bytes-total": 556,
+  "bytes-to-cache": 267,
+  "files": [
+    "bx_html_ver.phr",
+    "bx_html_ver.pin",
+    "bx_html_ver.pog",
+    "bx_html_ver.psd",
+    "bx_html_ver.psi",
+    "bx_html_ver.psq"
+  ]
+}

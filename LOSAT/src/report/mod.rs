@@ -23,6 +23,7 @@ pub mod sam;
 pub mod seqid;
 pub mod serial;
 pub mod shown_bioseq;
+pub mod subject_scores;
 pub mod tabular;
 pub(crate) mod tabular_seqalign;
 pub mod tax_report;

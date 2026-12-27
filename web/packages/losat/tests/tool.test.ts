@@ -16,7 +16,7 @@ import { ABI_EXPORTS } from '../src/infra/reactor/artifact.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
 import { WasmEngine } from '../src/infra/engine-worker/gateway.ts';
-import { BLOB_FOLD_BYTES, SINK_PIECE, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
+import { BLOB_FOLD_BYTES, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
 import type { EngineCommand, EngineEvent, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
 
@@ -269,40 +269,6 @@ describe('the output router of a tool run', () => {
     expect(collected.stdout.size).toBe(0);
     expect(collected.stderr.size).toBe(0);
     expect(collected.files).toEqual([]);
-  });
-
-  it('gives a sink the chunks of its stream that queue one after another in one call, up to SINK_PIECE bytes, and takes their credit then', async () => {
-    const calls: string[] = [];
-    const taken: number[] = [];
-    let release: () => void = () => undefined;
-    const router = new ToolOutputRouter(
-      {
-        onStderr: async (chunk) => {
-          calls.push(`stderr ${chunk.length < 10 ? text(chunk) : chunk.length}`);
-          await new Promise<void>((resolve) => (release = resolve));
-        },
-        onStdout: (chunk) => void calls.push(`stdout ${text(chunk)}`),
-      },
-      () => undefined,
-      { take: (bytes) => void taken.push(bytes) },
-    );
-    router.stderr(encode('a\n'));
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
-    // While the sink takes the first line, the next ones queue: blastdbcmd writes a line for each ID that it does not find.
-    for (const line of ['b\n', 'c\n']) router.stderr(encode(line));
-    router.stdout(encode('o'));
-    router.stderr(encode('d'));
-    router.stderr(new Uint8Array(SINK_PIECE - 1));
-    router.stderr(encode('e\n'));
-    const finished = router.finish();
-    for (const count of [2, 4, 5]) {
-      release();
-      await vi.waitFor(() => expect(calls).toHaveLength(count));
-    }
-    release();
-    await finished;
-    expect(calls).toEqual(['stderr a\n', 'stderr b\nc\n', 'stdout o', `stderr ${SINK_PIECE}`, 'stderr e\n']);
-    expect(taken).toEqual([2, 4, 1, SINK_PIECE, 2]);
   });
 
   it('collects the file that its sink declines, and streams the others', async () => {
@@ -559,8 +525,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 21 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(21);
+  it('speaks ABI version 22 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(22);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -719,7 +685,7 @@ describe('ReactorAbi.tool and validateTool', () => {
       ['blastp', 1, 1, 0],
       ['blastn', 0, 0, 1],
     ]);
-    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.register.
+    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.registerRead.
     const checker = new ReactorInputChecker(async () => abi);
     const bytes = encode('>s\nACGTAC\n');
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({

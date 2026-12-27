@@ -2,8 +2,9 @@
 """Line RG-KB item 9(b): databases whose stored definition-line titles hold bytes outside ' '..'~'.
 
 Writes, from LOSAT/ (`python3 tests/db_search/tchar/make_tchar.py NCBI_BIN`, NCBI_BIN the directory of
-NCBI BLAST+ 2.17.0's makeblastdb), the databases of `tests/db_search/tchar/`, version 4 except `tc_v5_*` (README.md of
-`tests/db_search`, section "Titles with bytes outside the visible ASCII range"):
+NCBI BLAST+ 2.17.0's makeblastdb), the databases of `tests/db_search/tchar/`, version 4 except `tc_v5_*`, `tc_fam5_*`,
+`tc_u85_*`, `tc_du5_*` and `tc_v5z_*` (README.md of `tests/db_search`, section "Titles with bytes outside the visible ASCII
+range"):
 
 - `tc_p` / `tc_n`: SUBJECTS (seven proteins, or their back-translations), five of whose titles hold
   bytes outside ' '..'~' (one, two or none per title; 0x01, 0x1B, 0x7F, 0x80, 0xC3 0xA9, 0xE9, 0xFF;
@@ -28,6 +29,12 @@ NCBI BLAST+ 2.17.0's makeblastdb), the databases of `tests/db_search/tchar/`, ve
 - `tc_tax_p` / `tc_tax_n`: the subjects of `tc` with `-taxid 9606` (the loads' taxonomy lookups);
 - `tc_fam_p` / `tc_fam_n`: FAM (14 titles with such a byte in three families, one query each:
   `tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, the batches' order of NCBI's cache of 10 released sequences);
+- `tc_fam5_p` / `tc_fam5_n` and `tc_u85_p` / `tc_u85_n`: FAM and U8 as version 5 databases (`-blastdb_version 5`, no
+  parsed ids), which a list may hold beside `tc_v5` (line RG-XT unit U10: the lookup of V5's `lcl|` id in such a list
+  stops the prefetch; the queries `tc_qv5aba` and `tc_qv5u2` read batches after it), `tc_du5_p` / `tc_du5_n` DU as
+  such a database (the query `tc_qv5du`: w1, then DU's titles in a batch after the stop), and `tc_v5z_p` / `tc_v5z_n`
+  V5Z, version 5 with a parsed `lcl|` id that holds such a byte (0xE9; the query `tc_qv5z`: w1, then V5Z's record in a
+  batch after the stop, in a list with `tc_fam5` and `tc_v5`);
 - `tc_du_p` / `tc_du_n`: DU (a UTF8String title, such a byte and a title NCBI cannot read, one query
   `tc_qdu` hits them in that order);
 - `tc_h1_p` / `tc_h1_n`: H1 (a clean title and one with such a byte, `-taxid 99990`; the queries `tc_qh1`,
@@ -142,7 +149,11 @@ PS_IDS = [b"lcl|ps1", b"lcl|ps2"]
 # V5: one title with such a byte in a version 5 database with a parsed id (beside multidb's version 5 volumes).
 V5 = [(b"w1 fam#one", [b"\xe9"], lcg(70, 601))]
 V5_IDS = [b"lcl|v5w1"]
-IDS = {"tc_ps": PS_IDS, "tc_v5": V5_IDS}
+# V5Z: a clean title whose parsed `lcl|` id holds such a byte (written '#' by makeblastdb, then rewritten to 0xE9 as the
+# titles are), version 5.
+V5Z = [(b"z1 clean", [], lcg(70, 602))]
+V5Z_IDS = [b"lcl|v5z#"]
+IDS = {"tc_ps": PS_IDS, "tc_v5": V5_IDS, "tc_v5z": V5Z_IDS}
 U8 = [(b"u0 utf8 clean", [], E), (b"u1 fam#one", [b"\xe9"], PROT),
       (b"u2 utf8 fam#bee", [b"\xe9"], mut(PROT, 10))]
 QUERIES = [(b"q1 query one", PROT), (b"q2 query two", mut(PROT, 2))]
@@ -172,7 +183,9 @@ H2 = [(b"k2 clean other volume", [], H2_CLEAN)]
 H3 = [(b"x0 slot taxid", [], lcg(64, 404)), (b"x1 slot taxid other", [], lcg(66, 405))]
 DATABASES = {"tc": SUBJECTS, "tc_b": DBB, "tc_big": BIG, "tc_big2": BIG2, "tc_x": DBX, "tc_dmg": DMG,
              "tc_ps": PS, "tc_u8": U8, "tc_tax": SUBJECTS, "tc_fam": FAM, "tc_du": DU, "tc_h1": H1, "tc_h2": H2,
-             "tc_h3": H3, "tc_v5": V5}
+             "tc_h3": H3, "tc_v5": V5, "tc_fam5": FAM, "tc_u85": U8, "tc_du5": DU, "tc_v5z": V5Z}
+# The stems written as version 5 databases.
+VERSION_5 = ("tc_v5", "tc_fam5", "tc_u85", "tc_du5", "tc_v5z")
 TAXID_99990 = b"\x02\x03\x01\x86\x96"
 TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # More queries: one of the letters of BIG's OIDs 0 to 259 (a batch of 260 Seq-align ids, NCBI's prefetch in
@@ -181,7 +194,10 @@ TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # rows that LOSAT writes before it refuses the second batch); the families in the orders A B C, B A C, A C B and
 # A B A; DU's v0 and v1 letters; BIG's OIDs 0 to 197 or 198 with OID 256 (with OIDs 1 and 257, whose letters OIDs 0
 # and 256 share, 200 or 201 Seq-align ids: one map or NCBI's pieces); H1's clean subject then the other, and the
-# reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch).
+# reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch); V5's w1, then FAM's A, B, A, and w1 then U8's
+# OID 1, w1 then DU's v0, v1 and v2 (`qdu`), and w1 then V5Z's z1 (a batch each with BATCH_SIZE: the batches after
+# the one whose prefetch stops at w1's lookup in a list with `tc_fam5`, `tc_u85` or `tc_du5`, version 5 databases without
+# parsed ids, line RG-XT unit U10).
 MORE_QUERIES = {
     "tc_q260": [(b"q260 big", "".join(BIG[i][2] for i in range(260)))],
     "tc_q200": [(b"q200", "".join(BIG[i][2] for i in range(198)) + BIG[256][2])],
@@ -198,6 +214,10 @@ MORE_QUERIES = {
     "tc_qaba": [FAM_QUERIES[c] for c in "ABA"],
     "tc_qdu": [(b"qdu utf8 then fam", EU + PROT)],
     "tc_qv5": [(b"qv5 w1", V5[0][2])],
+    "tc_qv5aba": [(b"qv5 w1", V5[0][2])] + [FAM_QUERIES[c] for c in "ABA"],
+    "tc_qv5u2": [(b"qv5 w1", V5[0][2]), U8_QUERIES[1]],
+    "tc_qv5du": [(b"qv5 w1", V5[0][2]), (b"qdu utf8 then fam", EU + PROT)],
+    "tc_qv5z": [(b"qv5 w1", V5[0][2]), (b"qz z1", V5Z[0][2])],
 }
 
 
@@ -278,7 +298,7 @@ def main():
                 [t for t, _, _ in subjects]
             open(source, "wb").write(fasta([(t, encode(s)) for t, (_, _, s) in zip(titles, subjects)]))
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", source, "-dbtype", dbtype,
-                            "-blastdb_version", "5" if stem == "tc_v5" else "4", "-title", name, "-out",
+                            "-blastdb_version", "5" if stem in VERSION_5 else "4", "-title", name, "-out",
                             os.path.join(HERE, name)]
                            + (["-parse_seqids"] if stem in IDS else [])
                            + (["-taxid", "9606"] if stem == "tc_tax" else [])
@@ -292,11 +312,13 @@ def main():
             patch(header, subjects)
             if stem == "tc_dmg":
                 retag(header, [b"d1 damaged title"], b"\x1a", b"\x1b")
-            if stem == "tc_u8":
+            if stem in ("tc_u8", "tc_u85"):
                 retag(header, [b"u0 utf8 clean", raw_title(*U8[2][:2])], b"\x1a", b"\x0c")
-            if stem == "tc_du":
+            if stem in ("tc_du", "tc_du5"):
                 retag(header, [b"v0 utf8 clean long"], b"\x1a", b"\x0c")
                 retag(header, [b"v2 damaged title"], b"\x1a", b"\x1b")
+            if stem == "tc_v5z":
+                patch(header, [(b"v5z#", [b"\xe9"], "")])
             if stem == "tc_h3":
                 retaxid(header, TAXID_99990, TAXID_100246)
     for mol in "pn":

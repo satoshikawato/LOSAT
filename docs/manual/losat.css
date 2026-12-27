@@ -13,3 +13,5 @@ html.ayu .logo-for-dark,
 html.coal .figure-for-dark,
 html.navy .figure-for-dark,
 html.ayu .figure-for-dark { display: inline; }
+/* Long names in table cells wrap instead of widening the table. */
+main table td code { overflow-wrap: anywhere; }

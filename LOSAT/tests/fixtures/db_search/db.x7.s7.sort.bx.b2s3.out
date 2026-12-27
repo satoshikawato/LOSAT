@@ -1,0 +1,83 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/s_sh2.fa).
+           2 sequences; 290 total letters
+
+
+
+Query= qa
+
+Length=750
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+pir|ABCD| y                                                           209      209    40%    5e-74   100%      
+pir||ABCD x                                                           276      276    60%    5e-100  92%       
+
+
+>pir|ABCD| y
+Length=140
+
+ Score = 209 bits (533),  Expect = 5e-74, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  451  SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  630
+            SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL
+Sbjct  1    SPWMYTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDL  60
+
+Query  631  PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLAT  750
+            PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLAT
+Sbjct  61   PPTWSMYAWECIIAQGALIAPAETFLANVMEWDFWTYLAT  100
+
+
+>pir||ABCD x
+Length=150
+
+ Score = 276 bits (705),  Expect = 5e-100, Method: Compositional matrix adjust.
+ Identities = 137/149 (92%), Positives = 137/149 (92%), Gaps = 0/149 (0%)
+ Frame = +1
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  180
+            SANDH ETVHNGVMAND NGPWARTVPHA LKGSCWHDAKW HPHYVIFADCR ISKYSG
+Sbjct  1    SANDHWETVHNGVMANDANGPWARTVPHAALKGSCWHDAKWAHPHYVIFADCRWISKYSG  60
+
+Query  181  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  360
+            AINGT GIECWENYFCS WVWTIAKIHQK WIQKIGGCQET MLLRYDEVQPN KQRQND
+Sbjct  61   AINGTWGIECWENYFCSWWVWTIAKIHQKWWIQKIGGCQETWMLLRYDEVQPNWKQRQND  120
+
+Query  361  SYMQYAMDFLIGRATHSVNHDQMAPRHYG  447
+            SYMQY MDFLIGRATHS NHDQMAPRHYG
+Sbjct  121  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  149
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 54692
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/s_sh2.fa).
+    Posted date:  Unknown
+  Number of letters in database: 290
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

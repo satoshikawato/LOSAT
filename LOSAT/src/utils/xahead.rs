@@ -154,7 +154,23 @@ impl<R> Ahead<R> {
         Self::x_with(window, true, true)
     }
 
-    // No NCBI counterpart: the constructor of the three (scheduling only).
+    // No NCBI counterpart: scheduling only. For the flow across BLASTX chunks
+    // (`blastx/x_subject_flow.rs` `run_chunks`), whose window stops at its chunk's end: at each
+    // chunk's end the helpers wait while the chunk's last tasks finish, so its waits nap as
+    // `x_new_napping`'s do (spinning, then yielding there held 31 helpers' CPUs at 32 threads
+    // beside the threads still searching: fly 2L 50 kb x the fly proteins, 0.55 s of system time
+    // against 0.22 s with naps, at the same wall time). Its helpers leave once every task is
+    // claimed only where `leave` says so (inside the capped batch flow).
+    /// `Ahead` whose waits nap, and whose helpers leave if `leave`.
+    #[cfg_attr(
+        not(feature = "parallel"),
+        expect(dead_code, reason = "used only with the parallel feature")
+    )]
+    pub(crate) fn x_new_flow_napping(window: usize, leave: bool) -> Self {
+        Self::x_with(window, leave, true)
+    }
+
+    // No NCBI counterpart: the constructor of the four (scheduling only).
     fn x_with(window: usize, leave: bool, naps: bool) -> Self {
         let window = window.max(2);
         Self {
@@ -193,8 +209,8 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
-    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk and
-    // the next one only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
+    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk
+    // only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
     // every index below `len` is claimed, as with `announce`.
     #[cfg_attr(
         not(any(feature = "parallel", test)),
@@ -417,9 +433,10 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): one step of a wait with nothing to claim, of a helper
-    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`), after 64
-    // yields, sleep 50 us at a time. A wasm thread keeps yielding: `std::thread::sleep` panics
-    // under the browser's WASI shim (`blastn/blast_engine/x_bnstream.rs`, `pause`).
+    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`,
+    // `x_new_flow_napping`), after 64 yields, sleep 50 us at a time. A wasm thread keeps
+    // yielding: `std::thread::sleep` panics under the browser's WASI shim
+    // (`blastn/blast_engine/x_bnstream.rs`, `pause`).
     fn x_idle(&self, idle: &mut u32) {
         *idle = idle.saturating_add(1);
         if *idle < 128 {
@@ -496,9 +513,19 @@ where
                 // Set when the loop is over, also when it unwinds: the scope
                 // waits for the helpers.
                 let _finish = Finish(ahead);
+                // A helper that starts on this thread (inside a wait of the pool in `body`, which
+                // takes this thread's own tasks first) would wait for the loop's end on the loop's
+                // own thread, so it does nothing there. No such wait is known in the bodies (the
+                // table builds of BLASTX's flow across chunks run on a build board,
+                // `x_clut_par.rs`); this keeps one, should it come, from deadlocking.
+                let owner = rayon::current_thread_index();
                 let mut spawned = false;
                 for mut scratch in scratches {
-                    scope.spawn(move |_| ahead.work(&mut scratch, compute));
+                    scope.spawn(move |_| {
+                        if rayon::current_thread_index() != owner {
+                            ahead.work(&mut scratch, compute);
+                        }
+                    });
                     spawned = true;
                 }
                 if spawned {

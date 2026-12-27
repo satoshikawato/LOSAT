@@ -50,9 +50,14 @@
 //! `heapThreshold` and `worstEvalue` at most `ecutoff`) stays so: an insert with an E-value within
 //! the cutoff keeps the worst one kept within it, and an insert with a larger E-value does not
 //! replace the root, whose E-value is within it (`BlastCompoHeap::insert`). So for a match's fixed
-//! `best_evalue` the test is monotone over the replay: once true, true at every later point. Hence:
+//! `best_evalue` the test is monotone over the replay where the E-values inserted are numbers:
+//! once true, true at every later point. (The comparison of records falls to the scores on a NaN
+//! E-value, so a record with one can replace a root within the cutoff and make the heap's worst
+//! E-value NaN, and the test false again; no input is known to give one.) Hence:
 //! - a match whose test is already true on the heaps at a window's start is not computed (nor
-//!   prefetched): its replay finds the test true and drops it (asserted);
+//!   prefetched): its replay tests it again, as it tests every match, and drops it where the test
+//!   is true (with numbers, always), else redoes it there, on the calling thread with the job's
+//!   code for one match (`x_redo_at_replay`), and goes on with that result as with a job's;
 //! - the test can be true for a match of query q only for a `best_evalue` above `EVALUE_STRETCH`
 //!   times `ecutoff`, and only if every heap of q's batch can be filled by then: the heaps of the
 //!   queries before q and q's own hold at most their matches (`n` <= inserts <= matches), and those
@@ -98,7 +103,8 @@
 //! itself. Which matches are prefetched together changes only which results are stored. Every
 //! step that depends on order (the test, the heaps' admission and their internal layout, and which
 //! error is reported) is replayed on the same heaps in the same sequence; a match is left out
-//! before its replay only where that replay's test is true.
+//! only where its replay's test is true, and a prediction that fails at a replay (above, and the
+//! Smith-Waterman FALSE below) has its match redone there.
 //!
 //! With `-use_sw_tback` (item X4-mt) the Smith-Waterman redo runs on this path as well, with one
 //! more step that depends on order. A BLASTP match has one window, and its redo reads the heaps
@@ -109,9 +115,12 @@
 //! from the heap as the window's start left it where the answer is certain (`x_sw_heap_test`):
 //! TRUE when the E-value is within the heap's cutoff, or the heap holds fewer lists than its
 //! threshold minus the query's matches before this one in the window (each inserts at most one);
-//! FALSE when the test without its side effect says so (`BlastCompoHeap::would_insert_view`), as it
-//! stays at every later point of the replay (the proof is at `x_sw_heap_test`). Otherwise the job
-//! answers FALSE, so the match's redo stops at the test as NCBI's does on FALSE, and keeps the
+//! FALSE when the test without its side effect says so (`BlastCompoHeap::would_insert_view`), and
+//! the job keeps the test's E-value and score: the replay asks the query's heap with them where the
+//! one-thread loop asks it, and where that answers TRUE redoes the match there
+//! (`x_redo_at_replay`), its test asked of the heap as it is. With E-values that are numbers the
+//! answer stays FALSE (the proof is at `x_sw_heap_test`), so that redo never runs. Otherwise the
+//! job answers FALSE, so the match's redo stops at the test as NCBI's does on FALSE, and keeps the
 //! E-value and score; the replay asks the query's heap with them at the point where the one-thread
 //! loop asks it (before the match's insert, after every match before it). On FALSE the job's result
 //! is NCBI's (no alignment, status 0) and nothing was computed in vain. On TRUE the replay stops at
@@ -510,7 +519,19 @@ struct XCarry {
 /// - after that, and in the stopped match's query, a test is TRUE for certain where the heap (the
 ///   copy, or the heap as the replay left it) holds fewer lists than its threshold minus the
 ///   matches since that may insert one: those with alignments, those continued, and those with a
-///   deferred test. A match ended before its window inserts none.
+///   deferred test, and those that the replay may redo: a match ended before its window, and a
+///   test answered FALSE for certain (`XComputed::sw_false`). Where the E-values are numbers
+///   neither inserts a list, and the heap holds its threshold from such a match on, so the bound
+///   continues no later match of its query either way.
+///
+/// The look-ahead asks the copy each test answered FALSE for certain, as `x_replay` asks the heap:
+/// where the copy answers TRUE the replay redoes the match, which may insert a list, so the
+/// look-ahead of its query ends there. A match ended before its window also ends it: the replay
+/// tests it again and redoes it where the test is false, which the copy of one heap cannot answer.
+/// Where the E-values are numbers the first changes nothing: the copy answers FALSE. The second
+/// changes nothing whatever the E-values: after a match ended before its window every later match
+/// of its query may be ended (`end_above`: the engine sorts a query's matches by E-value,
+/// `blast_engine/prelim_run.rs`), so none was continued; it stays as a guard.
 ///
 /// A deferred test that the rule does not continue counts as one that may insert a list, without
 /// asking the heap: below the threshold the test without its side effect is TRUE whatever the key,
@@ -543,7 +564,11 @@ fn x_sw_continued(
             exact = index > 0;
             may_insert = 0;
         }
+        // A match ended before its window: redone at its replay where its test is false there
+        // (`x_replay`), so it may insert a list (the doc above).
         let Some(computed) = computed else {
+            exact = false;
+            may_insert += 1;
             continue;
         };
         if index == 0 {
@@ -566,8 +591,8 @@ fn x_sw_continued(
             .is_some_and(|above| crate::common::evalue_not_at_most(local_match.best_evalue, above));
         if exact && !may_end {
             let heap = ahead.get_or_insert_with(|| heaps[q_idx].keys());
-            match (computed.deferred, &computed.result) {
-                (Some((evalue, score)), _) => {
+            match (computed.deferred, computed.sw_false, &computed.result) {
+                (Some((evalue, score)), _, _) => {
                     if heap.would_insert(evalue, score, local_match.oid) {
                         continued.push((index, (evalue, score)));
                         by.ahead += 1;
@@ -575,7 +600,15 @@ fn x_sw_continued(
                         may_insert = 1;
                     }
                 }
-                (None, Ok(postprocessed)) if inserts => {
+                // A test answered FALSE for certain, asked as the replay asks it: where TRUE the
+                // replay redoes the match, which may insert a list (the doc above).
+                (None, Some((evalue, score)), _) => {
+                    if heap.would_insert(evalue, score, local_match.oid) {
+                        exact = false;
+                        may_insert = 1;
+                    }
+                }
+                (None, None, Ok(postprocessed)) if inserts => {
                     let (evalue, score) = (postprocessed.best_evalue, postprocessed.best_score);
                     if heap.would_insert(evalue, score, local_match.oid) {
                         let keys = BlastpHspList {
@@ -587,7 +620,7 @@ fn x_sw_continued(
                         heap.insert(keys, evalue, score, local_match.oid);
                     }
                 }
-                (None, _) => {}
+                (None, _, _) => {}
             }
             continue;
         }
@@ -601,7 +634,7 @@ fn x_sw_continued(
             }
             // It may insert a list (the doc above: no heap test needed).
             Some(_) => may_insert += 1,
-            None => may_insert += usize::from(inserts),
+            None => may_insert += usize::from(inserts || computed.sw_false.is_some()),
         }
     }
     (continued, by)
@@ -612,12 +645,16 @@ fn x_sw_continued(
 /// E-value and score, which the replay asks the query's heap with, and the state of the redo at
 /// the test (`resume`), from which a continuation finishes the match where the replay answers
 /// TRUE. A FALSE at the replay frees the state with the result; a TRUE carries it to the
-/// continuation's job.
+/// continuation's job. `sw_false`: the E-value and score of a heap test that the job answered
+/// FALSE for certain (`x_sw_heap_test`), where the redo stopped as on FALSE: the replay asks the
+/// query's heap with them, as the one-thread loop asks it, and redoes the match where it answers
+/// TRUE (`x_replay`; with E-values that are numbers it answers FALSE).
 #[derive(Debug)]
 struct XComputed {
     result: Result<BlastpPostprocessResult>,
     deferred: Option<(f64, i32)>,
     resume: Option<Box<SwMatchResume>>,
+    sw_false: Option<(f64, i32)>,
 }
 
 impl From<Result<BlastpPostprocessResult>> for XComputed {
@@ -626,12 +663,18 @@ impl From<Result<BlastpPostprocessResult>> for XComputed {
             result,
             deferred: None,
             resume: None,
+            sw_false: None,
         }
     }
 }
 
 /// The results of a window's matches in order; `None` for a match not computed.
 type XWindowResults = Vec<Option<XComputed>>;
+
+/// The redo of a match at its replay (`x_redo_at_replay`): with the lists, the heaps as the replay
+/// left them, and the match.
+type XRedoAtReplay<'a> =
+    dyn FnMut(&[Option<BlastpHitList>], &[BlastCompoHeap], XMatch) -> XComputed + 'a;
 
 /// What the early termination test ended in a window's replay, and the Smith-Waterman heap tests
 /// that turned.
@@ -689,9 +732,10 @@ fn x_next_job(lists: &[Option<BlastpHitList>], cursor: &mut XMatch, job: &mut Ve
 /// the jobs from there while it holds fewer than `jobs` jobs (new jobs, with the carried matches
 /// within two budgets, where a `SW` window has a carry: below) and, for a job at risk of query q,
 /// fewer than `caps[q]` jobs at risk of q. A match whose test is already true is marked ended;
-/// the test stays true until its replay. A match may be ended later only if all of these hold
-/// (each is necessary for the test to be true at its replay; a job with such a match, not ended,
-/// is at risk):
+/// with E-values that are numbers the test stays true until its replay, which tests it again and
+/// redoes the match where it is false (`x_replay`). A match may be ended later only if all of
+/// these hold (each is necessary for the test to be true at its replay; a job with such a match,
+/// not ended, is at risk):
 /// - its E-value is above `end_above` of its query (`x_end_above`, from the heaps before the
 ///   replay);
 /// - no query of its batch whose matches are all replayed (the queries before the window's first)
@@ -976,7 +1020,12 @@ fn x_redo_match<P>(
 /// before` is below the threshold (the first condition at the replay: only this query's matches
 /// insert into its heap, each at most one list, and an insert at or past the threshold leaves `n`).
 ///
-/// Certain FALSE: the test without its side effect says FALSE on the window's start, so `n` is at
+/// FALSE: the test without its side effect says FALSE on the window's start. The caller keeps the
+/// E-value and score, and the replay asks the heap with them where the one-thread loop asks it
+/// (`XComputed::sw_false`, `x_replay`; `sw_c0.rs` likewise), so the answer is the loop's for any
+/// E-value. It is certain, so that the replay redoes no match, where the E-values of the test and
+/// of the heap's records are numbers (with a NaN the comparison of records falls to the scores,
+/// and the answer may turn): then `n` is at
 /// least `heapThreshold`, `e` is above `ecutoff` and at least `worstEvalue`, and the candidate is
 /// not better than the root (`compo_heap_record_compare`, E-value, then score, then subject index).
 /// A later insert keeps `n` at or past the threshold. It either adds a list while every kept
@@ -1041,16 +1090,11 @@ fn x_redo_match_sw<P>(
     );
     let subject = match search.subjects.read(local_match.oid) {
         Ok(subject) => subject,
-        Err(error) => {
-            return XComputed {
-                result: Err(error),
-                deferred: None,
-                resume: None,
-            }
-        }
+        Err(error) => return Err(error).into(),
     };
     let subject_raw = subject.residues();
     let mut deferred = None;
+    let mut sw_false = None;
     let mut kept = None;
     let resume = match test {
         XSwTest::Heap(..) => None,
@@ -1086,6 +1130,7 @@ fn x_redo_match_sw<P>(
                 if deferred.is_some() {
                     SwHeapAnswer::Deferred
                 } else {
+                    sw_false = (!inserts).then_some((evalue, score));
                     SwHeapAnswer::Known(inserts)
                 }
             }
@@ -1103,7 +1148,94 @@ fn x_redo_match_sw<P>(
         result,
         deferred,
         resume: kept,
+        sw_false,
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3628
+/// The redo of one match as a job runs it: with `SW` the Smith-Waterman redo with its heap test
+/// answered as `sw_test` gives it, and the state that a continuation resumes from
+/// (`x_redo_match_sw`); else the X-drop redo (`x_redo_match`), which has no heap test, so
+/// `sw_test` is not called.
+fn x_redo_one<'t, P, const SW: bool>(
+    search: &XRedoParSearch<'_, P>,
+    q_idx: usize,
+    local_match: &BlastpHspList,
+    query_workspace: &BlastpKappaQueryWorkspace,
+    redo_align_params: &BlastRedoAlignParams,
+    scratch: &mut XScratch,
+    sw_test: impl FnOnce() -> (XSwTest<'t>, Option<&'t SwMatchResume>),
+) -> XComputed {
+    if SW {
+        let (test, resume) = sw_test();
+        x_redo_match_sw(
+            search,
+            q_idx,
+            local_match,
+            query_workspace,
+            redo_align_params,
+            scratch,
+            test,
+            resume,
+        )
+    } else {
+        x_redo_match(
+            search,
+            q_idx,
+            local_match,
+            query_workspace,
+            redo_align_params,
+            scratch,
+        )
+        .into()
+    }
+}
+
+// No NCBI counterpart: the error of a query's parameters, copied to each of its matches that a job
+// or the replay computes; the replay reports the first one that the early termination test does
+// not end (`x_replay`).
+/// The result of a match whose query's parameters failed (`build_redo_align_params`): that error.
+fn x_params_failed(error: &anyhow::Error) -> XComputed {
+    Err(anyhow::anyhow!("{error:#}")).into()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3542,3602-3628
+/// The redo of match `matched` at its replay, on the calling thread with its scratch `scratch`
+/// (`x_replay`): a match that its window left out (the early termination test was true on the
+/// heaps at the window's start) whose test is false at its replay, or a Smith-Waterman match whose
+/// heap test its job answered FALSE for certain where the query's heap at the replay answers TRUE
+/// (`XComputed::sw_false`). The job's code for one match (`x_redo_one`) with the query's
+/// workspace and parameters built as a job builds them, and the Smith-Waterman heap test answered
+/// from `heaps` as the replay left them, with no match of the query before this one still to be
+/// replayed, so a certain answer there is the one-thread loop's. No Newton result was prefetched
+/// for it; the store of this thread returns a result only for an input with the same bits
+/// (`x_newton_lanes::take`), so the call solves its problem itself or reads the result of that
+/// same problem.
+fn x_redo_at_replay<P, const SW: bool>(
+    search: &XRedoParSearch<'_, P>,
+    lists: &[Option<BlastpHitList>],
+    heaps: &[BlastCompoHeap],
+    matched: XMatch,
+    scratch: &mut XScratch,
+) -> XComputed
+where
+    P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
+{
+    let q_idx = matched.q_idx;
+    let query_workspace = x_query_workspace(search, q_idx);
+    let redo_align_params = match (search.build_redo_align_params)(q_idx) {
+        Ok(params) => params,
+        Err(error) => return x_params_failed(&error),
+    };
+    x_redo_one::<P, SW>(
+        search,
+        q_idx,
+        x_local_match(lists, matched),
+        &query_workspace,
+        &redo_align_params,
+        scratch,
+        || (XSwTest::Heap(&heaps[q_idx], 0), None),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3447-3449,3493-3511
@@ -1158,13 +1290,7 @@ where
             Err(error) => {
                 return job_ended
                     .iter()
-                    .map(|&ended| {
-                        (!ended).then(|| XComputed {
-                            result: Err(anyhow::anyhow!("{error:#}")),
-                            deferred: None,
-                            resume: None,
-                        })
-                    })
+                    .map(|&ended| (!ended).then(|| x_params_failed(&error)))
                     .collect();
             }
         };
@@ -1207,45 +1333,36 @@ where
             .enumerate()
             .map(|(index, (&matched, &ended))| {
                 (!ended).then(|| {
-                    if SW {
+                    // With `SW`: a carried match that the window continues resumes past its heap
+                    // test from the state that its job kept; any other match's test is answered
+                    // from the query's heap as the window's start left it.
+                    let sw_test = || {
                         let at = job.start + index;
-                        let (test, resume) =
-                            match window.continued.binary_search_by_key(&at, |&(at, _)| at) {
-                                Ok(found) => {
-                                    let stopped = carried[at].as_ref();
-                                    debug_assert_eq!(
-                                        stopped.and_then(|stopped| stopped.deferred),
-                                        Some(window.continued[found].1),
-                                        "a continuation resumes from the test that was continued"
-                                    );
-                                    (
-                                        XSwTest::Continued,
-                                        stopped.and_then(|stopped| stopped.resume.as_deref()),
-                                    )
-                                }
-                                Err(_) => (XSwTest::Heap(&heaps[q_idx], before_job + index), None),
-                            };
-                        x_redo_match_sw(
-                            search,
-                            q_idx,
-                            x_local_match(lists, matched),
-                            query_workspace,
-                            &redo_align_params,
-                            scratch,
-                            test,
-                            resume,
-                        )
-                    } else {
-                        x_redo_match(
-                            search,
-                            q_idx,
-                            x_local_match(lists, matched),
-                            query_workspace,
-                            &redo_align_params,
-                            scratch,
-                        )
-                        .into()
-                    }
+                        match window.continued.binary_search_by_key(&at, |&(at, _)| at) {
+                            Ok(found) => {
+                                let stopped = carried[at].as_ref();
+                                debug_assert_eq!(
+                                    stopped.and_then(|stopped| stopped.deferred),
+                                    Some(window.continued[found].1),
+                                    "a continuation resumes from the test that was continued"
+                                );
+                                (
+                                    XSwTest::Continued,
+                                    stopped.and_then(|stopped| stopped.resume.as_deref()),
+                                )
+                            }
+                            Err(_) => (XSwTest::Heap(&heaps[q_idx], before_job + index), None),
+                        }
+                    };
+                    x_redo_one::<P, SW>(
+                        search,
+                        q_idx,
+                        x_local_match(lists, matched),
+                        query_workspace,
+                        &redo_align_params,
+                        scratch,
+                        sw_test,
+                    )
                 })
             })
             .collect()
@@ -1515,7 +1632,13 @@ impl<'a> XSwBatch<'a> {
 /// that stopped at the test; a TRUE stops the replay there and leaves the match and the matches
 /// after it to the next window in `carry`), and the batch's status (`batch`): a failed redo sets
 /// it, an endless one fails the search at that match, and the excluded lists of the queries that
-/// the replay passes are read (`XSwBatch::pass`).
+/// the replay passes are read (`XSwBatch::pass`). A match whose result rests on a prediction that
+/// does not hold at its replay is redone there by `redo_at_replay` (`x_redo_at_replay`), and its
+/// result replayed as a job's: a match without a result whose early termination test is false,
+/// and with `SW` a match whose heap test its job answered FALSE for certain and the query's heap
+/// answers TRUE here (`XComputed::sw_false`; asked as the one-thread loop asks it). With E-values
+/// that are numbers neither occurs (module header).
+#[allow(clippy::too_many_arguments)]
 fn x_replay<const SW: bool>(
     matches: &[XMatch],
     results: XWindowResults,
@@ -1524,6 +1647,7 @@ fn x_replay<const SW: bool>(
     query_batches: &[Range<usize>],
     batch: &mut XSwBatch,
     carry: &mut Option<XCarry>,
+    redo_at_replay: &mut XRedoAtReplay<'_>,
 ) -> Result<XReplayed> {
     assert_eq!(matches.len(), results.len(), "one result per match");
     let mut replayed = XReplayed::default();
@@ -1546,18 +1670,27 @@ fn x_replay<const SW: bool>(
             }
             continue;
         }
-        // A match without a result had the test true at its window's start; the test is
-        // monotone over the replay (`x_end_above`, header), so it is true here.
-        let Some(XComputed {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1463-1473
+        // A match without a result had the test true at its window's start, and a heap test
+        // answered FALSE for certain was FALSE on the heap of that start; each is asked here, as
+        // the one-thread loop asks it, and a match whose prediction does not hold is redone here
+        // (with E-values that are numbers both hold, module header). A redo here answers its heap
+        // test on the heap as it is, the loop's answer, so it is not asked again.
+        let XComputed {
             result,
             deferred,
             resume,
-        }) = computed
-        else {
-            unreachable!(
-                "query {} match {}: ended before its window, not ended at its replay",
-                matched.q_idx, matched.position
-            );
+            sw_false: _,
+        } = match computed {
+            None => redo_at_replay(lists, heaps, matched),
+            Some(computed) => match computed.sw_false {
+                Some((evalue, score))
+                    if SW && heaps[matched.q_idx].would_insert(evalue, score, local_match.oid) =>
+                {
+                    redo_at_replay(lists, heaps, matched)
+                }
+                _ => computed,
+            },
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1463-1476
         // The heap test that the job left to the replay, on the heap as the matches before this
@@ -1572,6 +1705,7 @@ fn x_replay<const SW: bool>(
                     result,
                     deferred,
                     resume,
+                    sw_false: None,
                 };
                 *carry = Some(XCarry {
                     matches: matches[index..].to_vec(),
@@ -1628,6 +1762,7 @@ fn x_redo_windows<const SW: bool>(
         &XWindow,
         &[Option<XComputed>],
     ) -> XWindowResults,
+    redo_at_replay: &mut XRedoAtReplay<'_>,
 ) -> Result<XCounts> {
     let matches = x_query_matches(
         lists,
@@ -1739,6 +1874,7 @@ fn x_redo_windows<const SW: bool>(
                 query_batches,
                 &mut sw_batch,
                 &mut carry,
+                redo_at_replay,
             ) {
                 Ok(replayed) => replayed,
                 Err(error) => return Err(x_timing_at_error(timing, &counts, error)),
@@ -1860,6 +1996,8 @@ where
     let seg_win = super::kappa::x_bp_seg_win();
     let mut seg_emptied = false;
     let mut lpt_windows = 0;
+    // The scratch of the redo of a match at its replay (made where one is redone).
+    let mut replay_scratch: Option<XScratch> = None;
     let counts = x_redo_windows::<SW>(
         lists,
         heaps,
@@ -1878,6 +2016,15 @@ where
             }
             lpt_windows += usize::from(lpt_ran);
             results
+        },
+        &mut |lists, heaps, matched| {
+            let scratch = replay_scratch.get_or_insert_with(|| {
+                XScratch::new(
+                    BlastpKappaSubjectRangeCache::new(Some(shared.clone())),
+                    search.matrix,
+                )
+            });
+            x_redo_at_replay::<P, SW>(search, lists, heaps, matched, scratch)
         },
     );
     if seg_win.is_some() {

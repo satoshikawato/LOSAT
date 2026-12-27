@@ -47,6 +47,8 @@ pub(crate) struct SeqMap<'a> {
     declared: u32,
     /// Whether the Bioseq is a protein (`CAlnVec`'s vector reads it in ncbieaa, else IUPACna).
     protein: bool,
+    /// Whether the map's letters can be the gap character `-` (`gap_letters`).
+    gap_letters: bool,
 }
 
 impl<'a> SeqMap<'a> {
@@ -54,6 +56,17 @@ impl<'a> SeqMap<'a> {
     pub(crate) fn is_protein(&self) -> bool {
         self.protein
     }
+
+    /// Whether the map's letters can be the gap character `-`: a protein's (a stored gap, a gap
+    /// residue), or a nucleotide's where a segment's data are IUPACna, whose bytes the letters are
+    /// as they are (`data_range_letters`: a `-`, or on the minus strand a byte that is not an
+    /// IUPACna letter, which the complement makes `-`). Other nucleotide data and a gap read as
+    /// IUPACna letters and `N`.
+    #[inline]
+    pub(crate) fn gap_letters(&self) -> bool {
+        self.gap_letters
+    }
+
     /// The map of `bioseq`, or the constructor's throw. A Bioseq without its length is LOSAT's
     /// refusal (NCBI's reader of the archive keeps none); so are segments whose positions reach
     /// 2^32 - 1 (`Sequence position overflow`, which LOSAT does not reproduce).
@@ -109,12 +122,21 @@ impl<'a> SeqMap<'a> {
         if first_invalid.is_none() {
             starts.push(at);
         }
+        let protein = bioseq.molecule() == MOL_AA;
+        // A protein's letters can be `-` whatever their coding: only a nucleotide map's data are
+        // tested (by the variant's index, `iupacna`).
+        let gap_letters = protein
+            || pieces.iter().any(|piece| {
+                matches!(piece, Piece::Data(data, _)
+                    if data.choice_index().0 == member::seq_data::IUPACNA.at)
+            });
         Ok(SeqMap {
+            gap_letters,
             pieces,
             starts,
             first_invalid,
             declared,
-            protein: bioseq.molecule() == MOL_AA,
+            protein,
         })
     }
 
@@ -810,6 +832,12 @@ impl<'m, 'a> RowVector<'m, 'a> {
         } else {
             vector.get_seq_data(seq_from, seq_to.wrapping_add(1))
         }
+    }
+
+    /// `m_Size` of the row's vector (the map's length when the first read made it), which bounds
+    /// what a read gives (`row_letters::seq_string_range`); `None` before the first read.
+    pub(crate) fn size(&self) -> Option<u32> {
+        self.vector.as_ref().map(|vector| vector.size)
     }
 }
 

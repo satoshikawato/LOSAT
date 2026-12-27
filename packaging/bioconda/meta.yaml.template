@@ -11,10 +11,14 @@ source:
 
 build:
   number: 0
+  run_exports:
+    - {{ pin_subpackage(name, max_pin="x.x") }}
 
 requirements:
   build:
     - {{ compiler('rust') }}
+    - {{ compiler('c') }}
+    - {{ stdlib('c') }}
     - cargo-bundle-licenses
 
 test:
@@ -30,28 +34,28 @@ test:
     - losat deltablast -help
     - losat rpsblast -help
     - losat rpstblastn -help
-    - blastn -version
-    - blastp -version
-    - blastx -version
-    - tblastn -version
-    - tblastx -version
-    - psiblast -version
-    - deltablast -version
-    - rpsblast -version
-    - rpstblastn -version
-    - makeblastdb -version
-    - blastdbcmd -version
-    - dustmasker -version
-    - segmasker -version
-    - windowmasker -version
-    - convert2blastmask -version
-    - makembindex -version
-    - makeprofiledb -version
-    - rpsbproc -version
-    - blastdb_aliastool -version
-    - blastdbcheck -version
-    - cleanup-blastdb-volumes.py -version
-    - blast_formatter -version
+    - losat blastn -version
+    - losat blastp -version
+    - losat blastx -version
+    - losat tblastn -version
+    - losat tblastx -version
+    - losat psiblast -version
+    - losat deltablast -version
+    - losat rpsblast -version
+    - losat rpstblastn -version
+    - losat makeblastdb -version
+    - losat blastdbcmd -version
+    - losat dustmasker -version
+    - losat segmasker -version
+    - losat windowmasker -version
+    - losat convert2blastmask -version
+    - losat makembindex -version
+    - losat makeprofiledb -version
+    - losat rpsbproc -version
+    - losat blastdb_aliastool -version
+    - losat blastdbcheck -version
+    - losat cleanup-blastdb-volumes.py -version
+    - losat blast_formatter -version
 
 about:
   home: https://github.com/satoshikawato/LOSAT
@@ -61,17 +65,16 @@ about:
     - LICENSE
     - THIRD_PARTY_NOTICES
     - THIRDPARTY.yml
-  summary: Pure-Rust NCBI BLAST+ search programs with byte-identical output
+  summary: Rust implementation of the NCBI BLAST+ search programs and database tools
   description: |
-    LOSAT is a standalone, pure-Rust implementation of NCBI BLAST+ 2.17.0 local
-    sequence search. It runs NCBI's command lines for blastn, blastp, blastx,
-    tblastn, tblastx, psiblast and deltablast against FASTA subjects (-subject) or BLAST
-    databases (-db), rpsblast and rpstblastn against profile databases (-db),
-    and provides makeblastdb, blastdbcmd,
+    LOSAT is a drop-in Rust implementation of the local search programs and
+    database tools of NCBI BLAST+ 2.17.0, and rpsbproc, in one standalone
+    executable. It needs no BLAST+ installation or NCBI libraries. Its programs,
+    run as `losat <program>`: blastn, blastp, blastx, tblastn, tblastx,
+    psiblast, deltablast, rpsblast, rpstblastn, makeblastdb, blastdbcmd,
     dustmasker, segmasker, windowmasker, convert2blastmask, makembindex,
-    makeprofiledb, rpsbproc, blastdb_aliastool, blastdbcheck, cleanup-blastdb-volumes.py and blast_formatter. Its output equals NCBI BLAST+ 2.17.0's on the release test set (E-values, bit
-    scores, coordinates and every output format byte for byte), and it needs no
-    BLAST+ installation.
+    makeprofiledb, rpsbproc, blastdb_aliastool, blastdbcheck,
+    cleanup-blastdb-volumes.py and blast_formatter.
   dev_url: https://github.com/satoshikawato/LOSAT
   doc_url: https://satoshikawato.github.io/LOSAT/
 

@@ -9,7 +9,7 @@
 //!    error (`DbMaskOption::validate_at_open`);
 //! 3. after `Query is Empty!`, the formatter: a name that the database does not know and the id -1
 //!    are NCBI's warning and a search without masks; any other id must be in the table of each
-//!    name of the `-db` list, else NCBI's database error (`DbMaskOption::resolve`). The result
+//!    name of the `-db` list, else NCBI's database error (`DbMaskOption::resolved`). The result
 //!    (`ResolvedMask`) is the search's algorithm, the program options of the BLAST archive and of
 //!    the search strategy, and the `Masked using:` lines of the pairwise report.
 //!
@@ -29,7 +29,7 @@ use crate::cli::NativeError;
 use crate::core::subject_split::HardSplitState;
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
-use crate::seqdb::{MaskAlgorithm, NameMaskError, SeqDb, SeqDbError};
+use crate::seqdb::{MaskAlgorithm, MaskChoice, NameMaskError, SeqDb, SeqDbError};
 use crate::utils::os_bytes::os_str_bytes;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2342-2356
@@ -120,9 +120,18 @@ impl FilteringAlgorithm {
             Err(_) => FilteringAlgorithm::Name(text.to_vec()),
         }
     }
+
+    /// The algorithm as the database looks it up.
+    pub(crate) fn choice(&self) -> MaskChoice<'_> {
+        match self {
+            FilteringAlgorithm::Id(id) => MaskChoice::Id(*id),
+            FilteringAlgorithm::Name(name) => MaskChoice::Name(name),
+        }
+    }
 }
 
-/// The masking of a search as the formatter resolved it (`DbMaskOption::resolve`).
+/// The masking of a search as the formatter resolved it (`DbMaskOption::resolve_id`,
+/// `DbMaskOption::resolved`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedMask {
     /// The masking type.
@@ -180,27 +189,27 @@ impl DbMaskOption {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:228-242
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:196-200
-    /// The formatter's resolution, after `Query is Empty!`: the id of a name (by the table of all
-    /// the database's volumes, `MaskAlgorithms::id_of`). A name that the database does not have
-    /// (or that NCBI's reader of the table fails on) and the id -1 write NCBI's warning to
-    /// `warning` and give `None`: the search is not masked. Any other id is looked up in the
-    /// database of each name of the `-db` list (`SeqDb::name_mask_details`, the tables that the
-    /// database's name records keep): an id that one of them does not have is NCBI's database
-    /// error, exit 2 (the id 0, an id below -1, or a name's id that a database of the list
-    /// lacks). `app` is the running application, the prefix of the warning.
-    pub fn resolve(
+    /// The formatter's id of the masking, after `Query is Empty!` (`GetFilteringAlgorithm`): the
+    /// id of a name (by the table of all the database's volumes, `MaskAlgorithms::id_of`), with
+    /// the option's text as its key. A name that the database `db` (the `-db` value `db_name`)
+    /// does not have (or that NCBI's reader of the table fails on) and the id -1 write NCBI's
+    /// warning to `warning` and give `None`: the search is not masked. `app` is the running
+    /// application, the prefix of the warning. The formatter then opens each name of the `-db`
+    /// list again (`SeqDb::read_name_records`, `GetBlastDbInfo`) and reads the id's details in
+    /// each (`DbMaskOption::resolved`): `algorithm::common::database::open_names_at_formatter`.
+    pub fn resolve_id(
         &self,
         db: &SeqDb,
         db_name: &[u8],
         program: &str,
         app: &str,
         warning: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    ) -> Result<Option<ResolvedMask>> {
-        let (id, key) = match &self.algorithm {
-            FilteringAlgorithm::Id(id) => (Some(*id), None),
+    ) -> Result<Option<(i32, Option<Vec<u8>>)>> {
+        let (table, key) = match &self.algorithm {
+            FilteringAlgorithm::Id(_) => (None, None),
             FilteringAlgorithm::Name(name) => {
-                let id = match db.mask_algorithms() {
-                    Ok(algorithms) => algorithms.id_of(name).ok(),
+                let table = match db.mask_algorithms() {
+                    Ok(algorithms) => Some(algorithms),
                     // NCBI catches its `CSeqDBException` and answers -1.
                     Err(error) if error.ncbi_message().is_some() => None,
                     Err(error) => {
@@ -209,26 +218,41 @@ impl DbMaskOption {
                         ))
                     }
                 };
-                (id, Some(name.clone()))
+                (table, Some(name.clone()))
             }
         };
-        let Some(id) = id.filter(|&id| id != -1) else {
+        let Some(id) = self.algorithm.choice().id_in(table) else {
             let mut line = format!("Warning: [{app}] Subject mask not found in ").into_bytes();
             line.extend_from_slice(db_name);
             line.extend_from_slice(b", proceeding without subject masking.\n");
             warning(&line)?;
             return Ok(None);
         };
+        Ok(Some((id, key)))
+    }
+
+    /// The masking of the id `id` (of the key `key`, `resolve_id`), looked up in the database of
+    /// each name of the `-db` list of `db` (`SeqDb::name_mask_details`, the tables that the
+    /// database's name records keep, read by the formatter's opening of each name): an id that one
+    /// of them does not have is NCBI's database error, exit 2 (the id 0, an id below -1, or a
+    /// name's id that a database of the list lacks).
+    pub fn resolved(
+        &self,
+        db: &SeqDb,
+        id: i32,
+        key: Option<Vec<u8>>,
+        program: &str,
+    ) -> Result<ResolvedMask> {
         let shown = db
             .name_mask_details(id)
             .map_err(|error| name_mask_error(&error, program))?;
-        Ok(Some(ResolvedMask {
+        Ok(ResolvedMask {
             kind: self.kind,
             id,
             key,
             shown,
             starts: Default::default(),
-        }))
+        })
     }
 }
 
@@ -389,10 +413,10 @@ impl ResolvedMask {
 }
 
 /// The error of `SeqDb::name_mask_details`, as the formatter's `GetBlastDbInfo` ends the run with
-/// it (`CATCH_ALL`, cited at `DbMaskOption::resolve`): NCBI's `Filtering algorithm ID ... is not
+/// it (`CATCH_ALL`, cited at `DbMaskOption::resolve_id`): NCBI's `Filtering algorithm ID ... is not
 /// supported.` of a name's database that lacks the id, or the error of reading its table, as
 /// `LOSAT database error: <text>` with exit status 2 (`common::database::database_error_of`).
-/// The one mapping of these errors: the search programs' database masking (`resolve`) and
+/// The one mapping of these errors: the search programs' database masking (`resolved`) and
 /// blast_formatter's database of an archive (`blast_formatter::archive`).
 pub(crate) fn name_mask_error(error: &NameMaskError<'_>, program: &str) -> anyhow::Error {
     let error = match error {

@@ -29,6 +29,8 @@ pub enum MaskLetter {
 /// (`s_MaskQuerySeq`, blastfmtutil.cpp:446-521), literally.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:446-521
+/// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+/// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
 /// `GetAlnPosFromSeqPos` of row 0 and `position` is -1 for a position outside the HSP's query
 /// range, so a mask that starts before the HSP is dropped whole, and a mask that ends after it is
 /// cut at the last column.
@@ -42,7 +44,11 @@ pub enum MaskLetter {
 /// frame, the row runs from the high end: `first` is the highest nucleotide). A position
 /// maps to the column of the residue that holds it
 /// (the delta is `seq_pos` less `start`, divided by `GetWidth` of the row, alnmap.cpp:593-595), and
-/// to -1 outside the row's residues. The masked row is written to `out`; `columns` is scratch.
+/// to -1 outside the row's residues. `step` 0: the row's range is empty (`GetSeqStart` past
+/// `GetSeqStop` as NCBI's `TSignedSeqPos`, alnmap.cpp:410-412 and 433-435: a query row that ends
+/// at 2^31 or past it, or a row of a hand-made archive whose segments run against its strand or
+/// whose one segment with letters has length 0), so every position maps to -1 and the row is
+/// written as it is. The masked row is written to `out`; `columns` is scratch.
 #[allow(clippy::too_many_arguments)]
 pub fn mask_query_row(
     row: &[u8],
@@ -57,7 +63,7 @@ pub fn mask_query_row(
 ) {
     out.clear();
     out.extend_from_slice(row);
-    if !masks.iter().any(|mask| mask.frame == query_frame) {
+    if !masks.iter().any(|mask| mask.frame == query_frame) || step == 0 {
         return;
     }
     // The column of each query residue of the row, in row order.

@@ -1,13 +1,15 @@
 //! `losat dustmasker`, `losat segmasker`, `losat windowmasker`, `losat convert2blastmask` and
 //! `losat blast_formatter` against NCBI BLAST+ 2.17.0 dustmasker 1.0.0, segmasker 1.0.0,
-//! windowmasker 1.0.0, convert2blastmask and blast_formatter: each row of
-//! `tests/<program>/cases.tsv` (its arguments as shell words, run in `tests/<program>`; `< file` is
-//! the standard input) gives NCBI's standard output, standard error and exit status, frozen in
+//! windowmasker 1.0.0, convert2blastmask and blast_formatter: each row of the table
+//! `tests/<program>/cases.tsv` and of the files `tests/<program>/cases.d/*.tsv` after it (in the
+//! byte order of their names, `case_table_support`: a pull request adds its rows in a file of its
+//! own there) gives, its arguments as shell words run in `tests/<program>` (`< file` is the
+//! standard input), NCBI's standard output, standard error and exit status, frozen in
 //! `tests/<program>/ncbi/<name>.{out,err,rc}` (probes of line RG, items K1, K2 and K3, 2026-11-12
 //! and 11-13, on ws and the local official release; windowmasker's of line NP item M5a, 2026-11-20
 //! on ws, `tests/windowmasker/make_fixtures.py`; blast_formatter's of line RG item F3, 2026-11-20
-//! on ws and 2026-11-23 on the local official release). A name the table repeats is compared on its
-//! last row, whose output the probe kept. NCBI is not run here. Every row runs through the library
+//! on ws and 2026-11-23 on the local official release). Each row has a name of its own; a name
+//! given again fails the test (`case_table_support`). NCBI is not run here. Every row runs through the library
 //! API too (`losat::api::run_dustmasker`, `run_segmasker`, `run_windowmasker`,
 //! `run_convert2blastmask`, `run_blast_formatter`, by `examples/library_command_line`), with the
 //! same bytes.
@@ -18,9 +20,11 @@ use std::process::{Command, Stdio};
 
 use crate::library_examples::example_binary;
 use crate::ncbi_windows_paths::{
-    alias_list_path_on_windows, canonical, ncbi_paths_on_windows, search_path_on_platform,
+    alias_list_path_on_windows, canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
+    search_path_on_platform,
 };
 
+mod case_table_support;
 mod windows_text_mode_support;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
@@ -103,26 +107,27 @@ pub(crate) fn shell_words(line: &str) -> (Vec<String>, Option<String>) {
     (words, stdin)
 }
 
-/// The rows of `program`'s table, the last of each name.
+/// The rows of `program`'s table (`cases_in`).
 fn cases(program: &str) -> Vec<Case> {
-    let table = fs::read_to_string(fixtures(program).join("cases.tsv")).unwrap();
-    let mut cases: Vec<Case> = Vec::new();
-    for line in table.lines() {
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        let (name, arguments) = line.split_once('\t').unwrap();
-        let (mut words, stdin) = shell_words(arguments);
-        let variables = take_variables(&mut words);
-        cases.retain(|case| case.name != name);
-        cases.push(Case {
-            name: name.to_string(),
-            words,
-            stdin,
-            variables,
-        });
-    }
-    cases
+    cases_in(&fixtures(program))
+}
+
+/// The rows of the table in `dir`: those of `cases.tsv`, then those of each `cases.d/*.tsv` in the
+/// byte order of the file names, each with a name of its own (`case_table_support::rows`).
+fn cases_in(dir: &Path) -> Vec<Case> {
+    case_table_support::rows(dir)
+        .into_iter()
+        .map(|(name, arguments)| {
+            let (mut words, stdin) = shell_words(&arguments);
+            let variables = take_variables(&mut words);
+            Case {
+                name,
+                words,
+                stdin,
+                variables,
+            }
+        })
+        .collect()
 }
 
 /// Stdout, stderr and exit status of a run.
@@ -239,9 +244,10 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
     command
 }
 
-/// NCBI's stdout, stderr and exit status for `case` of `program`. NCBI's bytes come from Linux.
-/// Where NCBI's code does otherwise on Windows, the row expects what it does there (the rest of
-/// the text is the Linux build's, which LOSAT writes on every platform):
+/// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
+/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
+/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
+/// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
 ///   `CArgException::eNoFile`), so `-in` naming one is "File is not accessible" as a file that
@@ -326,7 +332,9 @@ fn expected(program: &str, case: &Case) -> Streams {
         err.extend_from_slice(b"BLAST failed to write output\n");
         return (out, err, 6);
     }
-    failed_write_end(program, case, expected_row(program, &case.name))
+    let (out, err, status) = expected_row(program, &case.name);
+    let out = with_true_length(program, &case.name, out);
+    failed_write_end(program, case, (out, err, status))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-526
@@ -525,6 +533,77 @@ const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
     ("refused_nest_mask_n2_11", "of11_mask_n2"),
 ];
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 40, as
+/// `PD-LOSAT-NCBI-DEFECTS #2066` extends it (Owner 2026-12-10): the XML (`-outfmt 5`) and JSON
+/// (`-outfmt 15`) reports of the `-subject` archives `in/sh_tx_d1f.asn` and `in/sh_tn_d1.asn`,
+/// whose nucleotide subject `s1` declares 4294967295 letters, and `in/sh_bx_d1.asn`, whose protein
+/// subject `p1` does (Owner 2026-12-22: protein subjects alike), with the prefetch off
+/// (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared length. NCBI writes that length
+/// as its `int`, -1; LOSAT writes the true length, as its searches' reports write a subject's
+/// length and as NCBI's own table writes it for the subject's first HSP (`slen` of the row
+/// `of6_sh_tn_d1_nopf`, line 3). Each entry: the row, the line of its standard output (from 1)
+/// and that line in NCBI's bytes and in LOSAT's; every other byte is NCBI's (`expected`;
+/// `the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true`).
+const TRUE_LENGTH_ROWS: [(&str, usize, &str, &str); 6] = [
+    (
+        "of5_sh_tx_d1f_pf0",
+        32,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of5_sh_tn_d1_pf0",
+        79,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of15_sh_tx_d1f_pf0",
+        37,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+    (
+        "of15_sh_tn_d1_pf0",
+        87,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+    (
+        "of5_sh_bx_d1_pf0",
+        32,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of15_sh_bx_d1_pf0",
+        53,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+];
+
+/// `out`, the standard output of NCBI's row `name` of `program`, with the line of
+/// `TRUE_LENGTH_ROWS` that names the row in LOSAT's form; any other row's `out` as it is.
+fn with_true_length(program: &str, name: &str, out: Vec<u8>) -> Vec<u8> {
+    let Some(&(_, line, ncbi, losat)) = TRUE_LENGTH_ROWS
+        .iter()
+        .find(|(row, ..)| program == "blast_formatter" && *row == name)
+    else {
+        return out;
+    };
+    let mut lines: Vec<&[u8]> = out.split(|&byte| byte == b'\n').collect();
+    assert_eq!(
+        lines.get(line - 1).copied(),
+        Some(ncbi.as_bytes()),
+        "{name}: line {line} of NCBI's standard output"
+    );
+    lines[line - 1] = losat.as_bytes();
+    lines.join(&b'\n')
+}
+
 /// The row of each program's table whose `-in` names a file that does not exist.
 const MISSING_INPUT: [(&str, &str); 4] = [
     ("dustmasker", "noin_file"),
@@ -720,6 +799,7 @@ fn expected_row(program: &str, name: &str) -> Streams {
         }
         _ => err,
     };
+    let err = mapped_file_paths_on_platform(err);
     let out = fs::read(file("out")).unwrap();
     (
         map_output_with_files(&out),
@@ -843,7 +923,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 179] = [
+static REFUSED_ROWS: &[RefusedRow] = &[
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1040,6 +1120,42 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
     },
+    // A BLASTX archive of query locations whose protein database sequence holds the query's
+    // Seq-id (line RG-KB item X7-3 PR-D f1b, review D3 L3): NCBI's scope finds that protein for
+    // the nucleotide query and writes the report (exit status 0); a translated query row past
+    // the end of that sequence is refused.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0p0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "e6_bx_0p0",
@@ -1229,6 +1345,16 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_err: "",
         losat_err: "uninitialised staxid in the row when it is the first row of a query",
     },
+    // The same staxid in a TBLASTX archive's first row, of a subject that no Bioseq holds
+    // (in/btx_txsnb.asn, Subject_9).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "btx_txsnb_tax",
+        kind: "FailedLookup",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "uninitialised staxid in the row when it is the first row of a query",
+    },
     // A query location of a general Seq-id of another database than SRA that neither holds:
     // NCBI asks its servers (no network here).
     RefusedRow {
@@ -1256,6 +1382,16 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_lcl7",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "x_PrintTabularReport",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // The same query with a subject that no Bioseq of the archive holds, and fields that read
+    // sequence letters (rows of review rvdocbtx2 I4).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "btx_lcsnb_7",
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
@@ -1379,6 +1515,290 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
     },
+    // NCBI's own archive of `blastp -subject -parse_deflines -outfmt 11` whose -subject records
+    // `lcl|AB12|gb||AB12` and `pir|AB12|` NCBI takes for one Bioseq (the packed accession finds
+    // gb||AB12 by its name): its two hits name that Bioseq under the Seq-ids pir|AB12| and
+    // gb||AB12, which do not match. NCBI writes -outfmt 1 to 4 and 18 (exit status 0, its bytes
+    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_hits`) and 18
+    // by the organism report's `check_skips` (line RG-KB item 12i-d; lifting is line RG-F3's item
+    // F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
+    },
+    // NCBI's own archive of `blastp -db ../db_search/kb12ic/al3 -outfmt 11` whose hits pir|AB12|
+    // and lcl|AB12 name one database sequence (aAh's, which holds both ids): NCBI writes each
+    // hit's description line by its own Seq-align id (`CShowBlastDefline`), LOSAT one subject per
+    // sequence (`Subjects`). NCBI writes every row (exit status 0, its bytes stay in `ncbi/`);
+    // LOSAT refuses -outfmt 0 by `refuse_hit_of_another_line` (line RG-KB item 12i-d2), 1 to 4 by
+    // `refuse_bioseq_in_hits` and 18 by the organism report's `check_skips`, as kb12id_n_s1.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_0h",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_np0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
+    },
+    // NCBI's own archives of `blastp -db ../db_search/kb12ic/al2 -outfmt 11` and `-db al8` whose hit
+    // pir|AB12| NCBI BLAST+ 2.17.0 does not load from the database: it asks its servers, which fails
+    // here (`unshare -rnu`) with posts (line RG-KB item 12i-d2). al2: the handle of the other hit's
+    // gb|AB34|NAMEX, noted before the lookups (`prefetch_object`) or at the first hit's load
+    // (`index_of`), skips the name match of pir|AB12| on aA (`seqid::relation::loaded_find`); NCBI
+    // writes its rows with exit status 0. al8: the lookup of pir|AB12| gives aAo (`lcl|AB12|gb||AB12`,
+    // no `pir` line), which `x_GetOid` does not keep (`loader_keeps`); NCBI writes the description
+    // line `pir|AB12| Unknown` and stops with exit status 255. LOSAT refuses the load
+    // (`database_sequence_of`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al2_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al2_np0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al2_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al2_np6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al8_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al8_np0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al8_6",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al8_np6",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    // Rows kb12id2_al9_* (line RG-KB item 12i-d2, review rvi12d3 R3-1): the lookup of the hit
+    // pir|ABCDE12| gives aNo, which NCBI's data loader does not keep for it (`x_GetOid`), so NCBI
+    // asks its servers and stops (exit status 255). Rows kb12id2_al10_0, _6 and kb12id2_al11_0, _6:
+    // with the prefetch NCBI's loader is asked for the second hit before the scope holds the first
+    // hit's Bioseq, does not keep it and asks its servers (exit status 0; without the prefetch,
+    // rows _np0 and _np6, LOSAT writes NCBI's bytes).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_6",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_np0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_np6",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al10_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al10_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al11_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al11_6",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_nd0_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al12_nd1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al12_nd1_np0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
     // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
     // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses
     // them since #1936's `refuse_bioseq_in_hits`; D63-sh1 lifts it with NCBI's join (WQA DECISIONS 204).
@@ -1401,6 +1821,33 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
     RefusedRow {
         program: "blast_formatter",
         name: "pw0_r4_hsp_sh1_hs1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    // The rows of #1995 (item 6h-D of line RG-F3) whose one subject Bioseq is in two hits under
+    // `-sorthsps 1` or `-sorthits 1`, as the three above: NCBI writes them (exit status 0, its bytes
+    // stay in `ncbi/`), LOSAT refuses them since #1936; D63-sh1 lifts it (WQA DECISIONS 204).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6hd_subj_ctl_sp1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6hd_gi_s_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits under a sort of -sorthits or -sorthsps",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "6hd_reg_gi_s_sh1",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
@@ -2448,6 +2895,121 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
+    // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
+    // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):
+    // NCBI's merge crashes (exit 139 after the version line); LOSAT refuses before the object's
+    // first byte (before, its writer refused after q1's description table).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbd7_bx_fo_1",
+        kind: "MergeFoundSubject",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "(it reads that subject's rows as nucleotide rows there, and crashes)",
+    },
+    // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
+    // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
+    // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a
+    // start that gives no letters again and again and never ends; in/alnmix_off53.asn: its merge
+    // keeps a row's end() as a segment's start (a defined store) and goes on to a segment length
+    // below zero (no end). LOSAT refuses before its first byte. (in/alnmix_off36.asn keeps an end()
+    // in the same way and ends at Build's exception, which LOSAT gives: an ncbi/ row.)
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n458_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n209_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_nend_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_off53_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // psiblast's archive of a PSSM query of the molecule other whose query letter against a gap
+    // of the subject opens a row of its own (`in/ps_other_d10.asn`): NCBI's merge of the
+    // query-anchored section, which reads the query as a nucleotide sequence, crashes (SIGSEGV)
+    // after the program line that its stream flushed; LOSAT refuses before the object's first
+    // byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "psotherd10_1",
+        kind: "MergePssmOther",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "it reads such a query as a nucleotide sequence there, and crashes",
+    },
+    // A BLASTX archive (`-ungapped -window_size 0`, line WQA item D64-x5) whose query-anchored
+    // section holds an HSP of length 0 among the aligned subjects whose segment NCBI's merge frees
+    // while it still reads it (PD-LOSAT-NCBI-DEFECTS rule 3, 1.39): NCBI crashes (SIGSEGV) after
+    // the program line that its stream flushed; LOSAT refuses before the object's first byte, in
+    // the words of the search's refusal (`report::pairwise::unported_anchored_free`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_p0127_1nd0",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_p0127_1nd0s3",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // The same free in the archive of a `-subject` search, which NCBI's blast_formatter reads
+    // without that search's Seq-loc mapper, and in a query whose description table takes the
+    // archive's own values (`seq_hspnum`), so that it reads no range before the merge.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bx_es2_1nd0",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_ord_h1_1n1a5",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
+    // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
+    // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12i_pv4_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "GetRecords(pdb|1ABC| )",
+        losat_err: "for which NCBI BLAST+ then asks NCBI's servers",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -2461,11 +3023,18 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
-    /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, and the query-anchored
-    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`), which no message of
-    /// another kind has.
+    /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, the query-anchored
+    /// merge's refusals of a query row of the other molecule, `MergeQueryRow`, of a subject found
+    /// of the other molecule, `MergeFoundSubject`, and of a PSSM query of the molecule other,
+    /// `MergePssmOther`, and BLASTX's refusal of a section whose merge NCBI frees a segment in,
+    /// `AnchoredFree`), which no message of another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
+            // `report::pairwise::unported_anchored_free`, the search's words.
+            "AnchoredFree" => (
+                "BLASTX -ungapped -window_size 0 with -outfmt 1 to 4: ",
+                ", which LOSAT does not support",
+            ),
             "Database" => (
                 "the database '",
                 "' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks NCBI's servers",
@@ -2481,6 +3050,16 @@ impl RefusedRow {
                 "-outfmt 1 to 4 with a ",
                 " query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
+            ),
+            "MergeFoundSubject" => (
+                "-outfmt 1 to 4 with a subject whose Seq-id names a ",
+                " query or database sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+                 cannot merge the query's alignments",
+            ),
+            "MergePssmOther" => (
+                "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \
+                 LOSAT's BLAST_FORMATTER",
+                " where NCBI BLAST+ 2.17.0 cannot merge the query's alignments",
             ),
             "NotInDatabase" => (
                 "the Seq-id '",
@@ -2587,7 +3166,7 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
             assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }
     }
-    for row in &REFUSED_ROWS {
+    for row in REFUSED_ROWS {
         assert!(
             fixtures(row.program)
                 .join("refused")
@@ -2998,6 +3577,66 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
         // NCBI completes the flat row.
         assert_eq!(expected_row(program, flat).2, 0, "{flat}");
     }
+}
+
+/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, `PD-LOSAT-NCBI-DEFECTS #2066`), run
+/// with the prefetch off: NCBI's record of each writes the subject's length as its `int`, -1, in
+/// the named line and nowhere else, while NCBI's table of the same archive writes the true length,
+/// 4294967295, for the subject's first HSP (`slen` of `of6_sh_tn_d1_nopf`, line 3; its later HSPs
+/// get the length of the sequence map the first row made, 400); LOSAT writes NCBI's bytes with
+/// that length true, in the XML and the JSON report alike, for a nucleotide and a protein subject.
+#[test]
+fn the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true() {
+    let program = "blast_formatter";
+    let dir = fixtures(program);
+    let table = fs::read_to_string(dir.join("ncbi").join("of6_sh_tn_d1_nopf.out")).unwrap();
+    assert!(
+        table
+            .lines()
+            .any(|row| row.split('\t').nth(1) == Some("s1") && row.ends_with("\t4294967295")),
+        "of6_sh_tn_d1_nopf: {table}"
+    );
+    let rows = cases(program);
+    let mut differ = Vec::new();
+    for &(name, line, ncbi, _) in &TRUE_LENGTH_ROWS {
+        let case = rows.iter().find(|case| case.name == name).expect(name);
+        assert!(
+            case.variables
+                .iter()
+                .any(|(variable, value)| variable == "PRE_FETCH_SEQS_LIMIT" && value == "0"),
+            "{name}: the prefetch is on"
+        );
+        let record = fs::read_to_string(dir.join("ncbi").join(format!("{name}.out"))).unwrap();
+        let at: Vec<usize> = record
+            .split('\n')
+            .enumerate()
+            .filter(|(_, text)| *text == ncbi)
+            .map(|(at, _)| at + 1)
+            .collect();
+        assert_eq!(at, [line], "{name}: NCBI's lines of the -1 length");
+        let (got, want) = (run(program, case), expected(program, case));
+        if got != want {
+            // The first line of the standard output that differs, LOSAT's then the expected.
+            let (got_out, want_out) = (
+                String::from_utf8_lossy(&got.0),
+                String::from_utf8_lossy(&want.0),
+            );
+            let first = got_out
+                .split('\n')
+                .zip(want_out.split('\n'))
+                .enumerate()
+                .find(|(_, (a, b))| a != b)
+                .map(|(at, (a, b))| format!("line {}: {a:?}, expected {b:?}", at + 1));
+            differ.push(format!(
+                "{name}: status {} (expected {}), standard error {:?}, {}",
+                got.2,
+                want.2,
+                String::from_utf8_lossy(&got.1),
+                first.unwrap_or_else(|| "standard output of another length".to_string())
+            ));
+        }
+    }
+    assert!(differ.is_empty(), "{differ:#?}");
 }
 
 #[test]
@@ -3716,4 +4355,119 @@ fn the_shell_words_of_the_table_are_read_as_the_shell_reads_them() {
             Some("in/basic.fa".into())
         )
     );
+}
+
+/// A new directory for the table of the test `test`, with an empty `cases.d/`.
+fn table_directory(test: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("case-table-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("cases.d")).unwrap();
+    dir
+}
+
+/// The rows of a table are those of `cases.tsv`, then those of each `cases.d/*.tsv` in the byte
+/// order of the file names (`10.tsv` before `9.tsv`), of one form; a file of `cases.d/` that is not
+/// `<name>.tsv` fails the test (its rows would be left out).
+#[test]
+fn the_rows_of_cases_d_follow_cases_tsv_in_the_byte_order_of_the_file_names() {
+    let dir = table_directory("order");
+    let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+    write(
+        "cases.tsv",
+        "# rows\nkept\t-in in/basic.fa\nsecond\t-in in/basic.fa\n",
+    );
+    write("cases.d/9.tsv", "from_9\t-in - < in/basic.fa\n");
+    write(
+        "cases.d/10.tsv",
+        "# rows of item 10\nfrom_10\t-in in/basic.fa\n",
+    );
+    // The last line without a line feed.
+    write(
+        "cases.d/a.tsv",
+        "from_a\t-in in/gaps.fa\nwarned\tDIAG_POST_LEVEL=Warning -in in/basic.fa",
+    );
+    let rows = cases_in(&dir);
+    let names: Vec<&str> = rows.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["kept", "second", "from_10", "from_9", "from_a", "warned"]
+    );
+    let row = |name: &str| rows.iter().find(|case| case.name == name).unwrap();
+    assert_eq!(row("from_a").words, ["-in", "in/gaps.fa"]);
+    assert_eq!(row("from_9").words, ["-in", "-"]);
+    assert_eq!(row("from_9").stdin.as_deref(), Some("in/basic.fa"));
+    assert_eq!(
+        row("warned").variables,
+        [("DIAG_POST_LEVEL".to_string(), "Warning".to_string())]
+    );
+    write("cases.d/b.tvs", "lost\t-in in/basic.fa\n");
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(refused.is_err(), "cases.d/b.tvs was read or left out");
+}
+
+/// A name that an earlier row has, in `cases.tsv` or in a file of `cases.d/`, fails the test and
+/// names both rows: a row whose name another row has would run never, its NCBI output
+/// `ncbi/<name>.*` being the other row's (dustmasker's `-window " 5"` until 2026-12-23).
+#[test]
+fn a_name_given_again_fails_the_test_and_names_both_rows() {
+    let dir = table_directory("again");
+    fs::write(
+        dir.join("cases.tsv"),
+        "# rows\none\t-in in/basic.fa\ntwice\t-in in/basic.fa -window \" 5\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cases.d/a.tsv"),
+        "twice\t-in in/basic.fa -window \"5 \"\n",
+    )
+    .unwrap();
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
+    let places = [
+        format!("{}:3", dir.join("cases.tsv").display()),
+        format!("{}:1", dir.join("cases.d").join("a.tsv").display()),
+    ];
+    fs::remove_dir_all(&dir).unwrap();
+    let Err(payload) = refused else {
+        panic!("a name given again was run");
+    };
+    let message = *payload.downcast::<String>().unwrap();
+    for place in places {
+        assert!(
+            message.contains(&place),
+            "{message:?} does not name {place}"
+        );
+    }
+    assert!(message.contains("twice"), "{message:?}");
+}
+
+/// A row in a file of `cases.d/` runs as a row of `cases.tsv` does: two rows of dustmasker's
+/// table, written into a table of their own whose `cases.tsv` holds none, give NCBI's bytes.
+#[test]
+fn a_row_of_cases_d_runs_as_a_row_of_cases_tsv() {
+    let table = case_table_support::rows(&fixtures("dustmasker"));
+    let rows: String = ["basic_int", "basic_fasta"]
+        .iter()
+        .map(|name| {
+            let (_, rest) = table.iter().find(|(row, _)| row == name).unwrap();
+            format!("{name}\t{rest}\n")
+        })
+        .collect();
+    let dir = table_directory("runs");
+    fs::write(dir.join("cases.tsv"), "# no rows\n").unwrap();
+    fs::write(dir.join("cases.d/rows.tsv"), rows).unwrap();
+    let cases = cases_in(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(names, ["basic_int", "basic_fasta"]);
+    let differ: Vec<(String, Streams, Streams)> = cases
+        .iter()
+        .map(|case| {
+            let (got, want) = (run("dustmasker", case), expected("dustmasker", case));
+            (case.name.clone(), got, want)
+        })
+        .filter(|(_, got, want)| got != want)
+        .collect();
+    assert!(differ.is_empty(), "{}", describe(&differ));
 }

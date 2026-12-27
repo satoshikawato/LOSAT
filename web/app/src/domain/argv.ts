@@ -2,7 +2,7 @@
 // is validated and run by the engine, shown as the CLI command, and stored in sessions.
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
 import { seqdbNameList } from './list-flags';
-import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption } from './output-format';
+import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption, sideFileExtension } from './output-format';
 
 /**
  * Flags that the application manages itself; users cannot set them. A run writes outfmt 0, 6
@@ -231,36 +231,291 @@ export function toShellCommand(argv: readonly string[], output: RunOutput, env?:
 
 /**
  * The words of `toShellCommand`'s command, also of the run's archive (stream 13), which is what -outfmt 11 writes (an own
- * -outfmt 11 is the argv's own output).
+ * -outfmt 11 is the argv's own output). An input stands under the name that LOSAT reads it under (`renamedInputs`).
  */
-export function commandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv): readonly string[] {
-  const prefix = envWords(env);
-  if (output === CUSTOM_OUTPUT) {
-    return isFilesOutput(argv, output) ? [...prefix, 'losat', ...argv, '-out', FILES_OUT] : [...prefix, 'losat', ...argv];
+export function commandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv, inputs: CommandInputs = {}): readonly string[] {
+  return [...envWords(env), 'losat', ...withInputNames(outputArgv(argv, output), inputs, 'losat')];
+}
+
+/** What the commands of a search know of one of its inputs (`InputSnapshot`). */
+export interface CommandInput {
+  /** The name that a compressed input has once decompressed (`InputSnapshot.plainName`, `q.fa` of `q.fa.gz`). */
+  readonly plainName?: string | undefined;
+  /**
+   * The SHA-256 of the input's exact bytes, as the engine read them (`InputSnapshot.sha256`, headers and line ends included):
+   * two inputs of one name with other bytes are two files.
+   */
+  readonly sha256?: string | undefined;
+}
+
+/** A search's inputs by role, as its commands know them. */
+export interface CommandInputs {
+  readonly query?: CommandInput | undefined;
+  readonly subject?: CommandInput | undefined;
+}
+
+/** Whose command reads the inputs: LOSAT reads a compressed file as it is, NCBI BLAST+ does not. */
+export type CommandReader = 'losat' | 'ncbi';
+
+/** An input that a command reads under another name than the argv's, and how the file gets that name. */
+export interface RenamedInput {
+  readonly role: 'query' | 'subject';
+  /** The file as the user gave it (`q.fa.gz`): the argv's word of `role`, or the query's where one file is given twice. */
+  readonly name: string;
+  /** The name that the command reads it under (`q.fa`). */
+  readonly to: string;
+  /** Whether the file is decompressed to `to` (a compressed file, for BLAST+), or copied to it. */
+  readonly decompress: boolean;
+}
+
+/** buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject'|'-db', name, ...]. */
+const NAME_AT = { query: 2, subject: 4 } as const;
+/** The options before those words that name a file (a database is no file of its name). */
+const INPUT_FLAGS: Readonly<Record<'query' | 'subject', readonly string[]>> = { query: ['-query', '-in_pssm', '-in_msa'], subject: ['-subject'] };
+
+/**
+ * The inputs that the command of one output of a search reads under a name of its own (`commandWords`, `ncbiCommandWords`),
+ * so that each name of the command is one file. The one rule of both commands; `reader` says whose.
+ */
+export function renamedInputs(argv: readonly string[], output: StoredOutput, inputs: CommandInputs, reader: CommandReader): readonly RenamedInput[] {
+  return inputNames(outputArgv(argv, output), [], inputs)[reader];
+}
+
+/**
+ * The inputs that both commands of `words` read under a name of their own, chosen once for both (REV-NCBICMD3 SF2): one line
+ * says to make the files of both in one folder, so a name that the line gives is one file. `words` are a search's argv as
+ * its command writes it, `after` the words of a command that runs after it in the same folder (`madeCommandWords`'
+ * blast_formatter). An input gets a name of its own
+ * - for BLAST+, where it is compressed: BLAST+ does not read it, so it is decompressed to the name that it has without its
+ *   suffix (`plainName`);
+ * - where the query and the subject are two files of one name (other bytes, `sha256`): one name would read one of them for
+ *   both, so the subject is copied;
+ * - where a command writes a file of its name (`writesName`: an -outfmt 13 or 14 report, an archive, REV-NCBICMD2 O2):
+ *   BLAST+ 2.17.0 opens -out first and empties the input, so it is copied.
+ * A copy is the same file for both commands, unless BLAST+ reads the input decompressed. Each name is the first free one
+ * with `_1`, `_2`, … before its extension (`x_1.fa`): one that no word of the commands has (the other input as given, a
+ * -logfile, the value of a `-flag=value` word, each also as the last part of its path: `commandNames`), that no command
+ * writes, and that no file named before it has. Names are compared as `fileNameKey` does. A query and a subject of one
+ * name and the same bytes (or bytes not known) are one file, read under one name.
+ */
+function inputNames(words: readonly string[], after: readonly string[], inputs: CommandInputs): Readonly<Record<CommandReader, readonly RenamedInput[]>> {
+  const names: Record<CommandReader, RenamedInput[]> = { losat: [], ncbi: [] };
+  const oneName = isInputAt(words, 'subject') && fileNameKey(words[NAME_AT.query]!) === fileNameKey(words[NAME_AT.subject]!);
+  const twoFiles = oneName && twoFilesOfOneName(words, inputs);
+  const writes = writesName([words, after]);
+  const made: string[] = [];
+  /** The free name for a file of `role` that is `base` as given: the role's own word is no other file. */
+  const free = (role: 'query' | 'subject', base: string) => {
+    const taken = new Set([...commandNames([...words.filter((_, index) => index !== NAME_AT[role]), ...after]), ...made].map(fileNameKey));
+    const name = freeName(base, (candidate) => taken.has(fileNameKey(candidate)) || writes(candidate));
+    made.push(name);
+    return name;
+  };
+  for (const role of ['query', 'subject'] as const) {
+    if (!isInputAt(words, role)) continue;
+    const name = words[NAME_AT[role]]!;
+    if (role === 'subject' && oneName && !twoFiles) {
+      for (const reader of ['losat', 'ncbi'] as const) {
+        const same = names[reader].find((other) => other.role === 'query');
+        if (same !== undefined) names[reader].push({ ...same, role });
+      }
+      continue;
+    }
+    const plain = inputs[role]?.plainName;
+    if (plain !== undefined) names.ncbi.push({ role, name, to: free(role, plain), decompress: true });
+    if ((role === 'subject' && twoFiles) || writes(name)) {
+      const copy = { role, name, to: free(role, name), decompress: false };
+      names.losat.push(copy);
+      if (plain === undefined) names.ncbi.push(copy);
+    }
   }
-  return [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', output === ARCHIVE_STREAM ? '11' : String(output)];
+  return names;
+}
+
+/** Whether the word of `role` (`NAME_AT`) names an input file. */
+function isInputAt(words: readonly string[], role: 'query' | 'subject'): boolean {
+  return INPUT_FLAGS[role].includes(words[NAME_AT[role] - 1] ?? '');
+}
+
+/**
+ * Whether the query and the subject of a search are two files of one name (`fileNameKey`): other bytes (`sha256`). One file
+ * given twice, or files whose bytes are not known, are one file.
+ */
+export function twoFilesOfOneName(argv: readonly string[], inputs: CommandInputs): boolean {
+  const query = inputs.query?.sha256;
+  const subject = inputs.subject?.sha256;
+  return (
+    isInputAt(argv, 'subject') &&
+    fileNameKey(argv[NAME_AT.query]!) === fileNameKey(argv[NAME_AT.subject]!) &&
+    query !== undefined &&
+    subject !== undefined &&
+    query !== subject
+  );
+}
+
+/**
+ * The names that words give: each word, and the value of each `-flag=value` word (`-export_search_strategy=x.fa`), each
+ * also as the last part of its path (`lastName`: `./x.fa`, `sub/../x.fa`, `/proc/self/cwd/x.fa`, REV-NCBICMD3 SF1,
+ * REV-NCBICMD4 R1).
+ */
+function commandNames(words: readonly string[]): readonly string[] {
+  return words
+    .flatMap((word) => (/^-[^=]+=/.test(word) ? [word, word.slice(word.indexOf('=') + 1)] : [word]))
+    .flatMap((word) => {
+      const last = lastName(word);
+      return last === undefined || last === word ? [word] : [word, last];
+    });
+}
+
+/** A drive at the start of a Windows path (`C:`), which `C:\work\x.fa` and `C:x.fa` (drive C's current folder) have. */
+const WINDOWS_DRIVE = /^[A-Za-z]:/;
+
+/**
+ * The name of the file that a word names as a path: the last part of its path, read as written (`/` and Windows' `\`
+ * between the parts, `.` parts dropped, `dir/..` folded); undefined where none is left or it is `..` (`/`, `..`, `x/..`).
+ * Any path may name a file of the command's folder (a path from `/` or `C:\` into the user's folder, a symbolic link),
+ * and the page knows neither that folder nor the links, so each is taken as one: a name taken that is no file of the
+ * folder only moves the chosen name on to the next free one. Read as Windows reads a path too (REV-NCBICMD5 N1): a drive
+ * at its start (`C:x_1.fa` is x_1.fa of drive C's current folder) is no part of it, and the last part ends at a `:`
+ * (`x_1.fa::$DATA` is the data of x_1.fa); Windows' dropping of a name's last `.` and spaces is `fileNameKey`'s.
+ */
+function lastName(word: string): string | undefined {
+  const parts: string[] = [];
+  for (const part of word.replace(WINDOWS_DRIVE, '').split(/[/\\]/)) {
+    if (part === '' || part === '.') continue;
+    if (part === '..' && parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop();
+    else parts.push(part);
+  }
+  const last = parts[parts.length - 1]?.split(':', 1)[0];
+  return last === '..' || last === '' ? undefined : last;
+}
+
+/**
+ * Whether one of `commands` writes a file of `name` (`fileNameKey`, `lastName`): the value of its `-out`, and with
+ * -outfmt 13 or 14 the reports `<-out>_1.json`, `<-out>_2.json`, … or `.xml` (BLAST+ 2.17.0 writes one for each query,
+ * REV-NCBICMD3 N1), their extension from the one table of those formats (`sideFileExtension`, which reads the number as the
+ * command reads it, as `isFilesOutput` does: `014`, `+14`, REV-NCBICMD4 R2). The argv has no -out (RESERVED_FLAGS): those are
+ * the page's own.
+ */
+function writesName(commands: readonly (readonly string[])[]): (name: string) => boolean {
+  const written = commands.flatMap((words) => {
+    const outs = words.flatMap((word, index) => (word === '-out' && index + 1 < words.length ? [words[index + 1]!] : word.startsWith('-out=') ? [word.slice(5)] : []));
+    const reports = sideFileExtension(outfmtOption(words)?.value ?? '');
+    return outs.map((out) => ({ out: fileNameKey(lastName(out) ?? out), reports }));
+  });
+  return (name) => {
+    const key = fileNameKey(lastName(name) ?? name);
+    return written.some(({ out, reports }) => {
+      const number = reports !== undefined && key.startsWith(`${out}_`) && key.endsWith(reports) ? key.slice(out.length + 1, key.length - reports.length) : '';
+      return key === out || /^[0-9]+$/.test(number);
+    });
+  };
+}
+
+/**
+ * The inputs that a command as shown (`commandWords`, `ncbiCommandWords`, the first step of `madeCommandWords`) reads under
+ * another name than `argv`'s: what Run details and the Outputs say to do before it. Read from the words, so that a command
+ * kept with an output says what it was made with.
+ */
+export function inputsRenamedIn(argv: readonly string[], command: readonly string[]): readonly Pick<RenamedInput, 'role' | 'name' | 'to'>[] {
+  const start = command.indexOf(argv[0]!);
+  if (start < 0) return [];
+  return (['query', 'subject'] as const)
+    .filter((role) => isInputAt(argv, role))
+    .map((role) => ({ role, name: argv[NAME_AT[role]]!, to: command[start + NAME_AT[role]]! }))
+    .filter(({ name, to }) => to !== undefined && to !== name);
+}
+
+/**
+ * A file name as a file system that ignores case may compare it (macOS, Windows; `caseless`), without the dots and spaces at
+ * its end, which Windows drops from a file's name (`withoutEnd`: `x_1.fa.` and `x_1.fa ` are x_1.fa there, REV-NCBICMD5
+ * N1): two names that differ only there are one name, of the other words' and of the names chosen.
+ */
+function fileNameKey(name: string): string {
+  return withoutEnd(caseless(name));
+}
+
+/**
+ * Unicode's composed form (NFC), then Unicode's caseless match, which folds case in full (U+017F `ſ` is `s`, final `ς` is
+ * `σ`, `ß` is `ss`), where `toLowerCase` alone does not. It takes more names for one than NTFS does, which maps one
+ * character to one (`ß.fa` and `ss.fa` are two files there): such an input is copied where it need not be, which costs a
+ * copy and loses nothing (REV-NCBICMD3 N4).
+ */
+function caseless(name: string): string {
+  return name.normalize('NFC').toUpperCase().toLowerCase();
+}
+
+/** `name` without the dots and spaces at its end, which Windows drops from a file's name. */
+function withoutEnd(name: string): string {
+  return name.replace(/[. ]+$/, '');
+}
+
+/**
+ * Where two names that `fileNameKey` takes for one differ as written (REV-NCBICMD6 F1): in case (`inCase`: `X.fa` and
+ * `x.fa`, `ß.fa` and `ss.fa`), in the dots and spaces at their end (`atEnd`: `x.fa` and `x.fa.`), or in both (`X.fa` and
+ * `x.fa.`); in neither where they are one name in Unicode's composed form (NFC).
+ */
+export function namesDiffer(a: string, b: string): { readonly inCase: boolean; readonly atEnd: boolean } {
+  return { inCase: withoutEnd(a.normalize('NFC')) !== withoutEnd(b.normalize('NFC')), atEnd: caseless(a) !== caseless(b) };
+}
+
+/** `name`, or the first of `name_1`, `name_2`, … (before the extension) that is not `taken`. */
+function freeName(name: string, taken: (name: string) => boolean): string {
+  const dot = name.lastIndexOf('.');
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let free = name;
+  for (let n = 1; taken(free); n++) free = `${stem}_${n}${extension}`;
+  return free;
+}
+
+/**
+ * `words` (a search's argv as its command writes it) with each input under the name that `reader` reads it under
+ * (`inputNames`); `after`: the words of a command that runs after it in the same folder.
+ */
+function withInputNames(words: readonly string[], inputs: CommandInputs, reader: CommandReader, after: readonly string[] = []): readonly string[] {
+  const named = [...words];
+  for (const { role, to } of inputNames(words, after, inputs)[reader]) named[NAME_AT[role]] = to;
+  return named;
+}
+
+/**
+ * The words of NCBI BLAST+'s command for the search of `commandWords`: the same words without `losat`. No word is left
+ * out: the engine reads the options of BLAST+ 2.17.0's own descriptions (LOSAT/build/ncbi_args.rs), and the one value that
+ * BLAST+ refuses has no command (`refusedByNcbi`, ncbi-difference.ts). `BLASTDB` is a variable of BLAST+. An input stands
+ * under the name that the command reads it under (`renamedInputs`): a compressed one decompressed.
+ */
+export function ncbiCommandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv, inputs: CommandInputs = {}): readonly string[] {
+  return [...envWords(env), ...withInputNames(outputArgv(argv, output), inputs, 'ncbi')];
+}
+
+/** An argv that writes one output of a run: `toShellCommand` says which -outfmt and -out it has. */
+function outputArgv(argv: readonly string[], output: StoredOutput): readonly string[] {
+  if (output === CUSTOM_OUTPUT) return isFilesOutput(argv, output) ? [...argv, '-out', FILES_OUT] : argv;
+  return [...withoutOutfmt(argv), '-outfmt', output === ARCHIVE_STREAM ? '11' : String(output)];
 }
 
 /**
  * The steps of the command that makes an output of a run from its archive (WUX-3 design §5.4), each with `commandWords`'
  * prefix and `losat`: the command of the run's archive (`commandWords`) with `-out <archive name>`, which writes it under
  * its name (`archiveFileName`), then blast_formatter's words (`madeFormatterArgv`), which make the output from it. The
- * shell runs the second after the first has succeeded (`&&`).
+ * shell runs the second after the first has succeeded (`&&`). The first reads the inputs under the names of `inputNames`,
+ * which takes the names that both steps write (blast_formatter's `-out results` and its reports too).
  */
 export function madeCommandWords(
   argv: readonly string[],
   archiveName: string,
   formatterArgv: readonly string[],
   env?: CommandEnv,
+  inputs: CommandInputs = {},
 ): readonly (readonly string[])[] {
   return [
-    [...commandWords(argv, ARCHIVE_STREAM, env), '-out', archiveName],
+    [...envWords(env), 'losat', ...withInputNames([...outputArgv(argv, ARCHIVE_STREAM), '-out', archiveName], inputs, 'losat', formatterArgv)],
     [...envWords(env), 'losat', ...formatterArgv],
   ];
 }
 
-/** The `BLASTDB=<folders>` before `losat`, where the run has one. */
-function envWords(env: CommandEnv | undefined): readonly string[] {
+/** The `BLASTDB=<folders>` before the program, where the run has one (also of a tool's command, `toolCommandWords`). */
+export function envWords(env: CommandEnv | undefined): readonly string[] {
   return env?.blastdb !== undefined && env.blastdb !== '' ? [`BLASTDB=${env.blastdb}`] : [];
 }
 

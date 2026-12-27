@@ -36,8 +36,35 @@ fn the_inclusion_threshold_keeps_the_hits_from_minus_one_below_it() {
         hit(4, 0.05, &[(0, 0, 5)]),
         hit(5, 0.5, &[(0, 0, 5)]),
     ];
-    let kept: Vec<u32> = included_hits(hits, 0.05).iter().map(|h| h.oid).collect();
+    let kept: Vec<u32> = included_hits(hits, 0.05)
+        .expect("every E-value is present")
+        .iter()
+        .map(|h| h.oid)
+        .collect();
     assert_eq!(kept, [2, 3]);
+}
+
+/// A Seq-align without its E-value (the NaN of an RPS profile whose 1.2 K is infinite, at a score
+/// whose exponential underflows) is NCBI's error, wherever it is in the set and whatever the
+/// threshold keeps; an infinite E-value is present and only left out.
+#[test]
+fn a_hit_without_an_e_value_is_ncbis_error() {
+    let hits = || {
+        vec![
+            hit(1, 0.0, &[(0, 0, 5)]),
+            hit(2, f64::NAN, &[(0, 0, 5)]),
+            hit(3, 0.5, &[(0, 0, 5)]),
+        ]
+    };
+    for threshold in [0.05, f64::INFINITY] {
+        assert_eq!(
+            included_hits(hits(), threshold).err(),
+            Some(EVALUE_NOT_FOUND)
+        );
+    }
+    let kept = included_hits(vec![hit(4, f64::INFINITY, &[(0, 0, 5)])], 0.05)
+        .expect("an infinite E-value is present");
+    assert!(kept.is_empty());
 }
 
 #[test]

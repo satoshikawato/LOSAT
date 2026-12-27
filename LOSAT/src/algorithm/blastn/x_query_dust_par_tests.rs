@@ -106,46 +106,36 @@ fn only_a_search_pool_of_two_threads_acts() {
 /// With the switch on, the masks are made by the threads of the search pool, and by more than
 /// one of them: the probe that the parallel map calls once per query sees a rayon worker of
 /// a pool of three threads, and the queries are spread over at least two workers. (Each probe
-/// call waits until a second worker has called it (the first call that waits 10 s in vain
-/// ends all waiting), so that the spread does not depend on the scheduler; a serial map has
-/// no second worker, and fails after those 10 s.) With the
+/// call waits until a second worker has called it (`Signal`; the first call that waits a minute
+/// in vain ends all waiting), so that the spread does not depend on the scheduler; a serial map
+/// has no second worker, and fails after that minute.) With the
 /// switch off, or on a pool of one thread, or for one query, the probe is never called.
 #[cfg(feature = "parallel")]
 #[test]
 fn masks_are_made_on_the_pool_threads() {
+    use crate::utils::thread_wait_tests::Signal;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::sync::atomic::AtomicUsize;
 
     let seqs: Vec<Vec<u8>> = (0..30).map(|i| vec![b"ACGT"[i % 4]; 200]).collect();
     let refs: Vec<&[u8]> = seqs.iter().map(Vec::as_slice).collect();
     let want = serial(&refs[..], 20, 64, 1);
     with_search_pool(3, "blastn", |pool| {
         let calls = AtomicUsize::new(0);
-        let workers = Mutex::new(BTreeSet::new());
+        let workers = Signal::<BTreeSet<usize>>::default();
         let in_pool_of_three = AtomicUsize::new(0);
-        let gave_up = AtomicBool::new(false);
         let probe = || {
             calls.fetch_add(1, Ordering::SeqCst);
             if let Some(index) = rayon::current_thread_index() {
-                workers.lock().unwrap().insert(index);
+                workers.update(|workers| {
+                    workers.insert(index);
+                });
                 if rayon::current_num_threads() == 3 {
                     in_pool_of_three.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            let start = Instant::now();
-            while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
-                if start.elapsed() > Duration::from_secs(10) {
-                    gave_up.store(true, Ordering::SeqCst);
-                }
-                std::thread::yield_now();
-            }
+            workers.wait_until(|workers| workers.len() >= 2);
         };
-        calls.store(0, Ordering::SeqCst);
-        in_pool_of_three.store(0, Ordering::SeqCst);
-        workers.lock().unwrap().clear();
-        gave_up.store(false, Ordering::SeqCst);
         let got = masks_with_probe(&refs[..], 20, 64, 1, pool, true, &probe);
         assert_eq!(got, want);
         assert_eq!(calls.load(Ordering::SeqCst), refs.len());
@@ -154,13 +144,11 @@ fn masks_are_made_on_the_pool_threads() {
             refs.len(),
             "every query is masked by a worker of the 3-thread pool"
         );
-        {
-            let workers = workers.lock().unwrap();
-            assert!(
-                workers.len() >= 2 && workers.iter().all(|&index| index < 3),
-                "workers {workers:?}"
-            );
-        }
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
+        );
         // Not acted on: switch off, one query.
         calls.store(0, Ordering::SeqCst);
         assert_eq!(

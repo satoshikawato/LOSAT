@@ -70,6 +70,11 @@ the query-anchored views (exit 134), as it does for `../of1/bself81`, whose reco
 with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321 (chain 65), so NCBI's scope finds the
 query for that sequence in `pdbonly` and `pdbtwo`.
 
+`q_gbpdb1ab1.faa` (line PS, PS-FQB) is the query `gb|AB999999.1|ABNAME|pdb|1AB1|A` of the same letters, and
+`q_gbpdb1ab1_n0.faa` that query followed by `q_norm0.faa`'s: read with `-parse_deflines`, the query holds the Seq-align id
+`pdb|1AB1|A` of `pdbdual`'s first record, so NCBI's scope finds the query for that sequence in the reports of PSIBLAST and
+DELTABLAST (rows `db.fqb.*`).
+
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
 `1AB3` (chain 383, an empty Bioseq handle): with `-max_target_seqs 1` the first query's report is written in full before
@@ -104,6 +109,9 @@ chain 65, ALT_X2 letters of seed ALT_X2_SEED), and `q_dual2x.faa` the query `gb|
 of X's letters, then X2's: X2's Seq-align id is another than X's, and its `Hit` is caught too. `pdbdualy` holds
 `first`, the dual record and Y, a record of X's letters with the Seq-id `gb|AB600005.1|` alone: with the prefetch
 off, `q_dualx.faa` (`qx`) runs two rounds whose second report carries the dual record's caught `Hit`.
+`q_dualfirst.fna` (line RG-KB item X7-3 PR-D, review rv70r8 LOW-1) is the query `gb|AB600001.1|`, the Seq-id of
+`first`, of the duplicated record's letters back-translated: read with `-parse_deflines`, NCBI's scope finds the query
+for `first` in `pdbdualx`, and BLASTX's prefetch of the batch stops at the dual record, whose Bioseq's build throws.
 `q_tagdualdt.faa` (`qdt`) is the query of `qd`'s letters, then `qa`'s: on `pdbtagdual` with the prefetch off, its
 report catches the dual record's `Hit`, and the later `Hit` of the record with the text tag throws on its id in
 the `catch` too (the length's lookup, outside any `try`), which ends the report where NCBI's ends.
@@ -519,6 +527,11 @@ def main(ncbi_bin, names):
         f.write(">pdb|1ab6|A the letters before pdbnnself's first record\n" + fasta_records(BSELF81_Q)[0][1] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.faa"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+    with open(os.path.join(HERE, "q_gbpdb1ab1_n0.faa"), "w") as f:
+        f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
+        f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:
@@ -536,6 +549,8 @@ def main(ncbi_bin, names):
                 + seq + "\n")
     with open(os.path.join(HERE, "q_dual.fna"), "w") as f:
         f.write(">qndual the duplicated record's letters back-translated\n" + back(seq) + "\n")
+    with open(os.path.join(HERE, "q_dualfirst.fna"), "w") as f:
+        f.write(">gb|AB600001.1| q1\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_dual2.fna"), "w") as f:
         f.write(">qnalt pdbndual's alt record\n" + back(alt) + "\n>qndual the duplicated record's letters "
                 "back-translated\n" + back(seq) + "\n")

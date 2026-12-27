@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 
+RAW_OPEN_RE = re.compile(r'(?:br|rb|r)(?P<hashes>\#*)"')
 INVENTORY_HEADER = ("rule", "path", "symbol", "classification")
 TEMPORARY_DELEGATION = "temporary_production_algorithm_delegation"
 REVIEWED_NON_ALGORITHM = "reviewed_non_algorithm_integration"
@@ -215,11 +216,11 @@ def _strip_rust_comments(text: str, blank_strings: bool = False) -> str:
             i += 1
             continue
 
-        raw_match = re.match(r'(?:br|rb|r)(?P<hashes>\#*)"', text[i:])
+        raw_match = RAW_OPEN_RE.match(text, i)
         if raw_match:
             hashes = raw_match.group("hashes")
             raw_terminator = '"' + hashes
-            i += raw_match.end()
+            i = raw_match.end()
             continue
         if text.startswith("//", i):
             chars[i] = chars[i + 1] = " "

@@ -545,11 +545,11 @@ export function databaseLinesTitles(run: DatabaseRun, output: Uint8Array): { rea
  */
 export function hasTitleNa(definition: Uint8Array | undefined, lines: readonly Uint8Array[], line: number): boolean | undefined {
   if (definition === undefined) return undefined;
-  const parts = definitionParts(wordAndText(definition).rest);
+  const parts = definitionParts(firstWord(definition).rest);
   const within = lines.map((title) => separators(title, 0).length);
   if (line > 0 && parts.length !== within.reduce((sum, count) => sum + count + 1, 0)) return undefined;
   const part = parts[within.slice(0, line).reduce((sum, count) => sum + count + 1, 0)]!;
-  const title = decoder.decode(line === 0 ? part : wordAndText(part).rest);
+  const title = decoder.decode(line === 0 ? part : firstWord(part).rest);
   return title === NO_TITLE ? true : title === '' ? false : undefined;
 }
 
@@ -584,12 +584,8 @@ function withoutSpaces(text: Uint8Array): Uint8Array {
   return text.subarray(from, to);
 }
 
-/**
- * The first word of a line of blastdbcmd's output, an ID, and what follows it (a view), without the spaces around either
- * (the titles that a sequence's FASTA line is compared with; extraction.ts `firstWord` splits a record's definition line as
- * NCBI's FASTA reader keeps it).
- */
-function wordAndText(definition: Uint8Array): { readonly word: string; readonly rest: Uint8Array } {
+/** The first word of a definition line, its ID, and what follows it, its title (a view), without the spaces around either. */
+export function firstWord(definition: Uint8Array): { readonly word: string; readonly rest: Uint8Array } {
   const text = withoutSpaces(definition);
   let end = 0;
   while (end < text.length && text[end]! > SPACE) end++;

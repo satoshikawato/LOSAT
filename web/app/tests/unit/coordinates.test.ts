@@ -1,6 +1,7 @@
 // The one coordinate module (domain/coordinates.ts, instruction item 1, design §11.3): HSP record
 // coordinates (outfmt 6's: 1-based, both ends included, start > end on the minus strand, in the
-// record's own letters) to record intervals, strands and units; flanks, ends and spanning.
+// record's own letters) to record intervals, strands and units; flanks, ends and spanning. The
+// strand and the frames of a record are read where the results' views also read them (hsp-table.ts).
 import { describe, expect, it } from 'vitest';
 import {
   clipToRecord,
@@ -15,11 +16,10 @@ import {
   NO_FLANKS,
   spanning,
   spanOn,
-  strandOf,
-  translates,
   withinRecord,
   type HspCoordinates,
 } from '../../src/domain/coordinates';
+import { strandOf, translates } from '../../src/domain/hsp-table';
 
 const hsp = (q: [number, number], s: [number, number], frames: [number | null, number | null] = [null, null]): HspCoordinates => ({
   q_start: q[0],
@@ -96,6 +96,7 @@ describe('flanks, the ends of a record and spanning', () => {
   it('cuts at both ends and keeps the requested interval', () => {
     const clipped = flanked({ from: 5, to: 95 }, { left: 20, right: 20 }, 100);
     expect(clipped).toEqual({ requested: { from: -15, to: 115 }, actual: { from: 1, to: 100 }, clippedLeft: true, clippedRight: true });
+    expect(clipToRecord({ from: 1, to: 100 }, 100)).toMatchObject({ clippedLeft: false, clippedRight: false });
     expect(isClipped(clipped)).toBe(true);
     expect(isClipped(clipToRecord({ from: 1, to: 100 }, 100))).toBe(false);
     expect(clipToRecord({ from: 0, to: 3 }, 100)).toMatchObject({ actual: { from: 1, to: 3 }, clippedLeft: true, clippedRight: false });

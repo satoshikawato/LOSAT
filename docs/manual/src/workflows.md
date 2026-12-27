@@ -86,4 +86,4 @@ export PATH="$HOME/.local/share/losat-shims:$PATH"
 blastp -version
 ```
 
-In LOSAT's benchmark, BLAST commands of published tools run on their own test data—including ABRicate, AMRFinderPlus, BUSCO, Kaptive, mlst, OrthoFinder, Prokka, Roary, and Trinotate—matched NCBI BLAST+ 2.17.0 output apart from the version line (matching NCBI's 1-thread output for BUSCO, whose NCBI output varies with threads; [Threads, speed and memory](performance.md)).
+In LOSAT's benchmark, 21 complete runs of 14 published tools (ABRicate, AMRFinderPlus, Biopython, BUSCO, Easyfig, ECTyper, Kaptive, mlst, MOB-suite, OrthoFinder, Prokka, pyani ANIb, SISTR, ViPTreeGen) gave the same results as with NCBI BLAST+ 2.17.0, with dates, folder names, version lines and OrthoFinder's orthogroup numbers masked. Where BLAST+'s own output changes with its thread count, as in BUSCO and QIIME 2, LOSAT writes BLAST+'s 1-thread output ([Threads, speed and memory](performance.md#inside-published-tools)).

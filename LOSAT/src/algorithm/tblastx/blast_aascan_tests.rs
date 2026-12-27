@@ -355,3 +355,126 @@ fn scans_read_the_bits_and_cells_of_the_checked_reads() {
         }
     }
 }
+
+/// A poly-A table whose every backbone cell holds its own index as its one hit, with the bit of
+/// every backbone cell set (none past it): the hit a word gives names the cell read.
+fn make_lookup_of_every_cell() -> BlastAaLookupTable {
+    let mut lookup = make_poly_a_lookup();
+    for (index, cell) in lookup.backbone.iter_mut().enumerate() {
+        cell.num_used = 1;
+        cell.entries[0] = index as i32;
+    }
+    let backbone_len = lookup.backbone.len();
+    for (w, bits) in lookup.pv.iter_mut().enumerate() {
+        *bits = (0..32)
+            .filter(|b| w * 32 + b < backbone_len)
+            .fold(0, |bits, b| bits | 1u32 << b);
+    }
+    lookup
+}
+
+// No NCBI counterpart: no NCBI subject holds a letter code above 27; the scan of either cell
+// width gives the reference scan's pairs and ranges for any bytes, also when the offset array
+// stops it.
+#[test]
+fn scan_subject_cells_equals_the_reference_on_letters_past_the_alphabet() {
+    let lookup = make_lookup_of_every_cell();
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let subject: Vec<u8> = (0..3_000)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            if i < 1_500 {
+                28 + (seed % 228) as u8
+            } else {
+                (seed % 256) as u8
+            }
+        })
+        .collect();
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut compared = 0;
+    for array_size in [7, subject.len()] {
+        let mut want_range = [0, 0, subject.len() as i32 - lookup.word_length];
+        let mut got_range = want_range;
+        loop {
+            let mut want = vec![OffsetPair::default(); array_size];
+            let mut got = vec![OffsetPair::default(); array_size];
+            let a = array_size as i32;
+            let n = s_blast_aa_scan_subject(
+                &lookup,
+                &subject,
+                &seq_ranges,
+                &mut want,
+                a,
+                &mut want_range,
+            );
+            let m = x_blast_aa_scan_subject_cells(
+                &lookup,
+                &subject,
+                &seq_ranges,
+                &mut got,
+                a,
+                &mut got_range,
+            );
+            let pairs = |p: &[OffsetPair]| p.iter().map(|p| (p.q_off, p.s_off)).collect::<Vec<_>>();
+            assert_eq!(
+                (m, pairs(&got[..m as usize]), got_range),
+                (n, pairs(&want[..n as usize]), want_range),
+                "array_size {array_size}"
+            );
+            compared += n as usize;
+            if n == 0 {
+                break;
+            }
+        }
+    }
+    assert!(compared > 1_000, "{compared} pairs compared");
+}
+
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn scan_subject_cells_rejects_range_past_subject_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 4];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 3];
+    let _ =
+        x_blast_aa_scan_subject_cells(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "array_size exceeds offset_pairs slice")]
+fn scan_subject_cells_rejects_array_size_larger_than_output_slice() {
+    let lookup = make_poly_a_lookup();
+    let subject = vec![ncbistdaa::A; 6];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 2];
+    let mut range = [0, 0, 3];
+    let _ =
+        x_blast_aa_scan_subject_cells(&lookup, &subject, &seq_ranges, &mut pairs, 5, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "set past the lookup backbone")]
+fn scan_subject_cells_stops_on_presence_bit_past_backbone() {
+    let (lookup, subject) = make_lookup_with_bit_past_backbone();
+    let seq_ranges = [(0, subject.len() as i32)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 0];
+    let _ =
+        x_blast_aa_scan_subject_cells(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}
+
+#[test]
+#[should_panic(expected = "does not cover the lookup mask")]
+fn scan_subject_cells_stops_on_a_presence_vector_short_of_the_mask() {
+    let lookup = make_lookup_with_short_pv();
+    let subject = vec![ncbistdaa::A; 6];
+    let seq_ranges = [(0, 6)];
+    let mut pairs = vec![OffsetPair::default(); 8];
+    let mut range = [0, 0, 3];
+    let _ =
+        x_blast_aa_scan_subject_cells(&lookup, &subject, &seq_ranges, &mut pairs, 8, &mut range);
+}

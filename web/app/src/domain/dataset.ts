@@ -58,16 +58,6 @@ export function recordName(id: string, role: 'query' | 'subject', index: number,
 }
 
 /**
- * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
- */
-export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
-  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
-  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
-  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
-}
-
-/**
  * The length of a run's subject record in the results: the letters that the run's outputs show for it where the run
  * found it as a query (`shown.subjectLengths`, the found query's: outfmt 6 `slen`, outfmt 0 `Length=`; decision
  * D-53-2, 2026-12-17), else the record's own `length`.
@@ -171,4 +161,15 @@ export function duplicateIds(records: ReadonlyArray<{ readonly id: string }>): R
     else seen.add(id);
   }
   return duplicates;
+}
+
+/**
+ * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
+ * Here and not in extraction.ts, which loads on the first Download only: the Candidates tab shows it.
+ */
+export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
+  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
+  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
+  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }

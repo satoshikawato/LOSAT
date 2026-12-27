@@ -70,7 +70,7 @@ describe('a site built with the engine', () => {
   });
 
   // A feature used on a click costs the page's first load nothing: the code that writes the FASTA files of hits and of
-  // candidates (design §11.4) loads on the first Download, in one chunk of its own (application/candidates.ts), not with
+  // candidates (design §11.4) loads on the first Download, in one chunk of its own (application/sequence-files.ts), not with
   // the page's first code nor with the Results tab's or the Candidates tab's.
   it('loads the code that writes the FASTA files of hits on the first Download, in one chunk of its own', () => {
     const chunks = built.output.filter((item): item is Rollup.OutputChunk => item.type === 'chunk');

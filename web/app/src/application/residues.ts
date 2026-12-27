@@ -6,7 +6,7 @@ import { recordMismatch, recordReadings, type FastaReader, type InputRole, type 
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
-import { residues, untilAborted, type DataGateway, type InputIndex, type ResidueRead } from '../ports/data';
+import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 
 /**
@@ -32,11 +32,11 @@ export interface RunResidues {
 }
 
 /**
- * The letters and the titles of this session's runs for one file. The requests that a call names one after another on one input, by
- * rising position, are read together: in one pass where the input is read whole (`recordReadings`), and in as few runs of
- * blastdbcmd as its database needs (`databaseRuns`). The first subject of a database takes the engine, after a run that has
- * it, and keeps it until `close`: the file does not wait again for the runs in the queue. `signal` ends the reading, and
- * the wait for the engine too, with the signal's reason.
+ * The letters and the titles of this session's runs for one file. The requests that a call names one after another on one
+ * input, by rising position, are read together: in one pass where the input is read whole (`recordReadings`), and in as few
+ * runs of blastdbcmd as its database needs (`databaseRuns`). The first subject of a database takes the engine, after a run
+ * that has it, and keeps it until `close`: the file does not wait again for the runs in the queue. `signal` ends the
+ * reading, and the wait for the engine too, with the signal's reason.
  */
 export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): RunResidues {
   let turn: Promise<LettersTurn> | undefined;
@@ -69,12 +69,12 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
             for (; titled < together.length && titles.has(together[titled]!.position); titled++) titleOf(titled, titles.get(together[titled]!.position)!);
             yield letters;
           }
-        } else {
-          for await (const reading of inputReadings(sources, together, whole, titleOf, signal)) {
-            readings.push(reading);
-            bytes += sizeOf(reading.bytes);
-            if (bytes >= READ_BYTES || readings.length === READINGS) yield* given();
-          }
+          continue;
+        }
+        for await (const reading of inputReadings(sources, together, whole, titleOf, signal)) {
+          readings.push(reading);
+          bytes += sizeOf(reading.bytes);
+          if (bytes >= READ_BYTES || readings.length === READINGS) yield* given();
         }
       }
       if (readings.length > 0) yield* given();
@@ -214,5 +214,50 @@ async function* inputReadings(
       bytes: start === 0 && end === bytes.length ? whole(bytes) : (bytes.subarray(start, end) as Uint8Array<ArrayBuffer>),
       records: records.map((record, i) => ({ record, length: wanted[i]!.length, intervals: wanted[i]!.intervals })),
     };
+  }
+}
+
+/**
+ * What `call` of the store answers, unless `signal` is aborted first: then it rejects at once with the signal's reason,
+ * since the Data worker may answer much later, and the answer of the call is ignored.
+ */
+export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return call;
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason as Error);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([aborted, call]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+/**
+ * The letters of `reads`, ranges of `bytes` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends
+ * the reading, and so does `signal`, with its reason, also while the Data worker reads.
+ */
+export async function* residues(
+  store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
+  bytes: Blob,
+  reads: readonly ResidueRead[],
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array, void, void> {
+  const opening = store.openResidues(bytes, reads);
+  try {
+    const reading = await untilAborted(opening, signal);
+    for (;;) {
+      const part = await untilAborted(store.nextResidues(reading), signal);
+      if (part === undefined) return;
+      yield part;
+    }
+  } finally {
+    const closed = opening.then((reading) => store.closeResidues(reading));
+    // Nobody waits for the end of a reading that was given up.
+    if (signal?.aborted) closed.catch(() => undefined);
+    else await closed;
   }
 }

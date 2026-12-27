@@ -5,6 +5,9 @@
 #                                holds twice with its parts interleaved), 60 a line
 #   tests/fasta/swgap/f101.fna   bases 286..855 of tests/fasta/rps/nest_p.fna (the same residues' codons)
 #   tests/fasta/swgap/f101m.fna  its reverse complement
+#   tests/fasta/swgap/f101m2n.fna  f101m2 (AC and f101m, 572 bases) and f101n (rows db.swgap.blastx.dbm2.*, line RG-KB
+#                                item 12h-mfr, 2026-12-09): each gap-start HSP is in the group -(length % 3 + 1), -3 and
+#                                -1, of another frame than its own, -1 and +1
 #   nestp, nestm                 version 4 nucleotide databases of tests/fasta/rps/nest_p.fna and nest_m.fna
 #   nestaa                       a version 4 protein database of tests/fasta/rps/nest.faa
 # With -use_sw_tback the Smith-Waterman alignment of f101 against nest starts with 95 gaps in the query's row
@@ -22,6 +25,7 @@ RPS=$LOSAT/tests/fasta/rps
 Q=$LOSAT/tests/fasta/swgap
 mkdir -p "$Q"
 python3 -I - "$RPS" "$Q" <<'PY'
+import os
 import sys
 rps, q = sys.argv[1], sys.argv[2]
 def seq(path):
@@ -35,6 +39,10 @@ bases = seq(f"{rps}/nest_p.fna")[285:855]
 write(f"{q}/f101.faa", "f101", seq(f"{rps}/nest.faa")[95:285])
 write(f"{q}/f101.fna", "f101n", bases)
 write(f"{q}/f101m.fna", "f101m", bases[::-1].translate(str.maketrans("ACGT", "TGCA")))
+write(f"{q}/f101m2.tmp", "f101m2", "AC" + bases[::-1].translate(str.maketrans("ACGT", "TGCA")))
+with open(f"{q}/f101m2n.fna", "w") as out:
+    out.write(open(f"{q}/f101m2.tmp").read() + open(f"{q}/f101.fna").read())
+os.remove(f"{q}/f101m2.tmp")
 PY
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT

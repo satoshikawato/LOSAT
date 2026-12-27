@@ -1,6 +1,6 @@
-// The lists that a button opens in the results (ui/useOpenList.ts: "Download" of the Descriptions and of the run):
-// Escape closes one and gives the focus back to its button, a press elsewhere closes it and keeps the focus where the
-// press put it, and a list that left the page listens no more.
+// The lists that a button opens in the results (ui/useOpenList.ts: "Download" of the Descriptions, of a subject in the
+// Alignments, and of the run): Escape closes one and gives the focus back to its button, a press elsewhere closes it and
+// keeps the focus where the press put it, and a list that left the page listens no more.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, shallowRef } from 'vue';
 import { useOpenList } from '../../src/ui/useOpenList';

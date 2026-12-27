@@ -92,7 +92,7 @@ fn section(
     rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
     format: u8,
 ) -> String {
-    let mut hsps = Hsps::of_translated_nucleotides();
+    let mut hsps = Hsps::of_translated_nucleotides(probe.query.0.len());
     hsps.set_query_bioseq(own);
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {
@@ -1337,7 +1337,7 @@ fn thrown(
     own: u32,
     rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
 ) -> NcbiException {
-    let mut hsps = Hsps::of_translated_nucleotides();
+    let mut hsps = Hsps::of_translated_nucleotides(probe.query.0.len());
     hsps.set_query_bioseq(own);
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {

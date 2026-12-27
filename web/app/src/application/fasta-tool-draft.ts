@@ -96,6 +96,8 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
   private readonly fastaData: FastaToolDraftDeps['data'];
   /** The file of the pasted FASTA (`input.fa`), made once for each text. */
   private pasted: { readonly text: string; readonly file: File } | undefined;
+  /** The files of the list that are being read, by key: one that is removed stops being read. */
+  private readonly reads = new Map<string, AbortController>();
 
   protected constructor(tool: ToolId, deps: FastaToolDraftDeps, initial: S) {
     const sessionFiles =
@@ -163,6 +165,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     const target = this.state.get().fastaFiles.find((entry) => entry.key === key);
     if (target === undefined) return;
     this.sessionFiles.release(this.holder('form', key));
+    this.reads.get(key)?.abort();
     this.setInput({
       fastaFiles: Object.freeze(this.state.get().fastaFiles.filter((entry) => entry.key !== key)),
       message: undefined,
@@ -407,8 +410,10 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
   }
 
   private async inflateFastaEntry(key: string, file: File): Promise<void> {
+    const stop = new AbortController();
+    this.reads.set(key, stop);
     try {
-      const ref = await this.fastaData.inflateToSessionFile(file);
+      const ref = await this.fastaData.inflateToSessionFile(file, stop.signal);
       const current = this.state.get().fastaFiles;
       const stillPresent = current.some((entry) => entry.key === key);
       if (!stillPresent) {
@@ -437,6 +442,8 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
         error: failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true as const } : {}),
       });
+    } finally {
+      if (this.reads.get(key) === stop) this.reads.delete(key);
     }
   }
 

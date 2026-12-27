@@ -1,0 +1,14 @@
+# BLASTP 2.17.0+
+# Query: KCW91004.1 q weak_unver v1 pos1
+# Database: tests/db_search/kb12c/kcp
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+KCW91004.1	KCW91004.2	2.500	120	117	0	1	120	1	120	7.08e-94	258
+# BLASTP 2.17.0+
+# Query: KCW91004.2 q weak_unver v2 pos2
+# Database: tests/db_search/kb12c/kcp
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+KCW91004.2	kcb3	100.000	200	0	0	1	200	1	200	1.01e-156	427
+KCW91004.2	KCW91004.2	2.500	120	117	0	201	320	1	120	1.08e-91	259
+# BLAST processed 2 queries

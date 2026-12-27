@@ -1,11 +1,12 @@
-// The writing of one FASTA file of hits or candidates, for Candidates (candidates.ts), its one caller, which loads this
-// module on the first Download: neither the page's first code nor the Results tab's nor the Candidates tab's carries it,
-// nor what only it uses (domain/extraction.ts plans the intervals of the records and writes the alignments' records,
-// residues.ts reads their letters with the engine's reader or blastdbcmd, export-writer.ts writes the file). What cannot
-// be written is listed with its reason (`notWritten`), and the rest is written, as it is read, so that neither a file nor
-// a long record is held whole.
+// The writing of one FASTA file of hits, for SequenceFiles (sequence-files.ts), its one caller, which loads this module on
+// the first Download: neither the page's first code nor the Results tab's carries it, nor what only it uses
+// (domain/extraction.ts plans the intervals of the records and writes the alignments, residues.ts reads the records'
+// letters with the engine's reader or, for the subjects of a search of a database, with blastdbcmd, export-writer.ts writes
+// the file). What cannot be written is listed with its reason (`notWritten`), and the rest is written, as it is read, so
+// that neither a file nor a long record is held whole.
 import type { HspRecord } from 'losat/ports';
 import { isClipped } from '../domain/coordinates';
+import { recordLabel } from '../domain/dataset';
 import {
   alignmentFasta,
   EXTRACTION_READ_RESIDUES,
@@ -15,45 +16,44 @@ import {
   type ExtractedHsp,
   type RunRef,
 } from '../domain/extraction';
-import { recordLabel } from '../domain/dataset';
 import { hspLabel } from '../domain/hsp-table';
-import {
-  ALIGNMENTS_FILE,
-  FASTA_MIME,
-  HSP_RECORD_BATCH,
-  HSP_RECORD_LETTERS,
-  noSequence,
-  NO_ALIGNED_ROWS,
-  NotWrittenList,
-  reasonsOf,
-  SEQUENCES_FILE,
-  sequencesNotWritten,
-  type AlignmentOptions,
-  type AlignmentsSummary,
-  type CandidatesDeps,
-  type CandidateSource,
-  type ExtractOptions,
-  type SequencesSummary,
-} from './candidates';
 import type { RunView } from './coordinator';
 import { writeFile } from './export-writer';
 import { openRunResidues } from './residues';
 import { unreadableResults } from './results';
+import {
+  noSequence,
+  NotWrittenList,
+  sequencesNotWritten,
+  type AlignedSource,
+  type AlignmentOptions,
+  type AlignmentsSummary,
+  type ExtractOptions,
+  type HitSource,
+  type NotWritten,
+  type SequenceFilesDeps,
+  type SequencesSummary,
+} from './sequence-files';
+
+export const FASTA_MIME = 'text/plain';
+/** The HSP records that `exportAlignments` reads together at most. */
+export const HSP_RECORD_BATCH = 1_000;
+/** The aligned letters (both rows, by the HSPs' alignment lengths) that it reads together at most, but for one longer HSP. */
+export const HSP_RECORD_LETTERS = 8 * 1024 * 1024;
 
 /**
  * Saves the letters of the HSPs' records as one FASTA file (domain/extraction.ts), in the order given; `tell` is told how
  * far it is. A failure to read saves nothing and throws.
  */
 export async function writeSequences(
-  deps: Pick<CandidatesDeps, 'residues' | 'downloader' | 'readResidueLimit'>,
-  chosen: readonly CandidateSource[],
+  deps: Pick<SequenceFilesDeps, 'residues' | 'downloader' | 'readResidueLimit'>,
   options: ExtractOptions,
   signal: AbortSignal,
   tell: (read: number, records: number) => void,
 ): Promise<SequencesSummary> {
-  const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE, form } = options;
-  const notWritten = sequencesNotWritten(chosen, role);
-  const targets = chosen
+  const { sources, role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName, form } = options;
+  const notWritten = sequencesNotWritten(sources, role);
+  const targets = sources
     .filter((source) => noSequence(source, role) === undefined)
     .map((source) => {
       const { id, length, foundAs } = source[role];
@@ -69,11 +69,12 @@ export async function writeSequences(
         await writer.bytes(block);
       }
     } finally {
+      // The engine, which the subjects of a database took, goes back to the runs in the queue.
       close();
     }
   });
   return {
-    ...{ output: 'sequences', fileName, role, candidates: chosen.length, sequences: plan.pieces.length, bytes, notWritten },
+    ...{ output: 'sequences', fileName, role, hsps: sources.length, sequences: plan.pieces.length, bytes, notWritten },
     clipped: plan.pieces
       .filter((piece) => isClipped(piece.interval))
       .map(({ interval, recordId, runNumber, round, role, position, source, hsps, recordLength, unit }) => ({
@@ -92,21 +93,20 @@ export async function writeSequences(
  * of a run whose stored results cannot be read are listed (`runs` names the run), and the other runs' are written.
  */
 export async function writeAlignments(
-  deps: Pick<CandidatesDeps, 'data' | 'downloader' | 'hspRecordBatch' | 'hspRecordLetters'>,
+  deps: Pick<SequenceFilesDeps, 'data' | 'downloader' | 'hspRecordBatch' | 'hspRecordLetters'>,
   runs: () => ReadonlyMap<string, RunView>,
-  chosen: readonly CandidateSource[],
   options: AlignmentOptions,
   signal: AbortSignal,
   tell: (read: number, records: number) => void,
 ): Promise<AlignmentsSummary> {
-  const { fileName = ALIGNMENTS_FILE } = options;
+  const { sources, fileName } = options;
   const notWritten = new NotWrittenList();
   const unreadable = new Map<string, string>();
   let alignments = 0;
   let read = 0;
   const bytes = await writeFile(deps.downloader, fileName, FASTA_MIME, async (writer) => {
-    for (const batch of batches(deps, chosen)) {
-      tell(read, chosen.length);
+    for (const batch of batches(deps, sources)) {
+      tell(read, sources.length);
       signal.throwIfAborted();
       const records = await hspRecords(deps, runs, batch, unreadable);
       signal.throwIfAborted();
@@ -117,7 +117,7 @@ export async function writeAlignments(
         const ids = { query: query.id, subject: subject.id, ...(subject.foundAs === undefined ? {} : { foundAs: subject.foundAs }) };
         const fasta = record === undefined ? undefined : alignmentFasta(runRef(source), record, ids);
         if (fasta === undefined) {
-          notWritten.add(source, record === undefined ? unreadable.get(source.run.runId)! : NO_ALIGNED_ROWS);
+          notWritten.add(source, record === undefined ? unreadable.get(source.run.runId)! : 'The HSP record has no aligned sequences.');
         } else {
           alignments++;
           await writer.bytes(fasta);
@@ -127,18 +127,18 @@ export async function writeAlignments(
     }
     if (alignments === 0) throw new Error(reasonsOf(notWritten.entries));
   });
-  return { output: 'alignments', fileName, candidates: chosen.length, alignments, bytes, notWritten: notWritten.entries };
+  return { output: 'alignments', fileName, hsps: sources.length, alignments, bytes, notWritten: notWritten.entries };
 }
 
 /** The HSPs in runs of at most the batch's records and aligned letters, in order. */
 function* batches(
-  { hspRecordBatch = HSP_RECORD_BATCH, hspRecordLetters = HSP_RECORD_LETTERS }: Pick<CandidatesDeps, 'hspRecordBatch' | 'hspRecordLetters'>,
-  sources: readonly CandidateSource[],
-): Generator<readonly CandidateSource[], void, void> {
+  { hspRecordBatch = HSP_RECORD_BATCH, hspRecordLetters = HSP_RECORD_LETTERS }: Pick<SequenceFilesDeps, 'hspRecordBatch' | 'hspRecordLetters'>,
+  sources: readonly AlignedSource[],
+): Generator<readonly AlignedSource[], void, void> {
   let first = 0;
   let letters = 0;
   for (const [i, source] of sources.entries()) {
-    const own = 2 * Number(source.row.length);
+    const own = 2 * source.alignmentLength;
     if (i > first && (i - first >= hspRecordBatch || letters + own > hspRecordLetters)) {
       yield sources.slice(first, i);
       first = i;
@@ -154,18 +154,18 @@ function* batches(
  * read goes into `unreadable` with the reason, and is not read again.
  */
 async function hspRecords(
-  deps: Pick<CandidatesDeps, 'data'>,
+  deps: Pick<SequenceFilesDeps, 'data'>,
   runs: () => ReadonlyMap<string, RunView>,
-  batch: readonly CandidateSource[],
+  batch: readonly AlignedSource[],
   unreadable: Map<string, string>,
-): Promise<ReadonlyMap<CandidateSource, HspRecord>> {
-  const byRun = new Map<string, CandidateSource[]>();
+): Promise<ReadonlyMap<AlignedSource, HspRecord>> {
+  const byRun = new Map<string, AlignedSource[]>();
   for (const source of batch) {
     const list = byRun.get(source.run.runId);
     if (list === undefined) byRun.set(source.run.runId, [source]);
     else list.push(source);
   }
-  const records = new Map<CandidateSource, HspRecord>();
+  const records = new Map<AlignedSource, HspRecord>();
   for (const [runId, list] of byRun) {
     if (unreadable.has(runId)) continue;
     try {
@@ -184,10 +184,13 @@ async function hspRecords(
   return records;
 }
 
-const runRef = ({ run }: CandidateSource): RunRef => ({ runId: run.runId, number: run.number, program: run.program, database: run.database === true });
+/** The reasons, each once, for the message of a file that has nothing to write. */
+const reasonsOf = (entries: readonly NotWritten[]): string => [...new Set(entries.map((entry) => entry.reason))].join(' ');
 
-/** The HSP record fields that extraction plans with, from the candidate's copy of them. */
-const extractedHsp = ({ id, coordinates, subject }: CandidateSource): ExtractedHsp => ({
+const runRef = ({ run }: HitSource): RunRef => ({ runId: run.runId, number: run.number, program: run.program, ...(run.database === true ? { database: true } : {}) });
+
+/** The HSP record fields that extraction plans with, from the source's copy of them. */
+const extractedHsp = ({ id, coordinates, subject }: HitSource): ExtractedHsp => ({
   ...coordinates,
   q_idx: id.qIdx,
   s_idx: subject.position,

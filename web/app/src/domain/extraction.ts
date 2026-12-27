@@ -76,17 +76,15 @@ import {
   isClipped,
   spanning,
   spanOn,
-  translates,
   withinRecord,
   type ClippedInterval,
   type Flanks,
   type HspCoordinates,
   type HspSpan,
   type Interval,
-  type Strand,
 } from './coordinates';
 import { recordLabel } from './dataset';
-import { hspLabel } from './hsp-table';
+import { hspLabel, translates, type Strand } from './hsp-table';
 import { programById, residueUnit, sequenceKind, type ResidueUnit } from './programs';
 
 /** The form of a file of sequences (see the file comment): NCBI's, or the Candidates tab's. */
@@ -133,11 +131,11 @@ export interface ShownRecord {
   readonly id: string;
   /** The length that the results show (`subjectLength`); the HSP's coordinates are within it. */
   readonly length: number;
-  /** For a subject that the run found as a query: that query's position in the run's query input (`foundQueries`). */
+  /** For a subject that the run found as a query: that query's position in the run's query input (`foundQueries`, dataset.ts). */
   readonly foundAs?: number;
 }
 
-/** Where the letters of a record are: an input of the run, or its database. */
+/** Where the letters of a record are: the run's input of this role (the query's for a subject found as a query), or its database. */
 export type ResidueSource = InputRole | 'database';
 
 /** One HSP on one of its records (query or subject). */

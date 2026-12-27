@@ -1,7 +1,9 @@
 //! The x87 80-bit extended-precision (long double) operations that NCBI's x86-64 build
 //! evaluates, in integer arithmetic: those of the serial real-number digit generator
-//! (`report::serial::real`) and of ErfC's long-double product with `expl` (`stats::spouge`;
-//! Boost (NCBI 598d8ae6 copy): c++/src/algo/blast/core/boost_erf.c:143).
+//! (`report::serial::real`), of ErfC's long-double product with `expl` (`stats::spouge`;
+//! Boost (NCBI 598d8ae6 copy): c++/src/algo/blast/core/boost_erf.c:143), of the decimal reader
+//! `NStr::StringToDoublePosix` (`ncbi_str::double`) and of the text that the SQLite 3.26.0 it
+//! links writes for a real (`real_text` of `seqdb::tax_sqlite`).
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:2479-2481
 //! NCBI reference (598d8ae6): c++/include/corelib/ncbitype.h:243
@@ -10,13 +12,13 @@
 //! section 3.)
 //!
 //! The oracle (NCBI BLAST+ 2.17.0 for x86-64 Linux, built with gcc) evaluates every long double
-//! expression of `NStr::DoubleToString_Ecvt` and of `ErfImpl` on the x87 unit: a sign, a 15-bit
-//! exponent and a 64-bit significand with an explicit integer bit, precision control "64 bits"
-//! (the Linux control word 0x037F) and round to nearest, ties to even. LOSAT must print the same
-//! digits on every platform, including those whose long double is the 64-bit double (MSVC,
-//! wasm32) or a 128-bit quad (aarch64 Linux), so the operations are modelled here with integers.
+//! expression of these four ports on the x87 unit: a sign, a 15-bit exponent and a 64-bit
+//! significand with an explicit integer bit, precision control "64 bits" (the Linux control word
+//! 0x037F) and round to nearest, ties to even. LOSAT must print the same digits on every
+//! platform, including those whose long double is the 64-bit double (MSVC, wasm32) or a 128-bit
+//! quad (aarch64 Linux), so the operations are modelled here with integers.
 //!
-//! Only the operations that the three ports perform exist. `DoubleToString_Ecvt`: exact conversion
+//! Only the operations that the four ports perform exist. `DoubleToString_Ecvt`: exact conversion
 //! from `f64` (`fld` of a double) and from `u32` (`first` stored in `t1`), multiplication rounded
 //! to 64 bits (`value` multiplied in place, `value` times `mult`, 1e8 times the difference of `t1`
 //! and `first`), the exact subtraction of `first` from `t1`, comparisons and the truncating
@@ -35,6 +37,15 @@
 //! to a double. Its products stay above 10^-640, but a mantissa of thousands of
 //! digits passes the largest 80-bit value, which the x87 unit turns into its infinity
 //! (`checked_mul`, `checked_add`).
+//! SQLite's `%!.15g` text of a real (`real_text`; SQLite 3.26.0: src/printf.c:470-570): exact
+//! conversion from `f64`, multiplication and division rounded to 64 bits (a power of ten times
+//! the scale built so far, the absolute value divided by that scale, the value multiplied in
+//! place by 1e8, 10 or 0.1), the addition of the rounding term (`checked_add`), comparisons, the
+//! truncating conversion to `unsigned int` and the exact subtraction of the digit. All its
+//! operands are finite and nonnegative, and every nonzero product stays between 2^-1074 (the least
+//! double) and about 1e400 = 2^1329 (1e100 times a scale of 1e300), above the 2^1100 of
+//! `DoubleToString_Ecvt` but far inside the x87 normal range, so no denormal, overflow or NaN case
+//! arises.
 
 use std::cmp::Ordering;
 

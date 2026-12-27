@@ -24,9 +24,17 @@ export function countsUrl(taxid: number): string {
   return `https://${COUNTS_HOST}/blast/windowmasker_files/${taxid}/${COUNTS_FILE}`;
 }
 
+/**
+ * Where a command line with `-window_masker_taxid` reads the counts, LOSAT's and NCBI BLAST+'s: this path in the folder of
+ * WINDOW_MASKER_PATH, or in the current folder where that is not set. Without the file, BLAST+ stops with "could not open".
+ */
+export function countsPath(taxid: number): string {
+  return `${taxid}/${COUNTS_FILE}`;
+}
+
 /** The name under which a search reads the counts of a taxonomy ID: the one the engine looks for. */
 export function countsName(taxid: number): string {
-  return `windowmasker/${taxid}/${COUNTS_FILE}`;
+  return `windowmasker/${countsPath(taxid)}`;
 }
 
 const INT32_MIN = -2147483648;

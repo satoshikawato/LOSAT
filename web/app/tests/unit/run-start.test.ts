@@ -16,6 +16,7 @@ import {
   DIAGNOSTICS_STREAM,
   FileReadError,
   HITS_STREAM,
+  SUBJECT_SCORES_STREAM,
   isFileReadError,
   runFilesOf,
   runOutputFailedOf,
@@ -48,8 +49,8 @@ import {
   RUN_FILES_STREAM,
   type AbiExports,
   type FileLoader,
-  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
+import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
 
 /** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
 function words(argv: string): string[] {
@@ -470,7 +471,7 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
   it('keeps the file away from every call of the shared instance, also from calls that wait with it for one opening of that instance', async () => {
     const log: string[] = [];
     const shared = fakeInstance('shared', log);
-    // The shared instance opens (or reopens after a trap) while every call waits for it (scanner.ts, `reopening`).
+    // The shared instance opens (or reopens after a trap) while every call waits for it (instance.ts, `reopening`).
     const opening = reopening(async () => {
       await pause(5);
       return shared;
@@ -1237,7 +1238,7 @@ describe("the run's archive (stream 13) on the way from the engine to the Data w
     expect(await receiver.finished).toEqual({ state: 'failed' });
     expect(chunks).toEqual([[ARCHIVE_STREAM, encode('archive')]]);
     expect(discards).toEqual([[ARCHIVE_STREAM, 'run']]);
-    for (const stream of [HITS_STREAM, DIAGNOSTICS_STREAM]) {
+    for (const stream of [HITS_STREAM, SUBJECT_SCORES_STREAM, DIAGNOSTICS_STREAM]) {
       const broken = new RunOutputReceiver(
         () => undefined,
         () => undefined,

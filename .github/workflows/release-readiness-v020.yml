@@ -612,11 +612,17 @@ jobs:
         with:
           subject-checksums: .tmp/release-readiness/provenance-subjects.txt
 
+      # The SBOM goes in as the predicate of type https://cyclonedx.org/bom, which is what `sbom-path`
+      # makes of a CycloneDX file (the same type, the file's JSON as the predicate). `sbom-path` takes a
+      # file as CycloneDX only when it has `serialNumber` (src/sbom.ts of this version), and the SBOM
+      # above has none because SOURCE_DATE_EPOCH drops it: the dispatch on 2026-12-20 (run 50636758252)
+      # stopped here with "Unsupported SBOM format".
       - name: SBOM attestation of every file in SHA256SUMS
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: .tmp/release-readiness/handoff/SHA256SUMS
-          sbom-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json
+          predicate-type: https://cyclonedx.org/bom
+          predicate-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

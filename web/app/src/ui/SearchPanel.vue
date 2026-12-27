@@ -27,6 +27,7 @@ import {
 import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 import ExampleLine from './ExampleLine.vue';
 import HelpTip from './HelpTip.vue';
@@ -106,6 +107,13 @@ const blastpTaskField = programById('blastp').sections[0]!.fields[0]!;
 const proteinAlgorithmChoices = [...BLASTP_TASK_CHOICES, 'psiblast'] as const;
 const proteinAlgorithmLabel = (choice: string): string =>
   choice === 'psiblast' ? PSIBLAST_ALGORITHM_LABEL : (blastpTaskField.choiceLabels?.[choice] ?? choice);
+const taskSelection = ref<HTMLFieldSetElement>();
+/**
+ * The Algorithm radio that switches between BLASTP and PSI-BLAST (PSI-BLAST in blastp's -task row; BLASTP, -fast or
+ * -short in psiblast's) goes as it is chosen: the fieldset draws the other program's row. The focus on it goes to the
+ * radio chosen in that row, and not to the page's body (WA2-AX-04): the arrow keys and Tab go on from there.
+ */
+useKeepFocus(taskSelection, () => taskSelection.value?.querySelector<HTMLElement>('input[name="param-task"]:checked')?.focus());
 const activeModeTab = computed(() => modeTabOf(state.value.program));
 const summaryParts = computed(() => {
   void state.value; // recompute with the draft
@@ -231,7 +239,12 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
 
     <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 
-    <fieldset v-if="taskFields.length > 0 || state.program === 'psiblast'" class="search-block" data-testid="program-selection">
+    <fieldset
+      v-if="taskFields.length > 0 || state.program === 'psiblast'"
+      ref="taskSelection"
+      class="search-block"
+      data-testid="program-selection"
+    >
       <legend>Task Selection</legend>
       <template v-if="state.program === 'psiblast'">
         <div class="param-row" data-kind="radio" data-testid="param-task-field">

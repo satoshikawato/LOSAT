@@ -1,0 +1,23 @@
+case	label	mode	db_name	db_bytes	anchor	threads	cache	ncbi_status	losat_status	ncbi_wall_s	losat_wall_s	ncbi_rss_mib	losat_rss_mib	ncbi_anon_mib	losat_anon_mib	same_output	speedup	mem_share_pct	source	build
+D1N_abr	abr_genes	megablast	db_abr_genes	157589	no	16	warm	ok	ok	0.70570	0.08240	186.3828	109.2500	127.6758	102.8672	yes	8.5643	58.6159	n0_16t_scale	6739af03d
+D1N_16s	16S	megablast	db_16s_all	15310946	no	16	warm	ok	ok	1.10800	0.32390	183.2891	135.9180	123.8672	130.1641	yes	3.4208	74.1550	n0_16t_scale	6739af03d
+D1N_silva	SILVA 144	megablast	db_silva144_nr99	569725696	no	16	warm	ok	ok	9.11720	4.99210	515.4414	127.3672	125.3789	124.9531	yes	1.8263	24.7103	n0_16t_scale	6739af03d
+D1N_rpr_warm	ref_prok	megablast	db_ref_prok_rep_genomes	26786288178	no	16	warm	ok	ok	48.57140	29.85990	25549.7695	359.2070	269.5938	341.2617	yes	1.6266	1.4059	n0_16t_scale	6739af03d
+D1N_rpr_cold	ref_prok (cold)	megablast	db_ref_prok_rep_genomes	26786288178	no	16	cold	ok	ok	87.00460	41.29480	25563.6797	352.0352	281.9102	342.3516	yes	2.1069	1.3771	n0_16t_scale	6739af03d
+D1N_cnt_warm	core_nt	megablast	db_core_nt	319405349368	no	16	warm	ok	ok	697.14325	416.20105	250471.9238	392.6230	311.6055	352.3613	yes	1.6750	0.1568	n0_16t_scale	6739af03d
+D1N_cnt_cold	core_nt (cold)	megablast	db_core_nt	319405349368	no	16	cold	ok	ok	757.41240	460.57700	250984.0000	394.3867	311.2148	369.7891	yes	1.6445	0.1571	n0_16t_scale	6739af03d
+D1P_bp_scer	S. cer. pep	blastp	db_scer_pep	6446703	no	16	warm	ok	ok	0.82640	0.22470	73.0000	20.0000	16.1445	17.2695	yes	3.6778	27.3973	n0_16t_scale	6739af03d
+D1P_bp_dmel	D. mel. pep	blastp	db_dmel_pep	29518399	no	16	warm	ok	ok	7.75420	1.57330	129.0781	38.0625	51.0898	24.7812	yes	4.9286	29.4880	n0_16t_scale	6739af03d
+D1P_bp_sprot	Swiss-Prot	blastp	db_swissprot	365853647	no	16	warm	ok	ok	28.90300	9.07060	455.7891	69.0195	86.4023	62.2461	yes	3.1864	15.1429	n0_16t_scale	6739af03d
+D1P_bp_ur50	UniRef50	blastp	db_uniref50	20168075756	no	16	warm	ok	ok	1793.01910	628.04810	13699.9453	96.4883	176.7148	88.2695	yes	2.8549	0.7043	n0_16t_scale	6739af03d
+D1P_bx_scer	S. cer. (bx)	blastx	db_scer_pep	6446703	no	16	warm	ok	ok	1.52590	0.28660	74.5234	29.0000	18.0742	25.4492	yes	5.3241	38.9139	n0_16t_scale	6739af03d
+D1P_bx_dmel	D. mel. (bx)	blastx	db_dmel_pep	29518399	no	16	warm	ok	ok	7.76080	2.17650	96.7148	34.0000	23.2969	30.5156	yes	3.5657	35.1549	n0_16t_scale	6739af03d
+D1P_bx_sprot	Swiss-Prot (bx)	blastx	db_swissprot	365853647	no	16	warm	ok	ok	44.57820	17.45580	296.8828	46.0000	31.3867	42.2227	yes	2.5538	15.4943	n0_16t_scale	6739af03d
+D1P_bx_ur50	UniRef50 (bx)	blastx	db_uniref50	20168075756	no	16	warm	ok	ok	3041.17970	1221.92720	12013.9023	97.3750	115.1758	94.1602	yes	2.4888	0.8105	n0_16t_scale	6739af03d
+D1T_tbn_ecoli	MG1655 (tbn)	tblastn	db_mg1655	1198066	no	16	warm	ok	ok	0.69710	0.05880	77.0000	19.0000	18.5703	13.9258	yes	11.8554	24.6753	n0_16t_scale	6739af03d
+D1T_tbn_dmel	D. mel. DNA (tbn)	tblastn	db_dmel_dna	36320636	no	16	warm	ok	ok	4.51140	0.59390	367.0117	138.0000	280.9727	134.2344	yes	7.5962	37.6010	n0_16t_scale	6739af03d
+D1T_tbn_drer	D. rer. DNA (tbn)	tblastn	db_drer_dna	343730432	no	16	warm	ok	ok	16.87700	4.34560	2206.1875	384.6797	1851.8242	380.1680	yes	3.8837	17.4364	n0_16t_scale	6739af03d
+D1T_tbn_hsap	GRCh38 (tbn)	tblastn	db_hsap_dna	775308556	no	16	warm	ok	ok	2111.59480	11.83730	6334.8242	1221.9688	5566.5938	1176.3516	yes	178.3848	19.2897	n0_16t_scale	6739af03d
+D1T_tbx_ecoli	MG1655 (tbx)	tblastx	db_mg1655	1198066	no	16	warm	ok	ok	7.11880	0.56010	105.4062	40.4648	49.3281	31.1875	yes	12.7099	38.3894	n0_16t_scale	6739af03d
+D1T_tbx_dmel	D. mel. DNA (tbx)	tblastx	db_dmel_dna	36320636	no	16	warm	ok	ok	100.50365	8.12275	888.7520	496.5605	805.1328	486.3008	yes	12.3731	55.8717	n0_16t_scale	6739af03d
+D1T_tbx_drer	D. rer. DNA (tbx)	tblastx	db_drer_dna	343730432	no	16	warm	stopped_44470s	ok	44469.80710	62.03720	5744.9453	2879.6797	5414.1289	2853.4727				n0_16t_scale	6739af03d

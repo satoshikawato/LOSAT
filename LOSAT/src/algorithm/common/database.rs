@@ -7047,7 +7047,7 @@ pub(crate) fn shown_holder_refusal(
 }
 
 /// The reason of `shown_holder_refusal` for a holder whose Seq-align id the scope of a query
-/// finds (`report::query_bioseq::FoundShown::finds`): NCBI's scope gives that query for the
+/// finds (`report::query_bioseq::FoundFrom::finds`): NCBI's scope gives that query for the
 /// holder's own Seq-align id, so its data loader may never load the holder, whose lines then hold
 /// nothing for the subject (NCBI writes the subject's own record in the batch of that query).
 pub(crate) const HOLDER_FOUND_BY_QUERY: &str = "where a query's scope finds that sequence's Seq-align id (NCBI's scope then gives the query for it, so its data loader may not load that sequence)";
@@ -12841,11 +12841,6 @@ impl<'a> PrefetchQueries<'a> {
             batch_found: self.batch_found,
             warning: self.warning,
         }
-    }
-
-    /// Builds NCBI's query scope at this batch's prefetch.
-    pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
-        (self.scope)()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at

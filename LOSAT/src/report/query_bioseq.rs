@@ -387,7 +387,7 @@ pub(crate) struct ScopeNotes {
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
-    /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    /// walk of all pairs ([`FoundFrom::finds`], [`FoundFrom::finds_in_batch`]).
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
     /// By the searched query of the run and the ordinal id of a reported sequence whose display
     /// id (not its Seq-align id) the scope of that query finds as a query: that query's Bioseq,
@@ -600,7 +600,8 @@ impl FoundShown {
     /// Whether the scope of some query of the run finds a query for the database sequence
     /// `ordinal` (a noted pair of any query, by either kind of id): NCBI's data loader may then
     /// not load it, so the lines of its record may not hold ids for others
-    /// (`common::database::ShownHolders::shown`).
+    /// (`common::database::ShownHolders::shown`; the tests' view of [`FoundFrom::finds`]).
+    #[cfg(test)]
     pub fn finds(&self, ordinal: u32) -> bool {
         self.finds_in(0..usize::MAX, ordinal)
     }
@@ -608,8 +609,9 @@ impl FoundShown {
     /// Whether the scope of some searched query of the run in `queries` finds a query for the
     /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
     /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
-    /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
-    #[inline(never)]
+    /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's
+    /// loads; the tests' view of [`FoundFrom::finds_in_batch`]).
+    #[cfg(test)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
         self.notes.finds_in(queries, ordinal)
     }
@@ -1545,7 +1547,7 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
-    /// `ordinal` (`FoundShown::finds`).
+    /// `ordinal`.
     pub fn finds(&self, ordinal: u32) -> bool {
         self.notes()
             .is_some_and(|notes| notes.finds_in(0..usize::MAX, ordinal))
@@ -1565,8 +1567,8 @@ impl<'a> FoundFrom<'a> {
         }
     }
 
-    /// Whether the batch's scope ([`FoundFrom::narrow`]) finds a query for `ordinal`
-    /// (`FoundShown::finds_in`).
+    /// Whether the batch's scope ([`FoundFrom::narrow`]) finds a query for
+    /// `ordinal`.
     #[inline]
     pub fn finds_in_batch(&self, ordinal: u32) -> bool {
         self.notes()

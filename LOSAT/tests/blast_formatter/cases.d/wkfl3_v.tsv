@@ -1,0 +1,6 @@
+# Rows of review 10, causes A, E, C and G (line RG-F3, ad-RG-F3-114, item FIXA, 2026-12-27): dbloc: a database location in object 1 and another in object 2, whose HSP is aligned (a database is one data source in every object); qloc: object 2's location, which no -subject Bioseq holds, is object 1's query Bioseq; dbown: a database hit whose two Seq-aligns name gb AB000021 (which the query Bioseq holds) and gb AB000021.1 (a database sequence), each HSP of its own sequence; obj1own: object 1's database location answers the first id of object 2's query Bioseq, whose other id a Seq-align names as its subject. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/r10/fixa/freeze.py.
+wkfl3_dbloc_15	-archive in/wkfl3_dbloc.asn -outfmt 15
+wkfl3_qloc_15	-archive in/wkfl3_qloc.asn -outfmt 15
+wkfl3_dbown_5	-archive in/wkfl3_dbown.asn -outfmt 5
+wkfl3_dbown_15	-archive in/wkfl3_dbown.asn -outfmt 15
+wkfl3_obj1own_15	-archive in/wkfl3_obj1own.asn -outfmt 15

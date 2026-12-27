@@ -3277,6 +3277,19 @@ fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     assert!(refuses(&[], &[3]));
     let none = SubjectFinds::default();
     assert!(none.unfollowed([0], |_| true, "BLASTN").is_none());
+    // A call of one record of the set (deltablast's round 1) refuses it alike.
+    let set = SubjectFinds {
+        finds: vec![1, 3],
+        named: vec![name.believed().unwrap().best.clone(); 2],
+        unshown: vec![3],
+        ..SubjectFinds::default()
+    };
+    for (record, refused) in [(1, false), (3, true)] {
+        let one = set.of_one(record);
+        assert_eq!(one.finds(), [0]);
+        let refusal = one.unfollowed([0], |_| false, "DELTABLAST");
+        assert_eq!(refusal.is_some(), refused);
+    }
 }
 
 /// Adds the batches `batches` (FASTA) to `scopes`: the text of the refusal that one meets.
@@ -3584,6 +3597,48 @@ fn sam_of_a_subject_record_asks_the_repeats_of_its_own_ids_alone() {
     let related = b">gi|77|gb|KCW91010.1|NMA a\nMKV\n>gi|77|gb|KCW91010.1| b\nMK\n";
     assert!(unsure(related, &[0, 1]));
     assert!(unsure(related, &[0]) && unsure(related, &[1]));
+}
+
+// Fact check RVPPNDOC C3: a record that a report before showed as a query is that query in SAM's
+// lines too, whichever query joins it by that find. Not where a query of the batch has another id
+// for which the scope keeps that query (`gi|5|gb|X.1|`, itself by the gi, which NCBI's SAM looks up
+// again by the accession).
+#[test]
+fn sam_follows_a_record_that_a_report_before_showed() {
+    use super::{KeptFind, QueryScopeSpan, QueryScopes};
+    let subject_of = |id: &str| {
+        let record = &parsed_records(format!(">{id} s\nMK\n").as_bytes())[0];
+        let ids = record.believed().expect("a parsed id");
+        crate::report::db_subject::ParsedSubject::of_record(ids, b"s")
+    };
+    let subject = subject_of("gb|KCW91010.1|");
+    let unsure = |first: &str, later: &str, told: bool| {
+        let queries = parsed_records(format!(">{first} a\nMKV\n>{later} b\nMK\n").as_bytes());
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_record_finds(true, true, false);
+        for (at, query) in queries.iter().enumerate() {
+            if at == 1 && told {
+                let find = scopes.record_find_to_keep(subject.alignment_id(), 0);
+                let find: KeptFind = find.expect("a find of a query's accession");
+                scopes.keep_finds(vec![find]);
+            }
+            (scopes.add_batch(std::slice::from_ref(query), &[false], at)).unwrap();
+        }
+        scopes.sam_unsure(&subject, &|item| queries.get(item)?.believed())
+    };
+    for (first, later) in [
+        ("gb|KCW91010.1|KCNA", "gb|KCW91010.1|"),
+        ("gi|5|gb|KCW91010.1|KCNA", "gb|KCW91010.1|"),
+        ("gi|5|gb|KCW91010.1|KCNA", "gi|5|gb|KCW91010.1|"),
+    ] {
+        assert!(!unsure(first, later, true), "{first} {later}");
+    }
+    assert!(unsure("gb|KCW91010.1|KCNA", "gi|5|gb|KCW91010.1|", true));
+    assert!(unsure(
+        "gi|5|gb|KCW91010.1|KCNA",
+        "gi|5|gb|KCW91010.1|",
+        false
+    ));
 }
 
 // Review RVPPOE E4: a repeated query is a Bioseq of its own in NCBI's scope too, which a sequence of

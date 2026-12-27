@@ -1121,3 +1121,26 @@ fn unpacked_accession_of_key_reads_the_key_of_each_unpacked_id() {
     assert_eq!(unpacked_accession_of_key(&key[..10]), None);
     assert_eq!(unpacked_accession_of_key(&[]), None);
 }
+
+// Fuzz h7 183 and d7 72 of line RG-XT item pp-names-distinct-bioseq: a query that NCBI reads as an
+// earlier one is written as that one, so that its own type is no second type of the info
+// (`emb|X.1|`, then `dbj|X.1|`); it makes the info where no Seq-id did before.
+#[test]
+fn an_unshown_type_mixes_no_info_but_makes_one() {
+    let mixed = |notes: &[(&ParsedSeqId, bool)]| {
+        let mut types = super::InfoTypes::default();
+        for &(id, shown) in notes {
+            types.note(std::slice::from_ref(id), false, shown);
+        }
+        types.mixed().is_some()
+    };
+    let (embl, ddbj, other) = (
+        &P::Embl(tx("KCW99999", Some(1), "", "")),
+        &P::Ddbj(tx("KCW99999", Some(1), "", "")),
+        &P::Genbank(tx("KCW99998", Some(1), "", "")),
+    );
+    assert!(mixed(&[(embl, true), (ddbj, true)]));
+    assert!(!mixed(&[(embl, true), (ddbj, false)]));
+    assert!(mixed(&[(embl, true), (ddbj, false), (other, true)]));
+    assert!(mixed(&[(ddbj, false), (other, true)]));
+}

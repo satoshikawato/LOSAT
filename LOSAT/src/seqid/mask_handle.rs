@@ -445,8 +445,9 @@ pub(crate) struct InfoTypes {
 
 impl InfoTypes {
     /// Notes the ids `ids` of a record; `named`: also those with a name or release, by their ids
-    /// without it.
-    pub(crate) fn note(&mut self, ids: &[ParsedSeqId], named: bool) {
+    /// without it; `shown`: whether a report may write them. The ids of a query that NCBI reads as an
+    /// earlier one are written nowhere: they only make an info that no id before made.
+    pub(crate) fn note(&mut self, ids: &[ParsedSeqId], named: bool, shown: bool) {
         for id in ids {
             let family = match named {
                 true => nameless_genbank_family(id),
@@ -456,7 +457,7 @@ impl InfoTypes {
                 continue;
             };
             let first = *self.first.entry(info).or_insert(id.alternative());
-            if first != id.alternative() && self.mixed.is_none() {
+            if shown && first != id.alternative() && self.mixed.is_none() {
                 self.mixed = Some(Box::new(id.clone()));
             }
         }

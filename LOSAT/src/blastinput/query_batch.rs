@@ -3695,7 +3695,7 @@ impl QueryScopes {
         let types = self.types.get_mut();
         let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
         for believed in subjects.into_iter().flatten() {
-            types.note(&believed.ids, false);
+            types.note(&believed.ids, false, true);
         }
         self
     }
@@ -3716,7 +3716,7 @@ impl QueryScopes {
         }
         let mut types = self.lock_types();
         for line in reported.into_iter().flat_map(|subject| subject.deflines()) {
-            types.note(&line.ids, false);
+            types.note(&line.ids, false, true);
         }
         drop(types);
         if self.handles_read {
@@ -4457,9 +4457,15 @@ impl QueryScopes {
             let named = matches!(self.query_masks, QueryMasks::Reads { .. });
             let types = self.types.get_mut();
             let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (believed, _, _) in batch_records.clone() {
+            let mut reads = counted.reads.iter().peekable();
+            for (place, (believed, _, _)) in batch_records.clone().enumerate() {
                 let ids = believed.map_or(&[][..], |believed| &believed.ids);
-                types.note(ids, named);
+                // A query of one Seq-id that repeats an earlier one is written as that one alone.
+                let read = reads.next_if(|&&(at, _)| at == place);
+                let repeats = read.is_some_and(|(_, read)| {
+                    matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
+                });
+                types.note(ids, named, !repeats);
                 if ids.len() > 1 && self.doubled.is_none() {
                     self.doubled = crate::seqid::relation::doubled_id(ids).cloned();
                 }

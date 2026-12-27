@@ -9932,7 +9932,8 @@ fn a_record_that_a_report_took_for_one_of_two_like_queries_stays_unsure() {
 
 // Review RVPPOG K1: such a record in the reports that look none up (outfmt 8, 9 and 12), where the
 // second query is a later batch's: followed only while no report shows it, those of the batches
-// before among them. Where no info has two types each query is itself, whatever the reports show.
+// before among them. Where no info has two types each query is itself, whatever the reports show, but
+// where a PSSM of the run reads the record (fact check RVPPNDOC C1).
 #[test]
 fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_types() {
     use crate::blastinput::app::Program;
@@ -9947,7 +9948,12 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         &mut |_| Ok(()),
     )
     .unwrap();
-    for (record_ids, follows) in [("gb|KCW99999.1|", true), ("emb|KCW99999.1|", false)] {
+    let (psi, none) = (SearchReads::Psiblast, SearchReads::None);
+    for (record_ids, search_reads, follows) in [
+        ("gb|KCW99999.1|", none, true),
+        ("gb|KCW99999.1|", psi, false),
+        ("emb|KCW99999.1|", none, false),
+    ] {
         let record_ids = believed(record_ids);
         let scope = IdScope::new();
         scope.add_record(&record_ids.ids, mark(b"ACGTT"), "subject");
@@ -9965,6 +9971,7 @@ fn a_record_that_no_report_looks_up_is_followed_unshown_where_an_info_has_two_ty
         let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
         let writers = FoundWriters {
             program: Program::Blastn,
+            search_reads,
             ..blastp_writers(vec![FoundWriter::Annots])
         };
         let finds = SubjectFinds::resolve(

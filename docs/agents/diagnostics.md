@@ -2940,9 +2940,8 @@ Rebuilding less:
   where `LOSAT_X_BPDIAG`'s AVX2 batch runs, not with `LOSAT_X_BPDIAG_SIMD=0` or
   without AVX2) the candidates of a lookup cell are called after the cell's last batch instead of at the end
   of each batch (`blastp/x_seed_fused.rs` `x_cell_avx2_overlap`, exactness argument in its doc comment). It is
-  the one AVX2 form for every lookup table, chosen by the cell's number of hits: 1-2 hits are tested one
-  after the other, 3-7 hits are one masked batch, 8 or more are batches of eight whose last one ends at the
-  cell's last hit and so overlaps the one before. The candidates go into a buffer (their lanes are moved to
+  the one AVX2 form for every standard lookup table (the compressed tables of blastp-fast and word sizes 5 to 7
+  have no AVX2 batches), also in psiblast and deltablast. The candidates go into a buffer (their lanes are moved to
   the front of the register, so the batch loop has no branch on them) and the closure is called for the
   buffer in order. `=0` is the off arm: the batches call their candidates at once. With
   `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=avx2-defer`, with the counts of the AVX2 batch. Measured
@@ -2956,7 +2955,7 @@ Rebuilding less:
   job), with 13-18 % fewer branch mispredicts.
 - BPMASKED (gone; no variable). It chose a masked last batch for the tables of at least
   `LOSAT_X_BPMASKEDMIN` hits per used cell; `LOSAT_X_BPDEFER`'s entry above is now the one AVX2 form for every
-  table. History, on the old form: Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
+  standard table. History, on the old form: Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
   per-round ratios, every output identical in every arm), against `dev` before the switch: stage7 Blast6_6 and
   Blast0_6 (`-subject`, about 100 hits per used cell) x0.954 and x0.941 (the cell test 7.28 -> 6.32 cycles per
   hit), 300 yeast proteins x the fly proteome (`-db`) x0.955, 567 human proteins x Species4 x0.957, WSSV x

@@ -62,15 +62,12 @@
 //! the candidates (on the workstation 60 % of the cell test's mispredicts were the per-batch "no
 //! candidate" branch, 2026-10-16). Why the outcome is the per-batch calls': the hits of one cell lie
 //! on distinct entries and a call writes only its candidate's entry (above), so the batches after a
-//! candidate neither read nor write what its call reads or writes, and the calls keep their order
+//! candidate do not change what its call reads or writes, and the calls keep their order
 //! (the batches' order, then the lanes'); a candidate's entry still holds the value its test read.
-//! Every lookup table takes one form (`x_cell_avx2_overlap`), chosen by the cell's number of hits
-//! only: eight or more go in batches of eight whose last one ends at the cell's last hit, so it may
-//! overlap the one before it (why that changes nothing: see the function); three to seven are one
-//! masked batch whose missing lanes repeat the first hit; one or two are tested one after the
-//! other, as a register costs more than it saves there. blastx's fused loop
-//! (`blastx/x_seed_diag.rs`) takes the same test with a value of LOSAT_X_BXDIAG or
-//! LOSAT_X_BXDIAGSHADOW where LOSAT_X_BXCROSS's cell test does not run.
+//! Every standard lookup table takes one form (`x_cell_avx2_overlap`), chosen by the cell's number
+//! of hits only; the compressed tables (blastp-fast, word sizes 5 to 7) have no AVX2 batches.
+//! blastx's fused loop (`blastx/x_seed_diag.rs`) takes the same test with a value of
+//! LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW where LOSAT_X_BXCROSS's cell test does not run.
 //! `LOSAT_X_BPDEFER` is a switch of the strict set: on unless it is `0`.
 //! It acts only where the AVX2 batch runs (`LOSAT_X_BPDIAG` with AVX2, not
 //! with `LOSAT_X_BPDIAG_SIMD=0`); off, the batches call their candidates at once
@@ -334,7 +331,7 @@ pub(crate) fn x_bp_defer() -> bool {
 /// which blastp's fused loop takes LOSAT_X_BPCELL128's 128-bit batches (built-in
 /// [`X_BP_MASKED_MIN`]); a table with fewer keeps the per-hit loop, which the batches' cells of one
 /// or two hits only add to (module header). `0` takes the batches for every table; a value that is
-/// not a number takes the built-in one. The AVX2 batches take every table.
+/// not a number takes the built-in one. The AVX2 batches take every standard table.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128")
@@ -1064,8 +1061,8 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
     };
     let table = &mut XDiagTable::new(diag_array, diag_mask);
     // EXPERIMENT (LOSAT_X_BPMASKEDMIN): LOSAT_X_BPCELL128's 128-bit batches only on tables with
-    // enough hits per cell; chosen before the per-hit loop's test, which the
-    // tables it gives the per-hit loop take too.
+    // enough hits per cell; chosen before the per-hit loop's test, which the tables it gives the
+    // per-hit loop take too.
     let mode = x_bp_table_mode(x_diag_mode(), lookup);
     // EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop with the branch-free two-hit test, where it
     // gives the reference's outcomes (module header).
@@ -1570,7 +1567,8 @@ thread_local! {
     static X_DEFER_BUFFER: std::cell::Cell<Vec<i32>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
-/// [`x_scan_cells_avx2`] with [`x_cell_avx2_overlap`] (LOSAT_X_BPDEFER).
+/// [`x_scan_cells_avx2`] with [`x_cell_avx2_overlap`] (LOSAT_X_BPDEFER). Never inlined: its loop
+/// stays apart from the other modes' loops.
 ///
 /// # Safety
 /// The CPU must have AVX2.
@@ -2388,7 +2386,8 @@ unsafe fn x_batch_avx2_at(
 /// before are dropped.
 ///
 /// A cell of one or two hits is tested one hit after the other, one of three to seven as one masked
-/// batch whose missing lanes repeat the first hit.
+/// batch whose missing lanes repeat the first hit: a register costs more than it saves on one or
+/// two.
 ///
 /// # Safety
 /// The CPU must have AVX2, and for `u16` hits eight values must be readable from `hits.as_ptr()`

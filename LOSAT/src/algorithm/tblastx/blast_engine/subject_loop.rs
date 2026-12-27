@@ -40,20 +40,6 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 use {super::TblastxArgs, crate::blastinput::fasta_reader::FastaRecord, std::sync::Arc};
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1475
-/// Runs `body` for the subjects `0..subjects` in their order on this thread, with one worker state
-/// made by `init`.
-fn for_each_subjects<FInit, FBody, S>(subjects: usize, init: FInit, mut body: FBody)
-where
-    FInit: FnOnce() -> WorkerState<S>,
-    FBody: FnMut(&mut WorkerState<S>, usize),
-{
-    let mut state = init();
-    for s_idx in 0..subjects {
-        body(&mut state, s_idx);
-    }
-}
-
 impl<S> WorkerState<S> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
@@ -223,7 +209,15 @@ fn x_fetch_keeps(
 
 /// What `run_subject_loop` reads.
 pub(super) struct SubjectLoop<'a, S> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) use_parallel: bool,
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) use_serial_scan_chunks: bool,
     pub(super) subjects: Subjects<'a>,
     #[cfg(all(
@@ -252,10 +246,12 @@ pub(super) struct SubjectLoop<'a, S> {
     pub(super) x_board: Option<&'a XBoard>,
 }
 
-/// Runs `process_subject` for every subject of the batch, each thread with its own worker state:
-/// on the search pool's threads when the search is parallel and has several subjects (TBXNEXT's
-/// loop, or rayon's `for_each_init` without it), otherwise on this thread in subject order. A
-/// batch started early by the batch pipe waits for the batch before it first (`wait_gate`).
+/// Runs `process_subject` for every subject of the batch in TBXNEXT's loop (`x_subject_next.rs`):
+/// each worker, with its own worker state, takes the next subject when it is free. The workers are
+/// the search pool's threads when the search is parallel and has several subjects, else this thread
+/// alone, which takes the subjects in their order. With `LOSAT_X_TBXNEXT=0` rayon's
+/// `for_each_init` hands several subjects to the pool. A batch started early by the batch pipe
+/// waits for the batch before it first (`wait_gate`).
 /// `process_subject` is `Sync + Send` because the threads of the parallel loops share it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1584 (the subject loop
@@ -266,7 +262,15 @@ where
     F: Fn(&mut WorkerState<S>, usize) + Sync + Send,
 {
     let &SubjectLoop {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
         use_parallel,
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
         use_serial_scan_chunks,
         subjects,
         #[cfg(all(
@@ -288,144 +292,61 @@ where
     } = lp;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:82-88
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1475
-    // LOSAT_X_TBXNEXT: its loop takes the subjects of a parallel search of several subjects.
-    if x_subject_next::on() {
-        crate::utils::xreach::x_reach!(
-            "LOSAT_X_TBXNEXT",
-            use_parallel && !use_serial_scan_chunks && subjects.count() > 1
-        );
-    }
-
-    #[cfg(all(feature = "parallel", target_arch = "wasm32", feature = "wasm-threads"))]
-    if use_parallel && !use_serial_scan_chunks && subjects.count() > 1 {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
-        // The threads' subjects go to the collector the subject loop keeps (`SubjectEmit::emit`;
-        // no writer thread on this target), which takes them in OID order.
-        if x_subject_next::on() {
-            // EXPERIMENT (LOSAT_X_TBXNEXT): as in native builds below, each thread of the pool
-            // takes the next subject when it is free, with one worker state per thread made when
-            // it takes its first subject (tblastx/x_subject_next.rs). Same `process_subject`.
-            parallel_pool.install(|| {
-                x_subject_next::for_each_subject(
-                    subjects.count(),
-                    &|| WorkerState::new(None, offset_pairs_len, x_worker_diag_cells, window, sc),
-                    &process_subject,
-                    None,
-                );
-            });
-        } else {
-            parallel_pool.install(|| {
-                (0..subjects.count()).into_par_iter().for_each_init(
-                    || WorkerState::new(None, offset_pairs_len, x_worker_diag_cells, window, sc),
-                    process_subject,
-                );
-            });
-        }
-    } else {
-        for_each_subjects(
-            subjects.count(),
-            || {
-                WorkerState::new(
-                    tx_opt.clone(),
-                    offset_pairs_len,
-                    x_worker_diag_cells,
-                    window,
-                    sc,
-                )
-            },
-            &process_subject,
-        );
-    }
-
-    // EXPERIMENT (LOSAT_X_TBXBOARD): a thread of the subject loop without a subject helps with the
-    // batch's units (tblastx/x_work_board.rs `XBoard::help`).
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    let x_board_help = x_board_batch.as_ref().map(|(board, batch)| {
-        move |stopped: &std::sync::atomic::AtomicBool| {
-            board.help(batch, stopped);
-            // Every unit of the batch has been taken: the next batch may build its tables. A batch
-            // without the unit path has no units; its next batch starts at its seed-stage end.
-            if let Some(seed_end) = x_seed_end.filter(|_| x_board_unit_path) {
-                seed_end.units_taken();
-            }
-        }
-    });
+    // Each NCBI thread sets up its own state before its iterations of the subject loop; `tx_opt` is
+    // `None` in a build without a writer thread, whose loop keeps the collector.
+    let worker = || {
+        WorkerState::new(
+            tx_opt.clone(),
+            offset_pairs_len,
+            x_worker_diag_cells,
+            window,
+            sc,
+        )
+    };
     // EXPERIMENT (LOSAT_X_TBXBOARD): a batch started early waits here, after its tables, until the
     // batch before has ended its seed stage (tblastx/x_batch_pipe.rs `XGateView`).
     if let Some(seed_end) = x_seed_end {
         seed_end.wait_gate(x_board);
     }
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    if use_parallel && !use_serial_scan_chunks && subjects.count() > 1 && x_subject_next::on() {
-        // EXPERIMENT (LOSAT_X_TBXNEXT): each thread of the pool takes the next subject when it is
-        // free, with one worker state per thread, made by the same initializer as below when the
-        // thread takes its first subject (tblastx/x_subject_next.rs). Same `process_subject`.
-        parallel_pool.install(|| {
-            x_subject_next::for_each_subject(
-                subjects.count(),
-                &|| {
-                    WorkerState::new(
-                        tx_opt.clone(),
-                        offset_pairs_len,
-                        x_worker_diag_cells,
-                        window,
-                        sc,
-                    )
-                },
-                &process_subject,
-                x_board_help
-                    .as_ref()
-                    .map(|help| help as &(dyn Fn(&std::sync::atomic::AtomicBool) + Sync)),
-            );
-        });
-    } else if use_parallel && !use_serial_scan_chunks && subjects.count() > 1 {
-        parallel_pool.install(|| {
-            (0..subjects.count()).into_par_iter().for_each_init(
-                || {
-                    WorkerState::new(
-                        tx_opt.clone(),
-                        offset_pairs_len,
-                        x_worker_diag_cells,
-                        window,
-                        sc,
-                    )
-                },
-                process_subject,
-            );
-        });
-    } else {
-        for_each_subjects(
-            subjects.count(),
-            || {
-                WorkerState::new(
-                    tx_opt.clone(),
-                    offset_pairs_len,
-                    x_worker_diag_cells,
-                    window,
-                    sc,
-                )
-            },
-            &process_subject,
-        );
-    }
-
-    #[cfg(any(
-        not(feature = "parallel"),
-        all(target_arch = "wasm32", not(feature = "wasm-threads"))
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    {
-        for_each_subjects(
-            subjects.count(),
-            || {
-                WorkerState::new(
-                    tx_opt.clone(),
-                    offset_pairs_len,
-                    x_worker_diag_cells,
-                    window,
-                    sc,
-                )
-            },
-            &process_subject,
-        );
+    if use_parallel && !use_serial_scan_chunks && subjects.count() > 1 {
+        if !x_subject_next::on() {
+            parallel_pool.install(|| {
+                (0..subjects.count())
+                    .into_par_iter()
+                    .for_each_init(worker, process_subject);
+            });
+            return;
+        }
+        // EXPERIMENT (LOSAT_X_TBXBOARD): a thread of the subject loop without a subject helps with
+        // the batch's units (tblastx/x_work_board.rs `XBoard::help`).
+        #[cfg(not(target_arch = "wasm32"))]
+        let x_board_help = x_board_batch.as_ref().map(|(board, batch)| {
+            move |stopped: &std::sync::atomic::AtomicBool| {
+                board.help(batch, stopped);
+                // Every unit of the batch has been taken: the next batch may build its tables. A
+                // batch without the unit path has no units; its next batch starts at its
+                // seed-stage end.
+                if let Some(seed_end) = x_seed_end.filter(|_| x_board_unit_path) {
+                    seed_end.units_taken();
+                }
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let help = x_board_help
+            .as_ref()
+            .map(|help| help as &(dyn Fn(&std::sync::atomic::AtomicBool) + Sync));
+        #[cfg(target_arch = "wasm32")]
+        let help = None;
+        parallel_pool.install(|| {
+            x_subject_next::for_each_subject(subjects.count(), &worker, &process_subject, help);
+        });
+        return;
     }
+    // One worker. A batch of one subject may be on a thread of the pool (the batch pipe): its units
+    // bring their own helpers, so the pool's threads are not called here.
+    x_subject_next::on_this_thread(subjects.count(), &worker, &process_subject);
 }

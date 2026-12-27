@@ -254,6 +254,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         subject_placements: seq_range::Placements::default(),
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         xml2_carries: &carries,
         scope_next: None,
         record_hits: &record_hits,

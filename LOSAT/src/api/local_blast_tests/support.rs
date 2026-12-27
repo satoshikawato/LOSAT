@@ -732,6 +732,7 @@ fn search_group(
         query_end,
         subject,
         id_scope,
+        ..
     } = crate::api::input::read_search_inputs(
         program,
         &command,

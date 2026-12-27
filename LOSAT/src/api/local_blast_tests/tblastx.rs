@@ -828,15 +828,45 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
-// The refusals of outfmt 0 to 4 that TBLASTX's writers make before any format of a `-db` call is
-// written (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
-// RV2H-1 A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as
-// the record lcl|kcd8 that `-query_loc` skips (rows db.x73.tx.disp.skip.ql.*;
-// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
-// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+// The refusals of outfmt 0 to 4 that TBLASTX's writers make for a `-db` call
+// (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): a query whose own record is a reported database sequence, whose query-anchored section's
+// merge NCBI BLAST+ 2.17.0 ends with an exception, which LOSAT writes too (rows
+// db.x73.tbx.own_lcl.mp2d.*), fails outfmt 1 and 3 alone, and outfmt 0 and 6 write it. The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's
+// scope finds as the record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title
+// (rows db.x73.tx.disp.skip.ql.*), so no format refuses. The other formats of a call write as
+// their command lines alone (LOSAT Web's outfmt 0 beside the argv's 6), in the engine's own call
+// and in the library's, which gives a format that ends part-way its run alone.
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
-    let argv = [
+    let own = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qnn_own_lcl_2.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+            ("6", false),
+            ("5", false),
+        ],
+    );
+    let skipped = [
         "losat",
         "tblastx",
         "-db",
@@ -849,7 +879,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-query_loc",
         "41-400",
     ];
-    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
 // A plus-strand HSP of a sequence that NCBI's scope finds as a query, which straddles the found
@@ -1061,7 +1091,9 @@ fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() 
 // the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
 // item D-59-3, review 6 open point; `assert_hit_records_as_table`). The moved pair's records read
 // the found query at the searched coordinates, 12 letters before the table's, and counted their
-// identities there (`report::set_found_rows`, before `found_rows_at_records`).
+// identities there (`report::set_found_rows`, before `found_rows_at_records`). Since review rvM70
+// L1 the rows themselves read the found query at the record coordinates (`report::PairwiseRows::
+// hit`, the one producer for the reports and these records); nothing overwrites them after.
 #[test]
 fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
     super::support::assert_hit_records_as_table(
@@ -1073,4 +1105,85 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "tests/db_search/x76/kcn.fa",
         "13-300",
     );
+}
+
+// Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):
+// the caller's hit records of a `-subject` record that NCBI's scope finds as the query show the
+// subject frame that the custom tabular report of the same call writes (`sframe`: in the found
+// query's Bioseq, whose length the frame of a minus-strand row reads), as a database sequence's
+// found pair does; before the merge the records' frame read the `-subject` record's own length.
+// With and without `-subject_loc`. The found queries are 961 and 962 letters long and the
+// records 360 (288 searched under `-subject_loc`), so a minus-strand row's frame in the found
+// query differs from the one in the record (review rv70f LOW-1; NCBI BLAST+ 2.17.0's `sframe` of
+// these runs is the found query's, probed on the local oracle); the rows of the found pairs show
+// the query's Seq-id as `sseqid`.
+#[test]
+fn the_hit_records_of_a_found_subject_show_the_tables_subject_frame() {
+    const FIELDS: &str = "6 qseqid sseqid sstart send sframe";
+    const RECORD_LENGTH: usize = 360;
+    for query in [
+        "tests/db_search/x76/qnn_weak_name_2l.fna",
+        "tests/db_search/x76/qnn_weak_unver_2l.fna",
+    ] {
+        for loc in [None, Some("13-300")] {
+            let mut argv = vec![
+                "losat",
+                "tblastx",
+                "-query",
+                query,
+                "-subject",
+                "tests/db_search/x76/kcn.fa",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ];
+            argv.extend(loc.map(|loc| ["-subject_loc", loc]).into_iter().flatten());
+            let super::support::Called {
+                result,
+                sinks,
+                hit_records: records,
+                ..
+            } = super::support::search_called(&argv, &[(FIELDS, false)], true, None, None);
+            assert_eq!(result, Ok(()), "{argv:?}");
+            let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+            let found_minus: Vec<(usize, i32)> = table
+                .lines()
+                .filter_map(|row| {
+                    let cells: Vec<&str> = row.split('\t').collect();
+                    let frame: i32 = cells[4].parse().expect("sframe");
+                    let high = cells[2]
+                        .parse::<usize>()
+                        .expect("sstart")
+                        .max(cells[3].parse().expect("send"));
+                    (cells[0] == cells[1] && frame < 0).then_some((high, frame))
+                })
+                .collect();
+            assert!(
+                !found_minus.is_empty(),
+                "{argv:?}: no minus-strand row of the found pair"
+            );
+            for (high, frame) in found_minus {
+                let in_record =
+                    crate::blastinput::seq_range::record_frame(false, high - 1, RECORD_LENGTH);
+                assert_ne!(frame, in_record, "{argv:?}: high end {high}");
+            }
+            let mut rows: Vec<String> = table
+                .lines()
+                .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())
+                .collect();
+            let mut shown: Vec<String> = records
+                .iter()
+                .map(|record| {
+                    let frame = record
+                        .shown_subject_frame()
+                        .expect("a translated subject row");
+                    format!("{}\t{}\t{frame}", record.hit.s_start, record.hit.s_end)
+                })
+                .collect();
+            assert!(!rows.is_empty(), "{argv:?}: no rows");
+            rows.sort();
+            shown.sort();
+            assert_eq!(shown, rows, "{argv:?}");
+        }
+    }
 }

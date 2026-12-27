@@ -49,7 +49,8 @@ use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
 use crate::report::defline::BioseqTitles;
-use crate::report::query_anchored::aln_vec::AlnMap;
+use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
+use crate::report::query_anchored::{display_reads, DisplayRead, GroupEnd};
 use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -645,6 +646,9 @@ pub(super) struct QueryEntry<'r> {
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
+    /// Whether a query Bioseq's `Seq-inst.mol` is `aa` (`found_protein`), read once with
+    /// `nucleotide` (`QueryEntry::new`); false for a query that is no Bioseq of the request.
+    bioseq_aa: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
     /// pairwise report's `Query=` text.
     pub(super) title: Vec<u8>,
@@ -695,16 +699,33 @@ impl<'r> QueryEntry<'r> {
         self.nucleotide
     }
 
+    // NCBI reference (598d8ae6): c++/include/objmgr/bioseq_handle.hpp:860-863
+    // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
+    /// Whether the Bioseq that NCBI's scope finds for the query is a protein (`IsProtein`: its
+    /// molecule is `aa`), the one owner of the query's molecule in the rows that read it
+    /// (`CAlnMixSeq::m_IsAA`, as a query row and as a subject, `SubjectSource::found_protein`):
+    /// a query Bioseq's `Seq-inst.mol`, else the sequence's kind (`nucleotide`; a location's
+    /// database sequence has the database's type, which can be of another kind than the program's
+    /// query, line RG item X7-3).
+    pub(super) fn found_protein(&self) -> bool {
+        match self.sequence {
+            QuerySequence::Bioseq(_) => self.bioseq_aa,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => !self.nucleotide,
+        }
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
         let shown = replaced_ids(bioseq.ids(), bioseq.title().unwrap_or_default(), believe);
+        let molecule = bioseq.molecule();
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
             located_ids: Vec::new(),
             ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
             length: bioseq.length().unwrap_or(0),
-            nucleotide: !bioseq_protein(bioseq),
+            nucleotide: !molecule_protein(molecule),
+            bioseq_aa: molecule == crate::report::archive::read::queries::MOL_AA,
             title: acknowledged_title(bioseq, believe),
             loaded: None,
             location: None,
@@ -784,6 +805,7 @@ impl<'r> QueryEntry<'r> {
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
             nucleotide: unheld_id_nucleotide(database),
+            bioseq_aa: false,
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
@@ -2749,8 +2771,7 @@ impl SubjectSource {
     /// molecule is `aa`, so not for `other` or none), the one owner of a subject row's molecule
     /// in the reports that read it (`CAlnMixSeq::m_IsAA`): a database's sequence type, a
     /// `-subject` Bioseq's (`subjects`) or a query Bioseq's (`queries`) `Seq-inst.mol`, which can
-    /// be of another kind than the program's subjects. A query given as a location keeps its
-    /// sequence's kind (`QueryEntry::nucleotide`).
+    /// be of another kind than the program's subjects (a query's: `QueryEntry::found_protein`).
     pub(super) fn found_protein(
         &self,
         subjects: &[Bioseq<'_>],
@@ -2764,7 +2785,7 @@ impl SubjectSource {
                 db.expect("a database subject").seqtype() == SeqType::Protein
             }
             SubjectSource::Bioseq(at) => aa(subjects[at]),
-            SubjectSource::Query(at) => queries[at].bioseq().map_or(!queries[at].nucleotide, aa),
+            SubjectSource::Query(at) => queries[at].found_protein(),
             // No Bioseq for the scope to find; left out of the sections (`section_hsps`).
             SubjectSource::NoBioseq(_) => false,
         }
@@ -3812,8 +3833,13 @@ fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) 
 /// formatter takes the residue type of each subject from its scope (`GetSequenceType`), not of
 /// the search's program, which is the first object's in an archive of several programs.
 pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+    molecule_protein(bioseq.molecule())
+}
+
+/// Whether a `Seq-inst.mol` value is no nucleotide molecule's (`bioseq_protein`).
+fn molecule_protein(molecule: i64) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
-    !matches!(bioseq.molecule(), 1 | 2 | 4)
+    !matches!(molecule, 1 | 2 | 4)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
@@ -5055,6 +5081,7 @@ fn database_query<'r>(
         ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
         length,
         nucleotide: !protein,
+        bioseq_aa: false,
         title: acknowledged_text(&defline.ids, [title], believe),
         loaded: Some(subject.clone()),
         location: None,
@@ -5847,7 +5874,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
 /// `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
 /// (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and the -1
 /// sentinel narrows to NCBI's 4294967295. The one narrowing of the reads of `RowVectors` and of
-/// `LetterCache::read_map_rows`.
+/// `LetterCache::display_end`.
 fn read_seq_pos(
     vector: &mut RowVector<'_, '_>,
     from: u64,
@@ -6344,16 +6371,46 @@ fn letter_end_in(formats: FormatsName, error: RenderError, what: &str) -> Letter
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
-/// The sequence map of a Bioseq of the request that a report reads whole (the pairwise report's
-/// rows and query-anchored sequences, `pairwise`), after a read of all its letters on the plus
-/// strand (`RowVector::read`): the map's or the read's throw ends the run (`LetterEnd`), so that
-/// `SeqMap::letters` gives every letter after it. `what` names the Bioseq in a refusal. A Bioseq
-/// that declares 4294967295 letters, whose length NCBI takes from its map where a map is made
-/// (`MadeMaps::map_length`), is refused.
+/// The sequence map of a Bioseq of the request that a report reads whole (the SAM report's rows,
+/// `read_bioseq`), after a read of all its letters on the plus strand (`RowVector::read`): the
+/// map's or the read's throw ends the run (`LetterEnd`), so that `SeqMap::letters` gives every
+/// letter after it. `what` names the Bioseq in a refusal. A Bioseq that declares 4294967295
+/// letters, whose length NCBI takes from its map where a map is made (`MadeMaps::map_length`), is
+/// refused.
 pub(super) fn read_bioseq_map<'r>(
     bioseq: Bioseq<'r>,
     what: &str,
 ) -> std::result::Result<SeqMap<'r>, LetterEnd> {
+    let (map, read) = bioseq_whole_read(bioseq, what)?;
+    read.map(|()| map)
+}
+
+/// Whether a Bioseq of the request reads whole (`read_bioseq_map`'s read), for a report whose
+/// display reads only some of its letters (the pairwise report's rows and query-anchored
+/// sequences, `pairwise::validate_object_hits`): `false` where its map's constructor or the read
+/// throws NCBI's exception, or where the read is LOSAT's refusal (a packed Seq-data that ends
+/// inside its last byte before the Bioseq's length, whose read past the data only a fill that
+/// reaches that byte makes), so that the display's own reads decide (`LetterCache::display_end`:
+/// the throw of one is NCBI's exception there, the refusal of one ends the run). LOSAT's refusal
+/// of the Bioseq itself (its map's, or of its 4294967295 letters) ends the run.
+pub(super) fn bioseq_reads_whole(bioseq: Bioseq<'_>, what: &str) -> Result<bool> {
+    match bioseq_whole_read(bioseq, what) {
+        Ok((_, Ok(()))) => Ok(true),
+        Ok((_, Err(_))) | Err(LetterEnd::Exception(_)) => Ok(false),
+        Err(LetterEnd::Refusal(error)) => Err(error),
+    }
+}
+
+/// The sequence map of a Bioseq of the request and the end of the read of all its letters on the
+/// plus strand (`RowVector::read`, `read_bioseq_map`, `bioseq_reads_whole`), or the end of the
+/// map's constructor (`LetterEnd`; a Bioseq that declares 4294967295 letters is refused).
+/// (Inlined into both: the map stays where its caller keeps or drops it, not moved out through
+/// the pair.)
+#[inline(always)]
+fn bioseq_whole_read<'r>(
+    bioseq: Bioseq<'r>,
+    what: &str,
+) -> std::result::Result<(SeqMap<'r>, std::result::Result<(), LetterEnd>), LetterEnd> {
     // (The pairwise report's read: its refusals name the pairwise formats.)
     let formats = super::refusals::PAIRWISE_FORMATS;
     if bioseq.length() == Some(i64::from(u32::MAX)) {
@@ -6365,12 +6422,12 @@ pub(super) fn read_bioseq_map<'r>(
     let end = |error| letter_end_in(formats, error, what);
     let map = SeqMap::of(bioseq).map_err(end)?;
     let length = map.length().map_err(end)?;
-    if length > 0 {
-        RowVector::new(&map, true)
-            .read(0, length - 1)
-            .map_err(end)?;
-    }
-    Ok(map)
+    let read = if length > 0 {
+        RowVector::new(&map, true).read(0, length - 1).map_err(end)
+    } else {
+        Ok(())
+    };
+    Ok((map, read))
 }
 
 /// The letters of a Bioseq of the request whole, plus strand, as `CAlnVec`'s vector reads them
@@ -6476,37 +6533,91 @@ impl<'r> LetterCache<'r> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
-    /// The reads of the letters of every row of the alignment `aln` that the display's
-    /// `x_PrepareRowData` makes (`GetWholeAlnSeqString` of row 0, then of each next row,
-    /// `AlnMap::seq_string_reads`: none of an insertion where `aln` has an anchor, as in the
-    /// anchored query-anchored views), the Bioseq of the request of row `row` being `key(row)` (none
-    /// for a database sequence or a query location: no read throws there): each row reads
-    /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
-    /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's
-    /// exception at the row (`LetterEnd::Exception`). One owner of the reads of a display that
-    /// NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
-    /// (`pairwise::rows_unread`).
-    pub(super) fn read_map_rows(
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
+    /// Where the display of the alignment `aln` ends at a read of its rows' letters that throws,
+    /// which NCBI's `catch` takes (`GroupEnd`; `None`: no read throws): the display's reads in
+    /// its order (`query_anchored::display_reads`: `x_PrepareRowData`'s `GetWholeAlnSeqString`
+    /// of each row, before the display writes anything of the alignment; with the anchored
+    /// views' line length `line_length`, the insertions' reads of each block of lines,
+    /// `x_DoFills`), the Bioseq of the request of row `row` being `key(row)` (none for a
+    /// database sequence or a query location: no read throws there). `database(row, (from, to))`
+    /// makes each read of such a row's letters, whose failure is LOSAT's error: a row after the
+    /// read that throws is never read. Each row reads through its
+    /// own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its Bioseq's sequence
+    /// map and kept for all the row's reads, as the `CAlnVec` keeps it, so that the throw of the
+    /// map's constructor or of a read is NCBI's exception at the row (`LetterEnd::Exception`); a
+    /// row that reads none of its letters makes no vector (nor its map). Each read of a row of
+    /// width 3 is translated (`GetSeqString`'s `TranslateNAToAA`, `aln_vec::translation`, with
+    /// `codes`: the query's for row 0, the database's after), whose throw ends the display there
+    /// too, before any later read (one that LOSAT refuses is not made then). One owner of the
+    /// reads of a display that NCBI's `catch` skips: outfmt 0's per-HSP `try` writes `Sequence
+    /// with id <id> no longer exists in database...alignment skipped` in place of the HSP
+    /// (`PairwiseEdge::NullbSkipTranslate`, `DisplayEnds`), a query-anchored section's per-group
+    /// `try` writes the group's heading alone, or its lines before the one whose insertion's read
+    /// throws (`query_anchored::group_ends`). Asked where a Bioseq of the display does not read
+    /// whole (`pairwise::validate_object_hits`); where no read throws, the writer reads the
+    /// letters these reads hold (`SeqMap::letters`: outfmt 0's `RowSource::Map`, the
+    /// query-anchored views' `HeldLetters`), and up to the read that throws where one does. A read
+    /// that LOSAT refuses is the error.
+    pub(super) fn display_end(
         &self,
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
         key: impl Fn(usize) -> Option<BioseqKey>,
-    ) -> std::result::Result<(), LetterEnd> {
-        for row in 0..aln.num_rows() {
-            let Some(key) = key(row) else {
-                continue;
+        mut database: impl FnMut(usize, (u64, u64)) -> Result<()>,
+        line_length: Option<usize>,
+        codes: &GeneticCodes,
+    ) -> Result<Option<GroupEnd>> {
+        let num_rows = aln.num_rows();
+        let maps: Vec<OnceCell<SeqMap<'r>>> = (0..num_rows).map(|_| OnceCell::new()).collect();
+        let mut vectors: Vec<Option<RowVector<'_, 'r>>> = (0..num_rows).map(|_| None).collect();
+        // `Ok(None)`: NCBI's exception, which the display's `catch` takes; `Err`: LOSAT's refusal.
+        let thrown = |end: LetterEnd| match end {
+            LetterEnd::Exception(_) => Ok(None),
+            LetterEnd::Refusal(error) => Err(error),
+        };
+        display_reads(aln, line_length, |read| -> Result<Option<usize>> {
+            let (DisplayRead::Prepare { row, from, to } | DisplayRead::Insert { row, from, to }) =
+                read;
+            let plus = aln.is_positive_strand(row);
+            let size = match key(row) {
+                None => None,
+                Some(key) => {
+                    let end = |error| letter_end_in(self.formats, error, key.what());
+                    let vector = match &mut vectors[row] {
+                        Some(vector) => vector,
+                        vector @ None => {
+                            let map = match maps[row].get() {
+                                Some(map) => map,
+                                None => match SeqMap::of(key.bioseq(scope)) {
+                                    Ok(map) => maps[row].get_or_init(|| map),
+                                    Err(error) => return thrown(end(error)),
+                                },
+                            };
+                            vector.insert(RowVector::new(map, plus))
+                        }
+                    };
+                    if let Err(error) = read_seq_pos(vector, from, to) {
+                        return thrown(end(error));
+                    }
+                    vector.size().map(u64::from)
+                }
             };
-            // A row that reads none of its letters makes no vector (nor its map).
-            if aln.seq_string_reads(row, |_, _| Err(())).is_ok() {
-                continue;
+            let range = letter_range(row, plus, from, to, || size);
+            if let (None, Some(range)) = (key(row), range) {
+                database(row, range)?;
             }
-            let end = |error| letter_end_in(self.formats, error, key.what());
-            let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
-            let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
-            aln.seq_string_reads(row, |from, to| read_seq_pos(&mut vector, from, to))
-                .map_err(end)?;
-        }
-        Ok(())
+            let letters = range.map_or(0, |(from, to)| {
+                usize::try_from(to.wrapping_sub(from).wrapping_add(1)).unwrap_or(usize::MAX)
+            });
+            if aln.width(row) != 3 {
+                return Ok(Some(letters));
+            }
+            Ok(translation(letters, || codes.display(usize::from(row > 0)))
+                .ok()
+                .map(|(amino_acids, _)| amino_acids))
+        })
     }
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the

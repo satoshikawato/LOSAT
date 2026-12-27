@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use super::local_blast::{
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
-    ReportOutputs, ReportedSubject,
+    PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
@@ -537,7 +537,7 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.shared += 1;
         self.observer.phi_occurrences(occurrences);
     }
@@ -682,7 +682,7 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         if self.after_given() {
             self.observer.phi_occurrences(occurrences);
         }
@@ -769,6 +769,7 @@ impl NotedSink<'_, '_> {
 }
 
 impl Write for NotedSink<'_, '_> {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let result = self.inner.write(buf);
         self.noted(result)
@@ -1900,7 +1901,7 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.observer.phi_occurrences(occurrences);
     }
 
@@ -2155,13 +2156,53 @@ impl<W: Write> CountingWriter<W> {
     pub fn into_inner(self) -> W {
         self.inner
     }
+
+    /// The rest of `write_all` of `buf` after its first write gave `first`: written until the
+    /// inner writer took every byte, again after `Interrupted`; an error, or a write that takes
+    /// nothing (`WriteZero`), ends it.
+    #[cold]
+    #[inline(never)]
+    fn write_rest(&mut self, buf: &[u8], first: io::Result<usize>) -> io::Result<()> {
+        let (mut rest, mut written) = (buf, first);
+        loop {
+            match written {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "failed to write whole buffer",
+                    ))
+                }
+                Ok(accepted) => rest = &rest[accepted..],
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+            if rest.is_empty() {
+                return Ok(());
+            }
+            written = self.write(rest);
+        }
+    }
 }
 
 impl<W: Write> Write for CountingWriter<W> {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let accepted = self.inner.write(buf)?;
         self.written += accepted as u64;
         Ok(accepted)
+    }
+
+    /// The trait's `write_all`, whose first write, which mostly takes `buf` whole, is made here: a
+    /// write of a report's piece is then one call of the inner writer, not two loops over it. The
+    /// count stays that of the bytes that the inner writer accepted, also where a write fails.
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        match self.write(buf) {
+            Ok(accepted) if accepted == buf.len() => Ok(()),
+            first => self.write_rest(buf, first),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

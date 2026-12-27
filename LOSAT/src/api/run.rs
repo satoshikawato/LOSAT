@@ -17,12 +17,13 @@ use std::sync::Arc;
 use super::alone::{self, SpanCalls};
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_subject_id_families, is_protein, Inputs, Role};
+use super::input::{check_subject_id_families, is_protein, report_id, Inputs, ReadOptions, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
-    FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
+    FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence, PostsFirst, ReportOutputs,
+    ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -95,7 +96,11 @@ pub struct HspRecord {
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because its interval starts past its end
-    /// keeps its place).
+    /// keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query whose result
+    /// holds the HSP, as NCBI's reports name it: the first record of the query's batch, where
+    /// records without residues before the query join its batch (NCBI's `Query=` of a record
+    /// without residues, `Length=0`, heads the results of the next query's search); `query_id`
+    /// and `query_length` are that record's, and `rank` counts its HSPs.
     pub q_idx: usize,
     /// 0-based index of the subject record in the inputs; for a database
     /// (`Inputs::database`), the sequence's OID (the `n` of `gnl|BL_ORD_ID|n`).
@@ -116,11 +121,12 @@ pub struct HspRecord {
     /// reports, also those that are not UTF-8 ([`Id`]). Cloning is cheap; it does not copy the
     /// bytes.
     pub query_id: Id,
-    /// The subject's id (`saccver`), by the same rules; for a database, the `saccver` of the
-    /// sequence. Where NCBI writes no `saccver` for the subject (its lookup fails: a title whose
-    /// encoding it cannot tell, or `-parse_deflines` ids that LOSAT refuses), the id by the
-    /// query's rules; for a database sequence, the first word of its title. Cloning is cheap; it
-    /// does not copy the bytes.
+    /// The subject's id (`saccver`), by the same rules, but a protein subject whose definition line
+    /// is empty (no title and, with `-parse_deflines`, no id) is `unnamed`, the first word of the
+    /// title that NCBI makes for it; for a database, the `saccver` of the sequence. Where NCBI
+    /// writes no `saccver` for the subject (its lookup fails: a title whose encoding it cannot tell,
+    /// or `-parse_deflines` ids that LOSAT refuses), the id by the query's rules; for a database
+    /// sequence, the first word of its title. Cloning is cheap; it does not copy the bytes.
     pub subject_id: Id,
     /// The raw alignment score (`score`).
     pub raw_score: i32,
@@ -216,7 +222,9 @@ impl HspRecord {
 /// follow from them and the raw scores, so they say what an E-value of this search means. Where
 /// `run_collect`'s outfmt 5 and formats of one query batch's scope read the queries apart, they
 /// are the statistics of the latter formats' search, whose HSP records they come with, and
-/// outfmt 5 may show others.
+/// outfmt 5 may show others. In psiblast's PHI-BLAST round, the HSPs of a query that is searched
+/// with records without residues before it are under the first of these (`HspRecord::q_idx`),
+/// which has no statistics: those of their search are the searched query's, which has no HSPs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct QueryStats {
@@ -498,7 +506,7 @@ impl FormatObserver for RangeRecorder {
         self.parts.pssm_query(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts.phi_occurrences(occurrences);
     }
 }
@@ -1012,9 +1020,11 @@ fn psiblast_args(
 /// The refusals of a call's records before its searches, which the formats `numbers` (the
 /// `-outfmt` numbers of the call) decide: the one check of every search of read records (`run`,
 /// `run_to_file`, `run_collect` through `searches`, and `run_batches`, whose batches write the
-/// tabular format). Records read without their ids for a search with `-parse_deflines` are refused
-/// (the reports would show the local ids of a search without the option), and so is what the
-/// command line's reader of those formats refuses as it reads it, which the reader of
+/// tabular format). Records that carry the options of their reading (`InputRecords`) are refused
+/// first where those differ from the search's (`ReadOptions::refusal`, `Error::Argv`): the
+/// query's, then the subject's. Records read without their ids for a search with `-parse_deflines`
+/// are refused (the reports would show the local ids of a search without the option), and so is
+/// what the command line's reader of those formats refuses as it reads it, which the reader of
 /// `read_inputs` leaves to the search, not knowing the formats: two subject records of one weak id
 /// family of a search that writes a format other than the archive (`check_subject_id_families`,
 /// `Error::Search`).
@@ -1023,7 +1033,7 @@ fn psiblast_args(
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
 /// input (exit status 1), with another text. The refusal comes with whether the command line's run
 /// meets it (`refusal_end`): `true` for these refusals of the subject records, which its reader
-/// meets before the database arguments; `false` for the call's own refusal (`Error::Argv`), which
+/// meets before the database arguments; `false` for the call's own refusals (`Error::Argv`), which
 /// no run of the command line meets.
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
@@ -1036,8 +1046,19 @@ pub(super) fn check_inputs(
 ) -> Result<CallQueries, (Error, bool)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
-    // One parse of the command line (`Search::parse_deflines` parses it at each call).
-    let parse_deflines = search.parse_deflines();
+    // One parse of the command line (`Search::any_subject` parses it at each call).
+    let options = ReadOptions::of(search.program(), &search.any_subject());
+    // Records that carry the options of their reading (`InputRecords`) and were read with others:
+    // the query's, then the subject's.
+    for (read, role) in [
+        (inputs.query_read, Role::Query),
+        (inputs.subject_read, Role::Subject),
+    ] {
+        if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
+            return Err((Error::Argv(refusal), false));
+        }
+    }
+    let parse_deflines = options.parse_deflines();
     if parse_deflines
         && records().next().is_some()
         && records().all(|record| record.believed().is_none())
@@ -1869,6 +1890,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
+/// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
+/// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -1876,7 +1900,7 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    query_base: usize,
+    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
@@ -1889,7 +1913,11 @@ pub(super) fn records(
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
-            let q_idx = query_ordinal(ordinals, query_base + hit.q_idx as usize);
+            let occurrence = occurrences.and_then(|occurrences| occurrences.get(index));
+            // A PHI-BLAST HSP is the record of the query whose result reports it; the lookups of
+            // the search's own tables (`found_subjects`) keep the hit list's query.
+            let reported = occurrence.map_or(hit.q_idx, |occurrence| occurrence.query);
+            let q_idx = query_ordinal(ordinals, query_base + reported as usize);
             let s_idx = hit.s_idx as usize;
             let length = |records: &[FastaRecord], index: usize| {
                 records.get(index).map_or(0, |record| record.seq().len())
@@ -1906,12 +1934,7 @@ pub(super) fn records(
                 None => (
                     s_idx,
                     shared_id(&mut subject_ids, s_idx, || {
-                        let subject = &inputs.subject[s_idx];
-                        subject
-                            .subject_tabular_id(subject_protein)
-                            .ok()
-                            .flatten()
-                            .unwrap_or_else(|| subject.shown_id().to_vec())
+                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
                     }),
                     length(inputs.subject, s_idx),
                 ),
@@ -1931,9 +1954,9 @@ pub(super) fn records(
                 s_idx: subject_index,
                 rank: this_rank,
                 round: 1,
-                occurrence: None,
+                occurrence: occurrence.map(|occurrence| occurrence.number),
                 query_id: shared_id(&mut query_ids, q_idx, || {
-                    inputs.query[q_idx].shown_id().to_vec()
+                    report_id(&inputs.query[q_idx], Role::Query, false)
                 }),
                 subject_id,
                 raw_score: hit.raw_score,
@@ -1953,8 +1976,11 @@ pub(super) fn records(
                     .subject_frame
                     .filter(|_| translated_subject)
                     .map(i32::from),
-                query_length: query_range
-                    .map_or_else(|| length(inputs.query, q_idx), |range| range.length()),
+                query_length: match (occurrence, query_range) {
+                    (Some(occurrence), _) => occurrence.query_length,
+                    (None, Some(range)) => range.length(),
+                    (None, None) => length(inputs.query, q_idx),
+                },
                 subject_length,
                 length: counts.length,
                 num_ident: hit.num_ident,

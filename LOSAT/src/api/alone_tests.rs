@@ -12,6 +12,58 @@ fn the_counting_writer_counts_what_it_passes_on() {
     assert_eq!(counting.into_inner(), b"abcdefg");
 }
 
+/// A writer that takes at most three bytes a write, answers its first write with `Interrupted`, and
+/// takes no more than `room` bytes: it then fails, or, where `stops`, takes nothing.
+struct ShortWrites {
+    taken: Vec<u8>,
+    room: usize,
+    interrupted: bool,
+    stops: bool,
+}
+
+impl Write for ShortWrites {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !std::mem::replace(&mut self.interrupted, true) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let accepted = buf.len().min(3).min(self.room - self.taken.len());
+        if accepted == 0 && !self.stops {
+            return Err(io::Error::other("full"));
+        }
+        self.taken.extend_from_slice(&buf[..accepted]);
+        Ok(accepted)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// `write_all` of the counting writer is the trait's: it writes on after a write that takes a part
+// and after `Interrupted`, and its count at a failure is that of the bytes taken, which a format's
+// run alone leaves out.
+#[test]
+fn the_counting_writer_counts_the_bytes_taken_of_a_write_cut_short() {
+    for (room, stops) in [(100, false), (8, false), (8, true)] {
+        let mut counting = CountingWriter::new(ShortWrites {
+            taken: Vec::new(),
+            room,
+            interrupted: false,
+            stops,
+        });
+        counting.write_all(b"abcde").unwrap();
+        let last = counting.write_all(b"fghijk");
+        let taken = room.min(11);
+        match (room, stops) {
+            (100, _) => last.unwrap(),
+            (_, true) => assert_eq!(last.unwrap_err().kind(), io::ErrorKind::WriteZero),
+            _ => assert_eq!(last.unwrap_err().to_string(), "full"),
+        }
+        assert_eq!(counting.written(), taken as u64, "room {room}");
+        assert_eq!(counting.into_inner().taken, b"abcdefghijk"[..taken]);
+    }
+}
+
 // The skipping writer drops the first bytes however the writes cut them, and reports each write
 // as taken in full.
 #[test]

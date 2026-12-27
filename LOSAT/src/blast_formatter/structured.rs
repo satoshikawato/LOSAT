@@ -1212,11 +1212,16 @@ impl Document {
         psi_round(args.iteration, sets.len())?;
 
         // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject;
-        // a `Hit` is written of each subject of a group.
-        let mut written = vec![false; subjects.sources.len()];
-        for group in query_groups.iter().flatten() {
-            if let Some(hit) = written.get_mut(group.subject) {
-                *hit = true;
+        // a `Hit` is written of each subject of a group, but in XML2 and JSON of none after one
+        // whose lookup throws (the report ends there): no names are made of those.
+        let mut written = vec![false; sources];
+        for groups in &query_groups {
+            for group in groups {
+                match written.get_mut(group.subject) {
+                    Some(hit) => *hit = true,
+                    None if is_xml2 && unscoped[group.subject - sources].1.is_some() => break,
+                    None => {}
+                }
             }
         }
         let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(

@@ -2629,7 +2629,8 @@ fn shown_lines<'a>(
 /// Bioseq is looked at for lines of its own. With a database sequence among the subjects
 /// (`sources`) the merged view under `-html` counts as one that may, and `lines` is not asked:
 /// `note_shown_subjects_read` then needs no model, or only those up to the first query that shows
-/// one, and few subjects, if any, are Bioseqs to look at.
+/// one (after a prefetch that a lookup's throw ended: up to the read of every sequence that it may
+/// have loaded), and few subjects, if any, are Bioseqs to look at.
 fn reads_lines<'l>(
     planned: &[PlannedQuery<'_>],
     sources: &[SubjectSource],

@@ -274,3 +274,11 @@ d74_d1x2_bm_18	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt
 d74_d1x2_bm_15	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt 15
 d74_d1x2_bm_6n	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt '6 qseqid staxid ssciname sscinames'
 d74_d1t5b_bm_18	BLASTDB=../seqdb/taxdb/bad_magic:../db_search/t5b -archive in/d74_d1t5b.asn -outfmt 18
+# Rows d74_tl_0_f15 to d74_tlw_0_f15 (2026-12-28): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build on ws, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), a hit that XML2 and JSON do not write because the lookup of the hit before it throws. in/d74_tl.asn: in/pig_aaa_qab.asn (rows piglim_*) whose Query_2 Bioseq carries the `ASN1_BlastDefLine` object of in/d74_d1.asn, with a second Seq-align of Query_1, a copy of its first one with the subject lcl|Query_2, after the one of gnl|PIG|abc, whose lookup throws: NCBI leaves Query_1's report there and reads no line of Query_2 for it, with the prefetch or without (PRE_FETCH_SEQS_LIMIT=0); outfmt 5 goes on and writes the Hit. in/d74_tlb.asn: the object of in/d74_r_bad.asn, whose lines LOSAT refuses where a Hit reads them (d74_r_bad_f15). in/d74_tlw.asn: d74_tl with a last Seq-align of Query_2 to itself, whose Hit is written with the object's line.
+d74_tl_0_f15	PRE_FETCH_SEQS_LIMIT=0 -archive in/d74_tl.asn -outfmt 15
+d74_tl_f15	-archive in/d74_tl.asn -outfmt 15
+d74_tl_0_f16	PRE_FETCH_SEQS_LIMIT=0 -archive in/d74_tl.asn -outfmt 16
+d74_tl_0_f5	PRE_FETCH_SEQS_LIMIT=0 -archive in/d74_tl.asn -outfmt 5
+d74_tlb_0_f15	PRE_FETCH_SEQS_LIMIT=0 -archive in/d74_tlb.asn -outfmt 15
+d74_tlb_f15	-archive in/d74_tlb.asn -outfmt 15
+d74_tlw_0_f15	PRE_FETCH_SEQS_LIMIT=0 -archive in/d74_tlw.asn -outfmt 15

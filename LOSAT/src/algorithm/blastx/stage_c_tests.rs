@@ -292,12 +292,13 @@ fn active_ncbi_lookup_overflow_u16_boundary_preserves_all_offsets() {
             is_valid: true,
             karlin_params: Default::default(),
         };
+        let unit = crate::algorithm::tblastx::lookup::x_bx_unit();
         let lookup = build_ncbi_lookup_from_prepared(
             vec![0; len + 1],
             vec![(0, len as i32 - 1)],
             vec![c],
             0,
-            false,
+            unit.as_ref(),
             1,
             None,
         );

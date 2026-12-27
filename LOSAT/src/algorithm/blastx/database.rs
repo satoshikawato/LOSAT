@@ -1844,12 +1844,12 @@ impl ReportedSubjects {
                     };
                     let oid = self.oids[list.oid];
                     let named = (first + batch.query_ordinal + qidx, self.ordinals[list.oid]);
-                    let mut unread = crate::report::query_bioseq::FoundShown::default();
+                    let mut unread = None;
                     let checked = crate::report::query_bioseq::check(
                         if at < read {
                             &mut self.seen
                         } else {
-                            &mut unread
+                            unread.insert(crate::report::query_bioseq::FoundShown::default())
                         },
                         subject,
                         crate::report::query_bioseq::Named::Database(&|| oid),
@@ -1868,7 +1868,7 @@ impl ReportedSubjects {
                         || crate::report::query_bioseq::found_load_effect(run, subject).is_some()
                     {
                         checked?;
-                    } else if checked.is_err() || !unread.is_empty() {
+                    } else if checked.is_err() || unread.is_some_and(|unread| !unread.is_empty()) {
                         self.found_unread.insert(list.oid);
                     }
                 }

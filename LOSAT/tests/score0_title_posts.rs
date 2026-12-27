@@ -711,7 +711,7 @@ fn two_volumes(
     case: &Case,
     second: &[(String, &str)],
 ) -> (PathBuf, std::ffi::OsString) {
-    let nucleotide = case.program == "blastn";
+    let nucleotide = matches!(case.program, "blastn" | "tblastn");
     let mut list = std::ffi::OsString::new();
     for (volume, subjects) in [("v0", &case.subjects[..]), ("v1", second)] {
         let place = dir.join(volume);
@@ -927,6 +927,64 @@ fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
         case.queries = vec!["GG".into(), aligned.into()];
         let name = format!("found_title_{program}");
         check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(0), None);
+    }
+}
+
+// Q2's batch loads nothing of its `dup`, whose lookup gives x257 of x1's slot, so x1's title posts
+// once: `found`, the scope finds it as the query Q2; `earlier`, as the query Q1 of the batch before,
+// which the scope of outfmt 5 keeps; `two_rows`, the batch's two alignments turn its prefetch off
+// (`PRE_FETCH_SEQS_LIMIT=1`) and the table reads nothing of a subject. NCBI 2.17.0 on 2026-12-27:
+// 1 post and exit status 0 in each (the tables: `6 evalue`).
+#[test]
+fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    let blastn = (
+        "blastn",
+        &[
+            "-task",
+            "blastn",
+            "-evalue",
+            "1e6",
+            "-dust",
+            "no",
+            "-parse_deflines",
+        ][..],
+        ("GG", HALF_N),
+        (STORED, Z, Z),
+    );
+    let tblastn = (
+        "tblastn",
+        &["-evalue", "1e4", "-seg", "no", "-parse_deflines"][..],
+        ("NNN", "GGTGGTGGTGGTGGTTCGGGAAGAACCACGGTCTG"),
+        (
+            "GGGGGA",
+            "HCDWNNHCWKDEWWHC",
+            "CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT",
+        ),
+    );
+    const LIMIT_1: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "1")];
+    const ROWS: &str = "6 qseqid";
+    for (cell, search, id, outfmt, environment, rows) in [
+        ("found", tblastn, "Q2", ROWS, &[][..], &["Q2"][..]),
+        ("earlier", blastn, "Q1", "5", &[], &[]),
+        ("two_rows", blastn, "dup", ROWS, LIMIT_1, &["Q2", "Q2"]),
+        ("two_rows", tblastn, "dup", ROWS, LIMIT_1, &["Q2", "Q2"]),
+    ] {
+        let (program, options, (filler, x1), (zero, query, aligned)) = search;
+        let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
+        list[257].0 = format!("{id} {CLEAN}");
+        let case = Case {
+            program,
+            options,
+            outfmt,
+            environment,
+            subjects: list,
+            queries: vec![zero.into(), query.into(), zero.into()],
+        };
+        let first = if cell == "two_rows" { aligned } else { filler };
+        let second = [own("y0 f", first), own(&format!("{id} cleanD"), aligned)];
+        let name = format!("{cell}_{program}");
+        check_two_volumes(&name, &case, &second, rows, (1, 17, "zeroQ?QZP"), None);
     }
 }
 

@@ -2578,6 +2578,99 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
     ));
 }
 
+/// `heads_as_the_bioseq` answers for a line of the Bioseq's own Seq-ids without writing both ids
+/// (`-html`: without the links): always as the comparison of what the two branches write does
+/// (`writes_the_same_id`), over ids of every kind, taxids, `-show_gis` and the registries, one that
+/// throws among them.
+#[test]
+fn a_heading_of_the_bioseqs_ids_is_known_without_its_links() {
+    use crate::report::defline::generate_defline;
+    use crate::report::formatter_registry::InitConfig;
+    use crate::report::html_ids::HtmlLinks;
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::BlastDefline;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let line = |texts: &[&str], taxid: Option<i32>| BlastDefline {
+        ids: texts.iter().map(|text| id(text)).collect(),
+        taxid,
+        ..BlastDefline::default()
+    };
+    let links_of = |file: Option<&[u8]>| {
+        Arc::new(HtmlLinks {
+            registry: InitConfig::of(None, file.map(|text| (".ncbirc".into(), text.to_vec())))
+                .expect("a registry"),
+            db_name: Vec::new(),
+            nucleotide: false,
+            ncbirc: Default::default(),
+        })
+    };
+    let registries = [
+        links_of(None),
+        links_of(Some(
+            b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?t=<@taxid@>\n",
+        )),
+        links_of(Some(b"this line has no equals sign\n")),
+    ];
+    let throwing = Some(&registries[2]);
+    assert!(registries[2].registry.map_protocol(b"").is_err());
+    let titles = BioseqTitles::new(
+        generate_defline(b"subject one", false, false),
+        generate_defline(b"subject one", false, true),
+    );
+    let kinds: [&[&str]; 9] = [
+        &[],
+        &["lcl|s1"],
+        &["lcl|Subject_1"],
+        &["gnl|BL_ORD_ID|1"],
+        &["gnl|TI|5"],
+        &["ref|NP_000101.1|"],
+        &["gi|7", "ref|NP_000101.1|"],
+        &["gi|7"],
+        &["gi|7", "lcl|Subject_1"],
+    ];
+    let mut known = [0; 2];
+    for links in std::iter::once(None).chain(registries.iter().map(Some)) {
+        for show_gis in [false, true] {
+            let shown = ShownIds { links, show_gis };
+            for (of_line, of_bioseq) in kinds
+                .iter()
+                .flat_map(|line| kinds.iter().map(move |bioseq| (line, bioseq)))
+            {
+                for taxid in [None, Some(0), Some(9606)] {
+                    let (line, bioseq) = (line(of_line, taxid), line(of_bioseq, None));
+                    let same = heads_as_the_bioseq(&line, &bioseq, &titles, shown);
+                    assert_eq!(
+                        same,
+                        writes_the_same_id(&line, &bioseq, shown),
+                        "{of_line:?} {of_bioseq:?} {taxid:?} {show_gis} {links:?}"
+                    );
+                    known[usize::from(same)] += 1;
+                }
+            }
+        }
+    }
+    assert!(known[0] > 0 && known[1] > 0, "{known:?}");
+    // Other bytes in the two branches, which a registry that throws never writes.
+    let subject = line(&["lcl|Subject_1"], None);
+    for (links, same) in [
+        (None, false),
+        (Some(&registries[0]), false),
+        (throwing, true),
+    ] {
+        let shown = ShownIds {
+            links,
+            show_gis: false,
+        };
+        assert_eq!(
+            heads_as_the_bioseq(&subject, &subject, &titles, shown),
+            same
+        );
+    }
+}
+
 /// The own definition lines of a Bioseq that the "use this seqid" lists of a hit's heading and
 /// description line keep, against the Bioseq's bytes without and with the lists (`LineBytes`).
 #[test]

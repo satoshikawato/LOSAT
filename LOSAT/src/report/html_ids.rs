@@ -54,6 +54,9 @@ impl HtmlLinks {
         display: &ParsedSeqId,
         taxid: i32,
     ) -> bool {
+        if taxid == 0 {
+            return false;
+        }
         let mut accession = Vec::new();
         description_accession(display, &mut accession);
         let link = |taxid| {
@@ -66,7 +69,7 @@ impl HtmlLinks {
             };
             id_url(ids, &info, self, &mut Vec::new()).ok()
         };
-        taxid != 0 && link(taxid) != link(0)
+        link(taxid) != link(0)
     }
 }
 

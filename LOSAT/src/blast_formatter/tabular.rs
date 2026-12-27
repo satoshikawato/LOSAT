@@ -3821,20 +3821,56 @@ fn heads_as_the_bioseq(
     line: &crate::seqid::BlastDefline,
     bioseq: &crate::seqid::BlastDefline,
     titles: &BioseqTitles,
-    ShownIds { links, show_gis }: ShownIds<'_>,
+    shown: ShownIds<'_>,
 ) -> bool {
-    use crate::report::html_ids::{HtmlHeading, HtmlReport};
-    use crate::seqid::defline_set::alignment_line_id;
+    use crate::report::html_ids::anchor;
     let titled = match line.title.as_deref() {
         None | Some([]) => true,
         Some(title) => titles.title(false).is_ok_and(|made| made.text == title),
     };
-    let (Some(line_id), Some(bioseq_id)) = (line.display_id(), bioseq.display_id()) else {
-        return false;
-    };
     if !titled {
         return false;
     }
+    if line.ids == bioseq.ids {
+        // The id, the GI and the ids of the link are the same: the id's text differs only by the
+        // branch, the link by the taxid and the anchor by the version.
+        let mut text = Vec::new();
+        let same_text =
+            crate::seqid::defline_set::line_id_is_a_records(line, shown.show_gis, &mut text);
+        if shown.links.is_none() {
+            return same_text && !text.is_empty();
+        }
+        let anchored = |id: &ParsedSeqId, with_version: bool| {
+            let mut out = Vec::new();
+            anchor(line.gi(), id, with_version, &mut out);
+            out
+        };
+        // The links are made only where one of them can differ. A registry that throws ends both.
+        if same_text
+            && line.taxid.unwrap_or(0) == bioseq.taxid.unwrap_or(0)
+            && line
+                .display_id()
+                .is_some_and(|id| anchored(id, true) == anchored(id, false))
+        {
+            return true;
+        }
+    }
+    writes_the_same_id(line, bioseq, shown)
+}
+
+/// Whether outfmt 0's heading writes the same bytes, up to the title, of the definition line
+/// `line` in the lines' branch and of the Bioseq `bioseq` in the Bioseq's
+/// (`heads_as_the_bioseq`): the ids written by both and compared.
+fn writes_the_same_id(
+    line: &crate::seqid::BlastDefline,
+    bioseq: &crate::seqid::BlastDefline,
+    ShownIds { links, show_gis }: ShownIds<'_>,
+) -> bool {
+    use crate::report::html_ids::{HtmlHeading, HtmlReport};
+    use crate::seqid::defline_set::alignment_line_id;
+    let (Some(line_id), Some(bioseq_id)) = (line.display_id(), bioseq.display_id()) else {
+        return false;
+    };
     let Some(links) = links else {
         let (mut of_line, mut of_bioseq) = (Vec::new(), Vec::new());
         alignment_line_id(line, show_gis, false, &mut of_line);

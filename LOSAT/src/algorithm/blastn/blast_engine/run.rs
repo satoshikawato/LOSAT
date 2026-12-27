@@ -9562,14 +9562,23 @@ fn request_search_oids(subjects: SubjectSource<'_>) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:145-171
-/// LOSAT's refusal of the gaps of a negative CHUNK_SIZE (decision D13 of PD-LOSAT-NCBI-DEFECTS,
-/// `query_split::negative_split_refusal`), where the chunk's search would read its first subject:
-/// after its first request of OIDs (`request_search_oids`).
+/// Whether the search of a chunk of a negative CHUNK_SIZE (`search_query_batch_inner`) would read
+/// its first subject: a subject in hand and a sequence file that can be read. The search's first
+/// request of OIDs (`request_search_oids`) is made then, before LOSAT's refusal
+/// (`query_split::negative_split_refusal`, decision D13 of PD-LOSAT-NCBI-DEFECTS). Out of line, as
+/// that request.
 #[cold]
 #[inline(never)]
-fn negative_split_error(program: &str, subjects: SubjectSource<'_>) -> anyhow::Error {
-    request_search_oids(subjects);
-    anyhow::Error::msg(crate::algorithm::blastn::query_split::negative_split_refusal(program))
+fn negative_split_reads(subjects: SubjectSource<'_>) -> bool {
+    let reads = subjects.num_subjects() > 0
+        && match subjects {
+            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
+            SubjectSource::Prepared(_) => true,
+        };
+    if reads {
+        request_search_oids(subjects);
+    }
+    reads
 }
 
 /// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
@@ -13693,18 +13702,12 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // a sequence file that cannot be read fails the search at its first read
     // (`SubjectPasses::prelim_pass`): NCBI's report or error stays.
     if let BatchStage::ChunkPrelim { .. } = stage {
-        let readable = |subjects: SubjectSource<'_>| match subjects {
-            SubjectSource::Database(database) => database.sequence_file_read_error().is_none(),
-            SubjectSource::Prepared(_) => true,
-        };
         if batching.split.negative_chunk_size()
             && any_valid_context
-            && subjects.num_subjects() > 0
-            && readable(subjects)
+            && negative_split_reads(subjects)
         {
-            return Err(after_batch_reports(negative_split_error(
-                args.app().name(),
-                subjects,
+            return Err(after_batch_reports(anyhow::Error::msg(
+                crate::algorithm::blastn::query_split::negative_split_refusal(args.app().name()),
             )));
         }
     }

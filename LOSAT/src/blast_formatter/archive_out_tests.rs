@@ -248,6 +248,50 @@ fn seq_loc_query_of_a_subject_is_written_in_outfmt_11() {
     assert!(!String::from_utf8(out).unwrap().contains("RequiredStart"));
 }
 
+/// A `-subject` archive with query locations writes each `-subject` Bioseq in its own place, as
+/// read, also a later copy of an id that differs from the first (with query Bioseqs the first added
+/// is written in both places: `ScopeBioseqs::archived_subjects`).
+#[test]
+fn query_locations_leave_each_subject_in_its_own_place_in_outfmt_11() {
+    let subject = |id: &str, letters: &str| {
+        format!(
+            "{{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol dna, length 4, \
+             seq-data ncbi2na '{letters}'H }} }}"
+        )
+    };
+    let archive = |location: &str| {
+        let text = String::from_utf8(located_subject_archive(location)).unwrap();
+        let start = text.find("subject sequences {").unwrap() + "subject sequences {".len();
+        let later = [subject("Subject_1", "1B"), subject("Subject_2", "E4")].join(", ");
+        let first = subject("Subject_1", "27");
+        let last = text[start..].replace("Subject_1", "Subject_3");
+        format!("{} {first}, {later}, {last}", &text[..start]).into_bytes()
+    };
+    let (status, out, err) = run_bytes(
+        &archive("whole local str \"Subject_2\""),
+        &["-outfmt", "11"],
+    );
+    assert_eq!((status, err.as_str()), (0, ""));
+    let text = String::from_utf8(out).unwrap();
+    let subjects = &text[text.find("subject sequences {").expect("the subjects")..];
+    let written: Vec<&str> = subjects
+        .split("seq-data ncbi2na '")
+        .skip(1)
+        .map(|rest| &rest[..2])
+        .collect();
+    assert_eq!(written, ["27", "1B", "E4", "00"], "{text}");
+    // The location of the id that the two copies hold is refused.
+    let (status, out, err) = run_bytes(
+        &archive("whole local str \"Subject_1\""),
+        &["-outfmt", "11"],
+    );
+    assert_eq!((status, out.as_slice()), (1, &b""[..]));
+    assert!(
+        err.contains("a query location whose id names several -subject Bioseqs"),
+        "{err}"
+    );
+}
+
 /// A Bioseq whose description holds a User-object nested `depth` deep (a field whose data is a
 /// list of one field, at each level), read as ASN.1 text.
 fn deep_bioseq(depth: usize) -> Value {

@@ -1273,13 +1273,14 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-246
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1086
-/// The scope index of an archive's `-subject` Bioseqs is made once and handed to each of their
-/// lookups (`archive_subject_index`): the query locations' (`located_queries`), the scope's
-/// (`located_loads`, `ScopeBioseqs::new`) and the places' (`archived_subjects`), which find what
-/// an index made for each of them alone finds. A location of an id of two unequal copies finds the
-/// first added, and the archive writes that copy in the later copy's place.
+/// The scope index of an archive's `-subject` Bioseqs is made once and handed to both of their
+/// lookups with query locations: the locations' (`located_queries`) and the scope's
+/// (`located_loads`, `ScopeBioseqs::new`), which find what an index made for each of them alone
+/// finds. A location of an id of two unequal copies is refused (`OwnHandleFinds::locations`); the
+/// copies do not touch another id's location. (The places are written as read:
+/// `query_locations_leave_each_subject_in_its_own_place_in_outfmt_11`.)
 #[test]
-fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
+fn one_subject_index_serves_the_locations_and_the_scope() {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     let seq = |id: &str, letters: &str| {
@@ -1293,6 +1294,7 @@ fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
         seq("local str \"s1\"", "MKVL"),
         seq("local str \"s1\"", "MKVA"),
         seq("local str \"s2\"", "MKVC"),
+        seq("local str \"s3\"", "MKVD"),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1305,16 +1307,16 @@ fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
             Bioseq::of(item.choice().1)
         })
         .collect();
-    let locations: Vec<_> = ["s1", "s2"]
-        .iter()
-        .map(|id| {
+    let located_at = |ids: &[&str]| {
+        let locations = ids.iter().map(|id| {
             let text = format!("Seq-loc ::= whole local str \"{id}\"");
             let (value, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
             assert!(posts.is_empty(), "{posts:?}");
             value.unwrap()
-        })
-        .collect();
-    let queries = Queries::SeqLocList(locations);
+        });
+        Queries::SeqLocList(locations.collect())
+    };
+    let queries = located_at(&["s2", "s3"]);
     let taxdb = TaxdbRun::default();
     let loaders = LoaderRun::default();
     let inputs = ScopeInputs {
@@ -1335,29 +1337,27 @@ fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
         (entries, places(&found))
     };
 
-    let (subject_ids, best) = archive_subject_index(&subjects);
-    // Each best id is its Bioseq's first id, whose keys the index made: none is made again.
-    assert!(best.iter().all(|(id, kept)| id.is_some() && kept.is_some()));
+    let subject_ids = scope_index(&subjects, |_, _, _| {});
     let (entries, found) = located_places(&subject_ids);
-    assert_eq!(found, places(&[subjects[0], subjects[2]]));
+    assert_eq!(found, places(&[subjects[2], subjects[3]]));
     assert_eq!(
         found,
         located_places(&scope_index(&subjects, |_, _, _| {})).1
     );
+    let shared = located_at(&["s2", "s1"]);
+    let Err(refusal) = located_queries(&inputs, &subjects, &subject_ids, &shared) else {
+        panic!("a location of an id of two unequal copies");
+    };
+    assert!(
+        refusal
+            .to_string()
+            .contains("a query location whose id names several -subject Bioseqs"),
+        "{refusal}"
+    );
 
-    let (blocks, texts, archived) =
-        located_loads(&inputs, &entries, &subjects, subject_ids, best).unwrap();
+    let (blocks, texts) = located_loads(&inputs, &entries, &subjects, subject_ids).unwrap();
     assert_eq!(blocks, [0, 1]);
     assert!(texts.is_empty());
-    assert_eq!(
-        places(&archived),
-        places(&[subjects[0], subjects[0], subjects[2]])
-    );
-    let (alone, alone_best) = archive_subject_index(&subjects);
-    let archived_alone = ScopeBioseqs::new(&entries, &subjects, alone, &loaders, false)
-        .archived_subjects(alone_best, inputs.format)
-        .unwrap();
-    assert_eq!(places(&archived), places(&archived_alone));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 205-216
@@ -1410,6 +1410,9 @@ fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
         believe: false,
         format: super::super::refusals::ARCHIVE_FORMATS,
     };
+    // Each best id is its Bioseq's first id, whose keys the index made: none is made again.
+    let (_, best) = archive_subject_index(&subjects);
+    assert!(best.iter().all(|(id, kept)| id.is_some() && kept.is_some()));
     let archived = archived_request_subjects(&inputs, &query_bioseqs, &subjects).unwrap();
     let places = |found: &[Bioseq<'_>]| found.iter().map(|b| b.place()).collect::<Vec<_>>();
     assert_eq!(places(&archived), places(&[subjects[0], query, query]));

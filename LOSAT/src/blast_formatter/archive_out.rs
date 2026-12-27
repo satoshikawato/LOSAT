@@ -546,32 +546,30 @@ fn build_request_endpoints<'a>(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656
-    // The `-subject` Bioseqs that the archive writes, where the queries' lookups found them
-    // (`located_endpoint`); else the request's query Bioseqs, read once here for the queries and
-    // the `-subject` Bioseqs' scope (`archived_request_subjects`).
-    let (queries, required, load_texts, located_subjects, request_bioseqs) =
-        match &search.request.queries {
-            Queries::SeqLocList(_) => {
-                let (queries, required, load_texts, subjects) = located_endpoint(search, located)?;
-                (queries, required, load_texts, Some(subjects), Vec::new())
-            }
-            Queries::BioseqSet(_) | Queries::Pssm(_) => {
-                let bioseqs = search.request.queries.bioseqs();
-                let any_local = bioseqs
+    // With them the request's query Bioseqs, read once here for the queries and the `-subject`
+    // Bioseqs' scope (`archived_request_subjects`); none with query locations.
+    let (queries, required, load_texts, request_bioseqs) = match &search.request.queries {
+        Queries::SeqLocList(_) => {
+            let (queries, required, load_texts) = located_endpoint(search, located)?;
+            (queries, required, load_texts, None)
+        }
+        Queries::BioseqSet(_) | Queries::Pssm(_) => {
+            let bioseqs = search.request.queries.bioseqs();
+            let any_local = bioseqs
+                .iter()
+                .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
+            let queries = if any_local {
+                EmitQueries::Bioseqs(bioseqs.iter().copied().map(EmitBioseq::Read).collect())
+            } else {
+                let ids = bioseqs
                     .iter()
-                    .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
-                let queries = if any_local {
-                    EmitQueries::Bioseqs(bioseqs.iter().copied().map(EmitBioseq::Read).collect())
-                } else {
-                    let ids = bioseqs
-                        .iter()
-                        .map(|&bioseq| bioseq.ids().next().expect("checked in check_queries"))
-                        .collect();
-                    EmitQueries::SeqLocs(ids)
-                };
-                (queries, None, Vec::new(), None, bioseqs)
-            }
-        };
+                    .map(|&bioseq| bioseq.ids().next().expect("checked in check_queries"))
+                    .collect();
+                EmitQueries::SeqLocs(ids)
+            };
+            (queries, None, Vec::new(), Some(bioseqs))
+        }
+    };
 
     let subject = match database {
         Some(name) => {
@@ -580,14 +578,16 @@ fn build_request_endpoints<'a>(
             }
             EmitSubject::Database(name)
         }
-        None => EmitSubject::Sequences(match located_subjects {
-            Some(subjects) => subjects,
-            None => tabular::archived_request_subjects(
-                located,
-                &request_bioseqs,
-                &search.request.subject.bioseqs(),
-            )?,
-        }),
+        // With query locations each `-subject` Bioseq is written in its own place, as read: the
+        // order of all lookups of the run decides which of the Bioseqs of one id NCBI writes there
+        // (`OwnHandleFinds::locations`), which LOSAT does not model.
+        None => {
+            let subjects = search.request.subject.bioseqs();
+            EmitSubject::Sequences(match request_bioseqs {
+                Some(queries) => tabular::archived_request_subjects(located, &queries, &subjects)?,
+                None => subjects,
+            })
+        }
     };
 
     Ok(Endpoints {
@@ -613,25 +613,18 @@ fn build_request_endpoints<'a>(
 /// written as read, unless one has a local or general id (`IsLocalId`): then every location's
 /// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
 /// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
-/// readers of stored titles use, `HeaderReader::source_names`). Returned with them: the
-/// `-subject` Bioseqs that the archive writes in their places (`tabular::located_loads`).
+/// readers of stored titles use, `HeaderReader::source_names`).
 fn located_endpoint<'a>(
     search: &'a Search,
     located: &tabular::ScopeInputs<'_>,
-) -> anyhow::Result<(
-    EmitQueries<'a>,
-    Option<(i32, i32)>,
-    Vec<u8>,
-    Vec<Bioseq<'a>>,
-)> {
+) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
     let queries = &search.request.queries;
     let subjects = match located.database {
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    // The scope index of the `-subject` Bioseqs, made once for every lookup of them: the
-    // locations', the scope's and the places' (`tabular::archive_subject_index`).
-    let (subject_ids, best) = tabular::archive_subject_index(&subjects);
+    // Made once for both lookups of the `-subject` Bioseqs: the locations' and the scope's.
+    let subject_ids = tabular::scope_index(&subjects, |_, _, _| {});
     let entries = match located_queries(located, &subjects, &subject_ids, queries)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
@@ -641,8 +634,7 @@ fn located_endpoint<'a>(
     };
     // The loads in order, each location's query found as the tabular formats' block queries find
     // theirs (the one lookup of the object's scope, `tabular::QueryLookups`).
-    let (blocks, load_texts, archived) =
-        tabular::located_loads(located, &entries, &subjects, subject_ids, best)?;
+    let (blocks, load_texts) = tabular::located_loads(located, &entries, &subjects, subject_ids)?;
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
     // NCBI's conversion to `int` of the `TSeqPos` positions (below 2^32: the archive reader
     // reads a query position as NCBI's `Uint4` and throws NCBI's overflow past it) and length; the
@@ -665,7 +657,7 @@ fn located_endpoint<'a>(
         is_local_id(id.seq_id())
     });
     if !local {
-        return Ok((EmitQueries::Locations(locs), required, load_texts, archived));
+        return Ok((EmitQueries::Locations(locs), required, load_texts));
     }
     let headers = located
         .database
@@ -685,12 +677,7 @@ fn located_endpoint<'a>(
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok((
-        EmitQueries::Bioseqs(bioseqs),
-        required,
-        load_texts,
-        archived,
-    ))
+    Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), `hand_on` after each element of a

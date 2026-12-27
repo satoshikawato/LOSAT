@@ -1308,12 +1308,11 @@ pub(super) fn archived_request_subjects<'r>(
 /// index made them (`archive_subject_index`), for its lookup in `archived_subjects`.
 pub(super) type BestIds<'b> = Vec<(Option<&'b ParsedSeqId>, Option<OwnKeys>)>;
 
-/// The scope index of the `-subject` Bioseqs `subjects` of an archive's search (`scope_index`)
-/// and each Bioseq's best id (`BestIds`), made once where the archive takes the Bioseqs, for every
-/// lookup of them: the query locations' (`located_queries`), the scope's (`located_loads`) and the
-/// places' (`archived_subjects`). The own keys of a best id are those that the index made for it,
-/// else made at its lookup (a best id other than the first of a Bioseq that the index does not
-/// add, `ScopeIndex::add_first_unless_repeated`).
+/// The scope index of the `-subject` Bioseqs `subjects` of an archive's search (`scope_index`) and
+/// each Bioseq's best id (`BestIds`), for the lookups of its places (`archived_subjects`) with
+/// query Bioseqs (`archived_request_subjects`). The own keys of a best id are those that the index
+/// made for it, else made at its lookup (a best id other than the first of a Bioseq that the index
+/// does not add, `ScopeIndex::add_first_unless_repeated`).
 pub(super) fn archive_subject_index<'b>(subjects: &[Bioseq<'b>]) -> (ScopeIndex, BestIds<'b>) {
     let mut best: BestIds<'b> = subjects
         .iter()
@@ -2118,30 +2117,33 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1086
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:886, 945-956
-    /// The Bioseq that NCBI's archive (`-outfmt 11`) writes in each place of the `-subject`
-    /// Bioseqs (`WriteArchive` of a search of `-subject` sequences, which makes each place a whole
-    /// Seq-loc of its best id, `FindBestChoice` by `BestRank`, and writes the Bioseq that the
-    /// formatter's scope finds for it). The scope asks its data sources by priority and takes the
-    /// first that finds one (`x_FindBioseqInfo`): the query Bioseqs that blast_formatter added
-    /// (`AddBioseq`; a `seq-loc-list` adds none, `adds_query_bioseqs`), which hold the id itself
-    /// or weakly (`queries_holding`), then the `-subject` Bioseqs' scope, which it added at the
-    /// lower `kSubjectsDataLoaderPriority`: LOSAT takes the first added of the `-subject` Bioseqs
-    /// that hold the id (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR
-    /// item D75: a later copy of one id that differs in the title, the letters or another id is
-    /// written as the first one, and a query Bioseq of the id in both places), where NCBI writes
-    /// the copy that lies lower in memory (`subject_holding_own_handle`: an approved difference for
-    /// some copies from the 65th `-subject` Bioseq on: a pair's later copy, and one later copy in
-    /// every place of an id of many copies). A Bioseq without a best id is written as read;
-    /// refused (in the formats `format`) where the find depends on the order of the run's lookups
-    /// (`subject_holding_own_handle`) or names several query Bioseqs. `best`
-    /// are the best ids of the scope's `-subject` Bioseqs with the own keys that their scope index
-    /// made (`archive_subject_index`), each made once for both data sources.
+    /// The Bioseq that NCBI's archive (`-outfmt 11`) of a request of query Bioseqs or a PSSM's
+    /// query writes in each place of the `-subject` Bioseqs (`WriteArchive` of a search of
+    /// `-subject` sequences, which makes each place a whole Seq-loc of its best id,
+    /// `FindBestChoice` by `BestRank`, and writes the Bioseq that the formatter's scope finds for
+    /// it). The scope asks its data sources by priority and takes the first that finds one
+    /// (`x_FindBioseqInfo`): the query Bioseqs that blast_formatter added (`AddBioseq`), which hold
+    /// the id itself or weakly (`queries_holding`), then the `-subject` Bioseqs' scope, which it
+    /// added at the lower `kSubjectsDataLoaderPriority`: LOSAT takes the first added of the
+    /// `-subject` Bioseqs that hold the id (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter,
+    /// probe of line WQA-AR item D75: a later copy of one id that differs in the title, the letters
+    /// or another id is written as the first one, and a query Bioseq of the id in both places),
+    /// where NCBI writes the copy that lies lower in memory (`subject_holding_own_handle`: an
+    /// approved difference for some copies from the 65th `-subject` Bioseq on: a pair's later copy,
+    /// and one later copy in every place of an id of many copies). A Bioseq without a best id is
+    /// written as read; refused (in the formats `format`) where the find depends on the order of
+    /// the run's lookups (`subject_holding_own_handle`) or names several query Bioseqs. `best` are
+    /// the best ids of the scope's `-subject` Bioseqs with the own keys that their scope index made
+    /// (`archive_subject_index`), each made once for both data sources.
     pub(super) fn archived_subjects(
         &self,
         best: BestIds<'r>,
         format: FormatsName,
     ) -> Result<Vec<Bioseq<'r>>> {
-        let queries_added = self.adds_query_bioseqs();
+        debug_assert!(
+            self.queries.iter().all(|query| query.location.is_none()),
+            "with query locations each -subject Bioseq is written in its own place"
+        );
         self.subjects
             .iter()
             .zip(best)
@@ -2150,22 +2152,20 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     return Ok(bioseq);
                 };
                 let own = kept.unwrap_or_else(|| OwnKeys::of(id));
-                if queries_added {
-                    match self.queries_holding_own(&own, id) {
-                        Some(Finds::One(at)) => {
-                            return Ok(self.queries[at]
-                                .bioseq()
-                                .expect("an added query is a Bioseq"))
-                        }
-                        Some(Finds::Several) => {
-                            return Err(refused_in(
-                                format,
-                                "a -subject Bioseq whose best id names several query Bioseqs \
-                                 of the request",
-                            ))
-                        }
-                        None => {}
+                match self.queries_holding_own(&own, id) {
+                    Some(Finds::One(at)) => {
+                        return Ok(self.queries[at]
+                            .bioseq()
+                            .expect("an added query is a Bioseq"))
                     }
+                    Some(Finds::Several) => {
+                        return Err(refused_in(
+                            format,
+                            "a -subject Bioseq whose best id names several query Bioseqs of the \
+                             request",
+                        ))
+                    }
+                    None => {}
                 }
                 match self
                     .subjects_holding(&own, id)
@@ -2181,16 +2181,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 }
             })
             .collect()
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
-    /// Whether blast_formatter added the request's queries to its scope as Bioseqs
-    /// (`x_ExtractQueries`: a request of Bioseqs or a PSSM's query, `AddBioseq`): not the
-    /// locations of a `seq-loc-list`, whose sequences only the database's loader or the
-    /// `-subject` Bioseqs' scope give (`query_ids` holds those `-subject` Bioseqs for the rows'
-    /// lookups, `row_query`).
-    fn adds_query_bioseqs(&self) -> bool {
-        self.queries.iter().all(|query| query.location.is_none())
     }
 }
 
@@ -6375,17 +6365,15 @@ pub(super) fn query_load_texts<'q, 'r: 'q>(
 /// nothing is loaded before: each location finds its query as a block's query does
 /// (`QueryLookups::block_query`: the sequence found for its Seq-id before, one loaded before,
 /// else the database's loader). The query of each location (an index of `queries`: the scope
-/// finds no sequence but a location's), the texts of the new loads in order
-/// (`query_load_texts`), and the `-subject` Bioseqs that the archive writes in their places
-/// (`archived_subjects`). `subject_ids` and `best` are the scope index of `subjects` and their best
-/// ids (`archive_subject_index`), which the locations' lookups took (`located_queries`).
-pub(super) fn located_loads<'b>(
+/// finds no sequence but a location's) and the texts of the new loads in order
+/// (`query_load_texts`). `subject_ids` is the scope index of `subjects` (`scope_index`), which the
+/// locations' lookups took (`located_queries`).
+pub(super) fn located_loads(
     inputs: &ScopeInputs<'_>,
-    queries: &[QueryEntry<'b>],
-    subjects: &[Bioseq<'b>],
+    queries: &[QueryEntry<'_>],
+    subjects: &[Bioseq<'_>],
     subject_ids: ScopeIndex,
-    best: BestIds<'b>,
-) -> Result<(Vec<usize>, Vec<u8>, Vec<Bioseq<'b>>)> {
+) -> Result<(Vec<usize>, Vec<u8>)> {
     // No Seq-align is walked here: the reader's fact decides nothing.
     let load_names = load_names(
         inputs.database.is_some(),
@@ -6409,8 +6397,7 @@ pub(super) fn located_loads<'b>(
         }
     }
     let texts = query_load_texts(inputs.database, inputs.taxdb, loads)?.concat();
-    let archived = scope.archived_subjects(best, inputs.format)?;
-    Ok((lookups.blocks, texts, archived))
+    Ok((lookups.blocks, texts))
 }
 
 /// The letters of the database sequence `ordinal` as a row reads them (IUPAC, or the protein's

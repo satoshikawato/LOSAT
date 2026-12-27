@@ -2348,7 +2348,10 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     let at = |held: &[(usize, DeflinesField<'_>)]| -> Vec<usize> {
         held.iter().map(|&(at, _)| at).collect()
     };
-    assert_eq!((at(&found.queries), at(&found.subjects)), (vec![1], vec![1]));
+    assert_eq!(
+        (at(&found.queries), at(&found.subjects)),
+        (vec![1], vec![1])
+    );
     // A scope whose Bioseqs hold none: no read of them builds the class.
     let plain_queries = [QueryEntry::new(bioseq(0), true)];
     let plain_subjects = [bioseq(2), bioseq(4), bioseq(5)];

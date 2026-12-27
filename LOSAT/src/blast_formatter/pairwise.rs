@@ -695,9 +695,11 @@ struct SourceShown {
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_runs`); `display` `-num_alignments`, the view
 /// and `-html` (`HitReads`); `psi_task` whether every hit counts as shown
-/// (`refuse_shown_titles`); `links` the run's links with `-html`.
-fn shown_sources(
-    planned: &[PlannedQuery<'_>],
+/// (`refuse_shown_titles`); `links` the run's links with `-html`. The models of the reads of the
+/// queries' hits come with them where a Bioseq with lines of its own asked for them
+/// (`shown_lines`; else none), for `note_shown_subjects_read`.
+fn shown_sources<'a>(
+    planned: &[PlannedQuery<'a>],
     subjects: &mut Subjects<'_>,
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
@@ -708,14 +710,16 @@ fn shown_sources(
         bool,
         Option<&Arc<crate::report::html_ids::HtmlLinks>>,
     ),
-) -> Result<(Vec<SourceShown>, Vec<OwnLines>)> {
+) -> Result<(Vec<SourceShown>, Vec<OwnLines>, Vec<Option<HitReads<'a>>>)> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let count = subjects.sources.len();
     // What the report reads of each shown subject's definition lines, found at the first ask
     // (only of a Bioseq with lines of its own: none for a report without one).
     let lines = std::cell::OnceCell::new();
     let lines_read = |at: usize| {
-        lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task))[at]
+        let (lines, _) =
+            lines.get_or_init(|| shown_lines(planned, count, (table, display), psi_task));
+        lines[at]
     };
     let mut records = BioseqRecords::of(
         &subjects.sources,
@@ -751,7 +755,8 @@ fn shown_sources(
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
-    Ok((shown, records.own_lines))
+    let hit_reads = lines.into_inner().map_or_else(Vec::new, |(_, reads)| reads);
+    Ok((shown, records.own_lines, hit_reads))
 }
 
 /// The Seq-aligns of a query's hit whose "use this seqid" lists NCBI's report reads, for the run
@@ -1935,6 +1940,7 @@ pub(super) fn print_object(
     );
     let (
         shown,
+        hit_reads,
         load_texts,
         query_masks,
         plain_masks,
@@ -1943,7 +1949,7 @@ pub(super) fn print_object(
         (other_rows, unread_rows),
     ) = loop {
         let validated = (|| -> Result<_> {
-            let (shown, own_lines) = shown_sources(
+            let (shown, own_lines, hit_reads) = shown_sources(
                 &planned,
                 &mut subjects,
                 &scope,
@@ -2012,6 +2018,7 @@ pub(super) fn print_object(
             )?;
             Ok((
                 shown,
+                hit_reads,
                 load_texts,
                 query_masks,
                 plain_masks,
@@ -2138,7 +2145,7 @@ pub(super) fn print_object(
         None => planned.len(),
     };
     note_shown_subjects_read(
-        &planned[..write_end],
+        (&planned[..write_end], hit_reads),
         table,
         display,
         (&subjects.sources, &scope, inputs.loaders),
@@ -2421,9 +2428,10 @@ fn object_config(
 /// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
 /// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its
 /// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
-/// `scope`, `LoaderRun::note_subjects_read`).
-fn note_shown_subjects_read(
-    written: &[PlannedQuery<'_>],
+/// `scope`, `LoaderRun::note_subjects_read`). `made` has the queries' models that
+/// `shown_lines` made of the same report, by query (none where it was not asked).
+fn note_shown_subjects_read<'a>(
+    (written, mut made): (&[PlannedQuery<'a>], Vec<Option<HitReads<'a>>>),
     table: (ReportSort, bool, usize),
     (num_alignments, view, html): (usize, PairwiseView, bool),
     (sources, scope, loaders): (
@@ -2432,11 +2440,14 @@ fn note_shown_subjects_read(
         &super::tabular::LoaderRun,
     ),
 ) {
-    for pq in written.iter().filter(|pq| pq.hits > 0) {
+    for (q, pq) in written.iter().enumerate().filter(|(_, pq)| pq.hits > 0) {
         if loaders.subjects_read() {
             return;
         }
-        let reads = HitReads::of(pq, table, (num_alignments, view, html));
+        let reads = made
+            .get_mut(q)
+            .and_then(Option::take)
+            .unwrap_or_else(|| HitReads::of(pq, table, (num_alignments, view, html)));
         let source = |&run: &usize| &sources[pq.runs[run] as usize];
         loaders.note_subjects_read(
             reads
@@ -2517,15 +2528,21 @@ impl<'a> HitReads<'a> {
 /// `-html`, and the description line. Where the report prints any heading or description line,
 /// they count as read of a `-subject` Bioseq shown in a hit that is not its first Seq-align's
 /// (`PlannedQuery::runs` past `hits`) and of every hit where each counts as shown (`every_hit`, a
-/// PSI-BLAST report: `refuse_shown_titles`).
-fn shown_lines(
-    planned: &[PlannedQuery<'_>],
+/// PSI-BLAST report: `refuse_shown_titles`). With them the models, by query (`None` for one
+/// without a hit).
+fn shown_lines<'a>(
+    planned: &[PlannedQuery<'a>],
     sources: usize,
     (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
     every_hit: bool,
-) -> Vec<LinesRead> {
+) -> (Vec<LinesRead>, Vec<Option<HitReads<'a>>>) {
     let mut lines = vec![LinesRead::default(); sources];
-    for pq in planned.iter().filter(|pq| pq.hits > 0) {
+    let mut hit_reads = Vec::with_capacity(planned.len());
+    for pq in planned {
+        if pq.hits == 0 {
+            hit_reads.push(None);
+            continue;
+        }
         let reads = HitReads::of(pq, table, display);
         for &run in &reads.shown {
             let read = &mut lines[pq.runs[run] as usize];
@@ -2541,8 +2558,9 @@ fn shown_lines(
             read.heading |= reads.pairwise && display.0 > 0;
             read.described |= pq.table_rows > 0 || pq.sorted_table;
         }
+        hit_reads.push(Some(reads));
     }
-    lines
+    (lines, hit_reads)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

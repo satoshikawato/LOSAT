@@ -775,6 +775,7 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
             ),
             every_hit,
         )
+        .0
     };
     let not = LinesRead::default();
     let described_read = LinesRead {
@@ -2490,6 +2491,7 @@ fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged
             ((sort, false, descriptions), (alignments, view, html)),
             false,
         )
+        .0
     };
     let table = |sort| lines(sort, (1, 0), (merged, false));
     assert_eq!(table(unsorted), [described, not, not]);

@@ -2642,6 +2642,11 @@ impl ScopeIds {
     /// `wkfl3_dbfam_15`, and `wkfl3_dbmid_15`, asked by object 2 alone; `wkfl3_dbunask_15`, never
     /// asked).
     ///
+    /// Also kept here, but not by NCBI: the Seq-align ids that the prefetch read and no lookup
+    /// asked. NCBI's prefetch asks the first of each family alone (`tabular::family_firsts`), and
+    /// the others are asked by their rows, which a cut hit list (`HitlistSize`) does not write; a
+    /// later query Bioseq of such an id is its own in NCBI, here the database's (item f3-dbbound).
+    ///
     /// Not kept here: the handles that the lookups resolved to any other database sequence (a
     /// Seq-align's subject, another definition line's Bioseq of a location's ordinal id, a
     /// location of an object 2..N) and all of an archive whose object 1 has query Bioseqs. A

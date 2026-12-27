@@ -3185,6 +3185,14 @@ Queries: `q_domh_dn.faa` (the third record's letters, then `pdbdualdomn`'s dual 
 `pdbdualnorm`'s own record of the id. Row `db.fqb.o3l.dl.domn.okmh.hdn.it1.6st` searches the sequences of `pdbdualdomok` and
 `pdbdualmh` together as `-db`: the lookup of `pdb|1AB1|A` gives `dom ok` (240 letters), and NCBI writes `main holder` (220)
 for the domain hit of the id once the first query's report has loaded that record.
+`pdbchain/pdbtitles`, `pdbtitlea`, `pdbtitlek` and `pdbtitleg` (line PS, PS-FQB-O3-L, 2026-12-28; rows
+`db.fqb.o3l.dl.ttl.*`; `make_pdbchain.py`) are version 4 protein databases of one record as makeblastdb writes it, for the
+title of the description line that NCBI looks up by the id that the line shows: `pdb|1AB1|A loaded` with two more
+definition lines, `gb|AB800001.1| second` and `gb|AB700001.1| third`; `gb|AB700001.1| own`, letters that hit no query;
+`gb|AB700001.1||pdb|1AB1|A loaded`; and `gi|78|gb|AB600003.1| mine`. All but `pdbtitlea` hold the letters of
+`pdbdualdomn`'s dual record and 12 more. `pdbtitlea` is searched together with another one, before which its name sorts,
+so that the lookup of `gb|AB700001.1|` gives it. `pdbchain/pdbdualdomt` is `pdbdualdomok` with a second definition line,
+`pdb|1AC1|A dom second`. `q_dn_own.faa` holds `q_dn.faa`'s query, then `pdbtitlea`'s record as a query.
 `pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
 `make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
 (`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI

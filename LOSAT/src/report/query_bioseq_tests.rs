@@ -7389,6 +7389,36 @@ fn a_scope_databases_sequence_length_is_that_of_the_sequence_its_lookup_gives() 
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+/// `ScopeDatabase::holder_beside`: a sequence that holds the id by any of its lines, exactly or as a
+/// weak match (with a name), other than the one shown; `Unsure` without a lookup.
+#[test]
+fn a_scope_database_names_another_sequence_that_holds_an_id() {
+    use HolderBeside::{None as Alone, Sequence};
+    for (name, text, shown, expected) in [
+        ("pdbchain/pdbtitles", "gb|AB700001.1|", Some(0), Alone),
+        ("pdbchain/pdbtitles", "gb|AB700001.1|", None, Sequence(0)),
+        ("pdbchain/pdbtitles", "gb|AB700001.1|ABN", None, Sequence(0)),
+        ("pdbchain/pdbtitles", "gb|AB700002.1|", None, Alone),
+        ("pdbchain/pdbdualdomh", "gb|AB600003.1|", None, Sequence(2)),
+        ("pdbchain/pdbdualdomt", "pdb|1AC1|A", Some(0), Alone),
+        ("pdbchain/pdbdualdomt", "pdb|1AC1|A", None, Sequence(0)),
+    ] {
+        let seqdb = open_protein_db(name);
+        let lookups = ScopeLookups::of(&seqdb);
+        let database = lookups.database(DATABASE_SEQUENCE, None);
+        assert_eq!(
+            database.holder_beside(&id(text), shown).unwrap(),
+            expected,
+            "{name} {text} {shown:?}"
+        );
+        assert_eq!(
+            db_database(&seqdb).holder_beside(&id(text), shown).unwrap(),
+            HolderBeside::Unsure
+        );
+    }
+}
+
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule

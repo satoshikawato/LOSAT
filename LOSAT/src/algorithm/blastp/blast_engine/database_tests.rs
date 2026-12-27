@@ -3604,6 +3604,140 @@ fn loader_answers_join_the_ids_of_a_main_sequence_loaded_for_a_section() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+/// Asks by ids that NCBI's scope matches (`CSeq_id::Match`) without one handle, the accession and
+/// version with a name and without (NCBI BLAST+ 2.17.0, a `-db` `Hit` `gb|AB600003.1|` after the
+/// load of a domain sequence of `gb|AB600003.1|ABN`: it shows that sequence); not those of two
+/// versions.
+#[test]
+fn loader_answers_join_an_id_with_a_name_and_the_same_id_without() {
+    let (domain_hit, named) = (test_id(b"pdb|1AC1|A"), test_id(b"gb|AB600003.1|ABN"));
+    for (later, joins) in [
+        (&b"gb|AB600003.1|"[..], true),
+        (b"gb|AB600003.1|ABN", true),
+        (b"gb|AB600003.2|", false),
+    ] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::InBatch);
+        let load = loader_ask(true, true, 1, false);
+        assert_eq!(
+            answers.ask_joins(&domain_hit, [&domain_hit, &named], load),
+            None
+        );
+        let later_id = test_id(later);
+        let joined = answers.ask_joins(&later_id, [], loader_ask(false, false, 1, false));
+        assert_eq!(
+            joined.map(|(_, earlier, _)| earlier),
+            joins.then_some(load),
+            "{}",
+            String::from_utf8_lossy(later)
+        );
+    }
+}
+
+/// A database of `tests/db_search/pdbchain`, as DELTABLAST opens it.
+fn open_pdbchain(name: &str) -> BlastpDatabase {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search/pdbchain")
+        .join(name);
+    BlastpDatabase::open(
+        path.to_str().unwrap(),
+        &ApplicationSettings::default(),
+        "DELTABLAST",
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The ids that a load registers (`held_ids`): the Bioseq's line's, and those of every line where
+/// a later load shows them.
+#[test]
+fn a_loaded_sequence_holds_the_ids_of_every_line_where_a_later_load_reads_them() {
+    let set = open_pdbchain("pdbtitles").seqdb().defline_set(0).unwrap();
+    let line = &set.deflines[0].ids;
+    let second = test_id(b"gb|AB700001.1|");
+    for every_line in [false, true] {
+        let mut held = held_ids(&set, line, every_line);
+        assert_eq!(held.any(|id| *id == second), every_line);
+        assert!(held_ids(&set, line, every_line).any(|id| *id == line[0]));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+/// The title of a main report's `Hit` that is shown by another id than its Seq-align id
+/// (`ListedTitles::describe_shown`; rows `db.fqb.o3l.dl.ttl.*`): `pdb|1AB1|A`, served by the domain
+/// record `pdb|1AB1|A dom ok ^A pdb|1AC1|A dom second`, gets the title of the shown `1AC1_A`; `gi|78`
+/// of `gi|78|gb|AB600003.1| mine`, served by `-db`, keeps its own where no domain sequence holds
+/// `gb|AB600003.1|`, and is refused where one does, but not where no format has a description line.
+#[test]
+fn a_hit_shown_by_another_id_gets_that_ids_title_or_is_refused() {
+    // The titles of the subjects that the domain database serves, after `describe_shown`.
+    let described = |main: &str, oid: u32, domain: &str, describes: bool| -> Result<Vec<String>> {
+        let (main, domain) = (open_pdbchain(main), open_pdbchain(domain));
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(1, 60)],
+            best_evalue: 1e-5,
+        });
+        let mut hit_lists = vec![Some(hit_list)];
+        let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+        let titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        let answers = std::sync::Mutex::new(LoaderAnswers::default());
+        answers.lock().unwrap().note_describes(describes, describes);
+        let prefetch = shared::BatchPrefetch::at(
+            Some(0),
+            shared::PrefetchFormat::of(0, false),
+            1,
+            0,
+            &[],
+            (|_| 0, |_| false),
+        );
+        let (mut shown, _) = titles.domain_shown(
+            &hit_lists,
+            (&[], &[]),
+            (&domain, &main),
+            &mut Vec::new(),
+            (&answers, &prefetch),
+            false,
+        )?;
+        titles.describe_shown((&mut shown, false), &hit_lists, (&domain, &main), &answers)?;
+        Ok(shown
+            .iter()
+            .map(|(_, bioseq)| {
+                let (start, title) = bioseq.record.description(true);
+                String::from_utf8_lossy(&[start, title.text].concat()).into_owned()
+            })
+            .collect())
+    };
+    let words = |line: String| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lines = described("pdbdual", 1, "pdbdualdomt", true).unwrap();
+    assert_eq!(
+        lines.into_iter().map(words).collect::<Vec<_>>(),
+        ["1AC1_A dom second"]
+    );
+    let none = Vec::<String>::new();
+    assert_eq!(
+        described("pdbtitleg", 0, "pdbdualdomok", true).unwrap(),
+        none
+    );
+    assert_eq!(
+        described("pdbtitleg", 0, "pdbdualdomn", false).unwrap(),
+        none
+    );
+    let refusal = described("pdbtitleg", 0, "pdbdualdomn", true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains(
+            "is shown in the description lines by the id gb|AB600003.1|, which sequence 2 of the \
+             domain database (-rpsdb) also holds (deltablast -show_domain_hits"
+        ),
+        "{refusal}"
+    );
+}
+
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
     crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
         .clone()

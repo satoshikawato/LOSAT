@@ -374,6 +374,18 @@ DUALNORM = [DUAL[0], ("pdb|1AB1|A normal", 1, []), DUAL[2], DUAL[3]]
 DUALMH = DUAL[:2] + [("gb|AB600009.1|pdb|1AC1|A main holder", "MH", []), DUAL[3]]
 DUALMH_SECOND = "main second"
 
+# The -db databases of the description line's title (line PS, PS-FQB-O3-L; one record each, none rewritten): name ->
+# (FASTA line, letters: "DN", the query `qdn`'s and TITLES_TAIL more of `alt_letters` with TITLES_SEED; "OWN",
+# TITLES_OWN letters of `alt_letters` with TITLES_OWN_SEED, which hit no other record).
+TITLES = {
+    "pdbtitles": ("pdb|1AB1|A loaded\x01gb|AB800001.1| second\x01gb|AB700001.1| third", "DN"),
+    "pdbtitlea": ("gb|AB700001.1| own", "OWN"),
+    "pdbtitlek": ("gb|AB700001.1||pdb|1AB1|A loaded", "DN"),
+    "pdbtitleg": ("gi|78|gb|AB600003.1| mine", "DN"),
+}
+TITLES_TAIL, TITLES_SEED = 12, 4343
+TITLES_OWN, TITLES_OWN_SEED = 207, 4444
+
 # The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
                   "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm", "pdbdualmh")
@@ -408,6 +420,11 @@ DATABASES = {
     "pdbdualdomh": False,
     "pdbdualmh": False,
     "pdbdomkh": False,
+    "pdbdualdomt": False,
+    "pdbtitles": False,
+    "pdbtitlea": False,
+    "pdbtitlek": False,
+    "pdbtitleg": False,
     "pdbdualu": False,
     "pdbdualdomnu": False,
     "pdbv5ids": False,
@@ -451,12 +468,16 @@ DUALDOMH_HOLDER = ("dom holder", 'genbank { accession "AB600003", version 1 }, '
                                  'pdb { mol "1AC1", chain 65, chain-id "A" }')
 DUALDOMH_SEED = 777
 DUALDOMH_SECOND = "dom second"
+# `pdbdualdomt`'s one record: DUALDOMOK_RECORD with a second pdb Seq-id, which `patch` moves into a line of its own.
+DUALDOMT_RECORD = ("dom ok", 'pdb { mol "1AB1", chain 65, chain-id "A" }, pdb { mol "1AC1", chain 65, chain-id "A" }')
 # `pdbdomkh`'s dual record: `pdbdualdomn`'s letters with this title and DUALDOM's Seq-ids.
 DOMKH_TITLE = "dom kept throws"
 # The letters of `pdbdualdomh`'s third record in `q_dnhdual.faa` and `q_hdual.faa`.
 HOLDER_PART = 120
-DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok", "pdbdualdomh", "pdbdomkh")
+DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms", "pdbdualdomn", "pdbdualdomok", "pdbdualdomh", "pdbdomkh",
+                    "pdbdualdomt")
 # The databases whose third record holds `pdb|1AB1|A` in a second definition line (`with_second_line`): its title.
+# (`pdbdualdomt`'s one record holds `pdb|1AC1|A` in such a line, DUALDOMH_SECOND too.)
 SECOND_LINES = {"pdbdualdomh": DUALDOMH_SECOND, "pdbdomkh": DUALDOMH_SECOND, "pdbdualmh": DUALMH_SECOND}
 # NCBISTDAA's letters by code, the rows of a PSSM column.
 NCBISTDAA = "-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"
@@ -602,9 +623,10 @@ def with_pdbs(record, shapes):
 
 
 def with_second_line(record, title, mol):
-    """`record` (a `Blast-def-line-set` of one line whose Seq-ids are a genbank one, then a pdb one) with its pdb
+    """`record` (a `Blast-def-line-set` of one line of two Seq-ids, a genbank or pdb one, then a pdb one) with its last
     Seq-id, of the molecule `mol`, in a second definition line of the title `title`."""
-    gb, pdb = record.index(b"\xa4\x80\x30\x80"), record.index(b"\xae\x80\x30\x80")
+    pdb = record.rindex(b"\xae\x80\x30\x80")
+    gb = min(at for at in (record.find(b"\xa4\x80\x30\x80"), record.find(b"\xae\x80\x30\x80")) if at >= 0)
     end = tlv_end(record, pdb)
     assert tlv_end(record, gb) == pdb and record[:4] == b"\x30\x80\x30\x80", record.hex()
     old = record.index(b"\xa0\x80")
@@ -631,7 +653,7 @@ def patch(base, db, nucl=False):
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of DUAL for `pdbdualdom` and `pdbdualdoms`, of DUALDOMN for
-    `pdbdualdomn` and `pdbdualdomh`, of DUALDOMOK for `pdbdualdomok`, of DUALNORM for `pdbdualnorm`, of DUALMH for
+    `pdbdualdomn` and `pdbdualdomh`, of DUALDOMOK for `pdbdualdomok` and `pdbdualdomt`, of DUALNORM for `pdbdualnorm`, of DUALMH for
     `pdbdualmh`, of DUAL for `pdbdomkh`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
@@ -639,7 +661,7 @@ def patch(base, db, nucl=False):
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
             "pdbdualy": DUALY, "pdbdualnorm": DUALNORM, "pdbdualdom": DUAL, "pdbdualdoms": DUAL,
-            "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK, "pdbdualdomh": DUALDOMN,
+            "pdbdualdomn": DUALDOMN, "pdbdualdomok": DUALDOMOK, "pdbdualdomt": DUALDOMOK, "pdbdualdomh": DUALDOMN,
             "pdbdualmh": DUALMH, "pdbdomkh": DUAL}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
@@ -665,6 +687,8 @@ def patch(base, db, nucl=False):
         records = [with_pdbs(record, shapes) for record, (_, _, shapes) in zip(records, rows)]
         if db in SECOND_LINES:
             records[2] = with_second_line(records[2], SECOND_LINES[db], "1AB1")
+        if db == "pdbdualdomt":
+            records[0] = with_second_line(records[0], DUALDOMH_SECOND, "1AC1")
     else:
         records = [with_chain(record, chain) for record, (_, _, chain) in zip(records, rows)]
     offsets = [0]
@@ -789,6 +813,9 @@ def main(ncbi_bin, names):
                 f.write(records)
     with open(os.path.join(HERE, "q_dn.faa"), "w") as f:
         f.write(qdn)
+    titles_own = alt_letters(TITLES_OWN, TITLES_OWN_SEED)
+    with open(os.path.join(HERE, "q_dn_own.faa"), "w") as f:
+        f.write(qdn + ">gb|AB700001.1| the letters of pdbtitlea's record\n" + titles_own + "\n")
     with open(os.path.join(HERE, "q_domh_dn.faa"), "w") as f:
         f.write(">qh1 the letters of pdbdualdomh's holder record\n" + alt_letters(seed=DUALDOMH_SEED) + "\n" + qdn)
     held = alt_letters(seed=DUALDOMH_SEED)[:HOLDER_PART] + record_letters(seq, 1)
@@ -855,6 +882,15 @@ def main(ncbi_bin, names):
         if db in UTF8_TITLES:
             copy_with_utf8_title(db)
             continue
+        if db in TITLES:
+            line, kind = TITLES[db]
+            near = alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + alt_letters(TITLES_TAIL, TITLES_SEED)
+            with open(fasta, "w") as f:
+                f.write(f">{line}\n" + {"DN": near, "OWN": titles_own}[kind] + "\n")
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
         if db in V5_DATABASES:
             with open(fasta, "w") as f:
                 for line, k in V5_DATABASES[db]:
@@ -873,8 +909,8 @@ def main(ncbi_bin, names):
                 records[1] = (title, alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED), ids)
             if db == "pdbdomkh":
                 records[1] = (DOMKH_TITLE, alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED), records[1][2])
-            if db == "pdbdualdomok":
-                title, ids = DUALDOMOK_RECORD
+            if db in ("pdbdualdomok", "pdbdualdomt"):
+                title, ids = DUALDOMOK_RECORD if db == "pdbdualdomok" else DUALDOMT_RECORD
                 records = [(title, alt_letters(DUALDOMOK_LETTERS, DUALDOMOK_SEED), ids)]
             if db in SECOND_LINES:
                 title, ids = DUALDOMH_HOLDER

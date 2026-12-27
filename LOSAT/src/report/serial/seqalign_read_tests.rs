@@ -1156,3 +1156,40 @@ fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
     assert_eq!(read("gi:42"), (true, true));
     assert_eq!(read("seqid:A"), (true, true));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+/// Where a read of the scores says that a Seq-align has no list (`AlnScores::listed` false), no
+/// read of its list gives a string: the reports ask for no list there. A list of the first
+/// segment's scores counts only where the own scores do not end the read.
+#[test]
+fn scores_that_say_no_list_have_none() {
+    let read = |own: &str, segment: &str, ext: &str| {
+        let align = value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {own} }}, segs denseg {{ dim 2, \
+             numseg 1, ids {{ local str \"q\", local str \"s\" }}, starts {{ 0, 0 }}, lens {{ 4 }}, \
+             scores {{ {segment} }} }}{ext} }}"
+        ));
+        let set = [V::new(named::SEQ_ALIGN, &align)];
+        let read = read_set(&set, false)[0];
+        let listed = read.scores().unwrap().listed;
+        assert_eq!(read.display_scores().unwrap().listed, listed);
+        let table = read.table_checked_scores(&mut TableValues::default());
+        assert_eq!(table.unwrap().listed, listed);
+        let empty = [ListReads::Scores, ListReads::Table]
+            .map(|reads| read.use_this_seq(reads).unwrap().is_empty());
+        assert!(listed || empty == [true, true]);
+        (listed, empty[0])
+    };
+    let score = "{ id str \"score\", value int 9 }";
+    let evalue = "{ id str \"e_value\", value real { 1, 10, -9 } }";
+    let gi = "{ id str \"use_this_gi\", value int 7 }";
+    let ext = ", ext { { type str \"use_this_seqid\", data { { label str \"SEQIDS\", data strs { \
+        \"seqid:A\" } } } } }";
+    let other = ", ext { { type str \"other\", data { } } }";
+    assert_eq!(read(score, evalue, ""), (false, true));
+    assert_eq!(read(evalue, gi, ""), (false, true));
+    assert_eq!(read(score, gi, ""), (true, false));
+    assert_eq!(read(gi, evalue, ""), (true, false));
+    assert_eq!(read(evalue, score, ext), (true, false));
+    assert_eq!(read(evalue, score, other), (true, true));
+}

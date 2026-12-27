@@ -355,12 +355,17 @@ pub(super) fn print_object(
             };
             distinct.insert((id, subject));
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949,989-993
-            let list = align
-                .use_this_seq(ListReads::Scores)
-                .map_err(|stop| match stop {
-                    ReadStop::Unsupported(what) => refused(what),
-                    ReadStop::Stop(stop) => super::archive::stop_error(stop),
-                })?;
+            // The read of the scores says whether there can be a list (`AlnScores::listed`).
+            let list = if scores.listed {
+                align
+                    .use_this_seq(ListReads::Scores)
+                    .map_err(|stop| match stop {
+                        ReadStop::Unsupported(what) => refused(what),
+                        ReadStop::Stop(stop) => super::archive::stop_error(stop),
+                    })?
+            } else {
+                Vec::new()
+            };
             if !list.is_empty() {
                 let next = lists.len();
                 let at = *list_of

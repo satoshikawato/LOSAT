@@ -1200,8 +1200,9 @@ fn taxid_queries(ids: &[&str]) -> Vec<crate::api::FastaRecord> {
                 .iter()
                 .find(|(title, _)| title.split(' ').next() == Some(*id))
                 .expect(id);
-            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
-            crate::api::FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+            // The title is the whole definition line, whose first word the reports show.
+            let id = title.split(' ').next().unwrap_or_default();
+            crate::api::FastaRecord::new(id.to_owned(), title.as_bytes(), letters)
         })
         .collect()
 }
@@ -1288,8 +1289,9 @@ fn queries_of(path: &str, repeats: usize) -> Vec<crate::api::FastaRecord> {
     (0..repeats)
         .flat_map(|_| records.iter())
         .map(|(title, letters)| {
-            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
-            crate::api::FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+            // The title is the whole definition line, whose first word the reports show.
+            let id = title.split(' ').next().unwrap_or_default();
+            crate::api::FastaRecord::new(id.to_owned(), title.as_bytes(), letters)
         })
         .collect()
 }

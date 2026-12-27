@@ -477,7 +477,8 @@ pub(super) fn wants(
         diagnostics,
         one_subject_owner,
     ) && pool_threads().is_some();
-    if !wanted {
+    // (Asked for every chunk of a database: one inlined test, no call, when nothing records.)
+    if !wanted && crate::utils::xreach::recording() {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
     }
     wanted

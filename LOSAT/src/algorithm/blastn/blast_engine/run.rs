@@ -3204,7 +3204,8 @@ pub(super) fn x_bn_ext_first() -> bool {
 pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
-    if on {
+    // (Asked for every chunk of a database: one inlined test, no call, when nothing records.)
+    if on && crate::utils::xreach::recording() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
     on && packed

@@ -1596,10 +1596,12 @@ impl SubjectHeading<'_> {
 /// (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown` of the
 /// subject, `QuerySections::thrown`), else a database sequence's stored title (`database`, the
 /// sources `sources`) or a `-subject` record's title; a record shown as one (`titled_record`: a
-/// found query's, under `-subject` or `-db`) by its own title.
+/// found query's, under `-subject` or `-db`) by its own title. The found queries' records are
+/// `found`'s, not only those that `parsed` holds for the hit written (`parsed_in_hit`): the rank
+/// of a heading counts the headings of every hit before it (`QueryGroup::heading`).
 fn group_heading<'g>(
     group: &'g super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, found): (ParsedSubjects<'g>, FoundRecords<'g>),
     sources: &'g [super::defline::SourceTaxname],
     database: bool,
     gapped: bool,
@@ -1607,7 +1609,7 @@ fn group_heading<'g>(
     (key, s_idx): (HitKey, u32),
 ) -> SubjectHeading<'g> {
     let title = group.subject_title(key, s_idx);
-    match parsed.get(s_idx as usize).and_then(Option::as_deref) {
+    match found.shown(parsed, group_query(group), s_idx) {
         Some(subject) => SubjectHeading::of_parsed(subject, gapped, || {
             (group.subject_hsps(key, s_idx), thrown(s_idx))
         }),
@@ -1773,6 +1775,7 @@ fn write_continued_subject_part<W: Write>(
 /// (`BlastpSections::subject`, `psiblast_round::RoundSections::subject`, and
 /// `psiblast_round::RoundSections::phi_subject`): an unreadable query's skipped lines, or the
 /// subject's heading (`group_heading`) and HSPs (`write_hsp_info` + `write_decorated_alignment`).
+/// `parsed_subjects`: as the hit reads them (`FoundRecords::parsed_in_hit` of `found`).
 /// `oids`: the OIDs of a database's subjects by subject index, which name a sequence without
 /// parsed Seq-ids in NCBI's line in place of one of its alignments (`BL_ORD_ID:<oid>`,
 /// `subject_skipped_id`; `BlastxDatabaseSubjects`).
@@ -1783,7 +1786,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     probe: Option<&mut FormatProbe<'_>>,
     config: &PairwiseConfig,
     database: bool,
-    parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed_subjects, found): (ParsedSubjects<'_>, FoundRecords<'_>),
     oids: Option<&[u32]>,
     subject_sources: &[super::defline::SourceTaxname],
     loads: &crate::report::db_subject::HitLoads,
@@ -1819,7 +1822,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         |key, s_idx| {
             group_heading(
                 group,
-                parsed_subjects,
+                (parsed_subjects, found),
                 subject_sources,
                 database,
                 true,
@@ -5578,7 +5581,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            (&parsed, self.found),
             self.subject_oids,
             self.subject_sources,
             self.loads,
@@ -6490,6 +6493,23 @@ impl<'a> FoundRecords<'a> {
             .binary_search_by_key(&key, |&(pair, _)| pair)
             .ok()
             .map(|index| &self.0[index].1)
+    }
+
+    /// The record that the report of the call's query `q_idx` shows for the subject `s_idx`: the
+    /// one in its place (`record`), else its own in `parsed` (by subject index).
+    pub(crate) fn shown<'p>(
+        self,
+        parsed: ParsedSubjects<'p>,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<&'p crate::report::db_subject::ParsedSubject>
+    where
+        'a: 'p,
+    {
+        match self.record(q_idx, s_idx) {
+            Some(record) => Some(record),
+            None => parsed.get(s_idx as usize)?.as_deref(),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
@@ -7856,7 +7876,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             |key, s_idx| {
                 group_heading(
                     group,
-                    parsed,
+                    (parsed, self.found),
                     sources,
                     database,
                     gapped,
@@ -8705,7 +8725,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             |key, s_idx| {
                 group_heading(
                     group,
-                    parsed,
+                    (parsed, self.found),
                     sources,
                     database,
                     false,
@@ -9133,7 +9153,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         let heading = |key, s_idx| {
             group_heading(
                 group,
-                parsed,
+                (parsed, self.found),
                 sources,
                 database,
                 self.report.gapped,
@@ -9613,7 +9633,8 @@ impl BlastxSections<'_> {
         // definition lines (`>Subject_1 s1 subject one` of a `-subject` Bioseq that holds them).
         let heading_of = |key: HitKey, s_idx: u32| {
             match (
-                subjects.get(s_idx as usize).and_then(Option::as_deref),
+                // Of every hit before this one too (`group_heading`).
+                self.found.shown(subjects, group_query(group), s_idx),
                 self.database,
             ) {
                 (Some(subject), _) => {

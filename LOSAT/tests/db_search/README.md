@@ -1239,6 +1239,8 @@ Three `-subject` records with `-parse_deflines` (rows `db.sortjoin.<program>.pdb
 `ids/psort_pdb2.faa`, the letters of the same three): `pdb|1ABC|` matches `pdb|1ABC|AA` and `pdb|1ABC|BB`, which do not
 match each other. Where the id without a chain is found first (pdb1), outfmt 5 shows all three in one `Hit`; where chain
 AA is (pdb2), chain BB has its own.
+`ids/psort_pdb3.faa` and `ids/nsort_pdb3.fna` (rows `db.sortjoin.<program>.pdb3.*`) have `gb|JHT00002.1|` between
+`pdb|1ABC|A` and `pdb|1ABC|`: `-sorthits 2` puts the two next to each other, and NCBI shows them as one hit.
 
 Such records with the prefetch off or found as a query (line WPUB S49; `make_ids.py --sortjoin-only`, FASTA and queries
 of `ids/make_sortjoin_fasta.py`):

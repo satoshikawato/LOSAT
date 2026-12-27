@@ -64,6 +64,8 @@ Line WPUB S50:
 the search finds the second record first, then the first, then the third:
   pdb1  pdb|1ABC|AA, pdb|1ABC|, pdb|1ABC|BB: found first is the one without a chain; one hit in outfmt 5
   pdb2  pdb|1ABC|, pdb|1ABC|AA, pdb|1ABC|BB: found first is chain AA; the third is a hit of its own in outfmt 5
+`psort_pdb3.faa` and `nsort_pdb3.fna` (line WPUB S61): the letters of `m1` as `pdb|1ABC|A`, `gb|JHT00002.1|` and
+`pdb|1ABC|`: the first and the third match, with the second between them until `-sorthits 2`.
 
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
@@ -183,6 +185,10 @@ def main() -> int:
         (out / name).write_text("".join(
             f">pdb|1ABC|{chain} chain record\n{wrap(''.join(pair[0] for pair in record))}"
             for chain, (_, record) in zip(ids, pieces)))
+    for kind, column, extension in (("psort", 0, "faa"), ("nsort", 1, "fna")):
+        (out / f"{kind}_pdb3.{extension}").write_text("".join(
+            f">{title} subject\n{wrap(''.join(pair[column] for pair in records[name]))}"
+            for title, (_, name) in zip(("pdb|1ABC|A", "gb|JHT00002.1|", "pdb|1ABC|"), MATCHING["m1"])))
     return 0
 
 

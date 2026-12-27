@@ -8,6 +8,10 @@
   and that the sort puts next to that sequence, is now shown in one hit with it, as in NCBI BLAST+:
   one description line and, in `-outfmt` 0, one alignment heading, under that sequence's names.
   Before, LOSAT showed the two as two hits.
+- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits` of a `-subject` search with `-parse_deflines`:
+  two sequences whose IDs match (such as `pdb|1ABC|A` and `pdb|1ABC|`) and that the sort puts next to
+  each other are now shown in one hit, as in NCBI BLAST+; `blast_formatter` shows them so too.
+  Before, LOSAT showed the two as two hits.
 - Pairwise reports (`-outfmt` 0 to 4) with `-sorthits` or, in `-outfmt` 0, `-sorthsps`: two
   database sequences whose IDs NCBI BLAST+ matches as one (such as `gb|X00001|` and `gb|X00001.1|`)
   but that are two sequences for it (each ID finds its own sequence in the database), and that the

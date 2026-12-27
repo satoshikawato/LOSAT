@@ -1484,7 +1484,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(is_serial_exception);
+                .is_some_and(|e| is_serial_exception(&e.exception));
             if let Some(post) = caught {
                 hit_posts.caught(post);
             }
@@ -1579,7 +1579,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(is_serial_exception);
+                .is_some_and(|e| is_serial_exception(&e.exception));
             let mut hit_posts = HitPosts::default();
             if let Some(post) = caught {
                 hit_posts.caught(post);
@@ -1611,7 +1611,7 @@ impl Document {
         let serial_end = doc_posts
             .ends_run
             .as_deref()
-            .is_some_and(is_serial_exception);
+            .is_some_and(|e| is_serial_exception(&e.exception));
         let mut hit_posts = HitPosts::default();
         if let Some(post) = caught {
             if let Some(rest) = doc_posts.place_caught(post) {
@@ -1902,7 +1902,7 @@ fn flush_held_iters(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(is_serial_exception);
+        .is_some_and(|e| is_serial_exception(&e.exception));
     let mut hit_posts = HitPosts::default();
     if let Some(post) = caught {
         if let Some(rest) = doc_posts.place_caught(post) {
@@ -2027,7 +2027,7 @@ fn write_held(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(is_serial_exception);
+        .is_some_and(|e| is_serial_exception(&e.exception));
     if let Some(post) = caught {
         hit_posts.caught(post);
     }

@@ -7954,15 +7954,13 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &query)]);
     let empty = crate::seqid::relation::QueryIndex::default();
     assert!(other.prefetch_stops().is_some());
-    assert!(other.hidden_by_query(|| &scope));
-    assert!(!other.hidden_by_query(|| &empty));
+    assert!(other.hidden_by_query(|keys| scope.surely_finds(keys)));
+    assert!(!other.hidden_by_query(|keys| empty.surely_finds(keys)));
     // A subject whose load neither throws nor gives an empty handle is not asked (its id of a
     // query is `common::database::refuse_id_of_a_query`'s refusal).
-    assert!(
-        !kept.hidden_by_query(|| -> &'static crate::seqid::relation::QueryIndex {
-            unreachable!("the scope is made only where the load throws or finds no Bioseq")
-        })
-    );
+    assert!(!kept.hidden_by_query(|_| {
+        unreachable!("the scope is asked only where the load throws or finds no Bioseq")
+    }));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
@@ -8003,10 +8001,10 @@ fn a_name_with_another_release_is_not_found_and_a_weak_find_does_not_hide_a_subj
         None,
         "NCBI's scope does not find the name-only query for a name with a release"
     );
-    assert!(!subject.hidden_by_query(|| &name_only));
+    assert!(!subject.hidden_by_query(|keys| name_only.surely_finds(keys)));
     // The query with the subject's own id hides it.
     let own = index("sp|P0C000|NAMEA_HUMAN");
-    assert!(subject.hidden_by_query(|| &own));
+    assert!(subject.hidden_by_query(|keys| own.surely_finds(keys)));
     // A weak find that NCBI makes (a name with an accession for the name alone, an accession
     // without a version for one with it) does not hide either: LOSAT refuses the subject at its
     // reports (`refuse_id_of_a_query`) until NCBI's exact weak rule is pinned (decision
@@ -8023,9 +8021,15 @@ fn a_name_with_another_release_is_not_found_and_a_weak_find_does_not_hide_a_subj
                 .is_some_and(|found| found.weak()),
             "{subject}"
         );
-        assert!(!found.hidden_by_query(|| &query), "{subject}");
+        assert!(
+            !found.hidden_by_query(|keys| query.surely_finds(keys)),
+            "{subject}"
+        );
         let own = index(subject);
-        assert!(found.hidden_by_query(|| &own), "{subject}");
+        assert!(
+            found.hidden_by_query(|keys| own.surely_finds(keys)),
+            "{subject}"
+        );
     }
 }
 

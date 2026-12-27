@@ -301,7 +301,19 @@ fn x_search_core(
         if subjects.is_unreadable() {
             return Err(super::subjects::UnreadableSubjects.into());
         }
+        // The set-up's checks of the subjects come before the search's first read of a sequence,
+        // so before the database's first error (`past_head`; NCBI 2.17.0, case S.bx.q of line
+        // DBID dlz-alias-sl), and before its first request of OIDs, which builds the OID list: a
+        // batch that fails from there on has the lines of the alias files' id lists before its
+        // error (`native::BatchTake::search_started`). rpstblastn's search asks no OIDs.
+        super::parameters::subject_checks(options, numbers)?;
         past_head.set(true);
+        if let Some(db) = subjects
+            .seqdb()
+            .filter(|db| options.rpstblastn.is_none() && !db.first_oid_read_fails())
+        {
+            db.set_up_search_oid_list();
+        }
         let x_t = super::x_timing::lap();
         // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block`'s
         // raw blocks, before the lengths, kept for the one chunk of a batch that is not split (the

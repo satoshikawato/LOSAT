@@ -309,6 +309,9 @@ fn start_round_documents(
     xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
             xml2_carries.xml2.start(format_index, kind, &mut start);
@@ -952,6 +955,14 @@ fn round_call_error(
         outputs.diagnostics.write_all(reader_warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
     }
+    // The lines of the OID list builds that the round made before its failure (a filtered header
+    // read that failed; a round before took them at its reports).
+    let database = subject_source.database();
+    if let Some(database) = database {
+        database
+            .failed_batch_posts(args.domain_formatter.is_some(), true)
+            .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
     // NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made
     // it before the failure (once per run: a round before posted its own), then the posts of the
@@ -961,7 +972,6 @@ fn round_call_error(
     // (`search_after_formatter`): LOSAT's refusal of the failed round's title posts (e.g. both
     // 803.10 and 803.7 in one round) comes where its other refusals at a query batch come, after
     // what NCBI writes first.
-    let database = subject_source.database();
     let utf8 = database.and_then(|database| {
         failure.utf8.as_ref()?.run_post(
             database.seqdb(),
@@ -981,6 +991,50 @@ fn round_call_error(
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     Ok(failure.error)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+/// The error of a query's search of a deltablast batch whose database cannot be read (`failure`),
+/// after the lines of the alias files' id lists (`start_posts`): the read of a sequence file that
+/// cannot be opened follows the search's first request of OIDs, which builds the OID list; the
+/// setup's read of OID 0 comes before the request, without the lines (NCBI 2.17.0, probes of line
+/// DBID dlz-alias-sl).
+#[cold]
+#[inline(never)]
+fn unreadable_delta_search(
+    failure: crate::algorithm::common::database::PsiSearchReadFailure,
+    args: &ResolvedBlastpArgs,
+    start_posts: Option<crate::report::diag_log::Posts>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if let Some(posts) = start_posts.filter(|_| !failure.precedes_setup_checks()) {
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
+    Ok(failure.error(args.app.name()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// Writes the lines `start_posts` of a deltablast batch (`search_delta_batch`) after its first
+/// query's search, which makes the first request of OIDs: before the later queries' profile
+/// inputs, the lines of the domain database's reopening and their errors among them, and before
+/// the search's error; none where the search failed (not `searched`) before the request
+/// (`SeqDb::search_built_oid_list`; NCBI 2.17.0, cases B2 of review 1 and S1 of review 2 of line
+/// DBID dlz-alias-sl). Once: `start_posts` is none after.
+#[inline(never)]
+fn write_delta_start(
+    start_posts: &mut Option<crate::report::diag_log::Posts>,
+    searched: bool,
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let requested = searched
+        || (subject_source.database())
+            .is_some_and(|database| database.seqdb().search_built_oid_list());
+    if let Some(posts) = start_posts.take().filter(|_| requested) {
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
+    Ok(())
 }
 
 /// Round 1 of a query of a deltablast batch (`search_delta_batch`), for the query's later rounds
@@ -1498,6 +1552,8 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// The query's moved effective lengths of that search (`DeltaRun::cdd_domains`).
+    moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
     /// the two loaders (`DomainResults::scope_next`).
     scope_next: Option<(
@@ -1635,6 +1691,7 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
                 db_walk,
@@ -1781,7 +1838,7 @@ fn search_delta_batch(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
-    let domains = delta.cdd_domains(
+    let (domains, moved_lengths) = delta.cdd_domains(
         &cdd_queries,
         query_input.range_length,
         pool,
@@ -1829,18 +1886,16 @@ fn search_delta_batch(
     let mut first_pssm = None;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:93-150
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-    // `CDeltaBlast::Run` makes the search's first request of `-db`'s OIDs after the domain
-    // search and the PSSMs, before the application formats the batch: NCBI's lines of the alias
-    // files' id lists where it builds the OID list there (`search_start_posts`) come before the
-    // first domain section of `-show_domain_hits` (taken here, before the rounds' calls take
-    // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3). A batch
-    // that stops is not formatted: the first search of `-db` writes them, as without the option
-    // (none where the first query fails; NCBI 2.17.0 probes `dbn.se.sdh`, `dbn.efirst.sdh` of fix
-    // round 1 of line RL4 item deltablast-rpsdb-nomatrix-row).
-    let start_posts = domain_reports
-        .as_ref()
-        .filter(|_| stop_at.is_none())
-        .and(subject_source.database())
+    // `CDeltaBlast::Run` makes the search's first request of `-db`'s OIDs in its search of the
+    // batch's first query, before the later queries' profile inputs, and before the application
+    // formats the batch: NCBI's lines of the alias files' id lists where it builds the OID list
+    // there (`search_start_posts`) come after that search (`write_delta_start`; taken here,
+    // before the rounds' calls take them), in a batch that stops too, and none where the first
+    // query fails before its search (NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of
+    // line RG-F3; `dbn.se`, `dbn.se.sdh`, `dbn.efirst.sdh` of fix round 1 of line RL4 item
+    // deltablast-rpsdb-nomatrix-row, row `db.aff.dl.dbn.se.6`).
+    let mut start_posts = subject_source
+        .database()
         .map(|database| crate::algorithm::common::database::search_start_posts(database.seqdb()));
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
@@ -1962,7 +2017,12 @@ fn search_delta_batch(
                     || super::split_steps::setup_checks(&round_args, database, &[], true).is_ok()
             })
         {
-            return Err(failure.error(args.app.name()));
+            return Err(unreadable_delta_search(
+                failure,
+                args,
+                start_posts,
+                outputs,
+            )?);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
         // NCBI saves the first batch's PSSM once `CDeltaBlast::Run` has returned, so its errors of
@@ -1978,17 +2038,6 @@ fn search_delta_batch(
                 (subject_source.database(), &subjects.records),
                 pssm_scope,
             )?;
-        }
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-        // A batch that stops makes no report, which writes the posts of the search's first
-        // request of `-db`'s OIDs (`search_start_posts`) where the batch's search made it: the
-        // query's search makes it, so its lines come here, before the later queries' profile
-        // inputs and the engine's error (once: none after, nor in a later batch; NCBI 2.17.0
-        // probe `dbn.se` of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, row
-        // `db.aff.dl.dbn.se.6`).
-        if let Some(database) = call.call_source.database().filter(|_| stop_at.is_some()) {
-            crate::algorithm::common::database::search_start_posts(database.seqdb())
-                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         let searched = search_call(
             round_args,
@@ -2012,6 +2061,16 @@ fn search_delta_batch(
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
+        // The first query's search makes the first request of OIDs (`write_delta_start`).
+        if start_posts.is_some() {
+            write_delta_start(
+                &mut start_posts,
+                searched.is_ok(),
+                args,
+                subject_source,
+                outputs,
+            )?;
+        }
         let searched = match searched {
             Ok(searched) => searched.expect("a round's call is not of the preliminary stage only"),
             Err(error) => {
@@ -2053,9 +2112,6 @@ fn search_delta_batch(
     // domain database, whose RPS step takes the query's hit list of the batch's domain search
     // (`BlastpReports::domain_results`): NCBI formats the results of that search
     // (`CDeltaBlast::GetDomainResults`), which `CDeltaBlast::Run` has made by now.
-    if let Some(posts) = start_posts {
-        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-    }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     // `-db`, whose loader the scope asks after a domain loader of its own.
     let scope_side = delta.scope_domain();
@@ -2103,6 +2159,8 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                moved_lengths: (moved_lengths.iter())
+                    .find_map(|&(moved, lengths)| (moved == index).then_some(lengths)),
                 scope_next,
                 xml2_carries,
                 record_hits,
@@ -2970,16 +3028,28 @@ fn run_queries(
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );
-                            mask.restore(outputs);
-                            if let Err(error) = result {
-                                return Err(round_call_error(
+                            // What NCBI writes before the error of a failed call: a line apart's
+                            // goes where its diagnostics do.
+                            let ended = result.map_err(|error| {
+                                let warnings = &batches.warnings[query];
+                                round_call_error(
                                     error,
                                     args,
                                     round,
-                                    &batches.warnings[query],
+                                    warnings,
                                     subject_source,
                                     outputs,
-                                )?);
+                                )
+                                .unwrap_or_else(|error| error)
+                            });
+                            mask.restore(outputs);
+                            if let Err(error) = ended {
+                                // The formats of this line have all failed alone, in this call: the
+                                // line ends; the other lines' formats go on.
+                                if LineMask::line_ended(outputs, &error) {
+                                    break;
+                                }
+                                return Err(error);
                             }
                             calls += 1;
                             if round > 1 || args.phi.is_none() {
@@ -3094,8 +3164,10 @@ fn run_queries(
                 // later round without them it saves the PSSM of the alignments before with round 1's
                 // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
                 // round searched). One round saves it after the batch (`batch_last`).
-                if branch.is_some() {
-                    // A line apart saves no PSSM: the run's files are its first line's.
+                if branch.is_some() || (!masked.is_empty() && LineMask::none_live(outputs, &masked))
+                {
+                    // A line apart saves no PSSM: the run's files are its first line's, whose run
+                    // ended before its last PSSM where its formats have all failed alone.
                 } else if plan.save_last && group_first && delta.is_some() {
                     if plan.num_iterations != 1 && first_round_alignments {
                         match (last_candidate, &pssm) {
@@ -3352,8 +3424,10 @@ struct RoundLine {
 }
 
 /// The formats of a call that the running line of a query's rounds does not write
-/// (`RoundLine`), each refused for the line's calls (`FormatRefusal::Refused`, which every writer
-/// skips), and for a line apart its diagnostics and the library's records of the call (its hit
+/// (`RoundLine`), each marked for the line's calls (`FormatRefusal::OtherLine`, which every writer
+/// skips and which keeps the format's place: the first format of the call decides who writes the
+/// queries' warnings, `ReportOutputs::first_writes_query_warnings`, in every line), and for a line
+/// apart its diagnostics and the library's records of the call (its hit
 /// list, `ReportOutputs::hits`, and the rounds, HSP numbers, places and statistics of
 /// `ReportOutputs::observer`), which are the first line's run's, as the records of a call are
 /// those of its first format's run (`api::run_collect`; the archive's own search, which runs
@@ -3380,12 +3454,8 @@ impl<'o> LineMask<'o> {
             .iter()
             .filter_map(|&format| {
                 let refusal = &mut outputs.formats[format].refusal;
-                (!refusal.refused()).then(|| {
-                    let other = FormatRefusal::Refused(anyhow::anyhow!(
-                        "LOSAT internal error: a format of another line of the query's rounds"
-                    ));
-                    (format, std::mem::replace(refusal, other))
-                })
+                (!refusal.refused())
+                    .then(|| (format, std::mem::replace(refusal, FormatRefusal::OtherLine)))
             })
             .collect();
         let diagnostics = apart.then(|| {
@@ -3418,6 +3488,15 @@ impl<'o> LineMask<'o> {
     fn none_live(outputs: &ReportOutputs<'_>, masked: &[usize]) -> bool {
         (outputs.formats.iter().enumerate())
             .all(|(format, output)| masked.contains(&format) || output.refusal.refused())
+    }
+
+    /// Whether `error`, with which a call of the running line ended, ends that line only, after
+    /// `restore`: every format that the line writes has failed alone (`FormatsAllFailed`, to which
+    /// a masked format is one that writes nothing), and one of another line has not. The line
+    /// searches no more, as each of its formats' runs alone ended there.
+    fn line_ended(outputs: &ReportOutputs<'_>, error: &anyhow::Error) -> bool {
+        error.is::<crate::api::local_blast::FormatsAllFailed>()
+            && !super::formats_all_failed(&outputs.formats)
     }
 }
 

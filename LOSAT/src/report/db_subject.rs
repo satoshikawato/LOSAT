@@ -6490,28 +6490,35 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-    /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's prefetch,
-    /// made where asked) for this subject's Seq-align id before it calls the BLAST database data
-    /// loader, where that changes what NCBI does: the scope surely finds a query for the id, by the
-    /// id itself (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
+    /// Whether NCBI's scope finds a query Bioseq (`surely_finds`: whether the query scope at a
+    /// batch's prefetch surely finds one for the keys) for this subject's Seq-align id before it
+    /// calls the BLAST database data loader, where that changes what NCBI does: the scope surely
+    /// finds a query for the id, by the id itself
+    /// (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
     /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
     /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
-    /// the data loader's load of it gives no Bioseq or throws at the build of one
+    /// the data loader's load of it gives no Bioseq, throws at the build of one
     /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
-    /// pfoff-9). Such a subject is neither loaded nor looked up at the prefetch: it stops nothing,
-    /// and nothing of it is read there. The one rule of a query that hides a subject at the
-    /// prefetch (the stop, `common::database::batch_stops`; the loads,
+    /// pfoff-9) or throws on the id itself (`ParsedSubject::prefetch_fails`; line DBID
+    /// pig-rps-range, rows db.dlz.rtpig.two.qxyz.mts1). Such a subject is neither loaded nor looked
+    /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one
+    /// rule of a query that hides a subject at the prefetch (the stop,
+    /// `common::database::batch_stops`; the failure,
+    /// `common::database::BatchPrefetch::prefetch_fails_in`; the loads,
     /// `common::database::batch_prefetch`; psiblast's traceback lists, BLASTX's reported subjects).
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
     /// `common::database::stop_lookup_unsure`'s.
     #[inline]
-    pub(crate) fn hidden_by_query<'s>(
+    pub(crate) fn hidden_by_query(
         &self,
-        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
+        surely_finds: impl FnOnce(&crate::seqid::relation::ReportedKeys) -> bool,
     ) -> bool {
-        (self.load_throws || self.scope_finds_none || self.bioseq_load_throws())
-            && scope().surely_finds(self.reported_keys())
+        (self.load_throws
+            || self.scope_finds_none
+            || self.bioseq_load_throws()
+            || self.prefetch_fails())
+            && surely_finds(self.reported_keys())
     }
 
     /// Whether LOSAT's load of this subject writes a text that NCBI's does not make where its
@@ -9966,13 +9973,17 @@ impl FormatThrow {
     /// where the formats of the whole call refuse the throw together, `self` with those that the
     /// call's other searches write (`others`, their `-outfmt` values of `program` in `app`'s
     /// application, with the call's `-html` where `html`: `api::run`'s searches by hit list size,
-    /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. A call has one result: the rule is the call's, so that
-    /// the split of its formats by `-num_descriptions` and `-num_alignments` does not change it
-    /// (review 3 of line DBID pfoff-3, N2), in the programs whose formats of one search take one
-    /// answer (BLASTN, BLASTX, TBLASTN and TBLASTX); BLASTP's programs answer each format of a
-    /// search as its run alone, so a search of theirs is its formats' runs whatever the call's
-    /// other searches write (`blastp::report_prep::run_answers`). A search whose own formats read
-    /// nothing keeps `Unread` where the call does not refuse.
+    /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. The rule is the
+    /// call's in the shared search, so that the split of its formats by `-num_descriptions` and
+    /// `-num_alignments` does not change it (review 3 of line DBID pfoff-3, N2), in the programs
+    /// whose formats of one search take one answer (BLASTN, BLASTX, TBLASTN and TBLASTX); the
+    /// call's refusal diverges each format that the shared search refuses so, and that format's run
+    /// alone, of no other format (`other_outfmts` empty), decides it (`api::alone`,
+    /// `ReportOutputs::search_formats_alone`, through which every caller of several searches
+    /// searches): the call never returns it. BLASTP's programs answer each format of a search as
+    /// its run alone, so a search of theirs is its formats' runs whatever the call's other searches
+    /// write (`blastp::report_prep::run_answers`). A search whose own formats read nothing keeps
+    /// `Unread` where the call does not refuse.
     pub fn of_search(
         self,
         others: &[&str],

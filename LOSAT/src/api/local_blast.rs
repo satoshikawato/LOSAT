@@ -1757,7 +1757,7 @@ impl<'a> ReportOutputs<'a> {
             // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
             // archive of psiblast's rounds, `api::alone`) ended the archive's own run
             // there: the error archive is that run's, whatever `result` is (another format's, or a
-            // later query's). An archive that the round driver stopped writes none
+            // later query's). An archive that the engine stopped writes none
             // (`ArchiveDiverged` is no error of a run, so it has no lines): its own run does.
             let refused = format.refusal.refused_error();
             let failed_alone = refused.is_some();

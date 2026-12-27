@@ -404,6 +404,10 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
         "Std-seg to Dense-seg: ",
     ),
     (
+        "sequence::GetId(): exception: ",
+        "Sequence id: exception: ",
+    ),
+    (
         "~COStreamBuffer: exception while closing ",
         "Output buffer: exception while closing ",
     ),

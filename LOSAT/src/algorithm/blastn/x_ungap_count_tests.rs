@@ -195,7 +195,8 @@ fn seed_case(
 fn direct_word_matches_ported_ungapped_walk() {
     let mut rng = 0xdefa_1712_362a_437e;
     for (reward, penalty) in PAIRS {
-        let mut matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        let mut matrix =
+            *crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
         for k in 1..=12 {
             let word = DirectWord::new(k, &matrix);
             assert_eq!((word.len, word.score), (k, reward * k as i32));
@@ -218,7 +219,7 @@ fn direct_word_matches_ported_ungapped_walk() {
         assert_eq!(DirectWord::new(7, &matrix).len, 0);
         assert!(SeedBound::new(7, &matrix).is_none());
     }
-    let mut matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(1, -3);
+    let mut matrix = *crate::algorithm::blastn::alignment::build_blastna_matrix(1, -3);
     matrix[0] = 0;
     assert_eq!(DirectWord::new(7, &matrix).len, 0);
 }

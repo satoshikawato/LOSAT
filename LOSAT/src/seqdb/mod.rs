@@ -1861,7 +1861,8 @@ pub struct SeqDb {
     /// header records modelled, and those of its cache of released blobs asked (`title_caches`).
     replaced_titles: AtomicBool,
     /// The models of those caches ([`TitleCaches`]), made at their first use: the first read of
-    /// such a title, or the first batch whose loads are noted before one (`SeqDb::note_prefetch`).
+    /// such a title, or the first batch whose loads are noted before one (`SeqDb::note_prefetch`,
+    /// not in outfmt 5).
     /// A run without either holds no model, only this pointer.
     title_caches: std::sync::Mutex<Option<Box<TitleCaches>>>,
     /// Whether a batch's prefetch loaded its subjects before that model started

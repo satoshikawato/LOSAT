@@ -4482,11 +4482,16 @@ fn section_hsps_of(
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
     // The first aligned subject of each query Bioseq that NCBI's scope finds in subjects' places
     // (by its Seq-ids, `ParsedSubject::record_bioseq_ids`): `x_IdentifyAlnMixSeq` keys a row's
-    // `CAlnMixSeq` by its Bioseq handle, so every subject found as one query is that one
-    // sequence, its `m_SeqId` the first's (line RG-KB item X7-3 PR-D review D6b MEDIUM-1). Empty,
-    // and asked one test per subject, where the scope finds none (`FoundRecords::record`).
+    // `CAlnMixSeq` by its Bioseq handle, so every subject found as one query, a joined one too,
+    // is that one sequence, its `m_SeqId` the first's (line RG-KB item X7-3 PR-D review D6b
+    // MEDIUM-1). Empty, and asked one test per subject, where the scope finds none
+    // (`FoundRecords::record`).
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
+    let mut found_row = |subject: u32| {
+        let ids = found.record(q_idx, subject)?.record_bioseq_ids()?;
+        Some(*found_rows.entry(ids).or_insert(subject))
+    };
     // The one row of the subjects that are the query's own Bioseq: the first of them.
     let mut query_row: Option<u32> = None;
     for &s_idx in aligned {
@@ -4502,13 +4507,8 @@ fn section_hsps_of(
             ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let mut row = match found
-            .record(q_idx, s_idx)
-            .and_then(|record| record.record_bioseq_ids())
-        {
-            Some(ids) => *found_rows.entry(ids).or_insert(s_idx),
-            None => anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx),
-        };
+        let mut row = found_row(s_idx)
+            .unwrap_or_else(|| anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx));
         // The query's own Bioseq is one sequence too, whichever subjects are found as it.
         if is_query(s_idx) {
             row = *query_row.get_or_insert(row);
@@ -4530,8 +4530,8 @@ fn section_hsps_of(
             };
             // A `-subject` record shown in another record's hit, and in blast_formatter a
             // database sequence or a request's Bioseq shown in another's, is its own Bioseq for
-            // NCBI's scope (`db_subject::rank_is_own_bioseq`): its own row, which can be the
-            // query's own Bioseq too (rows `wkfl3_dbself_1` and `wkfl3_subself_1`, NCBI BLAST+
+            // NCBI's scope (`db_subject::rank_is_own_bioseq`): its own row, or that of the query
+            // that the scope finds for it, which can be the section's own (rows `wkfl3_dbself_1` and `wkfl3_subself_1`, NCBI BLAST+
             // 2.17.0 rc 0, twice: a hit that names another sequence, then the query's by a
             // matching id). Whether a subject is one is its
             // own record's (`parsed`): a found query's record in a database subject's place
@@ -4541,12 +4541,13 @@ fn section_hsps_of(
             let row = if own != s_idx
                 && crate::report::db_subject::rank_is_own_bioseq(parsed, own as usize)
             {
+                let row = found_row(own).unwrap_or(own);
                 if is_query(own) {
-                    let row = *query_row.get_or_insert(own);
+                    let row = *query_row.get_or_insert(row);
                     hsps.set_query_bioseq(row);
                     row
                 } else {
-                    own
+                    row
                 }
             } else {
                 row

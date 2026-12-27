@@ -3557,6 +3557,80 @@ fn subjects_found_as_one_query_share_its_row() {
     }
 }
 
+// `-subject` records whose ids match show in one hit (`emb||LOCUSY`, `gb||LOCUSY`), each a Bioseq
+// of its own. Those that NCBI's scope finds as one query are one `CAlnMixSeq` (alnseq.cpp:226-258,
+// keyed by the Bioseq handle): one row, the first one's, where the query is the section's own and
+// where it is another (NCBI BLAST+ 2.17.0, blastn `-outfmt` 1 to 4, rc 0, twice: queries `lcl|A`
+// and `gb||LOCUSY`). With a row per record (before) the keys were `[0, 1, 2]`.
+#[test]
+fn joined_records_found_as_one_query_share_its_row() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::{records_joined_in_hit, ParsedSubject};
+    let query_record = |id: &str| {
+        let ids = BelievedIds::new(generated_ids(id), SeqLocStrand::Unknown);
+        Arc::new(ParsedSubject::of_record(&ids, b"q"))
+    };
+    let q2 = query_record("Query_2");
+    let mut parsed = records_joined_in_hit();
+    parsed.push(Some(query_record("Subject_3")));
+    let rows: Vec<PairwiseHit> = (0..3u32)
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                q_start: 1,
+                q_end: 10,
+                s_start: 1,
+                s_end: 10,
+                length: 10,
+                raw_score: 60 - 5 * s_idx as i32,
+                bit_score: 60.0 - 5.0 * f64::from(s_idx),
+                e_value: 1e-10 * 10f64.powi(s_idx as i32),
+                ..make_hit()
+            })
+        })
+        .collect();
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let group = blastp_report_group(
+        view.report_sort(crate::report::hit_sort::ReportSort::default()),
+        0,
+        (&rows, crate::report::hit_sort::GivenScores::NONE),
+        &titles,
+        section_joins(&parsed),
+    )
+    .expect("hits");
+    assert_eq!(group.aligned(3), [0, 2]);
+    let keys = |found: FoundRecords<'_>, own: bool| {
+        blastp_section_hsps(
+            3,
+            &group,
+            (&parsed[..], found, None),
+            |s_idx| own && s_idx != 2,
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .subject_keys()
+    };
+    let found = [((0, 0), Arc::clone(&q2)), ((0, 1), q2)];
+    assert_eq!(
+        keys(FoundRecords::new(&found), false),
+        (vec![0, 0, 2], None)
+    );
+    assert_eq!(
+        keys(FoundRecords::new(&found), true),
+        (vec![0, 0, 2], Some(0))
+    );
+    // The section's own query without a find (`BelievedIds::shared`) is one sequence as well; two
+    // records that no query answers for are two.
+    let none = FoundRecords::default();
+    assert_eq!(keys(none, true), (vec![0, 0, 2], Some(0)));
+    assert_eq!(keys(none, false), (vec![0, 1, 2], None));
+}
+
 // Line RG-KB item X7-3 PR-D review D7 LOW-A: the search's check before the report's first byte
 // (`AnchoredFinds::refuse_aborts`, which asks a query with `has_other_molecule_find`, and
 // `anchored_section_stop`, whose `merged` names a subject found of the other molecule) merges a

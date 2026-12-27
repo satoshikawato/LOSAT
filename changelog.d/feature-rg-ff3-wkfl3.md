@@ -22,3 +22,8 @@
 - Where the later of two `-subject` sequences that hold one id has no title of its own, LOSAT writes
   the rows that do not need that title and refuses the others, as NCBI warns about the id there; it
   refused them all before. In two rare cases it still makes the title without NCBI's warning.
+- `-outfmt` 1 to 4 (query-anchored reports) show each sequence of a hit that names several. In
+  `losat blast_formatter -archive` such a hit showed its first sequence's id and letters for all. In
+  `blastn` and `blastp` with `-subject -parse_deflines`, records whose names match (`gb||LOCUSY`,
+  `emb||LOCUSY`) and that NCBI takes for a query are one row now, as in NCBI's report; LOSAT wrote a
+  row for each, in another order.

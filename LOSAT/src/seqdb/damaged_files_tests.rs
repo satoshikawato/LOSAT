@@ -6,8 +6,8 @@
 //! bits flipped, a 4-byte word (a length, a count or an offset) rewritten, or some of its first
 //! 64 bytes written. After each damage the database is opened, and its sequences, headers,
 //! blocks and masks are read through the calls that the searches and `blastdbcmd` make
-//! (`exercise`, `exercise_tests.rs`). Any result but a panic or a hang is accepted: an error or, where the damage
-//! leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences and `MAX_BLOCKS`
+//! (`exercise`, `exercise_tests.rs`). Any result but a panic or a hang is accepted: an error or,
+//! where the damage leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences and `MAX_BLOCKS`
 //! ranges, so a damaged count cannot keep a case going. A panic is caught and named with its
 //! file and case, and the test fails listing them all. Each target must also have seeded rounds
 //! that opened and seeded rounds whose outcome (opened or not, the number of errors) differs from
@@ -30,6 +30,7 @@ use crate::utils::test_dir::{ncbi_path, TempDir};
 
 /// Seeded rounds of damage per target file, after the cuts.
 const ROUNDS: usize = 1000;
+
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
 }

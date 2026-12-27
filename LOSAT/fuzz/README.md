@@ -28,8 +28,8 @@ Install cargo-fuzz (0.13.2), then in this directory:
 ./fuzz.sh run seqdb_volume -max_total_time=600 -fork=4
 ```
 
-`run` sets the limits of time and memory that make a hang or an oversized allocation a finding, and
-takes libFuzzer's options; without `-fork` it is one process. The files of a run are in
+`run` sets the limits of time and memory that make a hang or an oversized allocation a finding, stops
+at the first finding with a status other than 0, and takes libFuzzer's options; without `-fork` it is one process. The files of a run are in
 `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
 `artifacts/` and `target/` are not committed.
 
@@ -40,4 +40,4 @@ takes libFuzzer's options; without `-fork` it is one process. The files of a run
    binary and NCBI BLAST+ 2.17.0 on them.
 3. Fix the cause in the reader, and add the damaged file to the damaged-input tests of that reader
    (`src/seqdb/damaged_files_tests.rs`, `src/seqdb/seqid_taxid_damaged_tests.rs`), which run in
-   every pull request.
+   every pull request that changes code.

@@ -56,7 +56,8 @@ corpus="corpus/$LOSAT_FUZZ_TARGET"
 artifacts="artifacts/$LOSAT_FUZZ_TARGET"
 mkdir -p "$corpus" "$artifacts"
 case "$command:$#" in
-run:*) exec "$bin" "$corpus" $limits "-artifact_prefix=$artifacts/" "$@" ;;
+# With -fork libFuzzer goes on after a hang or an oversized allocation, and ends with 0.
+run:*) exec "$bin" "$corpus" $limits -ignore_timeouts=0 -ignore_ooms=0 "-artifact_prefix=$artifacts/" "$@" ;;
 one:0) usage ;;
 one:*) exec "$bin" $limits "-artifact_prefix=$artifacts/" "$@" ;;
 tmin:2) exec "$bin" $limits -minimize_crash=1 -max_total_time=60 "-exact_artifact_path=$2" "$1" ;;

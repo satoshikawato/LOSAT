@@ -449,7 +449,9 @@ def missing_targets(manifest: dict, exists: Callable[[str], bool]) -> list[str]:
 
 
 def crate_roots(manifest: dict, files: set[str]) -> list[str]:
-    """The files Cargo compiles as crate roots for the library, binaries, build script and examples."""
+    """The files Cargo compiles as crate roots for the library, binaries, build script and examples.
+    A root outside the package (LOSAT/fuzz's program, whose root is LOSAT's) is not among `files`: the
+    walk of the package that holds it reads it."""
     package = manifest.get("package", {})
     roots = [] if "lib" in manifest else ["src/lib.rs"]  # a library Cargo finds without a `[lib]`
     roots += declared_roots(manifest, ("lib", "bin", "example"), files)
@@ -491,9 +493,12 @@ class Reach:
     via: str  # the first declaration that reached it, `file:line`
 
 
-def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, Reach], list[str], int]:
+def walk(crate: Path, files: set[str], roots: Sequence[str],
+         outside: Callable[[str], bool] = lambda path: False) -> tuple[dict[str, Reach], list[str], int]:
     """Every file reached from the roots, whether the build reads it, the unresolved declarations,
-    and the number of includes whose path is not a string the check reads."""
+    and the number of includes whose path is not a string the check reads. A module file that lies
+    `outside` the package (a path from it that starts with `../`, in the repository) is reached but not
+    read: the walk of its own package reads it. A published package's build cannot have one (`check`)."""
     reach: dict[str, Reach] = {}
     mod_rs: dict[str, bool] = {}
     parsed: dict[str, tuple[list[Edge], int]] = {}
@@ -514,7 +519,7 @@ def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, 
             via = f"{path}:{edge.line}"
             if edge.kind == "mod":
                 candidates = module_candidates(path, mod_rs[path], edge)
-                target = next((c for c in candidates if c in files), None)
+                target = next((c for c in candidates if c in files or c.startswith("../") and outside(c)), None)
                 if target is None:
                     unresolved.append(f"{via}: mod {edge.name} (looked for {', '.join(candidates)})")
                     continue
@@ -580,8 +585,11 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
         if not roots:
             raise ValueError(f"{name('Cargo.toml')}: no crate root found")
         targets = test_roots(manifest, file_set)
-        reach, unresolved, crate_unread = walk(root / crate, file_set, roots)
-        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets)
+        def outside(path: str) -> bool:
+            return posixpath.normpath(name(path)) in in_repo
+
+        reach, unresolved, crate_unread = walk(root / crate, file_set, roots, outside)
+        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets, outside)
         unread += crate_unread
         findings += [f"{name('Cargo.toml')}: {missing}: Cargo cannot build the target; fix its `path` or name, "
                      f"or add the file"

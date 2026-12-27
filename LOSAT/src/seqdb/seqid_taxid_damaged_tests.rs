@@ -7,7 +7,8 @@
 //! that did not end before the fix; now each is an error.
 //!
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
-//! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
+//! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
+//! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
 //! ISAM files of version 4, the lookup files of two LMDB databases of version 5 (`.?db`, `.?tf`,
 //! `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
 //! the files are read through the lookups of `-seqidlist`, `-negative_seqidlist`, `-taxids`,
@@ -342,12 +343,23 @@ fn damaged_taxdb_files_never_panic() {
 fn damaged_id_list_files_never_panic() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
     let mut problems = Vec::new();
+    let digest = |bytes: &[u8]| {
+        let mut trace = Trace::default();
+        read_lists(bytes, &mut trace);
+        trace.finish().1
+    };
     for list in ID_LIST_FILES {
         let orig = std::fs::read(dir.join(list)).unwrap();
+        let intact = digest(&orig);
+        let mut reached = false;
         for case in cases(&orig, &mut Rng::seeded(list)) {
-            if catch_unwind(|| read_lists(&case.bytes, &mut Trace::default())).is_err() {
-                problems.push(format!("{list}: {} panicked", case.describe()));
+            match catch_unwind(|| digest(&case.bytes)) {
+                Ok(read) => reached |= case.round.is_some() && read != intact,
+                Err(_) => problems.push(format!("{list}: {} panicked", case.describe())),
             }
+        }
+        if !reached {
+            problems.push(format!("{list}: the seeded damage did not reach a reader"));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));

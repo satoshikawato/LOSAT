@@ -169,6 +169,26 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(code, 1, text)
             self.assertIn("LOSAT/src/read_tests.rs\tthe build reads it", text)
 
+    def test_a_module_outside_the_package_is_found_in_the_repository(self) -> None:
+        def run(manifest_end: str, module: str) -> tuple[int, str]:
+            others = {
+                "LOSAT/fuzz/Cargo.toml": '[package]\nname = "fuzz"\nversion = "0.0.0"\n' + manifest_end,
+                "LOSAT/fuzz/src/main.rs": "",
+                "LOSAT/fuzz/build.rs": f'#[path = "../build/{module}.rs"]\nmod {module};\n',
+            }
+            files = {"src/lib.rs": "", "build.rs": "#[path = \"build/tables.rs\"]\nmod tables;\n", "build/tables.rs": ""}
+            with CrateTree(files, others=others) as tree:
+                return tree.run()
+
+        code, text = run("publish = false\n", "tables")
+        self.assertEqual(code, 0, text)
+        code, text = run("publish = false\n", "missing")
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/fuzz/build.rs:2: mod missing (looked for ../build/missing.rs)", text)
+        code, text = run("", "tables")  # published: its package cannot hold the file
+        self.assertEqual(code, 1, text)
+        self.assertIn("it is not in the package", text)
+
     def test_a_file_reached_by_tests_and_by_the_build_is_read_by_the_build(self) -> None:
         files = {"src/lib.rs": "#[cfg(test)]\n#[path = \"shared.rs\"]\nmod shared_for_tests;\nmod shared;\n",
                  "src/shared.rs": ""}

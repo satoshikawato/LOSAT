@@ -46,7 +46,6 @@ pub(crate) mod std_shuffle;
 // (`test_dir::ncbi_dir`, cited there), and a path of NCBI's text from Linux as NCBI's code writes
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(any(test, losat_fuzz))]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod test_dir;
 // No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
 // gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the

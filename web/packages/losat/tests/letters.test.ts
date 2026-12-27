@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { recordAt } from '../src/domain/dataset.ts';
 import { recordReadings } from '../src/domain/record-reading.ts';
 import { EngineStoppedError, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ABI_EXPORTS } from '../src/infra/reactor/artifact.ts';
@@ -245,7 +246,8 @@ describe.skipIf(REACTORS === undefined)('the letters from the built serial react
   ])('as many as the scan counts, from the bytes that recordReadings names: %s', async (_, text, wanted) => {
     const abi = await serial();
     const input = encode(text);
-    const { records } = await new ReactorScanner(abi).scan(NUCLEOTIDE, parts(input, 5).chunks);
+    const { records: columns } = await new ReactorScanner(abi).scan(NUCLEOTIDE, parts(input, 5).chunks);
+    const records = Array.from({ length: columns.count }, (_, index) => recordAt(columns, index));
     expect(records.map((record) => record.length)).toEqual(wanted.map((letters) => letters.length));
     const reader = new ReactorLetterReader(abi);
     const readings = recordReadings(input, records.map((record, index) => ({ index, start: record.header_offset, end: record.end_offset })));

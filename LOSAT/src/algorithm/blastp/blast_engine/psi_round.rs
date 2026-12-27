@@ -3331,8 +3331,10 @@ struct RoundLine {
 }
 
 /// The formats of a call that the running line of a query's rounds does not write
-/// (`RoundLine`), each refused for the line's calls (`FormatRefusal::Refused`, which every writer
-/// skips), and for a line apart its diagnostics and the library's records of the call (its hit
+/// (`RoundLine`), each marked for the line's calls (`FormatRefusal::OtherLine`, which every writer
+/// skips and which keeps the format's place: the first format of the call decides who writes the
+/// queries' warnings, `ReportOutputs::first_writes_query_warnings`, in every line), and for a line
+/// apart its diagnostics and the library's records of the call (its hit
 /// list, `ReportOutputs::hits`, and the rounds, HSP numbers, places and statistics of
 /// `ReportOutputs::observer`), which are the first line's run's, as the records of a call are
 /// those of its first format's run (`api::run_collect`; the archive's own search, which runs
@@ -3359,12 +3361,8 @@ impl<'o> LineMask<'o> {
             .iter()
             .filter_map(|&format| {
                 let refusal = &mut outputs.formats[format].refusal;
-                (!refusal.refused()).then(|| {
-                    let other = FormatRefusal::Refused(anyhow::anyhow!(
-                        "LOSAT internal error: a format of another line of the query's rounds"
-                    ));
-                    (format, std::mem::replace(refusal, other))
-                })
+                (!refusal.refused())
+                    .then(|| (format, std::mem::replace(refusal, FormatRefusal::OtherLine)))
             })
             .collect();
         let diagnostics = apart.then(|| {

@@ -769,6 +769,7 @@ impl NotedSink<'_, '_> {
 }
 
 impl Write for NotedSink<'_, '_> {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let result = self.inner.write(buf);
         self.noted(result)
@@ -2155,13 +2156,54 @@ impl<W: Write> CountingWriter<W> {
     pub fn into_inner(self) -> W {
         self.inner
     }
+
+    /// The rest of `write_all` of `buf` after its first write gave `first`: written until the
+    /// inner writer took every byte, again after `Interrupted`; an error, or a write that takes
+    /// nothing (`WriteZero`), ends it.
+    #[cold]
+    #[inline(never)]
+    fn write_rest(&mut self, buf: &[u8], first: io::Result<usize>) -> io::Result<()> {
+        let (mut rest, mut written) = (buf, first);
+        loop {
+            match written {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "failed to write whole buffer",
+                    ))
+                }
+                Ok(accepted) => rest = &rest[accepted..],
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+            if rest.is_empty() {
+                return Ok(());
+            }
+            written = self.write(rest);
+        }
+    }
 }
 
 impl<W: Write> Write for CountingWriter<W> {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let accepted = self.inner.write(buf)?;
         self.written += accepted as u64;
         Ok(accepted)
+    }
+
+    /// The trait's `write_all`, whose first write, which mostly takes `buf` whole, is made here: a
+    /// report's write then costs no more than its write to the inner writer without the count (a
+    /// report of outfmt 0 is written in pieces of a few bytes). The count stays that of the bytes
+    /// that the inner writer accepted, also where a write fails.
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        match self.write(buf) {
+            Ok(accepted) if accepted == buf.len() => Ok(()),
+            first => self.write_rest(buf, first),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

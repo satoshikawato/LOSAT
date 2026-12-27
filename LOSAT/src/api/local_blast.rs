@@ -639,6 +639,13 @@ pub enum FormatRefusal {
     /// (`ReportOutputs::run_records`, `strategy::CallStrategy`). A caller never sees it.
     #[doc(hidden)]
     FailsCallAlone(Diverging),
+    /// A format of psiblast that the running line of a query's rounds does not write
+    /// (`psi_round::LineMask`), whose own line does: it writes nothing in that line's calls
+    /// (`refused`), but its run has not stopped (`stopped`), so it keeps its place among the
+    /// call's formats (`first_live`). The mask gives the format its own refusal back after the
+    /// line; a caller never sees it.
+    #[doc(hidden)]
+    OtherLine,
 }
 
 /// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
@@ -711,7 +718,10 @@ impl FormatRefusal {
             }
         };
         match (checked, &*self) {
-            (_, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_)) => Ok(false),
+            (
+                _,
+                FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine,
+            ) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall | FormatRefusal::FailsCallAlone(_)) => Err(error),
             (Err(error), FormatRefusal::FailsCallAt(place)) => {
@@ -753,9 +763,13 @@ impl FormatRefusal {
     }
 
     /// Whether the format failed alone (`Refused`), or diverged in a call's shared search
-    /// (`Diverged`): the call writes no more of its report (`FailsAlone`).
+    /// (`Diverged`): the call writes no more of its report (`FailsAlone`); or another line of the
+    /// query's rounds writes it (`OtherLine`): the running line writes nothing of it.
     pub(crate) fn refused(&self) -> bool {
-        matches!(self, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_))
+        matches!(
+            self,
+            FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine
+        )
     }
 
     /// Whether the format's run stopped where it failed alone (`Refused`): its run alone writes no
@@ -787,7 +801,8 @@ impl FormatRefusal {
 
     /// The position of the first of `refusals` (those of a call's formats, in their order) whose
     /// run has not stopped (`stopped`): the call's first format where it is still written or its
-    /// run alone goes on (a diverged format keeps its place), else the next. The one owner of "the
+    /// run alone goes on (a diverged format keeps its place), or another line of the query's rounds
+    /// writes it (`OtherLine`), else the next. The one owner of "the
     /// first live format" of a call (the queries' warnings, `ReportOutputs::first_writes_query_warnings`;
     /// BLASTX's batches and epilogs; line RG item X7-2h PR 2, L2L4 part (a), PLAN_X72H U1b).
     pub(crate) fn first_live<'r>(

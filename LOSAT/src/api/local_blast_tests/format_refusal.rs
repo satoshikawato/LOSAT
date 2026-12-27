@@ -103,3 +103,20 @@ fn a_held_refusal_keeps_its_error_and_its_place() {
     assert!(0 < order && order < later_order);
     assert!(error.downcast_ref::<Stop>().is_some());
 }
+
+// A format that another line of a query's rounds writes (`psi_round::LineMask`) writes nothing in
+// the running line and takes no error, but its run goes on: it stays the call's first live format,
+// where one that failed alone does not.
+#[test]
+fn a_format_of_another_line_writes_nothing_and_keeps_its_place() {
+    let mut other = FormatRefusal::OtherLine;
+    assert!(other.refused() && !other.stopped() && !other.diverged() && !other.fails_call());
+    assert!(!other.check(Ok(())).unwrap());
+    assert!(!other.check(Err(Stop.into())).unwrap());
+    assert!(other.refused_error().is_none() && other.take_refusal().is_none());
+    assert!(matches!(other, FormatRefusal::OtherLine));
+    let next = FormatRefusal::FailsAlone;
+    assert_eq!(FormatRefusal::first_live([&other, &next]), Some(0));
+    let failed = FormatRefusal::Refused(Stop.into());
+    assert_eq!(FormatRefusal::first_live([&failed, &next]), Some(1));
+}

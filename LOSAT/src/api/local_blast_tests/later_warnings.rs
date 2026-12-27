@@ -491,9 +491,10 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
 // diagnostics later in the call and where the line equals one that the run of every format writes
 // (`LaterPosts::copied`). BLASTX's outfmt 6 leads the first query batch, whose archive (outfmt 11)
 // posts the byte 0x81 of the subject's title to its receiver; outfmt 6 stops in the second batch,
-// and the archive leads from there. The search strategy's file posts that title too, in the run of
-// every format, and both posts end with the title's line: a caller that took the archive's whole
-// receiver off the diagnostics took that line of the strategy's post with it.
+// and the archive leads from there, whose post of that batch's request goes to the diagnostics too.
+// The search strategy's file posts that title too, in the run of every format, and each post ends
+// with the title's line: a caller that took the archive's whole receiver off the diagnostics took a
+// line of the strategy's posts with it.
 #[test]
 fn a_line_of_a_receiver_alone_that_equals_one_of_every_formats_run_is_no_copy() {
     use super::support::{assert_marked_receivers_as_alone, search_called, temp_path};
@@ -529,15 +530,22 @@ fn a_line_of_a_receiver_alone_that_equals_one_of_every_formats_run_is_no_copy() 
         called.refused[0].is_some() && called.refused[1].is_none(),
         "{what}"
     );
-    let title = received.own.split_inclusive(|&byte| byte == b'\n').last();
+    let title = received
+        .own
+        .split_inclusive(|&byte| byte == b'\n')
+        .next_back();
     let title = title.expect("the archive's post");
     let held = |text: &[u8]| {
         text.split_inclusive(|&byte| byte == b'\n')
             .filter(|line| *line == title)
             .count()
     };
-    assert!(held(&called.posts) > 0, "{what}");
-    assert_eq!(received.copies().map(held).sum::<usize>(), 0, "{what}");
+    let (own, copied) = (
+        held(&received.own),
+        received.copies().map(held).sum::<usize>(),
+    );
+    assert_eq!((own, copied), (2, 1), "{what}");
+    assert!(held(&called.posts) > own, "{what}");
     assert_marked_receivers_as_alone(&argv, &formats);
 }
 

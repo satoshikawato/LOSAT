@@ -502,14 +502,17 @@ pub(super) fn assert_receivers_as_alone(
 
 /// [`assert_receivers_as_alone`] of the formats `marked`, each with whether it fails alone. Where
 /// the first ones do, the call's diagnostics hold what the first written format's receiver and
-/// those before it note as copies (LOSAT Web's count, `Diagnostics::shared`).
+/// those before it note as copies (LOSAT Web's count, `Diagnostics::shared`). The call goes through
+/// the owner of a format's run alone ([`search_owned`]), as LOSAT Web's: a format that ended in a
+/// run of its own has that run's whole text (`LaterPosts::alone`) in place of those lines and its
+/// receiver.
 pub(super) fn assert_marked_receivers_as_alone(
     argv: &[&str],
     marked: &[(&str, bool)],
 ) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
     let formats: Vec<&str> = marked.iter().map(|&(outfmt, _)| outfmt).collect();
     let mut later = vec![Vec::new(); formats.len()];
-    let called = search_called(argv, marked, false, Some(&mut later), None);
+    let called = search_owned(argv, marked, false, Some(&mut later), None);
     let what = format!("outfmt {formats:?}");
     assert_eq!(called.result, Ok(()), "{what}: the call");
     let lines = |bytes: &[u8]| -> Vec<String> {
@@ -536,13 +539,16 @@ pub(super) fn assert_marked_receivers_as_alone(
             result.err(),
             "{what}: outfmt {outfmt} refused as its run alone"
         );
-        let mut expected = shared.clone();
+        let mut expected = match called.received[at].alone {
+            Some(_) => Vec::new(),
+            None => shared.clone(),
+        };
         expected.extend(lines(&later[at]));
         expected.sort();
         assert_eq!(
             lines(&alone),
             expected,
-            "{what}: outfmt {outfmt} alone as the search's lines with its receiver"
+            "{what}: outfmt {outfmt} alone as the call's text of it"
         );
     }
     (called.refused, later)

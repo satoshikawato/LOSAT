@@ -117,8 +117,8 @@ impl RpsUnit {
     }
 
     /// The unit of the `-db` name with all its alias keys, the only unit of one volume: the
-    /// statistics `statistics` that the search took where it opened `db` (`SeqDb::statistics`,
-    /// the one read of OID 0's length).
+    /// statistics `statistics` that the search read of `db` where it made its formatter
+    /// (`SeqDb::statistics`, the one read of OID 0's length).
     fn of_name(db: &SeqDb, statistics: DbStatistics) -> Self {
         Self {
             total: statistics.gumbel_db_length,
@@ -190,9 +190,10 @@ pub(crate) struct RpsUnits {
 }
 
 impl RpsUnits {
-    /// The units of the database `db`, whose statistics the search took where it opened it
-    /// (`statistics`), with the options `-searchsp` (`searchsp`) and `-dbsize` (`dbsize`);
-    /// `program` names a database error.
+    /// The units of the database `db`, whose statistics the search read where it made its
+    /// formatter (`statistics`; rpsblast's `BlastpDatabase::read_at_formatter`, rpstblastn's
+    /// `RpsTblastnSearch::for_database`), with the options `-searchsp` (`searchsp`) and `-dbsize`
+    /// (`dbsize`); `program` names a database error.
     pub(crate) fn of(
         db: &SeqDb,
         statistics: DbStatistics,
@@ -468,15 +469,11 @@ impl RpsUnit {
         sum_stats: bool,
         gapped: bool,
     ) -> Option<&'static str> {
-        match self.setup_subject_length(gumbel) {
-            None => Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
-            Some(length)
-                if crate::stats::setup::hit_saving_parameters_fail(sum_stats, gapped, length) =>
-            {
-                Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR)
-            }
-            Some(_) => None,
-        }
+        crate::stats::setup::subject_length_error(
+            self.setup_subject_length(gumbel),
+            sum_stats,
+            gapped,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1129-1149 (cited at

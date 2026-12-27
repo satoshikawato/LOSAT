@@ -431,10 +431,11 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // such an alias file in place would hide the new database behind it, so an
 // existing database of that kind stops the build before anything is removed.
 //
-// Two departures from `DeleteBlastDb`, both in how the existing database is
+// Four departures from `DeleteBlastDb`, all in how the existing database is
 // found (`crate::seqdb::alias::find_volume_paths`), recorded as
-// PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2 (tests:
-// `tests/makeblastdb_replaced_database.rs`):
+// PD-LOSAT-NCBI-DEFECTS exceptions #2199, #2199-2 and #2342 (tests:
+// `tests/makeblastdb_replaced_database.rs`, `tests/makeblastdb_kept_volumes.rs`,
+// `tests/makeblastdb_long_cwd.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
 //   and double quotes, so where makeblastdb's absolute output name (the
@@ -459,6 +460,25 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   database) take them for absent, as NCBI's run finds them gone
 //   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
 //   the alias file that names it and the volumes beside it are removed.
+// * A volume that an alias file names and that is neither in the current
+//   directory nor beside the alias file NCBI's look-up restarts along the
+//   search path, and its removal unlinks what that finds, also another
+//   database's files in a folder of `BLASTDB`. LOSAT restarts it too and
+//   keeps what the restart finds along `BLASTDB` or the registry's entry
+//   outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #2342),
+//   which the run's later look-ups take for absent, as NCBI's run finds it
+//   gone; the old alias file and the volumes beside it are removed, so the
+//   new database opens and the build ends with exit status 0, as NCBI's.
+// * In a working directory that NCBI cannot read (4095 bytes or more) with a
+//   `.` on the search path (`BLASTDB` or the registry's `[BLAST] BLASTDB`),
+//   NCBI finds the database of an `-out` without a folder (`db`, not `sub/db`)
+//   through that `.` but looks for its volume files as `/db.pin` and so on, and
+//   removes only the alias file and the LMDB files. The volume files that the
+//   new build does not write over stay (of an old database of one volume the
+//   `-parse_seqids` ID index files), and where nothing was removed (an old
+//   version 4 database of one volume) it writes no "Deleted existing" line.
+//   LOSAT removes the database whole (exception #2199-2, Q-DELDB-LONG=A,
+//   Q-DELDB-LONG1=A, Q-DELDB-LONG3=A and Q-DELDB-LONGCFG=A).
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed: the first point

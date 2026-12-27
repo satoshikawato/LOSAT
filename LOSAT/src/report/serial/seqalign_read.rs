@@ -258,6 +258,13 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
+    /// Whether the segments of a Std-seg's Dense-seg do not cover a row's intervals
+    /// (`std_dense_seg`): in a segment whose length no width decided, a row whose letters are not
+    /// that length in its width, as a translated row's nucleotides past its last whole codon,
+    /// which NCBI's conversion (`CreateDensegFromStdseg`) drops. The row's ends in the Dense-seg
+    /// (`CAlnMap`'s, which the alignment display shows) are then not its range as stored
+    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`).
+    pub(crate) truncated: bool,
 }
 
 impl PairDenseg {
@@ -303,6 +310,7 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
+            truncated: false,
         }
     }
 
@@ -1184,18 +1192,29 @@ impl<'a> ReadAlign<'a> {
             }
         }
         // The lengths of the segments that no width decided, from their first row with letters.
-        let (mut failure, mut success) = (false, false);
+        // Each row with letters in such a segment has its first's letters (above): where the
+        // length in the row's width is not those letters, the Dense-seg does not cover the row's
+        // interval (`PairDenseg::truncated`; a nucleotide row's letters past its last whole
+        // codon, which NCBI drops). A segment that a width decided covers each row exactly, or
+        // throws (`lengths_not_accurate(889)`).
+        let (mut failure, mut success, mut truncated) = (false, false, false);
         for seg in 0..lens.len() {
             if determined[seg] {
                 success = true;
                 continue;
             }
             if let Some(row) = (0..dim).find(|&row| cells[seg * dim + row] != NARROW_NONE) {
+                let letters = u64::from(lens[seg]);
                 match rows[row].width {
                     3 => lens[seg] /= 3,
                     0 => failure = true,
                     _ => {}
                 }
+                truncated |= (0..dim).any(|row| {
+                    cells[seg * dim + row] != NARROW_NONE
+                        && rows[row].width > 0
+                        && u64::from(lens[seg]) * u64::from(rows[row].width) != letters
+                });
             }
         }
         let has_widths = match (failure, success) {
@@ -1261,6 +1280,7 @@ impl<'a> ReadAlign<'a> {
         );
         pair.translated = true;
         pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
+        pair.truncated = truncated;
         Ok(pair)
     }
 }
@@ -1557,8 +1577,9 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
 }
 
 /// `CRange<TSeqPos>`'s empty range as `seq_range` gives it: from 4294967295 to 4294967294
-/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s.
-const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
+/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s; the HSP sorts and the
+/// query cover read it (`hit_sort::master_range`, `hit_sort`'s `subject_sort_start`).
+pub(crate) const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
 
 impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
@@ -1572,13 +1593,25 @@ impl<'a> ReadAlign<'a> {
     /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), else that of its
     /// Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u64, u64), ReadStop> {
+        self.row_range_of(row, None)
+    }
+
+    /// `row_range` of `row`, where `ds` is this Seq-align's Dense-seg (`dense_seg`) when a reader
+    /// has it already, so that a Dense-seg or Dense-diag Seq-align is not read twice; the range of
+    /// a Std-seg or of discontinuous segments reads the Seq-align as stored, not `ds`.
+    pub(crate) fn row_range_of(
+        &self,
+        row: usize,
+        ds: Option<&PairDenseg>,
+    ) -> Result<(u64, u64), ReadStop> {
         match self.segs_variant {
-            SegsVariant::Std => return self.std_range(row),
-            SegsVariant::Disc => return self.disc_range(row),
-            _ => {}
+            SegsVariant::Std => self.std_range(row),
+            SegsVariant::Disc => self.disc_range(row),
+            _ => Ok(match ds {
+                Some(ds) => self.seq_range(ds, row),
+                None => self.seq_range(&self.dense_seg(false)?, row),
+            }),
         }
-        let ds = self.dense_seg(false)?;
-        Ok(self.seq_range(&ds, row))
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240

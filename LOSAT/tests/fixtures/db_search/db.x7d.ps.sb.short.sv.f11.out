@@ -1,0 +1,619 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "psi",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "kcs1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|kcs1 q shift short"
+                  }
+                }
+              },
+              title "q shift short"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 120,
+              seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGF
+YEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "kcm1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcm1 s mut one"
+                }
+              }
+            },
+            title "s mut one"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAPFHHAHSNGIAQETHTRFSMYGPTLCGWPGTGMADTNAVNGFYE
+MRWEYFTAISSWIFGAVIWQKHWYPMNVFRNNPWGLCQVKQKRDRLAPRTSIYEEMHIADHHPLAIMIKMAW"
+          }
+        },
+        {
+          id {
+            local str "kcm2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcm2 s mut two"
+                }
+              }
+            },
+            title "s mut two"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAVFHQTHNVGIATEDHTRVSMYGPQLCGWMGTGMADRNAVNGFVE
+MRWEYFTAICSWIFGCVIWQKHWYSMGVFPNNPWGLCAVKQKRDRLLPRSSIYEGCHISDRPGLAIMIKMAW"
+          }
+        },
+        {
+          id {
+            local str "kcs1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcs1 q shift short"
+                }
+              }
+            },
+            title "q shift short"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
+MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+          }
+        },
+        {
+          id {
+            local str "kcs2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcs2 s shift long"
+                }
+              }
+            },
+            title "s shift long"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 125,
+            seq-data ncbieaa "MKVLAIILAPFHHEHSGGKATEDHKRFSMYGPTLCMWYGTGMACTNAV
+NGFYEMRVIYFTAICSWIPGCVIWQKHAYSMNVFRNNPWGLCQVKQKRDVLAPRSSIYEGMHIADMHPLAIMIKMAW"
+          }
+        },
+        {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|Query_1 s generated"
+                }
+              }
+            },
+            title "s generated"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDFPFHHTHSNGIATEDHTRFSMYGPTLCGWIGTGMADTNAVNGHYE
+MRWEYFTAICSWIFGCVIWWKHWYSMNVFRNSPWGICQVKNKRDRLDPRSSIYFGMHIATMHPLAIMIKMQW"
+          }
+        },
+        {
+          id {
+            local str "kco1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kco1 s own"
+                }
+              }
+            },
+            title "s own"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 120,
+            seq-data ncbieaa "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYE
+MRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "IgnoreMsaMaster",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 56256
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 655
+          },
+          {
+            id str "blast_score",
+            value int 655
+          },
+          {
+            id str "e_value",
+            value real { 944416817606562, 10, -109 }
+          },
+          {
+            id str "bit_score",
+            value real { 25691395450591, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 120
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 120
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "kco1"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 596
+          },
+          {
+            id str "blast_score",
+            value int 596
+          },
+          {
+            id str "e_value",
+            value real { 112961369791209, 10, -99 }
+          },
+          {
+            id str "bit_score",
+            value real { 234187179526787, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 110
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 113
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "kcm1"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 586
+          },
+          {
+            id str "blast_score",
+            value int 586
+          },
+          {
+            id str "e_value",
+            value real { 346929748563102, 10, -98 }
+          },
+          {
+            id str "bit_score",
+            value real { 230335183767613, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 109
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 112
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "Query_1"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 575
+          },
+          {
+            id str "blast_score",
+            value int 575
+          },
+          {
+            id str "e_value",
+            value real { 210307897477819, 10, -96 }
+          },
+          {
+            id str "bit_score",
+            value real { 226097988432522, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 108
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 110
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "kcs1"
+          },
+          starts {
+            0,
+            5
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 569
+          },
+          {
+            id str "blast_score",
+            value int 569
+          },
+          {
+            id str "e_value",
+            value real { 188834733206669, 10, -95 }
+          },
+          {
+            id str "bit_score",
+            value real { 223786790977018, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 108
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 108
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "kcs2"
+          },
+          starts {
+            0,
+            5
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 543
+          },
+          {
+            id str "blast_score",
+            value int 543
+          },
+          {
+            id str "e_value",
+            value real { 125535571410767, 10, -91 }
+          },
+          {
+            id str "bit_score",
+            value real { 213771602003167, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 102
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 105
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcs1",
+            local str "kcm2"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 327012716733045, 10, -15 },
+        k { 137882938516579, 10, -15 },
+        h { 504155330808602, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 56256",
+      "Effective search space used: 56256",
+      "Length adjustment: 24"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [psiblast] Failed to retrieve sequence lcl|kcs1"
+    }
+  }
+}

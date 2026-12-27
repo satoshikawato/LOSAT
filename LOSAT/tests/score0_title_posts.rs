@@ -6,7 +6,7 @@
 //! databases made with its `makeblastdb`. LOSAT refuses a later batch that reads such a title where
 //! its header record may have left its slot of the volume's cache of 256 records or not. The
 //! tests with `after_a_throw` are of a title that no load of its batch reads, after a subject whose
-//! lookup throws; the last two are of subjects whose lookups give another sequence.
+//! lookup throws; those with `two_volumes` are of subjects whose lookups give another sequence.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

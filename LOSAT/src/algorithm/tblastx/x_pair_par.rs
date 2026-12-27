@@ -1711,7 +1711,11 @@ impl XScratch {
             self.next_offset = window;
         }
         let grown = |offset: i32| i64::from(offset) + chunk_len as i64 + i64::from(window);
-        if grown(self.next_offset) > i64::from(i32::MAX / 4) {
+        // The diagonal statistics (LOSAT_X_STATS) tell a cell with the flag from one without, and
+        // which of the two an earlier unit left depends on the thread's units: they count on a
+        // cleared table, so that they are the same on every run.
+        let counted = x_unit_probe::mode() == 2;
+        if counted || grown(self.next_offset) > i64::from(i32::MAX / 4) {
             self.diag.fill(DiagStruct::default());
             self.next_offset = window;
         }

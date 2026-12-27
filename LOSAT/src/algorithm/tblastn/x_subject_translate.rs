@@ -292,7 +292,13 @@ fn x_table_plan(
     let ncbi2na = x_subject_ncbi2na(subject)?;
     let frames = XFrames::of(subject.len());
     // A long subject's frames have their own size, as every new one of this translation.
-    let mut buffers = x_plan_buffers(own, &frames, |length| vec![0; length]);
+    let mut buffers = x_plan_buffers(own, &frames, |length| {
+        if own {
+            vec![0; length]
+        } else {
+            x_kept_buffer(length)
+        }
+    });
     x_generate_frames(&ncbi2na, tables, &frames, buffers.parts(&frames));
     if mask_lowercase && subject.iter().any(u8::is_ascii_lowercase) {
         let negative_first_length = frames.negative_first_length();
@@ -434,9 +440,8 @@ pub(super) fn x_kept_residues() -> usize {
 /// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
 /// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
 /// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer:
-/// a kept plan's is of their own size, as NCBI's `malloc` gives, and a thread's of the next power of
-/// two, at most `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its
-/// length (`x_frame_buffer` for a packed subject's).
+/// a kept plan's is of their own size (`x_kept_buffer`), and a thread's of the next power of two, at
+/// most `X_JOINED_BYTES`. Beyond, each frame has its own, which `long_frame` gives for its length.
 fn x_plan_buffers(
     own: bool,
     frames: &XFrames,
@@ -455,18 +460,38 @@ fn x_plan_buffers(
         buffers.long.extend(frames);
         return buffers;
     }
+    if !own {
+        *residues = x_kept_buffer(length);
+        return buffers;
+    }
     if residues.capacity() < length {
         // A thread's buffer grows to a power of two: one that grew to the length of each longer plan
         // can leave holes in the heap. The bytes beyond its plans are not touched.
         residues.clear();
-        residues.reserve_exact(if own {
-            length.next_power_of_two().min(X_JOINED_BYTES)
-        } else {
-            length
-        });
+        residues.reserve_exact(length.next_power_of_two().min(X_JOINED_BYTES));
     }
     residues.resize(length, 0);
     buffers
+}
+
+/// The bytes from which a buffer of a plan the search keeps is mapped: the size from which glibc maps
+/// a block until the free of a mapped one raises its threshold (`DEFAULT_MMAP_THRESHOLD`).
+const X_MAPPED_KEPT: usize = 128 << 10;
+
+/// A buffer of `length` bytes, zeros, of a plan the search keeps, of that size. Where glibc allocates,
+/// one of `X_MAPPED_KEPT` bytes or more is mapped whatever glibc's threshold is by then, so that its
+/// pages go back to the system when its page of the ring is replaced; from the heap, such a buffer can
+/// leave a hole that stays resident. It is reserved above the threshold's ceiling
+/// (`x_unthresholded_capacity`) and shrunk in place to its size before a byte is written.
+fn x_kept_buffer(length: usize) -> Vec<u8> {
+    use crate::utils::x_mapped::{x_unthresholded_capacity, X_MAPPED_ALLOCATOR};
+    if !X_MAPPED_ALLOCATOR || length < X_MAPPED_KEPT {
+        return vec![0; length];
+    }
+    let mut buffer = Vec::with_capacity(x_unthresholded_capacity(length, 1));
+    buffer.shrink_to(length);
+    buffer.resize(length, 0);
+    buffer
 }
 
 /// The buffer of a frame of `length` bytes of a long packed subject: a new one of `x_frame_capacity`.
@@ -865,7 +890,13 @@ fn x_bytes_plan(
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let frames = XFrames::of(length);
-    let mut buffers = x_plan_buffers(own, &frames, x_frame_buffer);
+    let mut buffers = x_plan_buffers(own, &frames, |length| {
+        if own || length >= X_MAPPED_FRAME {
+            x_frame_buffer(length)
+        } else {
+            x_kept_buffer(length)
+        }
+    });
     x_packed_frames_with(
         packed,
         length,

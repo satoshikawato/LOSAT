@@ -904,6 +904,34 @@ fn c5_the_kept_buffers_are_bounded() {
     }
 }
 
+// No NCBI counterpart: the buffers of the plans a search keeps, of 128 KiB or more, are mapped also
+// after glibc raised its mmap threshold, so that a replaced page of the ring leaves no hole in the
+// heap. A block glibc maps starts 16 bytes into a page.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn c5_large_buffers_of_kept_plans_are_mapped() {
+    use crate::sequence::packed_subject::PackedNucleotide;
+    // The free of a mapped block of 8 MiB raises the threshold to its size.
+    drop(std::hint::black_box(vec![1u8; 8 << 20]));
+    let page = rustix::param::page_size();
+    // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame).
+    for bases in [65_536, 100_000, 786_000, 800_000, 1_000_000] {
+        let letters = b"ACGTTGCA".repeat(bases / 8);
+        let packed = PackedNucleotide::from_subject_letters(&letters).expect("letters");
+        let plans = [
+            x_table_plan(&letters, 1, false, false).expect("genetic code 1"),
+            x_packed_plan(&packed, 1, false).expect("genetic code 1"),
+        ];
+        for plan in &plans {
+            let buffers = std::iter::once(&plan.buffers.residues).chain(&plan.buffers.long);
+            for buffer in buffers.filter(|buffer| !buffer.is_empty()) {
+                assert_eq!(buffer.as_ptr().addr() % page, 16, "{bases} bases");
+                assert_eq!(buffer.capacity(), buffer.len(), "{bases} bases");
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see
 // `x_phase_words`)
 // One strand of one phase read by the word loop alone and with the vector loop first is the

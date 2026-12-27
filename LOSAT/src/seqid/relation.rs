@@ -1033,8 +1033,9 @@ impl ScopeIndex {
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
-    /// counts a later record with that id (`query_batch::Meets::Repeat`). Asked with own keys
-    /// only: a weak key (`kind_keys`), in the same store, gives its first Bioseq too.
+    /// counts a later record with that id (`query_batch::Meets::Repeat`). A weak key
+    /// (`kind_keys`), in the same store, gives its first Bioseq too: `holds_before` asks with
+    /// those as well.
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.get(key).map(|held| (held >> 1) as usize)
     }

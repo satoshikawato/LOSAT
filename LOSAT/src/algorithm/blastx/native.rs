@@ -851,7 +851,8 @@ fn run_inner(
     .with_held(held.as_ref())
     .with_earlier_records(earlier, query_stream.around)
     .with_subject_finds(id_scope.as_deref(), subject_records.as_ref(), &run_refusals);
-    // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
+    // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`; under
+    // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let asks = ReportedAsks::of(&options);
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
@@ -1738,11 +1739,11 @@ impl BatchPrefetch {
 /// `input::shown_ids`; `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter
 /// keeps, those of the batches before, which the run keeps as they are reported (`reported`)
 /// against a database whose prefetch can stop (`BlastxDatabase::prefetch_can_stop`, asked at the
-/// first batch reported; review 3 of line DBID loadord, M1): no lookup throws on a generated id,
-/// so nothing else of a prefetch depends on them. Under `-parse_deflines` nothing is kept here:
-/// the run's scopes answer (`query_batch::QueryScopes::at_prefetch`), but in a library call of one
-/// batch whose scopes hold no ids (`QueryScopes::with_batch_scope`), which asks `of_batch`, the
-/// records of that call.
+/// first batch reported; review 3 of line DBID loadord, M1). Under `-parse_deflines` nothing is
+/// kept here: the run's scopes answer (`query_batch::QueryScopes::at_prefetch`). `of_batch`, the
+/// records of one batch, would answer there only for a library call of one batch whose scopes hold
+/// no ids (`QueryScopes::with_batch_scope`), which no run reaches: such a call has no database
+/// (`api::batches`' `run_scopes`), and only a database search asks a prefetch's scope.
 pub(super) struct BatchScopes<'a> {
     /// The run's database where its reports include outfmt 5.
     database: Option<&'a BlastxDatabase>,
@@ -1807,10 +1808,10 @@ impl<'a> BatchScopes<'a> {
 /// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
 /// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
 /// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
-/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`; its error
-/// names query 0: each batch's reports are written before the next is searched,
-/// `reported_error`; its number in the run's record is the walk's, `BatchPrefetch::report_read`,
-/// RG-D pf-batch D3); a batch whose
+/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`, or under
+/// `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`; its error names query 0: each
+/// batch's reports are written before the next is searched, `reported_error`; its number in the
+/// run's record is the walk's, `BatchPrefetch::report_read`, RG-D pf-batch D3); a batch whose
 /// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
 /// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
 /// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries

@@ -784,9 +784,10 @@ impl QueryScope {
 /// (`seqid::relation::QueryIndex`; each a record's local id and the ids that `-parse_deflines`
 /// read, `None` without the option, numbered in order): the generated local ids
 /// (`add_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
-/// where the first record has no believed ids, else the ids of the records. One owner of the
-/// scope of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`)
-/// and the generated ids of a batch's check (`GeneratedQueries`).
+/// where the first record has no believed ids, else the ids of the records. One owner of such an
+/// index of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`;
+/// under `-parse_deflines` blastx and rpstblastn ask the run's scopes instead,
+/// `QueryScopes::at_prefetch`) and the generated ids of a batch's check (`GeneratedQueries`).
 pub(crate) fn index_of_shown<'r>(
     records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
 ) -> crate::seqid::relation::QueryIndex {
@@ -2765,7 +2766,7 @@ impl QueryScopes {
         self
     }
 
-    /// With `keep` and the run's span (a database search whose call writes outfmt 5, whose scope
+    /// With `tell` and the run's span (a database search whose call writes outfmt 5, whose scope
     /// NCBI keeps for the run): the scopes tell of which batch a find is (`batch_of_find`) and
     /// each batch's own queries (`batch_span_of`), for the formats beside outfmt 5 whose scope
     /// holds one batch (`report::query_bioseq::FoundWriters::span_of`), which do not find an
@@ -3340,7 +3341,8 @@ impl QueryScopes {
     /// those that a `-query_loc` range skips included, and with the run's span those of the
     /// batches before it; not a later batch's that the scope holds already (a read before the
     /// search, RPSTBLASTN's window). `None` where the scopes hold no ids of the batch (a batch
-    /// whose records hold the views of repeats of another call, `with_batch_scope`).
+    /// whose records hold the views of repeats of another call, `with_batch_scope`; no run reaches
+    /// that: such a call has no database, and only a database search asks this).
     pub(crate) fn at_prefetch(
         &self,
         query: usize,

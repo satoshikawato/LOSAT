@@ -2355,13 +2355,13 @@ fn a_call_has_both_spans_where_outfmt_5_is_beside_another_format() {
     }
 }
 
-// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
-// each batch's first searched query and first record (`with_batch_starts`), and `batch_of_find`
-// says of which batch a record that the scope finds is (its number in the scope, which counts the
-// records that a `-query_loc` range skips): the searched query's, one before or one after it,
-// where the scope's records or the run's (`with_whole_run_of`) hold it; of several records it
-// tells none. `batch_span_of` is the searched query's batch in the run's scope too. A run's scope
-// without the starts and a scope of one batch keep none: every find is of the batch that reports.
+// Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope tells
+// its batches apart (`with_batch_starts`): `batch_of_find` says of which batch a record that the
+// scope finds is (its number in the scope, which counts the records that a `-query_loc` range
+// skips): the searched query's, one before or one after it, where the scope's records or the run's
+// (`with_whole_run_of`) hold it; of several records it tells none. `batch_span_of` is the searched
+// query's batch in the run's scope too. A run's scope without them and a scope of one batch tell no
+// batches apart: every find is of the batch that reports.
 #[test]
 fn a_runs_scope_with_batch_starts_knows_the_batch_of_a_find() {
     use super::BatchOfFind::{self, Earlier, Later, Reporting, Untold};

@@ -350,7 +350,7 @@ struct RunReports<'a> {
     /// Whether the call comes after others of one run (`first_query_ordinal` above 0,
     /// `query_batch::QueryScopes::after_calls`).
     after_calls: bool,
-    /// Whether the scopes keep each batch's start (`QueryScopes::with_batch_starts`): a database
+    /// Whether the scopes tell the batches apart (`QueryScopes::with_batch_starts`): a database
     /// search whose formats have both spans (`query_batch::outfmts_have_both_spans`, outfmt 5
     /// beside another format); never a `-subject` search.
     batch_starts: bool,
@@ -407,9 +407,9 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`,
-/// `batch_keys`: the scopes keep each batch's start and keys (`RunReports::batch_starts`,
-/// `RunReports::batch_keys`).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the scopes
+/// tell the batches apart (`RunReports::batch_starts`). `batch_keys`: they keep each batch's keys
+/// (`RunReports::batch_keys`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -995,7 +995,8 @@ fn write_run(
         .iter()
         .map(super::report::FoundFormat::of)
         .collect();
-    // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
+    // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`; under
+    // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
     let mut render = |diagnostics: &mut dyn Write,

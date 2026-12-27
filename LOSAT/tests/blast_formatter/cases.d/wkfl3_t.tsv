@@ -104,3 +104,27 @@ wkfl3_acc0_m6_15	-archive in/wkfl3_acc0_m6.asn -outfmt 15
 wkfl3_acc0_m6_16	-archive in/wkfl3_acc0_m6.asn -outfmt 16
 wkfl3_fp1_m6_15	-archive in/wkfl3_fp1_m6.asn -outfmt 15
 wkfl3_fp1_m6_16	-archive in/wkfl3_fp1_m6.asn -outfmt 16
+# Rows wkfl3_own_l_0 to wkfl3_m10b_0: the cells of review 9 of PR #2021 (agent R9-ROWS, ad-RG-F3-111, 2026-12-27). NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s111/r9/rows/freeze.py. Archives: tmp/s111/rwk9/cells (made by its tools/), in the layout of NCBI's text writer. c1ap = the cell c1a with the default prefetch. _15p0 = PRE_FETCH_SEQS_LIMIT=0.
+wkfl3_own_l_0	-archive in/wkfl3_own_l.asn -outfmt 0
+wkfl3_own_l_6	-archive in/wkfl3_own_l.asn -outfmt 6
+wkfl3_own_l_15	-archive in/wkfl3_own_l.asn -outfmt 15
+wkfl3_own_q_6	-archive in/wkfl3_own_q.asn -outfmt 6
+wkfl3_f_s72_38_min_15	-archive in/wkfl3_f_s72_38_min.asn -outfmt 15
+wkfl3_f_q1_25_15	-archive in/wkfl3_f_q1_25.asn -outfmt 15
+wkfl3_c4a_15	-archive in/wkfl3_c4a.asn -outfmt 15
+wkfl3_c4c_15	-archive in/wkfl3_c4c.asn -outfmt 15
+wkfl3_c4h_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_c4h.asn -outfmt 15
+wkfl3_c1ap_15	-archive in/wkfl3_c1a.asn -outfmt 15
+wkfl3_c3l_0	-archive in/wkfl3_c3l.asn -outfmt 0
+wkfl3_c3lb_0	-archive in/wkfl3_c3lb.asn -outfmt 0
+wkfl3_c10_6	-archive in/wkfl3_c10.asn -outfmt 6
+wkfl3_c10_15	-archive in/wkfl3_c10.asn -outfmt 15
+wkfl3_f_q22_83_min_15	-archive in/wkfl3_f_q22_83_min.asn -outfmt 15
+wkfl3_d1a_15	-archive in/wkfl3_d1a.asn -outfmt 15
+wkfl3_f_q12_36_min_15	-archive in/wkfl3_f_q12_36_min.asn -outfmt 15
+wkfl3_f_s74_120_min_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_f_s74_120_min.asn -outfmt 15
+wkfl3_f_l82_86_min_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_f_l82_86_min.asn -outfmt 15
+wkfl3_m9a_15	-archive in/wkfl3_m9a.asn -outfmt 15
+wkfl3_f_l82_142_min_15	-archive in/wkfl3_f_l82_142_min.asn -outfmt 15
+wkfl3_f_l83_32_min_0	-archive in/wkfl3_f_l83_32_min.asn -outfmt 0
+wkfl3_m10b_0	-archive in/wkfl3_m10b.asn -outfmt 0

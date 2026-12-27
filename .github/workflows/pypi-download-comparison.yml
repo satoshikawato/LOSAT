@@ -1,0 +1,183 @@
+name: PyPI download comparison for pylosat and gbdraw
+on:
+  push:
+    branches: ['analysis/pylosat-pypi-20261227']
+    paths: ['.github/workflows/pypi-download-comparison.yml']
+
+permissions: {}
+
+jobs:
+  counts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Count public ClickPy downloads and environment combinations
+        shell: python
+        run: |
+          # No checkouts, tokens or installs. ClickPy's public, read-only demo endpoint.
+          import collections, datetime, json, os, time
+          import urllib.error, urllib.parse, urllib.request
+
+          def query(sql, *, sample=False):
+              params = urllib.parse.urlencode({'user': 'demo', 'query': sql.strip() + ' FORMAT JSON'})
+              url = 'https://sql-clickhouse.clickhouse.com/?' + params
+              req = urllib.request.Request(url, headers={'User-Agent': 'pylosat-stats/1.0'})
+              for i in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          payload = json.load(resp)
+                      if 'exception' in payload or (not sample and len(payload['data']) < int(payload.get('rows_before_limit_at_least', 0))):
+                          raise ValueError('Incomplete result')
+                      return payload['data']
+                  except urllib.error.HTTPError as exc:
+                      print('HTTP', exc.code, repr(exc.read(500)))
+                      if exc.code not in (429, 500, 502, 503, 504) or i == 2:
+                          raise
+                  except (TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+                      if i == 2:
+                          raise
+                      print('Retrying:', repr(exc))
+                  time.sleep(3 + i * 5)
+
+          print('RETRIEVED', datetime.datetime.now(datetime.timezone.utc).isoformat())
+          period = "date BETWEEN '2026-10-22' AND '2026-12-26'"
+          projects = ('gbdraw', 'pylosat')
+          def keep(r):
+              return r['flag'] != 'true' and r['installer'].lower() in ('pip','uv','poetry','pdm')
+
+          def detail(r):
+              return [r[k] for k in ('date','country_code','system','python_minor','runtime','installer','version','kind')] + [int(r['n'])]
+
+          def profile(r):
+              return (r['country_code'],r['system'],r['python_minor'],r['runtime'],r['installer'])
+
+          coverage = query(f"""
+              SELECT date, sum(count) AS n FROM pypi.pypi_downloads_per_day
+              WHERE project = 'pip' AND {period} GROUP BY date ORDER BY date
+          """)
+          print('COVERED',len(coverage),coverage[0],coverage[-1])
+          summary = ['### PyPI downloads through 26 December 2026 (UTC)', '',
+                     'The columns count file requests. Eligible clients are pip, uv, Poetry and PDM without a positive CI signal. A profile is a combination of country, OS, Python minor, libc and installer. Profiles do not identify users.', '',
+                     '|Project|From (UTC)|All|Reported CI|Other clients|Wheel candidates|Other candidates|Wheel profiles|',
+                     '|---|---|---:|---:|---:|---:|---:|---:|']
+          target = []
+          for project in projects:
+              rows = query(f"""
+                  SELECT date, country_code, system, python_minor, toString(libc) AS runtime, installer,
+                         version, if(endsWith(filename, '.whl'),'w','s') AS kind, toString(ci) AS flag, count() AS n
+                  FROM pypi.pypi WHERE project='{project}' AND {period}
+                  GROUP BY ALL ORDER BY date, country_code, system, python_minor, runtime, installer, version, kind
+              """)
+              def count(rs):
+                  return sum(int(r['n']) for r in rs)
+              for begin in (['2026-10-22','2026-11-27','2026-12-22'] if project=='gbdraw' else ['2026-12-22']):
+                  part = [r for r in rows if r['date']>=begin]
+                  ci = count(r for r in part if r['flag']=='true')
+                  selected = [r for r in part if keep(r)]
+                  wheels = [r for r in selected if r['kind']=='w']
+                  vals = [project,begin,count(part),ci,count(part)-ci-count(selected),count(wheels),count(selected)-count(wheels),len(set(map(profile,wheels)))]
+                  summary.append('|'+'|'.join(map(str,vals))+'|')
+                  print('TOTALS', json.dumps(vals))
+                  c = collections.Counter()
+                  for r in part:
+                      c[(r['installer'],r['flag'])] += int(r['n'])
+                  print('CLIENTS',project,begin,sorted(c.items()))
+              if project=='gbdraw':
+                  target = [r for r in rows if keep(r)]
+                  for r in target:
+                      print('CAND',json.dumps(detail(r),separators=(',',':')))
+                  for day in sorted(set(r['date'] for r in rows)):
+                      rs = [r for r in rows if r['date']==day]
+                      print('DAY',day,count(rs),count(r for r in rs if r['flag']=='true'),count(r for r in rs if keep(r)))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as dst:
+              print('\n'.join(summary),file=dst)
+
+          # Controls only for gbdraw. Release windows use other PyPI releases with
+          # a universal Python 3 wheel and source archive on the same UTC dates.
+          import re
+          releases = ['2026-10-22','2026-10-24','2026-10-26','2026-10-29','2026-10-31','2026-11-03']
+          release_dates = ','.join("'" + d + "'" for d in releases)
+          def controls(table):
+              return {r['pkg'] for r in table if re.fullmatch('[a-z0-9][a-z0-9-]*',r['pkg']) and r['pkg'] not in projects}
+          try:
+              sample = query(f"""
+                  SELECT lower(replaceRegexpAll(name, '[-_.]+', '-')) AS pkg, toDate(upload_time) AS day
+                  FROM pypi.projects
+                  WHERE toDate(upload_time) IN ({release_dates})
+                  GROUP BY name, day
+                  HAVING countIf(endsWith(filename, 'py3-none-any.whl')) > 0
+                     AND countIf(endsWith(filename, '.tar.gz')) > 0
+                  ORDER BY day, cityHash64(pkg)
+                  LIMIT 100 BY day
+              """, sample=True)
+              sets = {d:controls([r for r in sample if r['day']==d]) for d in releases}
+              print('RELEASE_CONTROLS',[(d,len(sets[d])) for d in releases])
+          except Exception as error:
+              print('Release sample error', repr(error))
+              sets = {}
+          # Negative controls sit quietly during the 30-day period. These are new-ish
+          # projects with similar distribution formats, NOT assumed to have zero users.
+          try:
+              quiet = controls(query("""
+                  SELECT lower(replaceRegexpAll(name, '[-_.]+', '-')) AS pkg FROM pypi.projects
+                  WHERE name IN (SELECT name FROM pypi.projects WHERE toDate(upload_time) BETWEEN '2026-10-22' AND '2026-11-03')
+                  GROUP BY name
+                  HAVING toDate(min(upload_time)) >= '2026-10-22'
+                     AND toDate(max(upload_time)) <= '2026-11-03'
+                     AND countIf(endsWith(filename, 'py3-none-any.whl'))>0
+                     AND countIf(endsWith(filename, '.tar.gz'))>0
+                  ORDER BY cityHash64(pkg) LIMIT 120
+              """,sample=True))
+              print('QUIET_CONTROLS',len(quiet))
+          except Exception as error:
+              print('Quiet sample error',repr(error))
+              quiet = set()
+
+          def inspect(label, packages, dates, target_rows):
+              profiles = set(map(profile,target_rows))
+              seen = collections.defaultdict(set)
+              multi = collections.defaultdict(set)
+              same = collections.defaultdict(set)
+              sizes = collections.Counter()
+              ok = set()
+              # Query just the most relevant dimensions in bounded groups. Keep the
+              # background package names local to this step.
+              for i in range(0,len(packages),40):
+                  names = sorted(packages)[i:i+40]
+                  sql_names = ','.join("'"+v+"'" for v in names)
+                  try:
+                      records=query(f"""
+                          SELECT project, country_code, system, python_minor, toString(libc) AS runtime, installer,
+                                 count() AS n, uniqExact(filename) AS files, groupUniqArray(date) AS days
+                          FROM pypi.pypi
+                          WHERE project IN ({sql_names}) AND {dates} AND ci!='true'
+                             AND installer IN ('pip','uv','poetry','pdm')
+                          GROUP BY ALL
+                      """)
+                  except Exception as e:
+                      print('Incomplete control block',label,i,repr(e))
+                      continue
+                  ok.update(names)
+                  for h in records:
+                      p=profile(h)
+                      k=h['project']
+                      sizes[k]+=int(h['n'])
+                      if p not in profiles:
+                          continue
+                      seen[p].add(k)
+                      if int(h['files'])>1:
+                          multi[p].add(k)
+                      for d in h['days']:
+                          same[p,d].add(k)
+              print('SAMPLE',label,len(ok),sum(sizes[k]>0 for k in ok))
+              for p in sorted(profiles):
+                  hits = {d:len(same[p,d]) for d in sorted({r['date'] for r in target_rows if profile(r)==p})}
+                  print('MATCH',json.dumps([label,list(p),len(ok),len(seen[p]),len(multi[p]),hits],separators=(',',':')))
+              if label=='quiet':
+                  dist = collections.Counter(sizes[k] for k in ok)
+                  print('QUIET_VOLUME', sorted(dist.items())[:60])
+          if quiet:
+              inspect('quiet', quiet, "date BETWEEN '2026-11-27' AND '2026-12-26'", [r for r in target if r['date']>='2026-11-27'])
+          for d,packages in sets.items():
+              if packages:
+                  inspect(d,packages,"date='"+d+"'",[r for r in target if r['date']==d])

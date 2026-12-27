@@ -8199,6 +8199,66 @@ fn a_later_call_reads_no_query_again_for_a_first_lookup() {
     }
 }
 
+// Line RG-XT item qloc-ownid, P4 of the finds: a call of its own notes reads the run's queries on
+// from the call before for the display ids first looked up at it, not from the first query again.
+#[test]
+fn a_later_calls_first_lookup_reads_on_from_the_call_before() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    const RECORDS: usize = 8;
+    let writers = blastn_writers(FoundWriter::Pairwise);
+    let ids = (0..2 * RECORDS).map(|n| format!("gb|KCW91{:03}.{}|", n / 2, n % 2 + 1));
+    let fasta: String = (ids.chain(["lcl|r".to_string()]))
+        .map(|id| format!(">{id} q\nACGTACGT\n"))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    for (at, query) in read.iter().enumerate() {
+        let query = std::slice::from_ref(query);
+        scopes.add_batch(query, &[false], at).unwrap();
+    }
+    let asked = std::cell::Cell::new(0);
+    let record = |h: usize| {
+        asked.set(asked.get() + 1);
+        read.get(h).map(QueryRecordRef::of)
+    };
+    let run = one_batch_run(&record, &writers);
+    let mut first_reports = FirstReports::default();
+    let mut reads = Vec::new();
+    // The second version of each accession reports the record of its display id first.
+    for n in 0..RECORDS {
+        let query = 2 * n + 1;
+        let sequence = subject(&format!("gi|{}|gb|KCW91{n:03}|", n + 1));
+        let mut seen = FoundShown::default();
+        seen.with_first_reports(std::mem::take(&mut first_reports));
+        let looked = Looked {
+            lines: Described::Yes,
+            ..Looked::NONE
+        };
+        let keys = sequence.reported_keys();
+        seen.first_reports.note_described(keys, query, looked);
+        asked.set(0);
+        check(
+            &mut seen,
+            &sequence,
+            Named::Record(&id("lcl|named")),
+            (query, 0),
+            &ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            },
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        )
+        .unwrap();
+        assert_eq!(seen.made.keys().copied().collect::<Vec<_>>(), [query]);
+        reads.push(asked.get());
+        first_reports = seen.take_first_reports();
+    }
+    assert!(reads.iter().all(|&asked| asked == reads[0]), "{reads:?}");
+}
+
 // Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query that repeats an earlier
 // one's accession and version under another handle is a sequence of its own to NCBI; LOSAT searches
 // it in the first's letters and shows it with the first's title. A record whose display id matches

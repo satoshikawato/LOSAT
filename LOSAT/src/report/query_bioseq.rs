@@ -510,6 +510,9 @@ pub(crate) struct FirstReports {
     /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change, for a
     /// later call and for a walk that reads the call's batches again alike.
     read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
+    /// Between two calls ([`FoundShown::take_first_reports`]), the largest span that those lookups
+    /// read and its holders ([`FoundShown::read_span`]), in which the next call reads on.
+    reading: Option<(std::ops::Range<usize>, SpanHolders)>,
 }
 
 /// How a writer looks the display id of a reported sequence up in NCBI's scope, apart from its
@@ -1725,13 +1728,24 @@ impl FoundShown {
         &self.first_reports
     }
 
-    /// The run's first reports noted so far, taken out of these notes.
+    /// The run's first reports noted so far, taken out of these notes, with the queries that their
+    /// lookups read ([`FirstReports::reading`]).
     pub(crate) fn take_first_reports(&mut self) -> FirstReports {
-        std::mem::take(&mut self.first_reports)
+        let holders =
+            |span: std::ops::Range<usize>| Some((span.clone(), self.holders.remove(&span)?));
+        let reading = self.read_span.take().and_then(holders);
+        FirstReports {
+            reading,
+            ..std::mem::take(&mut self.first_reports)
+        }
     }
 
     /// Takes the run's first reports noted by the calls before (`first_reports` of the last).
-    pub(crate) fn with_first_reports(&mut self, first_reports: FirstReports) {
+    pub(crate) fn with_first_reports(&mut self, mut first_reports: FirstReports) {
+        if let Some((span, holders)) = first_reports.reading.take() {
+            self.holders.insert(span.clone(), holders);
+            self.read_span = Some(span);
+        }
         self.first_reports = first_reports;
     }
 

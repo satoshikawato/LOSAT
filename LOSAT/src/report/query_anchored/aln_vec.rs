@@ -216,12 +216,13 @@ pub(crate) struct MapBuffers {
 
 /// What `GetWholeAlnSeqString` makes besides the per-line coordinates when asked for it
 /// (`AlnMap::aln_seq_string`): the row's letters (`buffer`, read by `GetSeqString` from
-/// `sequences`), in an anchored map its insertions (`insert_aln_starts`, `insert_starts` and
-/// `insert_lens`: `RowString::inserts`) and, where asked (`fills`), the columns of the row's
-/// segments that the gap character fills past the letters that its sequence holds
+/// `sequences`; none read and `buffer` left as it is without `sequences`: `AlnMap::row_inserts`),
+/// in an anchored map its insertions (`insert_aln_starts`, `insert_starts` and `insert_lens`:
+/// `RowString::inserts`), which no read gives, and, where asked (`fills`), the columns of the
+/// row's segments that the gap character fills past the letters that its sequence holds
 /// (`AlnMap::whole_aln_row`).
 struct Letters<'a, F> {
-    sequences: &'a dyn Sequences,
+    sequences: Option<&'a dyn Sequences>,
     buffer: &'a mut Vec<u8>,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
@@ -946,8 +947,10 @@ impl<'d> AlnMap<'d> {
     /// and `scrn_lefts` / `scrn_rights` NCBI's `TSeqPos`; a subject's their values.) A row of
     /// width 3 counts its alignment positions and screens in its nucleotides (`scrn_width`
     /// multiplied by `width`). Without `letters` the insert pointers are null (`record_inserts` is
-    /// false) and no letter is read: the coordinates do not depend on them. Inlined into its
-    /// callers, so that the one without letters (`screen_coords`) has no code of theirs.
+    /// false) and no letter is read: the coordinates do not depend on them; with `letters` but
+    /// without their `sequences` (`row_inserts`) the insertions are recorded and no letter is
+    /// read: neither depends on the letters. Inlined into its callers, so that the one without
+    /// letters (`screen_coords`) has no code of theirs, and those with `sequences` no test of it.
     #[inline(always)]
     fn aln_seq_string(
         &self,
@@ -969,10 +972,13 @@ impl<'d> AlnMap<'d> {
         let width = self.width(row);
         let scrn_width = self.screen_unit(row, scrn_width);
         let record_coords = scrn_width != 0;
-        if let Some(letters) = letters.as_mut() {
-            letters
-                .buffer
-                .reserve(self.aln_stop().wrapping_add(1) as usize);
+        if let Some(Letters {
+            sequences: Some(_),
+            buffer,
+            ..
+        }) = letters.as_mut()
+        {
+            buffer.reserve(self.aln_stop().wrapping_add(1) as usize);
         }
         let (left_seg, right_seg) = (self.b.left_segs[row], self.b.right_segs[row]);
         let num_rows = self.num_rows;
@@ -1029,14 +1035,19 @@ impl<'d> AlnMap<'d> {
                 }
             }
             if rel == DENSEG_GAP {
-                if let Some(letters) = letters.as_mut() {
+                if let Some(Letters {
+                    sequences: Some(_),
+                    buffer,
+                    ..
+                }) = letters.as_mut()
+                {
                     let fill_ch = if seg < left_seg || seg > right_seg {
                         b' '
                     } else {
                         b'-'
                     };
-                    let new_len = letters.buffer.len() + seg_len as usize;
-                    letters.buffer.resize(new_len, fill_ch);
+                    let new_len = buffer.len() + seg_len as usize;
+                    buffer.resize(new_len, fill_ch);
                 }
                 aln_pos = aln_pos.wrapping_add(len);
                 continue;
@@ -1048,18 +1059,22 @@ impl<'d> AlnMap<'d> {
             };
             let start = self.ds.wide.decode(row_base + row, rel) as i64;
             let stop = seg_stop(kind, start, len);
-            if let Some(letters) = letters.as_mut() {
+            if let Some(Letters {
+                sequences: Some(sequences),
+                buffer,
+                fills,
+                ..
+            }) = letters.as_mut()
+            {
                 buff.clear();
                 let (from, to) = (kind.seq_pos(start as u64), kind.seq_pos(stop as u64));
-                self.seq_string(row, from, to, letters.sequences, &mut buff)?;
+                self.seq_string(row, from, to, *sequences, &mut buff)?;
                 let buf_len = (buff.len() as u32).min(seg_len);
-                letters.buffer.extend_from_slice(&buff);
+                buffer.extend_from_slice(&buff);
                 if buf_len < seg_len {
-                    letters
-                        .fills
-                        .fill(letters.buffer.len() as u32, seg_len - buf_len);
-                    let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
-                    letters.buffer.resize(new_len, fill_ch);
+                    fills.fill(buffer.len() as u32, seg_len - buf_len);
+                    let new_len = buffer.len() + (seg_len - buf_len) as usize;
+                    buffer.resize(new_len, fill_ch);
                 }
             }
             if record_coords {
@@ -1161,7 +1176,7 @@ impl<'d> AlnMap<'d> {
         let mut wide_inserts: Option<Box<WideRowCoords>> = None;
         let mut wide_screens: Option<Box<WideRowCoords>> = None;
         let letters = Letters {
-            sequences,
+            sequences: Some(sequences),
             buffer: &mut buffer,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
@@ -1190,6 +1205,33 @@ impl<'d> AlnMap<'d> {
             inserts,
             lefts,
             rights,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:244-276
+    /// The insertions of row `row` that `GetWholeAlnSeqString` records in an anchored map
+    /// (`RowString::inserts`, as `whole_aln_seq_string` records them; none without an anchor),
+    /// with no letter read and no per-line coordinate (`buffer`, `lefts` and `rights` empty): the
+    /// insertions whose reads the display makes block by block (`super::display_reads`). Their
+    /// positions that 32 bits do not hold are added to `wide` (rows in order).
+    pub(crate) fn row_inserts(&self, row: usize, wide: &mut WideRows) -> io::Result<RowString> {
+        let mut buffer = Vec::new();
+        let mut inserts = VecDeque::new();
+        let mut wide_inserts: Option<Box<WideRowCoords>> = None;
+        let letters = Letters {
+            sequences: None,
+            buffer: &mut buffer,
+            inserts: &mut inserts,
+            wide: &mut wide_inserts,
+            fills: (),
+        };
+        self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))?;
+        wide.push(row, wide_inserts);
+        Ok(RowString {
+            buffer,
+            inserts,
+            lefts: VecDeque::new(),
+            rights: VecDeque::new(),
         })
     }
 
@@ -1253,7 +1295,7 @@ impl<'d> AlnMap<'d> {
         let mut inserts = VecDeque::new();
         let mut wide = None;
         let letters = Letters {
-            sequences,
+            sequences: Some(sequences),
             buffer: out,
             inserts: &mut inserts,
             wide: &mut wide,
@@ -1353,28 +1395,13 @@ impl<'d> AlnMap<'d> {
     ) -> io::Result<()> {
         let key = self.ds.ids[row];
         let plus = self.is_positive_strand(row);
-        let read = if AlignRow::of(row).seq_pos(seq_to.wrapping_add(1)) == seq_from {
-            None
-        } else {
-            match sequences.size(key) {
-                Some(size) => {
-                    crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
-                        .map(|(from, end)| (from, end - 1))
-                }
-                None => Some((seq_from, seq_to)),
-            }
-        };
+        let read = letter_range(row, plus, seq_from, seq_to, || sequences.size(key));
         if self.width(row) == 3 {
             let mut nucleotides = Vec::new();
             if let Some((from, to)) = read {
                 sequences.letters(key, from, to, &mut nucleotides);
             }
-            if nucleotides.len() % 3 != 0 {
-                return Err(io::Error::other(TranslateNaToAa));
-            }
-            let Some(code) = sequences.genetic_code(row == 0) else {
-                return Err(io::Error::other(UnknownGeneticCode));
-            };
+            let (_, code) = translation(nucleotides.len(), || sequences.genetic_code(row == 0))?;
             let reversed = !plus && sequences.is_protein(key);
             if reversed {
                 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
@@ -1404,6 +1431,57 @@ impl<'d> AlnMap<'d> {
         }
         Ok(())
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+/// The plus-strand letters `from..=to` that `GetSeqString` of row `row` (on the plus strand
+/// where `plus`, else the minus) reads from `seq_from` to `seq_to`: none for a segment of 0
+/// letters (`seq_to + 1` is `seq_from` in the row's positions, `AlignRow`); where the row's
+/// sequence vector has a size (`size()`), those that `GetSeqData` reads of it
+/// (`row_letters::seq_string_range`); else all of them. One owner for the letters' read
+/// (`AlnMap::seq_string`) and the reads of the display that blast_formatter replays before the
+/// report (`LetterCache::display_end`), whose letters' number places the next insertion.
+#[inline(always)]
+pub(crate) fn letter_range(
+    row: usize,
+    plus: bool,
+    seq_from: u64,
+    seq_to: u64,
+    size: impl FnOnce() -> Option<u64>,
+) -> Option<(u64, u64)> {
+    if AlignRow::of(row).seq_pos(seq_to.wrapping_add(1)) == seq_from {
+        None
+    } else {
+        match size() {
+            Some(size) => {
+                crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
+                    .map(|(from, end)| (from, end - 1))
+            }
+            None => Some((seq_from, seq_to)),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
+/// The translation that `GetSeqString` makes of the `nucleotides` letters a row of width 3 reads:
+/// the number of its amino acids and the row's code (`code()`, asked after the length passes),
+/// or its throw: `TranslateNaToAa` where they are not whole codons, `UnknownGeneticCode` without
+/// a code. One owner for the letters' read (`AlnMap::seq_string`) and the reads of the display
+/// that blast_formatter replays before the report (`super::display_reads`,
+/// `LetterCache::display_end`).
+#[inline(always)]
+pub(crate) fn translation<C>(
+    nucleotides: usize,
+    code: impl FnOnce() -> Option<C>,
+) -> io::Result<(usize, C)> {
+    if !nucleotides.is_multiple_of(3) {
+        return Err(io::Error::other(TranslateNaToAa));
+    }
+    let Some(code) = code() else {
+        return Err(io::Error::other(UnknownGeneticCode));
+    };
+    Ok((nucleotides / 3, code))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-283

@@ -4,8 +4,8 @@
 //!
 //! The rules are NCBI's built-in guide (`kBuiltInGuide`, `accguide2.inc` of 2.17.0, which
 //! makeblastdb uses: no `accguide2.txt` data file is looked for, so the result does not depend
-//! on the machine). NCBI reads the guide's 25,549 lines at the first lookup of each run
-//! (`SAccGuide::SAccGuide`). The result is the same in every run, so
+//! on the machine). NCBI reads the guide's 25,742 lines (25,549 with a rule) at the first lookup
+//! of each run (`SAccGuide::SAccGuide`). The result is the same in every run, so
 //! `LOSAT/tests/accguide/make_accguide.py` does that loading once and writes what it gives to two
 //! files beside this module, `guide_tables.rs` and `ranges.bin`; a lookup searches them in place,
 //! and nothing is built at run time.
@@ -13,7 +13,7 @@
 //! What the script refuses, and so what is not ported: the fallbacks (`AddRule` for a type name that
 //! this build does not know, and the fallback warning of `IdentifyAccession`) and the diagnostics of
 //! Warning severity of the loading (`ERR_POST_X` 2-21). The built-in guide has no such name and
-//! raises none.
+//! raises none of them.
 
 mod acc_info;
 mod guide_tables;

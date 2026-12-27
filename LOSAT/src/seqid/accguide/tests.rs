@@ -52,7 +52,7 @@ fn accessions_get_the_values_that_ncbi_gives() {
         assert_eq!(format!("{got:08x}"), format!("{value:08x}"), "{accession}");
         read += 1;
     }
-    assert_eq!(read, 834);
+    assert_eq!(read, 964);
 }
 
 /// `x_InitGeneral`: the databases of nucleotide sequences, in any case; any other is `eAcc_general`.

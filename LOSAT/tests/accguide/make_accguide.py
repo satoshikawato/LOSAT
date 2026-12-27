@@ -6,8 +6,9 @@ Input: NCBI BLAST+ 2.17.0 source (598d8ae6), c++/src/objects/seqloc/accguide2.in
 The script loads it as SAccGuide's constructor does (AddRule, x_AddSpecial, x_SplitSpecial and the
 cleanup, Seq_id.cpp:1030-1053,1054-1131,1133-1247,1292-1323,1443-1498,1513-1594,1596-1625), with the
 values of the type names in acc_info_tests.rs of the output directory, and refuses what it does not model:
-an unknown type name (NCBI's fallbacks), a line that AddRule ignores with a warning, a `gnl` rule (it
-would replace x_InitGeneral's databases), a mask with `*`, `[` or a backslash, a range of more digits
+an unknown type name (NCBI's fallbacks), a version other than 2 and a `special2` block without it, a
+line that AddRule ignores with a warning, a `gnl` rule (it would replace x_InitGeneral's databases), a
+mask with `*`, `[` or a backslash, a range of more digits
 than x_SplitSpecial reads for the bit, and a special whose prefix rule does not say that it has some.
 
 Output, under LOSAT/src/seqid/accguide/ (read in place by seqid::accguide, which builds nothing):
@@ -168,7 +169,7 @@ def load_guide(compact, names, f_specials, f_fallback):
     """The guide that AddRule makes of the compacted lines: for each format, its prefixes and
     wildcards (a value has f_specials when the rule says that there are specials), its big specials
     by their last accession, and its small specials by their key, each with its options."""
-    rules, hints = {}, {"submap": None, "small": None, "special2": None}
+    rules, hints = {}, {"submap": None, "small": None, "special2": None, "version": 1}
 
     def known(name):
         value = names.get(name.lower())
@@ -228,7 +229,10 @@ def load_guide(compact, names, f_specials, f_fallback):
     for tokens in compact:
         first = tokens[0]
         if len(tokens) == 2 and first.lower() == "version":
-            hints["special2"] = None
+            # AddRule posts a warning for a version above 2 (Seq_id.cpp:1049-1053).
+            if tokens[1] != "2":
+                sys.exit("not a guide of version 2: %r" % tokens)
+            hints["special2"], hints["version"] = None, 2
         elif "+" in first and (len(tokens) == 3 or (len(tokens) == 4 and tokens[3] == "*")):
             hints["special2"] = None
             letters, digits = first.split("+", 1)
@@ -259,6 +263,8 @@ def load_guide(compact, names, f_specials, f_fallback):
             find_sub_map(fmt)
             add_special(fmt, accs[:end], accs if dash < 0 else accs[dash + 1:], value)
         elif len(tokens) >= 3 and first.lower() == "special2":
+            if hints["version"] < 2:
+                sys.exit("a special2 block before the line of version 2: %r" % tokens)
             letters, _, digits = tokens[1].partition("+")
             fmt = (len(letters) & 0xFFFF) << 16 | (to_uint(digits) & 0xFFFF)
             find_sub_map(fmt)
@@ -275,6 +281,8 @@ def load_guide(compact, names, f_specials, f_fallback):
         elif len(tokens) == 3 and first.lower() == "fallback":
             # The default fallbacks serve unknown type names only (Seq_id.cpp:1348-1363).
             hints["special2"] = None
+        elif len(tokens) == 3 and first.lower() == "gnl":
+            sys.exit("a gnl rule, which replaces x_InitGeneral's databases: %r" % tokens)
         else:
             sys.exit("a line that AddRule ignores with a warning: %r" % tokens)
 

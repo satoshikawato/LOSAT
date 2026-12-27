@@ -3118,12 +3118,18 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
 fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     use super::{QueryScopeSpan, QueryScopes};
     let records = parsed_records(b">gb|KCW91010.1|KCNA a\nMKVL\n>gb|KCW91010.1| b\nMKV\n");
-    let id = &records[1].believed().expect("a parsed id").best;
+    let of_record = |ids: &[u8]| {
+        let record = &parsed_records(ids)[0];
+        let ids = record.believed().expect("parsed ids");
+        crate::report::db_subject::ParsedSubject::of_record(ids, b"s")
+    };
+    let subject = &of_record(b">gb|KCW91010.1| s\nMK\n");
+    let id = subject.alignment_id();
     let best = |item: usize| Some(&records.get(item)?.believed()?.best);
-    let read = |range, finds, ahead| {
+    let read_described = |range, finds, ahead, described| {
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
             .with_query_range(range)
-            .with_record_finds(true, true);
+            .with_record_finds(true, true, described);
         scopes.keep_finds_ahead(finds, ahead);
         for (at, record) in records.iter().enumerate() {
             let batch = std::slice::from_ref(record);
@@ -3131,85 +3137,101 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
         }
         scopes
     };
+    let read = |range, finds, ahead| read_described(range, finds, ahead, false);
     let base = read(None, Vec::new(), false);
-    let expected = base.record_finds_to_expect([id], &best);
+    let expected = base.record_finds_to_expect([(4, subject)], &best);
     assert_eq!(expected.len(), 1);
+    assert_eq!((expected[0].record, expected[0].later), (4, 1));
+    let expected = vec![expected[0].find.clone()];
     assert_eq!(expected[0].query, 0);
-    assert!(!base.record_find_untold(id, &[], &best));
+    assert!(!base.record_find_untold(subject, &[], &best));
+    // Review RVPPOF F9: a record whose display id is the later query's, where every report looks
+    // that id up.
+    let gi = &of_record(b">gi|5|gb|KCW91010.1| s\nMK\n");
+    assert!(base.record_finds_to_expect([(4, gi)], &best).is_empty());
+    assert_eq!(base.display_find_to_keep(id, 0), None);
+    let described = read_described(None, Vec::new(), false, true);
+    let of_display = described.record_finds_to_expect([(4, gi)], &best);
+    assert_eq!((of_display.len(), &of_display[0].find), (1, &expected[0]));
+    assert_eq!(
+        described.display_find_to_keep(id, 0),
+        Some(expected[0].clone())
+    );
+    let described = read_described(None, expected.clone(), true, true);
+    assert!(described.record_find_untold(gi, &[], &best));
+    assert!(!described.record_find_untold(gi, &[(expected[0].clone(), 1)], &best));
     let range = crate::blastinput::seq_range::SequenceRange { from: 0, to: 1 };
     let ranged = read(Some(range), Vec::new(), false);
-    assert!(ranged.record_finds_to_expect([id], &best).is_empty());
+    assert!(ranged
+        .record_finds_to_expect([(4, subject)], &best)
+        .is_empty());
     let run = read(None, expected.clone(), true);
     assert_eq!(QueryScopes::repeats_in(Some(&run), 0..2).len(), 1);
     assert_eq!((run.record_kept(id), run.record_shown(id)), (Some(0), None));
     let told = run.record_find_to_keep(id, 0).expect("told again");
     assert_eq!(told, expected[0]);
-    assert!(!run.record_find_untold(id, &[(told.clone(), 1)], &best));
+    assert!(!run.record_find_untold(subject, &[(told.clone(), 1)], &best));
     // Told by no report, or by one of the later query's own batch.
-    assert!(run.record_find_untold(id, &[], &best));
-    assert!(run.record_find_untold(id, &[(told, 2)], &best));
+    assert!(run.record_find_untold(subject, &[], &best));
+    assert!(run.record_find_untold(subject, &[(told, 2)], &best));
 }
 
-// Reviews RVPPOE E1 and RVPPNY H7: a record that LOSAT follows only while no report shows it
-// (`SubjectFinds::unshown`) refuses the reports that show it, and those of a query that shares its
-// handle under another type of Seq-id, in the batch checked or one before it.
+// Reviews RVPPOE E1, RVPPNY H7 and RVPPOF F1, F6: a record that LOSAT follows only while no report
+// shows it (`SubjectFinds::unshown`) refuses the reports that show it, and a run whose reports
+// before may have shown it: as itself where no query of the first batch has its accession, or as a
+// query that no find of the run keeps.
 #[test]
 fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
     use super::SubjectFinds;
     let name = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
-    let finds = |other_types: &[usize]| SubjectFinds {
-        finds: vec![1, 3],
-        named: vec![name.believed().unwrap().best.clone(); 2],
-        unshown: vec![3],
-        other_types: other_types.to_vec(),
-        ..SubjectFinds::default()
+    let refuses = |apart, start, shown: &[u32], before: &[u32]| {
+        let finds = SubjectFinds {
+            finds: vec![1, 3],
+            named: vec![name.believed().unwrap().best.clone(); 2],
+            unshown: vec![(3, apart)],
+            ..SubjectFinds::default()
+        };
+        let shown = (start, shown.iter().copied());
+        (finds.unfollowed(shown, |record| before.contains(&record), "BLASTN")).is_some()
     };
-    let refuses = |finds: &SubjectFinds, start, lists: &[(usize, Vec<u32>)], ranged| {
-        let lists = lists.iter().cloned();
-        finds.unfollowed((start, lists), ranged, "BLASTN").is_some()
-    };
-    let one = finds(&[]);
-    assert!(!refuses(&one, 2, &[(2, vec![0, 1]), (3, vec![])], false));
-    assert!(refuses(&one, 2, &[(2, vec![0]), (3, vec![1, 3])], false));
-    let typed = finds(&[3]);
-    assert!(!refuses(&typed, 2, &[(2, vec![0]), (3, vec![])], false));
-    assert!(refuses(&typed, 2, &[(2, vec![]), (3, vec![0])], false));
-    assert!(refuses(&typed, 2, &[(2, vec![0])], true));
-    assert!(refuses(&typed, 4, &[], false));
-    assert!(!refuses(
-        &SubjectFinds::default(),
-        0,
-        &[(0, vec![0])],
-        false
-    ));
+    assert!(!refuses(false, 2, &[0, 1], &[1]));
+    assert!(refuses(false, 2, &[0, 1, 3], &[]));
+    assert!(refuses(false, 2, &[], &[3]));
+    assert!(refuses(true, 2, &[], &[]));
+    assert!(!refuses(true, 0, &[0, 1], &[]));
+    assert!(refuses(true, 0, &[3], &[]));
+    let none = SubjectFinds::default();
+    assert!(none.unfollowed((1, [0]), |_| true, "BLASTN").is_none());
 }
 
-// Fuzz x3 750 of line RG-XT item pp-names-distinct-bioseq (row search-mixed-alternative-sseqid): a
-// table's Seq-id types where an earlier batch held the accession in two queries under another type.
+// Review RVPPOF F5: SAM of a `-subject` record whose accession a query has is not followed where a
+// repeated id joins two queries that differ in another id and have the record's; a repeat of no
+// relation to the record, at hand or not, changes nothing.
 #[test]
-fn a_later_query_of_another_type_after_two_of_its_accession_is_refused_in_a_table_of_types() {
+fn sam_of_a_subject_record_asks_the_repeats_of_its_own_ids_alone() {
     use super::{QueryScopeSpan, QueryScopes};
-    let refusal = |batches: &[&[u8]], span, types| {
-        let mut scopes = QueryScopes::new(span, "BLASTP").with_id_types(types);
-        let mut first = 0;
-        for batch in batches {
-            let batch = parsed_records(batch);
-            if let Err(error) = scopes.add_batch(&batch, &vec![false; batch.len()], first) {
-                return Some(error.to_string());
-            }
-            first += batch.len();
-        }
-        None
+    let record = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
+    let ids = record.believed().expect("a parsed id");
+    let subject = crate::report::db_subject::ParsedSubject::of_record(ids, b"s");
+    let unsure = |fasta: &[u8], at_hand: &[usize]| {
+        let queries = parsed_records(fasta);
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        scopes
+            .add_batch(&queries, &vec![false; queries.len()], 0)
+            .unwrap();
+        scopes.sam_unsure(&subject, &|item| {
+            queries
+                .get(item)
+                .filter(|_| at_hand.contains(&item))?
+                .believed()
+        })
     };
-    let pair: &[u8] = b">gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNB b\nMKV\n";
-    let (one, other): (&[u8], &[u8]) =
-        (b">gb|KCW91010.1| c\nMKVL\n", b">emb|KCW91010.1| d\nMKVL\n");
-    let batch = QueryScopeSpan::Batch;
-    let refused = refusal(&[pair, one, other], batch, true).expect("a refusal");
-    assert!(refused.contains("emb|KCW91010.1|"), "{refused}");
-    assert_eq!(refusal(&[pair, one, other], batch, false), None);
-    assert_eq!(refusal(&[pair, one, one], batch, true), None);
-    assert_eq!(refusal(&[one, other], batch, true), None);
+    let unrelated = b">gb|KCW91010.1| a\nMKV\n>lcl|r b\nMK\n>lcl|r b\nMK\n";
+    assert!(!unsure(unrelated, &[0]));
+    assert!(!unsure(unrelated, &[0, 1, 2]));
+    let related = b">gi|77|gb|KCW91010.1|NMA a\nMKV\n>gi|77|gb|KCW91010.1| b\nMK\n";
+    assert!(unsure(related, &[0, 1]));
+    assert!(unsure(related, &[0]) && unsure(related, &[1]));
 }
 
 // Review RVPPOE E4: a repeated query is a Bioseq of its own in NCBI's scope too, which a sequence of

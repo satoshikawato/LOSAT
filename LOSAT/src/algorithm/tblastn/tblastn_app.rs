@@ -1879,6 +1879,12 @@ impl SubjectFound {
             return Ok(());
         };
         let ranged = query_range.is_some();
+        // The finds were resolved before the first batch's search.
+        let lists = batch_results.iter().flat_map(|hitlist| hitlist.lists());
+        let shown = lists.filter_map(|list| u32::try_from(list.oid).ok());
+        if let Some(refusal) = self.finds.unfollowed((0, shown), |_| false, "TBLASTN") {
+            return Err(refusal);
+        }
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
         // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
@@ -2262,11 +2268,7 @@ fn tblastn_query_scopes(
             .with_batch_scope(args.batch_scope.clone())
             .after_calls(args.first_query_ordinal > 0)
             .with_query_range(resolved.query_range)
-            .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
-                outputs.formats.iter().map(|format| format.outfmt),
-                true,
-                !has_database,
-            ))
+            .with_record_finds(!has_database, false, false)
             .with_batch_starts(
                 has_database
                     && crate::blastinput::query_batch::outfmts_have_both_spans(

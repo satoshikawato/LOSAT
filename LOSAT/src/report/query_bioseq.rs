@@ -829,7 +829,7 @@ impl FoundShown {
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
     /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
-    /// notes that `to` names ([`NoteTo`]).
+    /// notes that `to` names ([`NoteTo`]). The query found ([`Self::span_holder`]'s number).
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -841,7 +841,7 @@ impl FoundShown {
         ),
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
-    ) -> Result<(), NotNoted> {
+    ) -> Result<usize, NotNoted> {
         let Some(display) = subject.display_other_id() else {
             return Err(NotNoted::NoHolder);
         };
@@ -857,7 +857,7 @@ impl FoundShown {
         self.note_in(to, made, |notes, made| {
             notes.described.insert((query, ordinal), made);
         });
-        Ok(())
+        Ok(holder.0)
     }
 
     /// The query whose description title the reported sequence `ordinal` of the searched query
@@ -926,6 +926,14 @@ impl FoundShown {
                 })
                 .collect()
         };
+        // A caller may give a query's own record, or the earlier one's view of it, which hides
+        // its title and letters.
+        let alike = |query: QueryRecordRef<'r>, earlier: QueryRecordRef<'r>| {
+            !query.reads_as_earlier()
+                && query.title == earlier.title
+                && query.length == earlier.length
+                && query.letters.eq_ignore_ascii_case(earlier.letters)
+        };
         let mut first: Option<(usize, Vec<_>)> = None;
         for &holder in &holders.holders {
             let query = record(holder)?;
@@ -942,7 +950,7 @@ impl FoundShown {
             .map(|at| joined.queries[at].1);
             if read_as != Ok(*earlier)
                 || accessions(query) != *held
-                || (joined.record_shown && query.reads_as_earlier())
+                || (joined.record_shown && !alike(query, record(*earlier)?))
             {
                 return None;
             }
@@ -1135,6 +1143,11 @@ impl FoundShown {
     /// ([`FirstReports::noted`]); returns the run's first searched query that reports it.
     fn first_report(&mut self, keys: &crate::seqid::relation::ReportedKeys, query: usize) -> usize {
         self.first_reports.noted(keys, query)
+    }
+
+    /// Whether a report showed the `-subject` record `record` (its subject index) as a query.
+    pub(crate) fn shows_record(&self, record: u32) -> bool {
+        self.records_shown.contains_key(&record)
     }
 
     /// The finds by which NCBI reads a later batch's query, noted since the last take
@@ -3958,8 +3971,15 @@ pub(crate) fn check(
             // note (several queries, a weak or name-only find that NCBI's exact rule does not
             // surely take, a query whose tabular ids LOSAT refuses): the check refuses it, as
             // the read did before line RG-XT item X7-6 (fix round F2, review R-a2 B1).
-            if let (Err(_), Named::Record(id)) = (noted, named) {
-                return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
+            match (noted, named, subject.display_other_id()) {
+                (Err(_), Named::Record(id), _) => {
+                    return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
+                }
+                (Ok(holder), Named::Record(_), Some(id)) => {
+                    seen.finds_kept
+                        .extend(scopes.display_find_to_keep(id, holder));
+                }
+                _ => {}
             }
         }
         return Ok(());

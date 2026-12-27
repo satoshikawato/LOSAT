@@ -28,7 +28,7 @@ use super::{
     SubjectSet,
 };
 use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
-use crate::blastinput::query_batch::KeptFind;
+use crate::blastinput::query_batch::{KeptFind, RecordFind};
 use crate::utils::threading::SearchPool;
 
 /// What [`Settling::settle`] found of a run.
@@ -289,48 +289,9 @@ impl Settling<'_> {
         outputs: &ReportOutputs<'_>,
         pool: &SearchPool<'_>,
     ) -> Result<SearchedCall<'static>> {
-        let records = together.records.as_slice();
-        let input = seq_range::QueryInput {
-            input_lengths: together.lengths.clone(),
-            ..seq_range::QueryInput::whole(records)
-        };
-        let ranges = BlastpRanges::searched(records, &input, &self.subjects.placements, 0);
-        let reports = BlastpReports {
-            x_plan_blocks: true,
-            ..BlastpReports::prelim_only(true)
-        };
-        let mut unread: Vec<std::io::Sink> = Vec::new();
-        unread.resize_with(outputs.formats.len(), std::io::sink);
-        let mut unread_posts = std::io::sink();
-        let mut silent = ReportOutputs {
-            formats: (outputs.formats.iter().zip(&mut unread))
-                .map(|(format, sink)| FormatOutput {
-                    outfmt: format.outfmt,
-                    sink: OutputSink::Writer(sink),
-                    refusal: FormatRefusal::default(),
-                })
-                .collect(),
-            diagnostics: &mut unread_posts,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: outputs.other_outfmts,
-            html_posts: None,
-        };
-        let call = search_call(
-            self.args.clone(),
-            records,
-            BlastpSubjectSource::Database(self.database),
-            self.subject_label,
-            &mut silent,
-            pool,
-            None,
-            &ranges,
-            &reports,
-            x_lookup_ahead::XAheadBlock::none(),
-        )?;
-        call.map(SearchedCall::detached)
-            .ok_or_else(|| anyhow::anyhow!("LOSAT internal error: a search gave no hit lists"))
+        let source = BlastpSubjectSource::Database(self.database);
+        let search = (self.args, self.subjects, source, self.subject_label);
+        search_together(search, together, outputs, pool)
     }
 
     /// The finds that the reports of `run` tell of the batches of the queries `homes`, whose hits
@@ -398,8 +359,106 @@ impl Settling<'_> {
     }
 }
 
+/// What a search of a run's batches without a report takes: the call's arguments, its subjects with
+/// their source and label.
+type SearchOf<'r> = (
+    &'r ResolvedBlastpArgs,
+    &'r SubjectSet<'r>,
+    BlastpSubjectSource<'r>,
+    &'r str,
+);
+
+/// The search `search` of the batches `together` for the formats of `outputs`, without a report.
+fn search_together(
+    (args, subjects, source, subject_label): SearchOf<'_>,
+    together: &Together,
+    outputs: &ReportOutputs<'_>,
+    pool: &SearchPool<'_>,
+) -> Result<SearchedCall<'static>> {
+    let records = together.records.as_slice();
+    let input = seq_range::QueryInput {
+        input_lengths: together.lengths.clone(),
+        ..seq_range::QueryInput::whole(records)
+    };
+    let ranges = BlastpRanges::searched(records, &input, &subjects.placements, 0);
+    let reports = BlastpReports {
+        x_plan_blocks: true,
+        ..BlastpReports::prelim_only(true)
+    };
+    let mut unread: Vec<std::io::Sink> = Vec::new();
+    unread.resize_with(outputs.formats.len(), std::io::sink);
+    let mut unread_posts = std::io::sink();
+    let mut silent = ReportOutputs {
+        formats: (outputs.formats.iter().zip(&mut unread))
+            .map(|(format, sink)| FormatOutput {
+                outfmt: format.outfmt,
+                sink: OutputSink::Writer(sink),
+                refusal: FormatRefusal::default(),
+            })
+            .collect(),
+        diagnostics: &mut unread_posts,
+        later_warnings: None,
+        hits: None,
+        observer: None,
+        other_outfmts: outputs.other_outfmts,
+        html_posts: None,
+    };
+    let call = search_call(
+        args.clone(),
+        records,
+        source,
+        subject_label,
+        &mut silent,
+        pool,
+        None,
+        &ranges,
+        &reports,
+        x_lookup_ahead::XAheadBlock::none(),
+    )?;
+    call.map(SearchedCall::detached)
+        .ok_or_else(|| anyhow::anyhow!("LOSAT internal error: a search gave no hit lists"))
+}
+
+/// Of the finds `expected` of `-subject` records by which NCBI may read a later batch's query
+/// (`QueryScopes::record_finds_to_expect`), those that a report before that query's batch tells: one
+/// that shows the record. The run `run`, read without a find, is searched for it once, without a
+/// report (the queries before that batch are the same in either reading). NCBI reads the later query
+/// of another as itself.
+pub(super) fn told_record_finds(
+    (args, subjects, source, subject_label): SearchOf<'_>,
+    run: &RunQueries<'_>,
+    expected: &[RecordFind],
+    outputs: &ReportOutputs<'_>,
+    pool: &SearchPool<'_>,
+) -> Result<SettledRun> {
+    let settled = |tells: &dyn Fn(&RecordFind) -> bool| SettledRun {
+        finds: (expected.iter().filter(|find| tells(find)))
+            .map(|find| find.find.clone())
+            .collect(),
+        searched: None,
+    };
+    let spans = || run.batches.searched_spans();
+    if spans().next().is_none() {
+        return Ok(settled(&|_| true));
+    }
+    let together = Together::of((run, run), (0, usize::MAX), args.query_batch_size()?);
+    let search = (args, subjects, source, subject_label);
+    let Ok(call) = search_together(search, &together, outputs, pool) else {
+        // The run's own search fails so, or its check refuses a find that no report tells.
+        return Ok(settled(&|_| true));
+    };
+    Ok(settled(&|find| {
+        let batch = spans().find(|span| span.contains(&find.later));
+        let before = batch.map_or(call.hit_lists.len(), |batch| batch.start);
+        (call.hit_lists.iter().take(before).flatten()).any(|list| {
+            let count = list.hsplist_count.min(list.hsplist_array.len());
+            (list.hsplist_array[..count].iter()).any(|hits| hits.oid == find.record)
+        })
+    }))
+}
+
 impl SearchedCall<'_> {
-    /// The call without its borrows, of a database search (no subject set).
+    /// The call without its borrows (no RPS-BLAST units).
     fn detached(self) -> SearchedCall<'static> {
         SearchedCall {
             args: self.args,

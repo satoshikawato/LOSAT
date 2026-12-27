@@ -9329,3 +9329,86 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
         refused(checked(&own, &call, letters, true));
     }
 }
+
+// Reviews RVPPOF F1, F2 and F6: a `-subject` record whose id a later batch's query has, beside an
+// earlier query of its accession, is followed only while no report shows it, and only where none
+// before may have: a pair that lies wholly past the first batch, one whose record a report showed
+// before without a find that the run keeps, and a later query to whose id DUST of a query past the
+// first batch may have bound another id of the record are refused.
+#[test]
+fn a_record_that_an_earlier_report_or_dust_may_have_bound_is_not_followed_unshown() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", false, letters, std::iter::empty()));
+    // Whether the last of `batches`, whose reports show no hit, is written; `masked`: the queries
+    // that DUST masks; `shown_before`: a report before showed the record as a query.
+    let followed = |record_ids: &str, batches: &[&str], masked: &[usize], shown_before: bool| {
+        let record_ids = believed(record_ids);
+        let scope = IdScope::new();
+        scope.add_record(&record_ids.ids, mark(b"ACGTT"), "subject");
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_record_finds(true, true, false);
+        scopes.note_record_handles(record_ids.ids.iter());
+        let mut queries = Vec::new();
+        let mut start = 0;
+        for batch in batches {
+            let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+            let fasta: String = batch
+                .split(' ')
+                .map(|id| format!(">{id} q\nACG\n"))
+                .collect();
+            let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+            let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+            start = queries.len();
+            for record in &records {
+                let ids = &record.believed().unwrap().ids;
+                scope.add_record(ids, mark(record.seq()), "query");
+            }
+            scopes
+                .add_batch(&records, &vec![false; records.len()], start)
+                .unwrap();
+            for (item, record) in (start..).zip(&records) {
+                scopes.note_dusted(item, record, |_| masked.contains(&item));
+            }
+            queries.extend(records);
+        }
+        let reported = ParsedSubject::of_record(&record_ids, b"subject");
+        let record = |item: usize| queries.get(item).map(QueryRecordRef::of);
+        let writers = FoundWriters {
+            program: Program::Blastn,
+            ..blastp_writers(vec![FoundWriter::Table(None)])
+        };
+        let resolved = SubjectFinds::resolve(
+            &scope,
+            scopes.read_finds(start),
+            [(4, &reported)],
+            &record,
+            &writers,
+            "BLASTN",
+        );
+        resolved.is_ok_and(|finds| {
+            let before = |record: u32| shown_before && record == 4;
+            (finds.unfollowed((start, []), before, "BLASTN")).is_none()
+        })
+    };
+    let refused = |ids: &str, batches: &[&str], masked: &[usize], shown: bool| {
+        !followed(ids, batches, masked, shown)
+    };
+    let (named, bare) = ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|");
+    // The pair in the first batch and a later one.
+    assert!(!refused(bare, &[named, bare], &[], false));
+    assert!(refused(bare, &[named, bare], &[], true));
+    // The pair past the first batch.
+    let pair = format!("{named} {bare}");
+    assert!(refused(bare, &["lcl|a", &pair], &[], false));
+    // DUST of the second batch's query, and the record's second id.
+    let two_ids = "gi|5|gb|KCW99999.1|KCNA";
+    let batches = ["gb|KCW99999.1|KCNB", bare, named];
+    assert!(refused(two_ids, &batches, &[1], false));
+    assert!(!refused(two_ids, &batches, &[], false));
+    // Found by its Seq-align id as one query past the first batch.
+    let gi = "gi|5|gb|KCW99999.1|";
+    assert!(refused(gi, &[named, gi], &[], false));
+}

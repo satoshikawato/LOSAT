@@ -10764,7 +10764,8 @@ fn run_in_pool(
     let mut reading_ended = false;
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
-    let mut batch_count = BatchCount::of(query_scopes.as_ref());
+    let mut batch_count =
+        BatchCount::of(query_scopes.as_ref()).map(|count| count.with_sizes(&sizes));
     let dust = super::super::coordination::DustReading::of(&args);
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything

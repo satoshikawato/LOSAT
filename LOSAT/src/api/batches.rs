@@ -362,7 +362,7 @@ pub fn run_batches_written<'a>(
         .collect::<Vec<bool>>();
     let run_scopes = run_scopes(search, inputs, command);
     let dust = run_scopes.as_ref().and_then(|_| dust_of(command));
-    let count = batch_count(search, inputs);
+    let count = batch_count(search, inputs).map(|count| count.with_sizes(&sizes));
     Ok(Batches {
         search,
         inputs,

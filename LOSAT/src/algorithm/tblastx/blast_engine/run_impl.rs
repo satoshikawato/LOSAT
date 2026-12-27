@@ -5258,7 +5258,8 @@ fn run_batch_loop(
     let mut reading_ended = false;
     let mut input_start = 0;
     // NCBI's reader's count of the records into the batches (`BatchCount`).
-    let mut count = BatchCount::of(query_scopes.borrow().as_ref());
+    let mut count =
+        BatchCount::of(query_scopes.borrow().as_ref()).map(|count| count.with_sizes(&sizes));
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
     // run out before the batch reaches its size, and otherwise in a batch of its own.

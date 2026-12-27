@@ -3337,11 +3337,21 @@ fn refusal_of_cut_run(
     size: u32,
     fasta: &str,
 ) -> Option<String> {
+    refusal_of_sized_run(program, span, &super::LoopBatchSizes::Fixed(size), fasta)
+}
+
+/// `refusal_of_cut_run` in the batches of a loop with the sizes `sizes`, whose size stays.
+fn refusal_of_sized_run(
+    program: &'static str,
+    span: super::QueryScopeSpan,
+    sizes: &super::LoopBatchSizes,
+    fasta: &str,
+) -> Option<String> {
     let records = parsed_records(fasta.as_bytes());
     let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
     let skipped = vec![false; records.len()];
     let mut scopes = super::QueryScopes::new(span, program);
-    let mut count = super::BatchCount::of(Some(&scopes)).unwrap();
+    let mut count = (super::BatchCount::of(Some(&scopes)).unwrap()).with_sizes(sizes);
     let mut start = 0;
     while start < records.len() {
         let (end, _) = super::BatchCount::next_batch(
@@ -3350,7 +3360,7 @@ fn refusal_of_cut_run(
             &lengths,
             &skipped,
             start,
-            size,
+            sizes.current(),
             Some(&scopes),
         );
         let counted = Some(count.take_counted());
@@ -3396,6 +3406,26 @@ fn a_run_of_one_batch_by_either_count_is_read_as_before_the_handles() {
     for (size, refuses) in [(20, true), (21, true), (23, false)] {
         let refusal = refusal_of_cut_run("BLASTP", Batch, size, &fasta);
         assert_eq!(refusal.is_some(), refuses, "{size}: {refusal:?}");
+    }
+}
+
+// Review RVPPOL L5: where the own keys end their batch at the record that ends the count's, both
+// start the next one there: `c` is read by the records of its own batch, as before the handles, but
+// where the batch sizes follow the searches (`e`, longer than the `c` whose id it has, may be in its
+// batch or not). `b` counts 4 letters by the keys, and 3 by the count.
+#[test]
+fn batches_that_end_together_by_either_count_start_the_next_one_together() {
+    use super::QueryScopeSpan::Batch;
+    let fasta = ">gi|6|gb|KCW91010.1| a\nMKVL\n>gb|KCW91010.1|KCNA b\nMKV\n\
+                 >gi|6|gb|KCW91010.1|KCNB c\nMK\n>gi|5|emb|KCW91009.1| d\nMKVLA\n\
+                 >gi|6|gb|KCW91010.1|KCNB e\nMKVLAM\n";
+    for (size, refuses) in [(6, false), (7, false), (8, true), (100, false)] {
+        let refusal = refusal_of_cut_run("BLASTP", Batch, size, fasta);
+        assert_eq!(refusal.is_some(), refuses, "{size}: {refusal:?}");
+        let mixer = super::BatchSizeMixer::new(100);
+        let sizes = super::LoopBatchSizes::Mixed { size, mixer };
+        let refusal = refusal_of_sized_run("BLASTN", Batch, &sizes, fasta);
+        assert_eq!(refusal.is_some(), size < 100, "{size}: {refusal:?}");
     }
 }
 

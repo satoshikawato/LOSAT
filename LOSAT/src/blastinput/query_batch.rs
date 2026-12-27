@@ -321,6 +321,10 @@ pub(crate) struct BatchCount {
     /// Whether a batch of either count has ended since `keyed`: until then both read the same
     /// records as one batch, and what the own keys alone tell of a record is `meetings`'.
     key_cut: bool,
+    /// Whether the first batch of the own keys after `keyed` ends with the record just counted.
+    key_ends_here: bool,
+    /// Whether the size of each batch follows the search of the one before (`with_sizes`).
+    size_follows: bool,
 }
 
 /// What a `BatchCount` read of the records of one batch, its one reader, for the batch's scope in
@@ -422,12 +426,20 @@ impl BatchCount {
             key_letters: 0,
             batch_size: usize::MAX,
             key_cut: false,
+            key_ends_here: false,
+            size_follows: false,
         }
     }
 
     /// The count of batches of `batch_size` letters (`key_letters`).
     pub(crate) fn sized(&mut self, batch_size: usize) {
         self.batch_size = batch_size;
+    }
+
+    /// The count of the batches of a loop with the sizes `sizes` (`size_follows`).
+    pub(crate) fn with_sizes(mut self, sizes: &LoopBatchSizes) -> Self {
+        self.size_follows = matches!(sizes, LoopBatchSizes::Mixed { .. });
+        self
     }
 
     /// The count whose refusals name `name`, as the scopes' (`QueryScopes::named`).
@@ -464,6 +476,7 @@ impl BatchCount {
             }
         };
         let Some(believed) = believed else {
+            self.note_key_letters(own);
             return own;
         };
         self.handles.make(&believed.ids);
@@ -610,7 +623,9 @@ impl BatchCount {
     /// (`key_cut`).
     fn note_key_letters(&mut self, counted: usize) {
         self.key_letters = self.key_letters.saturating_add(counted);
-        if self.keyed.is_some() && !self.key_cut && self.key_letters >= self.batch_size {
+        self.key_ends_here =
+            self.keyed.is_some() && !self.key_cut && self.key_letters >= self.batch_size;
+        if self.key_ends_here {
             self.key_cut = true;
             self.batch.key_end = Some(self.batch.records);
         }
@@ -618,8 +633,8 @@ impl BatchCount {
 
     /// Notes that the cuts part (`keyed`) at the record just counted, which met its scope as
     /// `meets`, and by the own keys alone as `by_key`: where these count another number of letters
-    /// than `counted`, and in BLASTN, whose batch sizes follow its searches, where they read other
-    /// letters.
+    /// than `counted`, and where the batch sizes follow the searches (`size_follows`), where they
+    /// read other letters.
     fn note_keyed(&mut self, meets: Meets, by_key: Meets, (counted, skipped): (usize, bool)) {
         let Meets::Repeat {
             first: Some((_, first)),
@@ -627,7 +642,7 @@ impl BatchCount {
         else {
             return;
         };
-        let parts = by_key != meets && (first != counted || self.program == "BLASTN");
+        let parts = by_key != meets && (first != counted || self.size_follows);
         if parts && !skipped && self.keyed.is_none() {
             self.keyed = Some(Box::new(match self.span {
                 QueryScopeSpan::Batch => self.scope.clone(),
@@ -705,10 +720,16 @@ impl BatchCount {
     /// `-subject` and outfmt 5 (`QueryScopeSpan::Batch`: the scope goes with the batch's reads,
     /// `take_counted`); a count of the run's span that keeps the run's records itself (`alone`)
     /// settles their ids (`QueryIndex::settle`), else the run's scope of `QueryScopes` takes the
-    /// count's part of the batch (`take_counted`).
+    /// count's part of the batch (`take_counted`). Where the own keys end their batch at the same
+    /// record, both counts start the next batch there, as if none had parted before (`keyed`), but
+    /// for its size where that follows the search of the batch's letters (`size_follows`): the
+    /// records from there on are then kept as the own keys may cut them.
     pub(crate) fn end_batch(&mut self) {
         self.key_letters = 0;
-        if let Some(keyed) = self.keyed.as_deref_mut() {
+        if std::mem::take(&mut self.key_ends_here) {
+            self.keyed = self.size_follows.then(Default::default);
+            self.key_cut = self.size_follows;
+        } else if let Some(keyed) = self.keyed.as_deref_mut() {
             self.key_cut = true;
             keyed.index.settle();
         }

@@ -1001,7 +1001,7 @@ fn a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_
     let test =
         "a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_call_there";
     let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
-    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
         return;
     }
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");

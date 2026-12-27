@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::hit_sort::ReportSort;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
 // Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
@@ -263,7 +264,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: RunPrefetch::at(&[], None).with(&[]),
+        formats: RunPrefetch::at(&[], None, ReportSort::default()).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -596,7 +597,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: RunPrefetch::of(&formats).with(&formats),
+                formats: RunPrefetch::of(&formats, ReportSort::default()).with(&formats),
                 ..reading()
             },
             &[],
@@ -729,20 +730,20 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
 // `INT_MAX`, every batch then.
 #[test]
 fn the_run_prefetch_answers_at_its_own_limit() {
-    let unset = RunPrefetch::at(&[], None);
+    let unset = RunPrefetch::at(&[], None, ReportSort::default());
     assert!(!unset.off(0) && !unset.off(usize::MAX));
-    let two = RunPrefetch::at(&[], Some(2));
+    let two = RunPrefetch::at(&[], Some(2), ReportSort::default());
     assert!(!two.off(2) && two.off(3));
-    assert!(RunPrefetch::at(&[], Some(0)).off(0));
-    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
+    assert!(RunPrefetch::at(&[], Some(0), ReportSort::default()).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX), ReportSort::default()).off(usize::MAX));
     for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
         assert!(
-            RunPrefetch::at(&[], limit).prefetches_subjects(),
+            RunPrefetch::at(&[], limit, ReportSort::default()).prefetches_subjects(),
             "{limit:?}"
         );
         let seq_aligns = RunPrefetch {
             format: shared::PrefetchFormat::of(8, false),
-            ..RunPrefetch::at(&[], limit)
+            ..RunPrefetch::at(&[], limit, ReportSort::default())
         };
         let int_max = limit == Some(i32::MAX);
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");

@@ -13,8 +13,8 @@
 //! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
 //! callers' owner runs the formats alone).
 
-use super::lib_child_support;
 use super::support::{search_called_to, search_owned};
+use crate::lib_child_support;
 
 /// What the command line of each format of `outfmts` of `argv` alone writes (`Ok`: its bytes)
 /// or fails with (`Err`: its error), and its posts: a call of that format alone.

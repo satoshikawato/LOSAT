@@ -10,7 +10,6 @@
 //!   x2d-f4-psi-round-scope-refusal).
 
 use super::blastp::{command_line_error, drawn_protein};
-use super::lib_child_support;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
     search_refusing, temp_path, TempFasta,
@@ -21,6 +20,7 @@ use crate::api::local_blast::{
 };
 use crate::api::QueryEnd;
 use crate::cli::{try_parse_from, Cli, Commands};
+use crate::lib_child_support;
 
 #[test]
 fn every_program_refuses_db_in_run_local_with_one_text() {

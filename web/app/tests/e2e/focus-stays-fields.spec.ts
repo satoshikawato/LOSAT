@@ -322,8 +322,8 @@ test.describe('ColumnPicker', () => {
     await step(page, 'std', 'Space', ['std'], 'column-add', 'output-delimiter');
   });
 
-  // dev's red privacy-search.spec.ts in WebKit (2026-12-23, 2026-12-27): the text was gone as the page was drawn again
-  // before the box was left.
+  // The red privacy-search.spec.ts in WebKit (a pull request's run of 2026-12-23, dev's of 2026-12-27): the text was gone
+  // as the page was drawn again before the box was left.
   test('the Delimiter box keeps what is typed as the page is drawn again, and takes it as it is left', async ({ page }) => {
     await columns(page);
     const delimiter = page.getByTestId('output-delimiter');
@@ -341,7 +341,7 @@ test.describe('ColumnPicker', () => {
     await tabForward(page);
     await expect(delimiter).toHaveValue(',');
     await expect(command).toContainText('delim=,');
-    // A text that is no delimiter of its own: the box shows the format's once it is left.
+    // Spaces around the delimiter are not part of it: the box shows it without them once it is left.
     await delimiter.fill('  ;  ');
     await tabForward(page);
     await expect(delimiter).toHaveValue(';');

@@ -5933,8 +5933,8 @@ pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
 // "Max ident" and grows to the widest identity of a row that NCBI computes (not a given row's,
 // below): one at or below -100000000 (`SortColumnValues::width`). A computed identity whose value
 // plus one half lies outside `int` (identities other than 0 over an alignment length of 0 are
-// infinite) has no defined value as the `int` that NCBI shows and pads with: refused
-// (`SortColumnValues::checked`).
+// infinite) has no defined value as the `int` that NCBI shows and pads with, nor has a computed
+// cover of a query of length 0: refused (`SortColumnValues::checked`).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1110-1113,1143-1146
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
@@ -6134,7 +6134,7 @@ fn write_description_table<W: Write>(
                 "   {:<max_total$}",
                 format_total_bitscore_ncbi(total)
             )?;
-            let coverage = format!("{}%", values.percent_coverage);
+            let coverage = query_cover_text(Some(values.percent_coverage));
             write!(writer, "  {coverage:<5}")?;
         }
         write!(writer, "  {:<max_evalue$}", format_evalue_ncbi(evalue))?;
@@ -6180,6 +6180,11 @@ pub(crate) enum SortColumnRefusal {
     /// NCBI shows and that `GetPercentMatch` gives the column's width has no defined value
     /// (x86-64: `INT_MIN`; showdefline.cpp:966-973,1110-1113,1143-1146, align_format_util.cpp:3152-3161).
     Identity(f64),
+    /// A computed row's cover of a query of length 0 (a query without letters in an archive): NCBI
+    /// divides by that length and casts to an `int`, which has no defined value (x86-64:
+    /// `INT_MIN`, whose text with its `%` is wider than `kQueryCov_size`, so spaces without end;
+    /// align_format_util.cpp:4272-4275, showdefline.cpp:947-954).
+    NoQueryCover,
 }
 
 impl SortColumnRefusal {
@@ -6206,6 +6211,9 @@ impl std::fmt::Display for SortColumnRefusal {
             Self::Identity(value) => write!(
                 f,
                 "-sorthits: the max identity of a subject of the description table ({value}%, the identities of its best HSP over its alignment length) is outside an int, where NCBI BLAST+ 2.17.0 shows a value that its conversion to an int does not define; run without -sorthits"
+            ),
+            Self::NoQueryCover => f.write_str(
+                "-sorthits: the query cover of a subject of the description table has no value for a query of length 0, where NCBI BLAST+ 2.17.0 divides by that length and writes spaces without end; run without -sorthits",
             ),
         }
     }
@@ -6262,7 +6270,8 @@ impl<'a> GivenRows<'a> {
 
     /// The columns of `-sorthits` (`columns`) of subject `s_idx`, whose HSPs are `hits` in the
     /// table's order: `SortColumnValues::of` with what the archive gives of them, or the refusal
-    /// of an identity outside `int` (`SortColumnValues::checked`).
+    /// of a cover of a query of length 0 or of an identity outside `int`
+    /// (`SortColumnValues::checked`).
     fn sort_columns(
         &self,
         s_idx: u32,
@@ -6292,11 +6301,13 @@ impl<'a> GivenRows<'a> {
     }
 }
 
-/// The values of one row's columns of `-sorthits` (`SortColumns`).
+/// The values of one row's columns of `-sorthits` (`SortColumns`): as computed, with a `Cover` that
+/// a query of length 0 does not have (`SortColumnValues::of`), or as the table writes them, with a
+/// cover in every row (`given`, `checked`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct SortColumnValues {
+pub(super) struct SortColumnValues<Cover = i64> {
     /// `percent_coverage`.
-    pub(super) percent_coverage: i64,
+    pub(super) percent_coverage: Cover,
     /// `percent_identity`, not rounded (`shown_identity`).
     pub(super) percent_identity: f64,
 }
@@ -6329,21 +6340,6 @@ impl SortColumnValues {
         Ok(columns)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
-    /// These computed columns, or the refusal of an identity whose value plus one half lies
-    /// outside `int` (NaN too): NCBI casts it to the `int` that it shows (`shown_identity`) and
-    /// that gives the column's width (`GetPercentMatch`), a cast with no defined value there
-    /// (identities other than 0 over an alignment length of 0 are infinite; x86-64 gives
-    /// `INT_MIN`). An explicit rejection (AGENTS.md rule 3).
-    fn checked(self) -> Result<Self, SortColumnRefusal> {
-        if self.identity_in_int() {
-            Ok(self)
-        } else {
-            Err(SortColumnRefusal::Identity(self.percent_identity))
-        }
-    }
-
     /// Whether the identity plus one half is inside `int` (its truncation from -2147483648 to
     /// 2147483647), where NCBI's cast of it to `int` is defined: not NaN.
     fn identity_in_int(&self) -> bool {
@@ -6372,6 +6368,31 @@ impl SortColumnValues {
             shown
         }
     }
+}
+
+impl SortColumnValues<Option<i64>> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,966-973,1110-1113,1143-1146
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161,4272-4275
+    /// These computed columns as the table writes them, or the refusal of a value that NCBI casts
+    /// to an `int` that cannot hold it, a cast with no defined value: the cover of a query of
+    /// length 0, which NCBI writes first (`SortColumnRefusal::NoQueryCover`, decision D-86-Q1),
+    /// or an identity whose value plus one half lies outside `int` (NaN too), the `int` that it
+    /// shows (`shown_identity`) and that gives the column's width (`GetPercentMatch`; identities
+    /// other than 0 over an alignment length of 0 are infinite; x86-64 gives `INT_MIN`). An
+    /// explicit rejection (AGENTS.md rule 3).
+    fn checked(self) -> Result<SortColumnValues, SortColumnRefusal> {
+        let columns = SortColumnValues {
+            percent_coverage: self
+                .percent_coverage
+                .ok_or(SortColumnRefusal::NoQueryCover)?,
+            percent_identity: self.percent_identity,
+        };
+        if columns.identity_in_int() {
+            Ok(columns)
+        } else {
+            Err(SortColumnRefusal::Identity(columns.percent_identity))
+        }
+    }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1525-1530
@@ -6380,7 +6401,8 @@ impl SortColumnValues {
     /// and whose shown HSP is the best (`shown_hsp`; without one NCBI's identities 0 over a
     /// length of 1): `GetSeqAlignSetCalcParams` with `m_TranslatedNucAlignment` false (TBLASTX's
     /// identities over its nucleotide lengths). The cover is computed without NCBI's `int` product
-    /// `100*master_covered_length`, which overflows above about 21 million covered letters.
+    /// `100*master_covered_length`, which overflows above about 21 million covered letters; for a
+    /// query of length 0 there is none.
     pub(super) fn of(
         hits: &[&PairwiseHit],
         columns: SortColumns,
@@ -6392,12 +6414,28 @@ impl SortColumnValues {
             .enumerate()
             .map(|(k, hit)| given.scores(hit, || indices?.get(k).copied()))
             .collect();
-        let covered = query_coverage(&scores);
-        let mut percent_coverage =
-            (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
-        if percent_coverage > 100 {
-            percent_coverage = percent_coverage.min(99);
-        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:596-610
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:150-151,450-456
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
+        // A query of length 0 has no cover (decision D-78-Q2): the table's own arithmetic divides
+        // by that 0, an `(int)` cast that C++ leaves undefined. LOSAT Web's table has such a query
+        // (`SubjectScores::of_occurrences`: psiblast's PHI-BLAST results under a record without
+        // letters, whose report NCBI heads `Length=0`) and shows `N/A` (`query_cover_text`), as
+        // NCBI's tabular writes `qcovs` (query coverage per subject) of these subjects without
+        // `-query_loc`: `InsertSubjectScores` returns at a query length of 0 or less, without a
+        // `seq_percent_coverage` (with `-query_loc` it counts against the interval's length). The
+        // reports' table refuses it (`SortColumnValues::checked`): `blast_formatter -sorthits` of
+        // an archive whose query has no letters.
+        let percent_coverage = (columns.query_length > 0).then(|| {
+            let covered = query_coverage(&scores);
+            let percent_coverage =
+                (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
+            if percent_coverage > 100 {
+                percent_coverage.min(99)
+            } else {
+                percent_coverage
+            }
+        });
         let (num_ident, length) = shown_hsp_at(hits).map_or((0, 1), |best| {
             (
                 scores[best].num_ident,
@@ -6408,6 +6446,18 @@ impl SortColumnValues {
             percent_coverage,
             percent_identity: percent_identity(num_ident, length),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:450-456
+/// The text of a Query Cover (`SortColumnValues::percent_coverage`): `N%`, or in LOSAT Web's table
+/// (`SubjectScores`) for a query of length 0, which has none, `N/A`, as NCBI's tabular writes
+/// `qcovs` there without `-query_loc`.
+pub(crate) fn query_cover_text(percent_coverage: Option<i64>) -> String {
+    match percent_coverage {
+        Some(cover) => format!("{cover}%"),
+        None => super::tabular::NA_TEXT.to_string(),
     }
 }
 

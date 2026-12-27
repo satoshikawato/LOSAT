@@ -360,13 +360,16 @@ fn run_multi_format_child(case: &str, taxdb_variant: &str, extra_envs: &[(&str, 
 /// and primary XML2/JSON (`["16", "6"]`, `["16", "5"]`):
 /// - opening-texts taxdb (`bad_magic`): opening texts are written once, not repeated for format 1;
 /// - non-collision `offset_last_past_end` (`tm_cache151`): volume offset error is not repeated;
-/// - cache-collision `offset_last_past_end` (`tm_cache_gi` / `tm_cache_ngi`): secondary XML2/JSON
-///   (`["6", "16"]`, `["5", "16"]`) refuses across `blastx`, `blastn`, and `blastp` (both 1-query
-///   and 2-query `BATCH_SIZE=1`, matching `dev`), while primary XML2/JSON (`["16", "6"]`,
-///   `["16", "5"]`) succeeds with stdout matching single-format runs and the same 12 diagnostics
-///   lines as single `["16"]`.
+/// - cache-collision `offset_last_past_end` (`tm_cache_gi` / `tm_cache_ngi`): the call's search
+///   refuses the secondary XML2/JSON (`["6", "16"]`, `["5", "16"]`) across `blastx`, `blastn`, and
+///   `blastp` (both 1-query and 2-query `BATCH_SIZE=1`), which is then its run alone (line RG-XT
+///   X7-2h unit U1b, `api::alone`; the call was refused until then): the call is each format's call
+///   alone (each report that of the format alone and the diagnostics those of the first format
+///   alone, or, where a format's call alone refuses, the call's error that of its first such
+///   format); primary XML2/JSON (`["16", "6"]`, `["16", "5"]`) succeeds with stdout matching
+///   single-format runs and the same 12 diagnostics lines as single `["16"]`.
 #[test]
-fn multi_format_library_secondary_xml2_shares_open_and_refuses_collision() {
+fn multi_format_library_secondary_xml2_shares_open_and_runs_a_collision_alone() {
     run_multi_format_child("bad_magic", "bad_magic", &[]);
     run_multi_format_child("tm_cache151", "offset_last_past_end", &[]);
     run_multi_format_child("r1_placement_off", "offset_last_past_end", &[]);
@@ -517,19 +520,56 @@ fn assert_pair_reports_match(
     (single_first, both)
 }
 
-fn assert_cache_refusal(
+/// The call `[first, "16"]` on a cache-colliding volume, whose search refuses the secondary XML2
+/// or JSON report (`256-slot taxonomy cache`): that report is its run alone (`api::alone`), so the
+/// call is each format's call alone. Where one of them refuses (2 queries with `BATCH_SIZE=1`:
+/// `6` and `16` alone refuse the second batch's load again, `5`, whose scope is the run's, does
+/// not), the library's call, whose formats all fail it, fails with the error of its first format
+/// whose call alone fails. Else each report is that of a call of its format alone, and the
+/// diagnostics are those of the first format alone (the refused report posted nothing in the call's
+/// search; its run alone's posts are its own, which the library's call does not take).
+fn assert_secondary_alone(
     program: losat::api::Program,
     db: &Path,
     query: &[u8],
-    formats: &[&str],
+    first: &str,
     label: &str,
 ) {
-    let err = run_db_formats(program, db, query, formats)
-        .unwrap_err()
-        .to_string();
+    let formats = [first, "16"];
+    let both = run_db_formats(program, db, query, &formats);
+    let single_first = run_db_formats(program, db, query, &[first]);
+    let single_16 = run_db_formats(program, db, query, &["16"]);
+    let alone_error = [&single_first, &single_16]
+        .into_iter()
+        .find_map(|alone| alone.as_ref().err().map(ToString::to_string));
+    let (both, single_first, single_16) = match (both, alone_error) {
+        (Err(error), Some(alone)) => {
+            assert_eq!(
+                error.to_string(),
+                alone,
+                "{label} ({program:?} {formats:?}): the call's error vs its first format's alone"
+            );
+            return;
+        }
+        (Ok(both), None) => (both, single_first.unwrap(), single_16.unwrap()),
+        (both, alone) => panic!(
+            "{label} ({program:?} {formats:?}): the call {:?}, its formats alone {alone:?}",
+            both.map(|_| ()).map_err(|error| error.to_string())
+        ),
+    };
     assert!(
-        err.contains("256-slot taxonomy cache"),
-        "{label} ({program:?} {formats:?}): {err}"
+        both.reports[0].bytes == single_first.reports[0].bytes,
+        "{label} ({program:?} {formats:?}): report 0 vs [{first}]"
+    );
+    assert!(
+        both.reports[1].bytes == single_16.reports[0].bytes,
+        "{label} ({program:?} {formats:?}): report 1 vs [16]: {}",
+        first_difference(&both.reports[1].bytes, &single_16.reports[0].bytes)
+    );
+    assert_eq!(
+        text(&both.diagnostics),
+        text(&single_first.diagnostics),
+        "{label} ({program:?} {formats:?}): diagnostics vs [{first}]"
     );
 }
 
@@ -669,10 +709,11 @@ fn multi_format_taxdb_child() {
             );
         }
         "collision_q1" => {
-            // Cache-colliding volumes refuse secondary XML2/JSON (`["6","16"]`, `["5","16"]`)
-            // across blastx, blastn, and blastp (matching dev), while primary XML2/JSON
-            // (`["16","6"]`, `["16","5"]`) succeeds with the same reports and 12 diagnostic lines
-            // as single `["16"]`.
+            // Cache-colliding volumes: the call's search refuses secondary XML2/JSON
+            // (`["6","16"]`, `["5","16"]`) across blastx, blastn, and blastp, which is then its
+            // run alone (`assert_secondary_alone`), while primary XML2/JSON (`["16","6"]`,
+            // `["16","5"]`) succeeds with the same reports and 12 diagnostic lines as single
+            // `["16"]`.
             for (program, db_name, query) in [
                 (Program::Blastx, "tm_cache_gi", nucl_q.as_slice()),
                 (Program::Blastn, "tm_cache_ngi", nucl_q.as_slice()),
@@ -687,7 +728,7 @@ fn multi_format_taxdb_child() {
                     "{program:?} [16] {db_name} diag:\n{single_16_diag}"
                 );
                 for other in ["6", "5"] {
-                    assert_cache_refusal(program, &db, query, &[other, "16"], db_name);
+                    assert_secondary_alone(program, &db, query, other, db_name);
                     let single_other = run_db_formats(program, &db, query, &[other]).unwrap();
                     let both = run_db_formats(program, &db, query, &["16", other]).unwrap();
                     assert_eq!(
@@ -712,8 +753,10 @@ fn multi_format_taxdb_child() {
             }
         }
         "collision_q2_b1" => {
-            // 2 identical queries with BATCH_SIZE=1: secondary XML2/JSON on a colliding volume
-            // refuses for both `["6","16"]` and `["5","16"]`.
+            // 2 identical queries with BATCH_SIZE=1: the call's search refuses secondary XML2/JSON
+            // on a colliding volume for both `["6","16"]` and `["5","16"]`, which is then its run
+            // alone (`assert_secondary_alone`): `6` and `16` alone refuse the second batch's load
+            // of the colliding sequence again, so the call fails with `6`'s error and with `16`'s.
             let mut two_nucl = nucl_q.clone();
             two_nucl.extend_from_slice(b"\n");
             two_nucl.extend_from_slice(&nucl_q);
@@ -723,13 +766,7 @@ fn multi_format_taxdb_child() {
             ] {
                 let db = db_dir.join(db_name);
                 for first in ["6", "5"] {
-                    assert_cache_refusal(
-                        program,
-                        &db,
-                        &two_nucl,
-                        &[first, "16"],
-                        "2q BATCH_SIZE=1",
-                    );
+                    assert_secondary_alone(program, &db, &two_nucl, first, "2q BATCH_SIZE=1");
                 }
             }
         }

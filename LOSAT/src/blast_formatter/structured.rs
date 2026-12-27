@@ -2637,6 +2637,15 @@ struct ScopeIds {
     obj1_located: IndexedIds<Option<usize>>,
 }
 
+impl ScopeIds {
+    /// Whether NCBI's scope keeps a handle for `id` that object 1's query locations resolved
+    /// (`obj1_located`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+    fn resolved(&self, id: &ParsedSeqId) -> bool {
+        self.obj1_located.first(id, |_| true).is_some()
+    }
+}
+
 /// What a report's lookup of its query finds ([`QueryScope::query_lookup`]).
 struct QueryLookup {
     /// It throws `CObjMgrException::eFindConflict`: two data sources hold the query.
@@ -2715,7 +2724,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// (`ScopeIds::obj1_located`).
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
     fn located_in_obj1(&self, id: &ParsedSeqId) -> bool {
-        self.ids.obj1_located.first(id, |_| true).is_some()
+        self.ids.resolved(id)
     }
 
     /// Whether `query_lookup` can find a conflict: the scope has query data sources of objects
@@ -3524,6 +3533,10 @@ struct EarlierStore {
     /// The start of the last object's query data source; `None` for object 1 and for an object
     /// without query Bioseqs.
     previous: Option<usize>,
+    /// The number of Seq-ids of the indexed Bioseqs of objects 2..N up to each ([`Self::slot`]):
+    /// the ones kept (`values`) and, once [`Self::index_own`] indexed them, those of the object
+    /// formatted now.
+    slot_ends: Vec<u32>,
 }
 
 impl EarlierStore {
@@ -3539,16 +3552,40 @@ impl EarlierStore {
             let bioseqs = queries.bioseqs();
             self.index_bioseqs(&bioseqs);
             self.obj1 = Some(bioseqs.len());
+            debug_assert!(self.slot_ends.is_empty(), "object 1 comes first");
         }
     }
 
+    /// Indexes the Seq-ids of `bioseqs`, the query Bioseqs of an object 2..N, at the positions
+    /// that [`Self::add`] gives them after the object: before the object's lookups, whose
+    /// holders ([`Self::found`]) they are too. Nothing where they are indexed.
+    fn index_own(&mut self, bioseqs: &[Bioseq<'_>]) {
+        if self.slot_ends.len() > self.values.len() {
+            return;
+        }
+        self.index_bioseqs(bioseqs);
+        let mut end = self.slot_ends.last().copied().unwrap_or(0);
+        self.slot_ends.extend(bioseqs.iter().map(|bioseq| {
+            end += u32::try_from(bioseq.ids().count()).expect("a Bioseq's Seq-ids fit in u32");
+            end
+        }));
+    }
+
+    /// The number of the Seq-id `nth` of the Bioseq at the position `at` among all Seq-ids of the
+    /// query Bioseqs of objects 2..N, for [`TouchedBioseqs::asked`].
+    fn slot(&self, at: usize, nth: usize) -> u32 {
+        let before = (at - self.obj1.unwrap_or(0)).checked_sub(1);
+        let start = before.map_or(0, |before| self.slot_ends[before]);
+        start + u32::try_from(nth).expect("a Bioseq's Seq-ids fit in u32")
+    }
+
     /// Keeps the query Bioseqs `bioseqs` of an object 2..N at the end of the store and indexes
-    /// their Seq-ids; the position of the first.
+    /// their Seq-ids ([`Self::index_own`]); the position of the first.
     fn add(&mut self, bioseqs: &[Bioseq<'_>]) -> usize {
         let base = self.len();
         self.previous = (!bioseqs.is_empty()).then_some(base);
         self.starts.extend(self.previous);
-        self.index_bioseqs(bioseqs);
+        self.index_own(bioseqs);
         self.values.extend(bioseqs.iter().map(|bioseq| {
             let value = bioseq.value();
             (value.ty, value.value)
@@ -3602,8 +3639,9 @@ impl EarlierStore {
 
     /// The Bioseqs of the store that the ids `ids` find (every Bioseq of a key that a lookup
     /// of the id reads: its own keys and its weak keys, `ScopeIndex::finds`), and those at the
-    /// positions `held`, each once, in order, with the values of objects 2..N's expanded. Each id
-    /// comes once, with the number of its entry in the object's table `table`.
+    /// positions `held`, each once, in order, with the values of objects 2..N's expanded, and
+    /// which of them can answer each handle ([`Holders::note`]). Each id comes once, with the
+    /// number of its entry in the object's table `table`.
     fn found<'i>(
         &self,
         table: &Handles,
@@ -3612,9 +3650,12 @@ impl EarlierStore {
     ) -> EarlierFound {
         let mut at: Vec<usize> = held.into_iter().collect();
         let mut keys = Vec::new();
+        let mut holders = Holders::default();
         for (number, id) in ids {
+            let entry = table.at(number);
+            let start = at.len();
             keys.clear();
-            keys.extend_from_slice(table.at(number).own.keys());
+            keys.extend_from_slice(entry.own.keys());
             weak_keys(id, &mut keys);
             for &key in &keys {
                 if let Some(first) = self.index.first_holder(key) {
@@ -3622,6 +3663,7 @@ impl EarlierStore {
                     at.extend(self.more.get(&key).into_iter().flatten().copied());
                 }
             }
+            holders.note(entry.handle, &at[start..]);
         }
         at.sort_unstable();
         at.dedup();
@@ -3632,7 +3674,166 @@ impl EarlierStore {
                 Some((p, ty, value))
             })
             .collect();
-        EarlierFound { at, values }
+        EarlierFound {
+            at,
+            values,
+            holders,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 3280-3343
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882, 974-985
+/// Which query Bioseqs can answer the lookups of one handle in an XML2/JSON object 2..N
+/// ([`Holders`]): those with a key, own or weak, of a Seq-id of it that the object asks
+/// (`weak_keys`, whatever the handles block: a superset of what NCBI's lookup finds).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Holder {
+    /// The object noted no Seq-id of the handle: the data sources are asked.
+    #[default]
+    Undecided,
+    /// None: no query data source finds it.
+    None,
+    /// The one at the position `at` of the [`EarlierStore`], of one data source of objects 2..N,
+    /// which holds the handle itself: whatever the scope touched before, every lookup finds it,
+    /// binds the handle to it and conflicts with none. The scope notes that lookup as one bit at
+    /// `slot` ([`EarlierStore::slot`], [`TouchedBioseqs::asked`]).
+    Sole { at: u32, slot: u32 },
+    /// Several, or one whose answer other facts of the scope decide ([`Holders::decide`]).
+    Several,
+}
+
+/// The verdict on each handle that an XML2/JSON object 2..N asks, made once of the
+/// [`EarlierStore`]'s index before the object's lookups, so that only the lookups that several
+/// Bioseqs may answer ask the data sources ([`ScopeSources`], which hold the Bioseqs of
+/// `contested` alone).
+#[derive(Default)]
+struct Holders {
+    /// By the number of the handle in the object's table ([`Handles`]).
+    of: Vec<Holder>,
+    /// The positions in the [`EarlierStore`] of the holders of each [`Holder::Several`] and of
+    /// each asked id without a handle, whose every lookup asks the data sources; once
+    /// [`Self::decide`] ended, sorted and each once.
+    contested: Vec<usize>,
+}
+
+impl Holders {
+    /// The verdict on the handle of the number `handle`.
+    fn verdict(&self, handle: u32) -> Holder {
+        self.of.get(handle as usize).copied().unwrap_or_default()
+    }
+
+    /// Notes that the Bioseqs at the positions `held` have the keys of an id of the handle
+    /// `handle`. The ids of one handle can have other weak keys (`gb|X.1|` and `emb|X.1|`), so
+    /// the verdict is that of all of them. A sole one's slot is not known yet
+    /// ([`Self::decide`]).
+    fn note(&mut self, handle: Option<u32>, held: &[usize]) {
+        let Some(handle) = handle else {
+            self.contested.extend(held);
+            return;
+        };
+        let found = match held {
+            [] => Holder::None,
+            [first, rest @ ..] if rest.iter().all(|at| at == first) => Holder::Sole {
+                at: u32::try_from(*first).expect("a query Bioseq's position fits in u32"),
+                slot: 0,
+            },
+            _ => Holder::Several,
+        };
+        let number = handle as usize;
+        if number >= self.of.len() {
+            self.of.resize(number + 1, Holder::Undecided);
+        }
+        let before = self.of[number];
+        if before == Holder::Undecided {
+            self.of[number] = found;
+        } else if before != found {
+            self.of[number] = Holder::Several;
+        }
+        if self.of[number] == Holder::Several {
+            self.contested.extend(held);
+            if let Holder::Sole { at, .. } = before {
+                self.contested.push(at as usize);
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1438-1470
+    /// The verdicts of the object once its Bioseqs are read (`earlier`, `own`), of the ids `ids`
+    /// that [`EarlierStore::found`] noted. A handle keeps its sole holder where that Bioseq is of
+    /// one data source of objects 2..N (object 1's answers at a priority of its own, an Error
+    /// object's re-add makes two), holds the handle itself (a weak match alone can be blocked),
+    /// and nothing else in the scope answers first: no answer kept (`answers`), no query location
+    /// of object 1 (`located`), no unpacked accession (`asks_name_blockers`).
+    ///
+    /// A lookup that several may answer prefers a Bioseq that the scope touched, so every handle
+    /// of each of its holders is [`Holder::Several`] too: a lookup of one touches that holder.
+    /// One pass is enough: a handle that turns so was held by that Bioseq alone.
+    fn decide<'i>(
+        mut self,
+        store: &EarlierStore,
+        table: &Handles,
+        ids: impl IntoIterator<Item = (u32, &'i ParsedSeqId)>,
+        (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
+        (answers, located): (&KeptAnswers, &ScopeIds),
+    ) -> Self {
+        let obj1 = store.obj1.unwrap_or(0);
+        let bioseq_at = |at: usize| earlier.get(at).or_else(|| own?.get(at));
+        for (number, id) in ids {
+            let Some(handle) = table.at(number).handle else {
+                continue;
+            };
+            let Holder::Sole { at: position, .. } = self.verdict(handle) else {
+                continue;
+            };
+            let at = position as usize;
+            // The object's own Bioseqs, past the store's, are one data source.
+            let one_source = || {
+                at >= store.len() || {
+                    let numbers = store.sources_of(at);
+                    numbers.start() == numbers.end()
+                }
+            };
+            let sole = at >= obj1
+                && one_source()
+                && !answers.contains(table.handle_key(handle))
+                && !located.resolved(id)
+                && !asks_name_blockers(id);
+            let nth = bioseq_at(at).filter(|_| sole).and_then(|bioseq| {
+                (bioseq.ids().position(|held| held == id)).or_else(|| {
+                    (bioseq.ids()).position(|held| table.read(held).handle == Some(handle))
+                })
+            });
+            self.of[handle as usize] = match nth {
+                Some(nth) => Holder::Sole {
+                    at: position,
+                    slot: store.slot(at, nth),
+                },
+                None => {
+                    self.contested.push(at);
+                    Holder::Several
+                }
+            };
+        }
+        self.contested.sort_unstable();
+        self.contested.dedup();
+        for &at in self.contested.iter().filter(|&&at| at >= obj1) {
+            for held in bioseq_at(at).into_iter().flat_map(|bioseq| bioseq.ids()) {
+                let Some(handle) = table.read(held).handle else {
+                    continue;
+                };
+                if let Some(holder @ Holder::Sole { .. }) = self.of.get_mut(handle as usize) {
+                    *holder = Holder::Several;
+                }
+            }
+        }
+        self
+    }
+
+    /// Whether the data sources hold the Bioseq at the position `at` of the [`EarlierStore`].
+    fn contests(&self, at: usize) -> bool {
+        self.contested.binary_search(&at).is_ok()
     }
 }
 
@@ -3688,9 +3889,28 @@ struct TouchedBioseqs {
     one_of: Vec<(usize, Vec<usize>, bool)>,
     /// The indices in `one_of` of the lookups by each data source and position of theirs.
     one_of_at: FxHashMap<(usize, usize), Vec<usize>>,
+    /// The Seq-ids (by [`EarlierStore::slot`]) whose handles a lookup bound to the Bioseq of
+    /// theirs, their sole holder then ([`Holder::Sole`]): no lookup needs to know it until
+    /// another can answer it too, when [`ScopeBindings::carry_over`] moves it to `known` and to
+    /// the scope's answers.
+    asked: Vec<bool>,
 }
 
 impl TouchedBioseqs {
+    /// Notes that a lookup bound the handle of the Seq-id at `slot` to its sole holder.
+    fn ask(&mut self, slot: u32) {
+        let slot = slot as usize;
+        if slot >= self.asked.len() {
+            self.asked.resize(slot + 1, false);
+        }
+        self.asked[slot] = true;
+    }
+
+    /// Whether [`Self::ask`] noted `slot`, which it takes back.
+    fn take_asked(&mut self, slot: u32) -> bool {
+        (self.asked.get_mut(slot as usize)).is_some_and(std::mem::take)
+    }
+
     /// Notes that a lookup returned `found` from the data source `number`, and bound a handle to
     /// it where `bound`.
     fn touch(&mut self, number: usize, found: &SourcePick, bound: bool) {
@@ -4257,12 +4477,15 @@ fn same_hit(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
 }
 
 /// The Bioseqs of the [`EarlierStore`] that one object's lookups find (`EarlierStore::found`):
-/// their positions (`at`) and the expanded values of those of objects 2..N, with their
-/// positions (`values`).
+/// their positions (`at`, with those of the object's own that [`EarlierStore::index_own`]
+/// indexed, which have no value here) and the expanded values of those of objects 2..N, with
+/// their positions (`values`).
 #[derive(Default)]
 struct EarlierFound {
     at: Vec<usize>,
     values: Vec<(usize, u16, Value)>,
+    /// Which of them can answer each handle, until [`Holders::decide`] takes it.
+    holders: Holders,
 }
 
 impl EarlierFound {

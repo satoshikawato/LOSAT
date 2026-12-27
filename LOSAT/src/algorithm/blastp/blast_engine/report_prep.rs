@@ -380,6 +380,14 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+    /// The scopes where held reports are made: those of NCBI's formatter of outfmt 13 to 16, the
+    /// only one that holds reports, which keeps one batch's scope at a time, also in a call that
+    /// writes BLAST XML too (psiblast's library calls), whose own scope is the run's.
+    fn of_held(self) -> Self {
+        Self { xml: false, ..self }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:466,513-515
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
     /// The scope of the call's query `at`, whose report's arrival makes a held report, for that
@@ -389,14 +397,15 @@ impl<'a> BatchScopes<'a> {
     /// order of their searched queries, `batch_records`).
     pub(super) fn arrival_scope(self, at: usize) -> MakingScope<'a> {
         let batch = Self::batch_holding(self.query_batches, at);
+        let scopes = self.of_held();
         MakingScope {
-            scopes: self,
+            scopes,
             query: self
                 .reports
                 .query_scopes
                 .map_or(at, |scopes| scopes.first() + at),
             batch,
-            records: batch.map(|batch| self.scope_records(&batch.searched, true)),
+            records: batch.map(|batch| scopes.scope_records(&batch.searched, true)),
             index: std::cell::OnceCell::new(),
             handles: std::cell::OnceCell::new(),
         }
@@ -415,12 +424,9 @@ impl<'a> BatchScopes<'a> {
             .reports
             .scope_records
             .and_then(|scope| Some((scope, scope.next?.batch()?)))?;
-        let records = match self.xml {
-            true => scope.records,
-            false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
-        };
+        let records = &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())];
         Some(MakingScope {
-            scopes: self,
+            scopes: self.of_held(),
             query: next.query,
             batch: None,
             records: Some(records),
@@ -434,7 +440,7 @@ impl<'a> BatchScopes<'a> {
 /// that of the call's query whose report's arrival makes it (`BatchScopes::arrival_scope`), or of
 /// the later batch whose query makes it where a round's call hands the report on
 /// (`BatchScopes::later_scope`).
-/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query`); `batch`: the
+/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query_batch`); `batch`: the
 /// call's batch of that query (an arrival's), whose records the found query's record is
 /// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
 /// (`BatchScopes::records_scope`; `None`: the call does not have that batch), whose index
@@ -473,7 +479,7 @@ impl<'a> MakingScope<'a> {
 
     /// The scope's one lookup of the Seq-align id of `subject`, as the check of line RG item X7
     /// asks it for the call's own subjects (`query_bioseq::check`): with `-parse_deflines`, by
-    /// the ids of the scope of the run's searched query `query` (`QueryFinds::found`, own and weak
+    /// the ids of the batch of the run's searched query `query` (`QueryFinds::found`, own and weak
     /// keys), the query that the numbered scope (`numbered`) finds; else by a generated id of the
     /// numbered scope (`GeneratedQueries::found_by`). `None`: no query is found (nor any without
     /// `records` and `-parse_deflines`); `Some(None)`: none that the numbered scope names. Where
@@ -488,7 +494,7 @@ impl<'a> MakingScope<'a> {
         match self.scopes.reports.query_scopes {
             Some(scopes) => {
                 let keys = subject.reported_keys();
-                scopes.run().of_query(self.query).found(keys)?;
+                scopes.run().of_query_batch(self.query).found(keys)?;
                 Some(self.records.and_then(|records| {
                     self.narrow_to_first_added(
                         records,

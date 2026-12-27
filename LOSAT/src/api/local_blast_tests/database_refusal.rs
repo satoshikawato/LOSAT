@@ -549,6 +549,61 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RVR3FY Y1 (NCBI BLAST+ 2.17.0, psiblast's outfmt 15 and 16):
+// the report of a query is held until the next query's result makes it, in the scope of that
+// result's batch alone, also in a library call that writes outfmt 5 too, whose scope is the run's.
+// A query of a batch before or after with the id of a reported sequence, by the id itself, weakly
+// or as a generated id, is not found there (the call wrote its title and length for the
+// sequence, exit status 0); one of the making batch is.
+#[test]
+fn a_held_report_finds_the_queries_of_the_batch_that_makes_it_alone_beside_outfmt_5() {
+    const ID: &str = "gb|AAQ00002.1|";
+    const PARSE: &str = "-parse_deflines";
+    let hit = ("lcl|q hit", true, false);
+    let none = ("lcl|k none", false, false);
+    let own = ("gb|AAQ00002.1| plain", false, false);
+    let generated = [("a", false, false), ("b", true, false), ("c", false, false)];
+    let later = [("a", true, false), ("b", false, false), ("c", false, false)];
+    // The sequence's id, the queries, their reading and the title of the sequence in outfmt 15.
+    let cases: [(&str, [(&str, bool, bool); 3], &[&str], &str); 6] = [
+        (ID, [own, hit, none], &[PARSE], "database sequence"),
+        (ID, [hit, none, own], &[PARSE], "database sequence"),
+        (
+            "gb|AAQ00002|",
+            [own, hit, none],
+            &[PARSE],
+            "database sequence",
+        ),
+        ("lcl|Query_1", generated, &[], "database sequence"),
+        ("lcl|Query_3", later, &[], "database sequence"),
+        (ID, [hit, own, none], &[PARSE], "plain"),
+    ];
+    for (id, queries, reading, title) in cases {
+        for iterations in ["1", "2"] {
+            eprintln!("{id} {queries:?} -num_iterations {iterations}");
+            let options = [reading, &["-num_iterations", iterations]].concat();
+            PSIBLAST.judged_with(id, &queries, &options, |argv| {
+                let (alone, sinks, _) = search_refusing(argv, &[("15", false)]);
+                assert_eq!(alone, Ok(()), "outfmt 15 alone");
+                let report = String::from_utf8_lossy(&sinks[0]);
+                assert!(
+                    report.contains(&format!("\"title\": \"{title}\"")),
+                    "{report}"
+                );
+                let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+                let xml = ("5", refuses("5"));
+                for other in [("15", false), ("16", refuses("16"))] {
+                    for formats in [[other, xml], [xml, other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+                let formats = [xml, ("0", refuses("0")), ("15", false)];
+                assert_owned_formats_as_alone(argv, &formats);
+            });
+        }
+    }
+}
+
 /// The command line of a search of `program` against `kb12c/kcp` with `-parse_deflines` of the
 /// query file `query` of `tests/db_search/x2df4/` (rows `db.x2df4.*`) and the options `options`.
 fn later_round_argv<'a>(program: &'a str, query: &'a str, options: &[&'a str]) -> Vec<&'a str> {

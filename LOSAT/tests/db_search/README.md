@@ -1256,10 +1256,11 @@ of `ids/make_sortjoin_fasta.py`):
 - Rows `db.sortjoin.<program>.*found*` (`psort_h2`, `nsort_h2`, `psort_so`; `psort_qf.faa`, `nsort_qf.fna`;
   `-parse_deflines`): the query `gb|JHT00001.3|` is what NCBI finds for the subject `gb|JHT00001|`, and not for
   `gb|JHT00001.1|`, the other subject of the same hit. NCBI's reports name the hit after the first of its sorted
-  alignments. In their query-anchored rows `gb|JHT00001.1|` has its own letters and `gb|JHT00001|` the query's, under the
-  query's id; BLASTX's section has no subject row (BLASTX and PSIBLAST with the prefetch off, TBLASTN with a batch for each
-  query, also with the prefetch off (`pf1.found.b1`, `nsort_hs`), BLASTP `-sorthsps 2` with a batch for each query, BLASTX
-  `-sorthsps 2` in the default environment). On `psort_so` NCBI's BLASTX crashes in outfmt 1: LOSAT refuses it after the prolog (`.blastx.found.so.1.reject`).
+  alignments. In their query-anchored rows `gb|JHT00001.1|` has its own letters, and `gb|JHT00001|` is shown under the
+  query's id with the letters read from the query (in TBLASTN its residues taken as bases and translated); BLASTX's section
+  has no subject row. The rows run BLASTX and PSIBLAST with the prefetch off, TBLASTN with a batch for each query, also with
+  the prefetch off (`pf1.found.b1`, `nsort_hs`), BLASTP `-sorthsps 2` with a batch for each query, and BLASTX `-sorthsps 2`
+  in the default environment. On `psort_so` NCBI's BLASTX crashes in outfmt 1: LOSAT refuses it after the prolog (`.blastx.found.so.1.reject`).
 - Row `db.sortjoin.blastp.pdb1.sp2.0` (`-subject ids/psort_pdb1.faa`, `-parse_deflines -sorthsps 2`, the default
   environment): `pdb|1ABC|AA` is found first, but the hit has the name of `pdb|1ABC|`, whose alignment starts first in
   the query.

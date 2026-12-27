@@ -6,7 +6,7 @@
   alignment rows the query's letters in the query's molecule for the program, whatever molecule its
   accession names: nucleotides in `blastx`, `rpstblastn` and `tblastx`, protein letters in
   `tblastn`. A hit that shows such a sequence together with another one whose id matches it can
-  still be refused, with a message that names the sequences, also where NCBI BLAST+ writes it.
+  still be refused with a message, also where NCBI BLAST+ writes it.
   `blast_formatter` now also writes a `tblastn` archive whose query location names a
   nucleotide database sequence in NCBI's bytes (`-outfmt 1` to `4`). Where NCBI cannot read the found
   query for an alignment, the line `Sequence with id ... no longer exists in database...alignment

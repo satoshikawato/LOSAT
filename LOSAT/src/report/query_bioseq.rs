@@ -4217,9 +4217,10 @@ fn earlier_batch(
 /// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
 /// scope of the reporting query finds as a query, where the run `run` loads it
 /// (`SeenRun::loads_found`: the walks of BLASTX and RPSTBLASTN and the prefetch of TBLASTN, line
-/// RG item X7-3 PR-D), of which NCBI loads nothing: the taxonomy database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
-/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
-/// does not load it or its load writes nothing.
+/// RG item X7-3 PR-D), of which NCBI loads nothing: the taxonomy database's texts of a load of a
+/// sequence with a taxid (`SeenRun::load_texts`), or the warning of a UTF8String header. The one
+/// rule of both kinds of finds in `check`: `None` where the run does not load it or its load
+/// writes nothing.
 fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
     if !run.loads_found {
         return None;

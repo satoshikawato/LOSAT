@@ -1416,7 +1416,8 @@ fn a_hit_is_described_by_its_own_id_on_its_subjects_record() {
 
 // Without the prefetch NCBI's report looks up the first Seq-align of each hit of its table, then
 // every Seq-align of the display's hits, both in the sorted order (rows i_far .0hs2npnd1 and
-// .0sh1hs2npnd2): `-sorthsps 3` puts `X` before `X.1`. No order where no two ids differ and `Match`.
+// .0sh1hs2npnd2): `-sorthsps 3` puts `X` before `X.1`. A sort gives the order also where
+// no two ids differ and `Match`; without a sort it is then that of the Seq-aligns (none).
 #[test]
 fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
     use crate::report::serial::asn_types::{table::named, view::V};
@@ -1432,7 +1433,7 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
     for (ids, sorted, table, display) in [
         ([&x1, &x, &y], true, vec![1, 2], vec![1, 0]),
         ([&x1, &x, &y], false, vec![0, 2], vec![0, 1]),
-        ([&x1, &x1, &y], true, vec![], vec![]),
+        ([&x1, &x1, &y], true, vec![1, 2], vec![0]),
         ([&x1, &x1, &y], false, vec![], vec![]),
     ] {
         let values: Vec<_> = ids
@@ -1448,8 +1449,7 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
         let id = |i: usize| aligns[i].seq_id(1).ok().unwrap();
         // The table of two hits, the alignments of one.
         let order = if sorted {
-            sorted_read_hits(aligns.iter().copied(), sort, false, 2, (2, 1))
-                .and_then(|(_, order)| order)
+            sorted_read_hits(aligns.iter().copied(), sort, false, 2, (2, 1)).map(|(_, order)| order)
         } else {
             LookupOrder::unsorted(aligns.iter().copied(), (2, 1))
         };

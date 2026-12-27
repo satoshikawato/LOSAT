@@ -2970,8 +2970,9 @@ pub(super) struct Subjects<'db> {
     /// NCBI's scope may find as two sequences (`gb|X|` and `gb|X.1|`) are never one.
     key_at: FxHashMap<ParsedSeqId, usize>,
     /// The subject index of each sequence (`SubjectSource::sequence`); of a database sequence's
-    /// line, the subject loaded first, which the scope's index gives for an id that is not asked
-    /// of the loader (`loaded_source`): each load is a Bioseq of its own (`subject_index`).
+    /// line, the subject loaded first, which stands for every load by that line where the scope's
+    /// index gives one of them for an id that is not asked of the loader (`loaded_source`): each
+    /// load is a Bioseq of its own (`subject_index`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
     /// The subject index of each handle that a database sequence was found by (the scope's
     /// `m_Seq_idMap`): what the scope's cache gives for an id of that handle.
@@ -3227,7 +3228,10 @@ impl<'db> Subjects<'db> {
     /// scope's places give another sequence that is no subject, or none where the loader would be
     /// asked. Where the scope held the Bioseq, the subject of its load, whichever sequence the
     /// id's own lookup gives: the one its handle found before (the scope's cache), else the first
-    /// loaded by that line (its index). A Bioseq that only a query location loaded
+    /// loaded by the line that the walk gives (its index: of the ids that match this one, the
+    /// highest version). An id that is not in the database is refused only where the scope holds
+    /// no Bioseq for it either: NCBI asks the scope first (`gb||NAMEA`, which no line has, finds
+    /// a loaded `gb|A.2|NAMEA`). A Bioseq that only a query location loaded
     /// (`load_query`) is no subject: LOSAT then makes one of the id's own line, which can be
     /// another line than that load's (its present form, without the prefetch or for an id that the
     /// prefetch does not ask).
@@ -3237,7 +3241,19 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<Loaded> {
-        let (source, gives) = self.source_of(inputs, scope, id)?;
+        let (source, gives) = match self.source_of(inputs, scope, id) {
+            Ok(found) => found,
+            Err(missing) => {
+                let not_found = matches!(
+                    missing.downcast_ref::<Refusal>(),
+                    Some(Refusal::NotInDatabase { .. })
+                );
+                return match inputs.database.filter(|_| not_found) {
+                    Some((_, db)) => self.held_without_lookup(inputs, db, id, missing),
+                    None => Err(missing),
+                };
+            }
+        };
         let mut place = None;
         if let (
             SubjectSource::Database {
@@ -3257,13 +3273,8 @@ impl<'db> Subjects<'db> {
                 },
             });
             if let Some(place) = &place {
-                let cached = handle_key(id).and_then(|handle| self.by_handle.get(&handle));
-                if let Some(&index) = cached.or_else(|| self.by_sequence.get(place)) {
-                    // (A subject that `index_unread` admitted is loaded by its first read,
-                    // `subject_index`.)
-                    if !self.unnoted.contains(&index) {
-                        return Ok(Loaded::Held(index));
-                    }
+                if let Some(index) = self.subject_held(id, place) {
+                    return Ok(Loaded::Held(index));
                 }
             }
             // A Bioseq that a description line's second lookup loaded, by another line than the
@@ -3279,6 +3290,47 @@ impl<'db> Subjects<'db> {
             }
         }
         Ok(Loaded::Admit(source, place))
+    }
+
+    /// The subject of the Bioseq `place` that the scope holds for `id`: the one that its handle
+    /// found before, else the first loaded by that line; `None` for a Bioseq that is no loaded
+    /// subject (one that `index_unread` admitted is loaded by its first read, `subject_index`).
+    fn subject_held(&self, id: &ParsedSeqId, place: &ScopeSequence) -> Option<usize> {
+        let cached = handle_key(id).and_then(|handle| self.by_handle.get(&handle));
+        cached
+            .or_else(|| self.by_sequence.get(place))
+            .copied()
+            .filter(|index| !self.unnoted.contains(index))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-842
+    /// `loaded_source` of an id that the database's lookup does not find: the subject whose Bioseq
+    /// the scope holds for it; `missing`, the refusal of the lookup, where it holds none (NCBI's
+    /// loader then gives none, and the scope asks NCBI's servers).
+    fn held_without_lookup(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        db: &'db SeqDb,
+        id: &ParsedSeqId,
+        missing: anyhow::Error,
+    ) -> Result<Loaded> {
+        let (_, _, walk) = self.readers(db)?;
+        let place = match walk.report_display(&IdKeys::of(id)) {
+            DisplayFound::Nowhere => return Err(missing),
+            DisplayFound::Bioseq {
+                sequence,
+                line,
+                loaded: false,
+            } => Some(ScopeSequence::Database {
+                ordinal: sequence.ordinal(),
+                line,
+            }),
+            DisplayFound::Bioseq { .. } | DisplayFound::Unknown => None,
+        };
+        place
+            .and_then(|place| self.subject_held(id, &place))
+            .map(Loaded::Held)
+            .ok_or_else(|| refused_in(inputs.formats(), SCOPE_ELSEWHERE))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498, 853, 1588

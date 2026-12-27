@@ -4082,7 +4082,8 @@ impl ScopeWalk {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
     /// The description table's second lookup, by the display id of the keys `keys`, in a walk of
-    /// one scope lifetime (blast_formatter's), whichever sequence it gives. A lookup that the
+    /// one scope lifetime (blast_formatter's), whichever sequence it gives; also the lookup of a
+    /// Seq-align id that the database does not have. A lookup that the
     /// loader answers loads a blob of the display id's handle, whose Bioseq the later lookups of
     /// the scope find.
     pub fn report_display(&mut self, keys: &IdKeys) -> DisplayFound {

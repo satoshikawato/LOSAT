@@ -7753,8 +7753,8 @@ struct ReadHits<'a> {
     sorted: Option<Vec<bool>>,
     /// Without a sort, the first hit past those read (`usize::MAX` under a sort).
     unread_from: usize,
-    /// Without the prefetch, NCBI's order of the lookups where it can decide what one finds
-    /// (`LookupOrder`).
+    /// Without the prefetch, NCBI's order of the lookups (`LookupOrder`) where it can be another
+    /// than that of the Seq-aligns.
     order: Option<LookupOrder<'a>>,
     /// The second lookups of the description lines that `load_in_order` made, by the Seq-align
     /// that starts each hit (ascending).
@@ -7767,9 +7767,10 @@ struct ReadHits<'a> {
 /// without the prefetch, after any sort: the description table the first Seq-align of each of its
 /// hits, each before the second lookup of its line (`Subjects::hit_title`), then the alignment
 /// display every Seq-align of its hits. An id that `Match`es another finds the Bioseq that the
-/// scope loaded for that one before, so where the ids of a query can `Match` and differ
-/// (`IdMatches::regroup`) the order decides (NCBI BLAST+ 2.17.0 on `gb|A.1|` and `gb|A|` of a
-/// database of `A.1` and `A.2`: `-sorthsps 2` puts `gb|A|` first, which then finds `A.2`).
+/// scope loaded for that one before, by whichever id of its definition line, so the order decides
+/// what an id finds (NCBI BLAST+ 2.17.0 on `gb|A.1|` and `gb|A|` of a database of `A.1` and `A.2`:
+/// `-sorthsps 2` puts `gb|A|` first, which then finds `A.2`; also on `gi|11|`, the GI of `A.1`, and
+/// `gb|A|`, which do not `Match`).
 #[derive(Debug, PartialEq, Eq)]
 struct LookupOrder<'a> {
     /// The table's: each hit's first Seq-align (by index in the query's) and its id.
@@ -7807,8 +7808,10 @@ impl<'a> LookupOrder<'a> {
     }
 
     /// The order without a sort: the hits are the runs of the Seq-aligns `set`, of which only
-    /// those that the report shows are read. `None` where the order decides nothing, or where the
-    /// plan ends in the query (a Seq-id that does not read, a Disc-seg).
+    /// those that the report shows are read. `None` where no two ids of them `Match` and differ
+    /// (`IdMatches::regroup`): the report's order is then that of the Seq-aligns, in which the plan
+    /// looks them up; also where the plan ends in the query (a Seq-id that does not read, a
+    /// Disc-seg).
     fn unsorted(set: impl Iterator<Item = ReadAlign<'a>>, counts: (usize, usize)) -> Option<Self> {
         let shown = counts.0.max(counts.1);
         let (mut aligns, mut groups) = (Vec::new(), Vec::<Vec<usize>>::new());
@@ -7858,7 +7861,7 @@ impl<'a> ReadHits<'a> {
             (None, None)
         } else if sort.sorts() {
             sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown, counts)
-                .map_or((None, None), |(read, order)| (Some(read), order))
+                .map_or((None, None), |(read, order)| (Some(read), Some(order)))
         } else {
             (None, LookupOrder::unsorted(iter_set(set, ungapped), counts))
         };
@@ -7870,7 +7873,7 @@ impl<'a> ReadHits<'a> {
         }
     }
 
-    /// Looks the ids of the hits up in NCBI's order where that decides (`LookupOrder`), before
+    /// Looks the ids of the hits up in NCBI's order where the plan's can differ (`order`), before
     /// the plan reads the Seq-aligns, whose lookups then find them (`Subjects::index_of`).
     fn load_in_order<'db>(
         &mut self,
@@ -7926,19 +7929,19 @@ impl<'a> ReadHits<'a> {
 /// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
 /// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
 /// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
-/// review r9m H1 and H2). `None` (every hit read) where the query has no more than `shown` hits,
-/// which needs no sort (unless two of its ids can `Match`), and where the report ends in the query, whose
+/// review r9m H1 and H2). `None` (every hit read) where the report ends in the query, whose
 /// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
 /// review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not reach its end.
-/// With them, the order of the lookups of the hits (`LookupOrder`, for `counts`) where it can
-/// decide what they find.
+/// With them, the order of the lookups of the hits (`LookupOrder`, for `counts`), also of a query
+/// whose every hit is read and whose ids do not `Match`: an id can find the sequence that another
+/// id of its line loaded.
 fn sorted_read_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
     shown: usize,
     counts: (usize, usize),
-) -> Option<(Vec<bool>, Option<LookupOrder<'a>>)> {
+) -> Option<(Vec<bool>, LookupOrder<'a>)> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
@@ -7964,17 +7967,10 @@ fn sorted_read_hits<'a>(
         s_idxs.push(hits - 1);
         aligns.push(align);
     }
-    // As many hits are read as there are runs, and none of them is two after the sort (joined runs
-    // only make fewer): every run is read, whatever the order, which decides nothing where no two
-    // ids `Match`.
-    let id_matches = matching.take();
-    if hits as usize <= shown && !id_matches.regroup() {
-        return None;
-    }
     let groups = sorted_order(SortInputs {
         aligns: &aligns,
         s_idxs: &s_idxs,
-        id_matches,
+        id_matches: matching.take(),
         failed: &failed,
         sort,
         tblastx,
@@ -7987,9 +7983,7 @@ fn sorted_read_hits<'a>(
             read[s_idxs[hsp] as usize] = true;
         }
     }
-    let order = id_matches
-        .regroup()
-        .then(|| LookupOrder::of(&aligns, &groups, counts));
+    let order = LookupOrder::of(&aligns, &groups, counts);
     Some((read, order))
 }
 

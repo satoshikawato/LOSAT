@@ -187,10 +187,9 @@ pub fn forced_accession<'a>(
 /// 16, a table of taxonomy fields, the organism report of outfmt 18). A subject whose handle is
 /// empty (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the
 /// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`); the check of
-/// each query's hit list refuses it where NCBI shows it and another hit as one
-/// (`common::database::refuse_joined_hits`: a neighbour whose Seq-align id matches, and with
-/// `-sorthits` 1 to 4 in outfmt 0 to 4, such a hit that the sort puts next to it where the lookup
-/// gives another sequence first, `ParsedSubject::scope_finds_none_of_other`).
+/// each query's hits refuses it, as any other subject, where NCBI shows it and another hit as one
+/// and the two are not copies of one record (`common::database::check_joined_hits`: neighbours
+/// whose Seq-align ids match, in the search's order and in that of a pairwise report's sort).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
@@ -6432,10 +6431,10 @@ impl ParsedSubject {
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
             // The formatters' handle is empty (`empty_handle`): the formats write it as NCBI
-            // does, and the loads read that sequence's blob (line DBID item pdbblank). Where a
-            // pairwise report that sorts the hits puts it next to another hit whose Seq-align id
-            // matches its own, which NCBI then shows with it as one hit, the hit list's check
-            // refuses it (`common::database::refuse_joined_hits`).
+            // does, and the loads read that sequence's blob (line DBID item pdbblank). Where the
+            // search or a pairwise report's sort puts it next to another hit whose Seq-align id
+            // matches its own, which NCBI then shows with it as one hit, the check of the query's
+            // hits refuses it (`common::database::check_joined_hits`).
             FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"

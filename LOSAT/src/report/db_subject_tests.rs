@@ -8684,7 +8684,7 @@ fn the_display_lookup_of_an_empty_handles_own_record_names_no_other_sequence() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
 // Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
 // the reports that read the Bioseq, whatever they write and however a pairwise report sorts the
-// hits (the hit list's check refuses the sorted join, `common::database::refuse_joined_hits`);
+// hits (the check of the query's hits refuses the join, `common::database::check_joined_hits`);
 // another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
 #[test]
 fn an_empty_handle_of_another_sequence_is_no_refusal_of_the_reports_that_read_it() {

@@ -306,16 +306,28 @@ pub(crate) fn fasta_average_length(total: i64, count: usize) -> i32 {
 /// (`sum_stats`, `gapped`) and a setup subject length (`setup_subject_length`) that is not
 /// positive (a negative average of a negative `NSEQ`, without the Gumbel block). The setup's
 /// error is then `HIT_SAVING_PARAMETERS_ERROR`.
-pub(crate) fn hit_saving_parameters_fail(
-    sum_stats: bool,
-    gapped: bool,
-    avg_subj_length: i32,
-) -> bool {
+fn hit_saving_parameters_fail(sum_stats: bool, gapped: bool, avg_subj_length: i32) -> bool {
     sum_stats && gapped && avg_subj_length <= 0
 }
 
 /// The engine error of `hit_saving_parameters_fail` (`Blast_PerrorEx` of status 1).
 pub(crate) const HIT_SAVING_PARAMETERS_ERROR: &str = "Unknown error code 1";
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987
+/// NCBI's engine error of a setup with the subject length `subject_length`
+/// (`setup_subject_length`), in its order: `SUBJECT_LENGTH_TOO_SHORT` for none, then
+/// `HIT_SAVING_PARAMETERS_ERROR` (`hit_saving_parameters_fail`).
+pub(crate) fn subject_length_error(
+    subject_length: Option<i32>,
+    sum_stats: bool,
+    gapped: bool,
+) -> Option<&'static str> {
+    match subject_length {
+        None => Some(SUBJECT_LENGTH_TOO_SHORT),
+        Some(length) => hit_saving_parameters_fail(sum_stats, gapped, length)
+            .then_some(HIT_SAVING_PARAMETERS_ERROR),
+    }
+}
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

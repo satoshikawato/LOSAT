@@ -480,7 +480,8 @@ fn psiblast_gives_the_values_of_each_round() {
 }
 
 /// A subject for which NCBI's table has no row (its reads throw) has its pair with every value
-/// null, and a number that is not finite is null as in the HSP records, with NCBI's text.
+/// null, and a number that is not finite is null as in the HSP records, with NCBI's text; a cover
+/// of a query without letters is null, with the text `N/A`.
 #[test]
 fn a_subject_without_a_row_has_nulls() {
     use losat::web_adapter::{SubjectScores, TableRow};
@@ -500,9 +501,23 @@ fn a_subject_without_a_row_has_nulls() {
             row: Some(TableRow {
                 max_score: f64::INFINITY,
                 total_score: 1234.5,
-                query_cover: 7,
+                query_cover: Some(7),
                 e_value: 1e-200,
                 percent_identity: 99.895,
+            }),
+        },
+        // A PHI-BLAST table under a query without letters (decision D-78-Q2): no cover, whose
+        // text is NCBI's tabular `qcovs` there.
+        SubjectScores {
+            q_idx: 1,
+            s_idx: 5,
+            occurrence: Some(1),
+            row: Some(TableRow {
+                max_score: 60.5,
+                total_score: 110.5,
+                query_cover: None,
+                e_value: 1e-7,
+                percent_identity: 99.0,
             }),
         },
     ]);
@@ -522,6 +537,10 @@ fn a_subject_without_a_row_has_nulls() {
             "\"percent_identity\":99.895,\"query_cover\":7,\"text\":{\"max_score\":\"  inf\",",
             "\"total_score\":\"1234\",\"query_cover\":\"7%\",\"e_value\":\"0.0\",",
             "\"percent_identity\":\"99.89%\"}}\n",
+            "{\"q_idx\":2,\"s_idx\":5,\"occurrence\":1,\"max_score\":60.5,\"total_score\":110.5,",
+            "\"e_value\":1e-7,\"percent_identity\":99.0,\"query_cover\":null,\"text\":{",
+            "\"max_score\":\"60.5\",\"total_score\":\"110\",\"query_cover\":\"N/A\",",
+            "\"e_value\":\"1e-07\",\"percent_identity\":\"99.00%\"}}\n",
         )
     );
     // The search that writes outfmt 0 alone has no HSP records, and asks for no values.

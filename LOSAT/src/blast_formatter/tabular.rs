@@ -6754,7 +6754,8 @@ pub(super) enum Located<'r> {
     /// neither the database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`):
     /// NCBI's scope asks its last loader (GenBank's) for it, which gives nothing for such an id.
     /// Neither has a location of any id that a query Bioseq of an earlier XML2/JSON object holds
-    /// (`SubjectScope::queries_answer`): the readers' lookups find that Bioseq.
+    /// (`SubjectScope::queries_answer`, with a database `ScopeBioseqs::queries_holding` of those
+    /// Bioseqs): the readers' lookups find that Bioseq (row `wkfl3_dbqloc_15`).
     Found(Vec<QueryEntry<'r>>),
     /// A location of another Seq-id that no place holds: NCBI's scope asks its last loader,
     /// NCBI's servers, for it.
@@ -6849,6 +6850,9 @@ fn located_in<'r>(
         })
     };
     let refuse = |miss: SubjectMiss| refused_in(format, &miss.words());
+    // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
+    // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
+    let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
     let Some((name, db)) = database else {
         // The locations up to the first that is not a whole sequence or an interval, which is
         // refused at its turn (after an earlier location that no place holds).
@@ -6870,9 +6874,6 @@ fn located_in<'r>(
             (aligns.and_then(|aligns| aligns.table)).map_or_else(Handles::default, Cell::take);
         let ranks = inputs.loaders.object_ranks();
         let mut scope = SubjectScope::new(ranks, subjects, &locations, table);
-        // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
-        // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
-        let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
         // That scope binds no handle: its data sources read the entry's own keys alone.
         let queries_hold = |entry: &IdEntry, id: &ParsedSeqId, blockers: NameBlockers<'_>| {
             query_bioseqs.and_then(|scope| scope.query_bioseqs_holding(entry, id, blockers))
@@ -6983,7 +6984,13 @@ fn located_in<'r>(
         let id = id?;
         let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
         else {
-            if !asks_no_server(id) {
+            // As without a database: the scope asks the query data sources before a server. With
+            // a database `query_bioseqs` holds no location's Bioseq, so its answer is theirs.
+            let queries_answer = || {
+                query_bioseqs.is_some_and(|scope| !matches!(scope.queries_holding(id), Ok(None)))
+                    && UnresolvedKey::of(id).is_some()
+            };
+            if !asks_no_server(id) && !queries_answer() {
                 return Ok((Located::Elsewhere, None));
             }
             out.push(QueryEntry::unresolved(id, believe, Some(db)));

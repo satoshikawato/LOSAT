@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{recorded_volume_path, FreqSource, RpsOpenError, RPS_MAGIC_NUM, RPS_MAGIC_NUM_28};
+use super::{recorded_volume_path, FreqSource, RpsOpenError};
 
 /// `kAlphabetSize` of the conserved-domain input: the columns of a `.wcounts` row.
 pub(crate) const CD_ALPHABET: usize = 28;
@@ -38,11 +38,11 @@ impl CdFile {
     /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped (a path that is
     /// not a regular file among them, `FreqSource::open`) and for a wrong magic number; an empty
     /// (0-byte) file, readable or not (NCBI does not open it, then dereferences a null mapping
-    /// and crashes), is
-    /// LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the remainder of the last
-    /// page so NCBI's 4-byte `magic_number` read is defined; LOSAT zero-pads the available bytes
-    /// to 4 and applies the same magic check. The profile count and offset table are read only
-    /// when a hit domain asks for them (`profile_offsets`), matching NCBI's open.
+    /// and crashes), is LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the
+    /// remainder of the last page so NCBI's 4-byte `magic_number` read is defined; LOSAT
+    /// zero-pads the available bytes to 4 and applies the same magic check. The profile count and
+    /// offset table are read only when a hit domain asks for them (`profile_offsets`), matching
+    /// NCBI's open.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-264
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:386-400
@@ -62,37 +62,22 @@ impl CdFile {
                 .concat(),
             )
         };
-        let empty = || {
-            RpsOpenError::Refused(format!(
-                "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
-            ))
-        };
-        let Some(source) = FreqSource::open(&PathBuf::from(path)).map_err(|_| map_error())? else {
-            return Err(empty());
-        };
-        let len = source.len().map_err(|_| map_error())? as u64;
-        if len == 0 {
-            return Err(empty());
-        }
-        let mut magic_bytes = [0u8; 4];
-        let to_read = usize::try_from(len.min(4)).unwrap_or(4);
-        source
-            .read_at(&mut magic_bytes[..to_read], 0)
-            .map_err(|_| map_error())?;
-        let magic = i32::from_le_bytes(magic_bytes);
-        if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
-            return Err(RpsOpenError::Ncbi(
+        // The one reader of the RPS files' magic numbers (`rps_magic`), and the one refusal of an
+        // empty file.
+        let path = PathBuf::from(path);
+        let (source, len) = FreqSource::open_rps(&path, extension, program, map_error, || {
+            RpsOpenError::Ncbi(
                 [
                     b"RPS BLAST profile file (",
                     &shown_bytes[..],
                     b") is either corrupt or constructed for an incompatible architecture",
                 ]
                 .concat(),
-            ));
-        }
+            )
+        })?;
         Ok(Self {
             source,
-            len,
+            len: len as u64,
             extension,
             shown,
         })

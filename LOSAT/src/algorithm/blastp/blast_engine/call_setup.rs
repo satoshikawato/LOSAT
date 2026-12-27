@@ -887,12 +887,14 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987 (cited at
 // `RpsUnit::setup_error`)
 /// NCBI's engine error of the setup of the call's first searched batch, where it fails:
-/// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
-/// numbers), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
-/// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
-/// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
-/// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
-/// them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
+/// `stats::setup::subject_length_error` of the extent's setup numbers (their length, then the
+/// hit-saving parameters of psiblast's and deltablast's `-sum_stats true`,
+/// `ResolvedBlastpArgs::sum_stats`), or rpsblast's error of a unit (`RpsUnits::setup_error`, one
+/// owner with rpstblastn's: that length, then the hit-saving parameters of `-sum_stats true`,
+/// `RpsSearch::sum_stats`; the first unit's numbers are the set-up's), after LOSAT's refusal of its
+/// division by a count of 0 (`check_setup_count`): all only where a query of the call is valid
+/// (`any_valid`; PHI-BLAST: and its first batch is searched, `phi_hooks::first_batch`), as NCBI
+/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
 /// subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,
@@ -911,13 +913,15 @@ pub(super) fn setup_fails(
             args.rps_search.as_ref().is_some_and(|rps| rps.sum_stats),
             true,
         ),
-        None => crate::stats::setup::setup_subject_length(
-            setup_total,
-            setup_count,
-            gumbel.then_some((extent.cutoff_subject_length, false)),
-        )
-        .is_none()
-        .then_some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+        None => crate::stats::setup::subject_length_error(
+            crate::stats::setup::setup_subject_length(
+                setup_total,
+                setup_count,
+                gumbel.then_some((extent.cutoff_subject_length, false)),
+            ),
+            args.sum_stats,
+            !args.ungapped,
+        ),
     })
 }
 
@@ -1622,11 +1626,11 @@ pub(super) fn scan_shape<'a>(
     let window = args.window_size;
     let word_size = lookup.word_length();
     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): this block made ready for the inlined two-hit extension of
-    // the fused loops of every lookup table and word size (`x_ungapped_sent.rs`); None when the
-    // switch is off or a correctness check fails (a code >= 32, an X-drop outside 1..=127, a block
-    // over `i32::MAX / 16` letters). Another matrix than BLOSUM62 scores with its own byte table
-    // (`XSentQuery::new_of`, item SC2c), with a block bound of `i32::MAX / 32` letters and a
-    // word no longer than the table takes.
+    // the fused loops of every lookup table and word size and of the scans of ranges
+    // (`x_ungapped_sent.rs`); None when the switch is off or a correctness check fails (a code >=
+    // 32, an X-drop outside 1..=127, a block over `i32::MAX / 16` letters). Another matrix than
+    // BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c), with a block bound
+    // of `i32::MAX / 32` letters and a word no longer than the table takes.
     // EXPERIMENT (LOSAT_X_BPQBLOCK): none where the preliminary stage runs in blocks (`x_blocks`):
     // each block's call makes its own.
     let x_ungap_sent = if x_blocks.is_some() {

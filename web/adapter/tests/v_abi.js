@@ -13,8 +13,9 @@
 // and the IDs that the response shows for the records are the first two columns of outfmt 6.
 //
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
-// exists (Gate A, the Stage G matrix, NCBI's fixtures) the match is recorded as well, for a
-// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`). A
+// exists (Gate A, the Stage G matrix, NCBI's fixtures) the output must match it as well, for a
+// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`): every search
+// runs, the results are written (`--out`), and one that differs then ends the process with status 1. A
 // search marked `"expect": "failure"` must fail in the CLI's run of the argv's own -outfmt (its
 // `"outfmt"`, else outfmt 0) and in the ABI with the same error, and stream 3 then the error must
 // be that run's standard error, byte for byte (abi_v2.md §5, §7; line WQA's sweep, D3 review,
@@ -88,15 +89,17 @@
 //
 // Usage: node v_abi.js --native losat --serial losat-web-serial.wasm
 //          --threads losat-web-threads.wasm --cases CASES.json [--engines serial,threads]
-//          [--out DIR]
+//          [--out DIR] [--native-outputs DIR]
 // Several processes may run parts of the case list (for example one engine or one
-// program each); each writes its own results.
+// program each); each writes its own results. Processes that run the same searches (one engine each) can share the
+// CLI's outputs of them: `--native-outputs` names one folder for them all, new for each suite (`suiteNativeOutputs`).
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const v8 = require("node:v8");
 const { WASI } = require("node:wasi");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -275,6 +278,7 @@ function parseArgs(argv) {
   // Searches run from their own working directory (the repository or LOSAT/), so a relative
   // CLI path is resolved against the directory v_abi.js was started from.
   options.native = path.resolve(options.native);
+  if (options["native-outputs"]) fs.mkdirSync(options["native-outputs"], { recursive: true });
   return options;
 }
 
@@ -624,6 +628,25 @@ function nativeOutputs(native, search, scratch) {
   return { outputs, stderr, status, own, failedStreams };
 }
 
+// `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): a process writes what
+// the CLI gave for a search into the folder, and one that comes to the search later reads it there instead of running
+// the CLI again. Processes that come to it at the same time each run the CLI, as each does for the runs of a tool. In
+// one order, that is so at each long run of the CLI, during which the other process catches up; so the threaded engine
+// takes the searches from the last to the first (`main`), and the two processes meet once.
+// The folder is the suite's own: a name in it stands for the CLI's file and the search, not for the files that it reads.
+function suiteNativeOutputs(native, search, scratch, directory) {
+  if (directory === undefined) return nativeOutputs(native, search, scratch);
+  suiteNativeOutputs.cli ??= sha256(fs.readFileSync(native));
+  const file = path.join(directory, sha256(JSON.stringify([suiteNativeOutputs.cli, search])));
+  if (fs.existsSync(file)) return v8.deserialize(fs.readFileSync(file));
+  const expected = nativeOutputs(native, search, scratch);
+  // Written whole under a name of this process first: another process never reads a part of it.
+  const part = `${file}.${process.pid}`;
+  fs.writeFileSync(part, v8.serialize(expected));
+  fs.renameSync(part, file);
+  return expected;
+}
+
 // The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
 // null where that run fails (LOSAT's refusals of the archive; NCBI's error of a -subject PSSM search and of psiblast's
 // rounds after the first), the archive that fails alone: it is discarded, and its error is on stream 3.
@@ -740,20 +763,6 @@ function withFound(shownIds, run, label) {
   return { query: shownIds.query, subject, subjectLengths };
 }
 
-// psiblast's PHI-BLAST search (`-phi_pattern`) reports the queries without residues that its reader puts before the next
-// query with residues, and that query, as one batch headed by the batch's first query: the rows of the HSPs of the query
-// with residues show the first's ID (NCBI's `PhiBlastResults2SeqAlign_OMF`; LOSAT's `PhiBatch`), and the HSP records,
-// as the library's (`HspRecord::q_idx`), name the query with residues, whose search found them. By registered query
-// (the *register* response's records, with their `length`), the query whose ID the reports show for its HSPs.
-function phiReportedQueries(records) {
-  let first = 0;
-  return records.map(({ length }, at) => {
-    const reported = first;
-    if (length > 0) first = at + 1;
-    return length > 0 ? reported : at;
-  });
-}
-
 // The PHI-BLAST tables compared with the CLI's, and the occurrences with subjects that outfmt 0 shows in no table, those of a
 // query whose first occurrence has none (`checkPhiTables`).
 let phiTablesCompared = 0;
@@ -811,10 +820,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   // records, in the order of their first records. In psiblast's PHI-BLAST search (`phi`, the argv's `-phi_pattern`), the
   // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), name the pattern occurrence
   // of their HSP (`occurrence`), and the objects are one for each occurrence and subject, with the occurrence
-  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). `phi` is
-  // false, or the query whose ID the reports show by registered query (`phiReportedQueries`); `argv`, the run's words.
+  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). A PHI-BLAST
+  // batch's records name the query that its reports name, the batch's first (decision D-78-Q1); `argv`, the run's words.
   const phiRound = ({ round }) => Boolean(phi) && (round === undefined || round === 1);
-  const reportedQuery = (q_idx) => (phi && phi[q_idx] !== undefined ? phi[q_idx] : q_idx);
   for (const record of records) {
     if (phiRound(record)) {
       assert.ok(Number.isInteger(record.occurrence) && record.occurrence >= 1, `${label}: a record of the PHI round names its occurrence`);
@@ -858,9 +866,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     if (queryIds) {
       assert.ok(record.q_idx < queryIds.length, `${label}: q_idx of HSP ${index} within the registered queries`);
       if (index > 0) assert.ok(record.q_idx >= records[index - 1].q_idx, `${label}: q_idx order at HSP ${index}`);
-      const id = queryIds[reportedQuery(record.q_idx)];
+      const id = queryIds[record.q_idx];
       if (/^[A-Za-z_]+[0-9]+(\.[0-9]+)?$/.test(id)) assert.equal(fields[0], id, `${label}: q_idx of HSP ${index}`);
-      if (shownIds) assert.equal(fields[0], shownIds.query[reportedQuery(record.q_idx)], `${label}: the shown query ID of HSP ${index}`);
+      if (shownIds) assert.equal(fields[0], shownIds.query[record.q_idx], `${label}: the shown query ID of HSP ${index}`);
     } else {
       assert.ok(record.query_length > 0, `${label}: query_length of file-query HSP ${index}`);
     }
@@ -2756,7 +2764,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const [name, before] of inputs) {
           assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
-        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern") && phiReportedQueries(qRecords), baseArgv);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern"), baseArgv);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2814,7 +2822,7 @@ async function main() {
     let countsRegistered = 0, countsKept = 0;
     const databases = new Map(); // a -db search's directory -> the engine's instance whose "/work" it is
     const tools = new Map(); // a tool search's files -> [folder, the engine's instance whose "/work" it is]
-    for (const search of all) {
+    for (const search of options["native-outputs"] && engine.name === "threads" ? all.toReversed() : all) {
       const program = search.program;
       if (search.tool && program === "makeblastdb") {
         // Each run writes its folder: a folder and an instance of its own (`checkMakeblastdb`); the threaded module's
@@ -2843,7 +2851,7 @@ async function main() {
       // it: no query is registered, and the run takes query handle 0 (the PSW1 section's runs; line WUX item WUX-WEB-PHI).
       const query = search.argv.includes("-query") ? inputPath(search, "-query") : undefined;
       const subject = search.database ? undefined : inputPath(search, "-subject");
-      const expected = nativeOutputs(options.native, search, scratch);
+      const expected = suiteNativeOutputs(options.native, search, scratch, options["native-outputs"]);
       const started = reactor.call("losat_web2_start", argvOf(search.argv));
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
       const together = start?.register_inputs === true;
@@ -3011,7 +3019,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern") && phiReportedQueries(queryRecords), search.argv) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);
@@ -3032,6 +3040,7 @@ async function main() {
   const differing = [...new Set(frozen.filter((row) => !row.same).map((row) => `${row.cases.join(",")} outfmt ${row.format}`))];
   if (phiTablesCompared > 0) console.log(`ok PHI-BLAST: ${phiTablesCompared} occurrence tables of stream 15 matched the CLI's outfmt 0 (Max Score, E value); ${phiOccurrencesUntabled} occurrences with subjects in queries whose first occurrence has none (No hits found, no table)`);
   console.log(`${results.length} runs matched the native CLI; frozen hashes: ${frozen.length - frozen.filter((row) => !row.same).length}/${frozen.length} equal${differing.length ? `, differing: ${differing.join("; ")}` : ""}`);
+  if (differing.length) process.exitCode = 1;
   fs.rmSync(scratch, { recursive: true, force: true });
 }
 

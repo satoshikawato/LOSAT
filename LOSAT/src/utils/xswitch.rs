@@ -120,7 +120,7 @@ use std::ops::RangeInclusive;
 /// bounded window while the threads search, `blastn/blast_engine/x_bnstream.rs`) was added after
 /// the change as a switch that is off unless set and joined the set once it was verified and timed
 /// with it on.
-/// `LOSAT_X_TBXNEXT` (the threads of TBLASTX's parallel subject loop take the next subject when
+/// `LOSAT_X_TBXNEXT` (the threads of TBLASTX's subject loop take the next subject when
 /// they are free, `tblastx/x_subject_next.rs`) and `LOSAT_X_TBXFRAMES` (a TBLASTX subject's frames
 /// made when they are read and freed when they are no longer read, `tblastx/subjects.rs`) were
 /// added after the change as switches that are off unless set and joined the set together once
@@ -202,10 +202,15 @@ use std::ops::RangeInclusive;
 /// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
-/// while the pool searches subjects in parallel or a long subject's chunks as tasks, and a
-/// database's listed sequences traced most kept HSPs first, `blastn/blast_engine/x_qgroup_par.rs`)
-/// joined the set in the pull request that added it, after it was verified and timed with it on
-/// and off.
+/// while the pool searches subjects in parallel or a long subject's chunks as tasks,
+/// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
+/// it was verified and timed with it on and off.
+/// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, not two-stage:
+/// blastn-short and the other word sizes 4 to 8 when the query block is large enough for a
+/// full-width table; a seed whose exact ungapped extension cannot reach the cutoff, by a bound
+/// on the eight letters on each side of its word, fails without the walk, and the walk of the
+/// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
+/// the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -343,6 +348,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNSCANTILE",
+    "LOSAT_X_BNSEEDBOUND",
     "LOSAT_X_BNSEEDLISTS",
     "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",
@@ -455,6 +461,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_QPREPPAR",
     "LOSAT_X_QSTREAM",
     "LOSAT_X_REDOCONTAINIDX",
+    "LOSAT_X_RPSPAIR",
     "LOSAT_X_RPTSTREAM",
     "LOSAT_X_SEEDCOMPACT",
     "LOSAT_X_SEEDPIECE",

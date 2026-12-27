@@ -659,7 +659,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
                 let head = packed;
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
-                x_scan_tiled(
+                stop = x_scan_tiled(
                     head,
                     search_seq_packed,
                     s_len,
@@ -668,6 +668,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
                     scan_step,
                     subject_seq_ranges,
                     subject_masked,
+                    hook,
                     &mut words,
                     &mut x_on_word_csr,
                 );
@@ -880,14 +881,16 @@ where
 /// the scan's order (`XTileHits::hand_on`), and leave it through `emit`, all of them by the end: the
 /// words of `x_scan_csr!`'s scan over the same head (the presence vector, set for every non-empty
 /// cell, keeps no other word), in the same order. `total` counts every word scanned (the debug
-/// summary).
+/// summary). EXPERIMENT (LOSAT_X_BNUNITS): the ranges are walked with `hook`, as in
+/// `scan_subject_kmers_with_ranges` (`x_bnunits::x_scan_segments`); each part scanned has tiles of
+/// its own, and the words in the ring go on from one part to the next.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
 /// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
 /// a word with hits)
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
+fn x_scan_tiled<H: ScanHook, E: FnMut((usize, usize, u64), usize)>(
     head: x_dc_csr::XPacked<'_>,
     packed: &[u8],
     s_len: usize,
@@ -896,12 +899,21 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
     scan_step: usize,
     subject_seq_ranges: &[(i32, i32)],
     subject_masked: bool,
+    mut hook: H,
     total: &mut usize,
     emit: &mut E,
-) {
+) -> H::Out {
     use x_dc_csr::XHead;
-    // (an unmasked subject is one range, which `first_scan_range` takes from `s_len`)
-    debug_assert!(subject_masked || subject_seq_ranges.len() <= 1);
+    if subject_seq_ranges.is_empty() {
+        return H::out(None);
+    }
+    let scan_range = first_scan_range(
+        subject_seq_ranges,
+        s_len,
+        word_length,
+        lut_word_length,
+        subject_masked,
+    );
     let mut ring = head.ring::<(usize, usize, u64)>();
     let mut hits = XTileHits {
         packed,
@@ -910,21 +922,24 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         ring: &mut ring,
         emit: &mut *emit,
     };
-    for range in subject_seq_ranges {
-        let range = std::slice::from_ref(range);
-        let [_, first, last] =
-            first_scan_range(range, s_len, word_length, lut_word_length, subject_masked);
-        if first < 0 || last < first {
-            continue;
-        }
-        // (the range's end is the same for all of its words)
-        let s_range = last as usize + lut_word_length;
-        debug_assert!(s_range <= s_len);
-        let words = ((last - first) as u32 / scan_step as u32) as usize + 1;
-        *total += words;
-        x_tiles(head, &mut hits, first as usize, words, s_range, || true);
-    }
+    let stop = x_scan_segments(
+        subject_seq_ranges,
+        word_length,
+        lut_word_length,
+        scan_range,
+        scan_step,
+        &mut hook,
+        |start, end, range_end| {
+            // (the range's end is the same for all of its words)
+            let s_range = range_end + lut_word_length;
+            debug_assert!(s_range <= s_len);
+            let words = (end - start) / scan_step + 1;
+            *total += words;
+            x_tiles(head, &mut hits, start, words, s_range, || true);
+        },
+    );
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+    H::out(stop)
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) `x_scan_tiled` over the

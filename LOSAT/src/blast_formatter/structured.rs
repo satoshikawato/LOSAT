@@ -1096,7 +1096,11 @@ impl Document {
                         // BLAST+ 2.17.0, line DBID s7wk S1).
                         if let HitSubject::Source(first) = group.subject {
                             if !unheld(sid)? {
-                                let source = subjects.index_of(&inputs, &scope, sid)?;
+                                let source = if left {
+                                    subjects.index_unread(&inputs, &scope, sid)?
+                                } else {
+                                    subjects.index_of(&inputs, &scope, sid)?
+                                };
                                 if source != first {
                                     group.own.push((group.aligns.len(), source));
                                 }

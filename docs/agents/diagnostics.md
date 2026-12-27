@@ -341,8 +341,8 @@ their variables mean
   (the other reports, `-query_loc`) runs its preliminary stage in blocks of the same letters, closed on their words
   before the search (see its entry);
   `BNSTREAM` only in blastn's `-subject` search at 2 or more threads;
-  `TBXNEXT` only in TBLASTX's parallel subject loop (2 or more threads, several subjects; native
-  builds and the threaded Wasm module); `TBXBOARD` in native builds with 2 or more threads (every batch: one
+  `TBXNEXT=0` changes only a TBLASTX search of several subjects at 2 or more threads (native
+  builds and the threaded Wasm module; any other search runs the same loop on one thread); `TBXBOARD` in native builds with 2 or more threads (every batch: one
   subject, or several in `TBXNEXT`'s loop); `BPCLUT` acts on `blastp -task blastp-fast` only, and `BPLKPFLAT` only where the search's pool
   builds the flat table of `BPCLUT` (`BPCLUT` on, 2 or more threads), so with `BPCLUT=0` it changes
   nothing.
@@ -394,6 +394,7 @@ export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNSCANTILE=1
+export LOSAT_X_BNSEEDBOUND=1
 export LOSAT_X_BNSEEDLISTS=1
 export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
@@ -1731,8 +1732,8 @@ Rebuilding less:
   lookup hit to its word before it looks up the hit's query context (`pair_extend::extend_offset_pairs`, its form
   `EXT_FIRST`), as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
   that was found). The extension reads neither the context nor its bounds (the query's sentinels end it), so the same
-  hits extend to the same words; a hit whose word is not found does nothing more. The order before looked up the context,
-  its cutoff and the diagonal of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
+  hits extend to the same words; a hit whose word is not found does nothing more. The order before looks up the context
+  of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
   nothing to extend), the small-query table (its extension takes the context's bounds), nor with LOSAT_DEBUG_BLASTN, the
   debug window or blastn traces, which print or count a hit before its extension (`x_reach!` marks the form per batch).
   Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
@@ -1878,6 +1879,42 @@ Rebuilding less:
   when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
   only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
   at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+- `LOSAT_X_BNSEEDBOUND=1` (BLASTN, the searches whose lookup table is not two-stage: `-task blastn-short` and the other
+  word sizes 4 to 8 when the query block is large enough for a full-width table (`coordination.rs`
+  `choose_na_lookup_table`: word 7 at 250 lookup entries or more, about the unmasked letters of both strands, word 8 at
+  8,500 or more, words 4 to 6 always; below that a two-stage table of 6 or 7 letters, such as blastn-short with one
+  24-nt primer, which never takes the bound), speed; in the strict set from the pull request that added it
+  (perf/spd-rt-c3a, line SPD-RT item c3a, a port of the round-tiles experiment's 8-letter flank bound): on unless it is
+  `0`) the word finder of such a table (`blastn/blast_engine/na_scan.rs` `scan_na_lookup` and the fold of
+  `LOSAT_X_PAIRPARNA`, `x_pair_seed_na.rs` `fold_na_t`) asks, for each seed that would be extended (no off-diagonal hit
+  found), whether its exact ungapped extension can reach its context's cutoff (`blastn/x_ungap_count.rs` `SeedBound`):
+  the seed's word is a run of matches (the table's key is the whole word, its letters canonical), and the eight cells on
+  each side, read as one bit each (a canonical letter against another base or a sentinel, or not) through a table of 256
+  entries built once per query batch or chunk from the matrix (the largest prefix gain and the largest loss from a peak at
+  each class's largest score, any reward and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of
+  a failed extension without the walk. The question and the extension are calls (`seed_rejected` and `extend_seed` of
+  `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined) that read the bound and the buffers through the scan's inputs,
+  so that the loop keeps no value for them: in two-hit mode few seeds reach them. The other seeds' walks add the word's
+  cells without reading them
+  (`extend_counted_seed`, which takes the word from the bound). The bound rejects only where the raw ungapped X-drop is
+  below 8 times the penalty (`x_limit`: 24 for 1/-3 and 2/-3, 8 for 1/-1, 40 for 4/-5); at the default X-drops that is
+  blastn-short's 1/-3, rarely 2/-3, never 1/-1 or 4/-5, but a lower `-xdrop_ungap` brings the raw X-drop of 1/-1 or 4/-5
+  below its limit and the bound then rejects there too. A seed within 8 letters of an end of the concatenated query
+  buffer (the first context's start or the last one's end) or of the subject is extended; a seed next to an inner
+  context boundary is bounded through the sentinel between the contexts (its cells are in the mismatch class). With `=0`
+  there is no bound: every seed is walked, without a word; the two calls stay, so `=0` runs a few percent more
+  instructions than a build from before the switch on searches with many extended seeds (compare speed with such a build,
+  not with `=0`). Off under the trace lines and the debug window
+  (each prints the extension's score); the debug counters count a rejected seed as a failed extension, and
+  `LOSAT_TIMING`'s `ungapped_extend` calls drop by the rejected seeds (diagnostic lines only). No rule: it acts on every
+  seed of these tables, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line `[X_STATS] BNSEEDBOUND
+  rejected=<seeds>` at exit counts the rejected seeds (none with `=0`, no line then). Tests: lib tests in
+  `x_ungap_count_tests.rs` (the walk with the word against the ported loops, the bound (`SeedBound::rejects`) and
+  `extend_counted_seed` against the ported walk for eight scoring pairs, words of 1 to 12 letters, every phase and end,
+  X-drops past the limit, cutoffs at the score), `x_pair_seed_na_tests.rs` (the fold with the bound against the fold
+  without it: hits and diagonal hash, unequal contexts, an invalid context); `tests/blastn_seed_bound.rs` compares
+  reports with `=0` at 1 and 2 threads, and in two-hit mode (blastn-short `-window_size 40`, the diagonal hash and the
+  array) at 1 thread, and reads the `X_STATS` line (more than none rejected in every case).
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
@@ -3092,7 +3129,10 @@ Rebuilding less:
   inlined, takes the candidates of every lookup table (the table of single letters of either width, and,
   since #2081, the compressed tables of blastp-fast and `-word_size` 5 to 7) for
   every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
-  `two_hit_of::<3>`, the others with it read at run time, `two_hit`). The checks `x_ungapped_fast.rs` makes on every
+  `two_hit_of::<3>`, the others with it read at run time, `two_hit`), and the candidates of the scans of ranges
+  (`-lcase_masking` subjects with lower case, database sequences with `-db_soft_mask` masks, and
+  `-db_hard_mask` sequences kept apart because their masks overlap or are out of order, or that follow one:
+  `x_soft_subject::x_scan_two_hit_ranges`, `two_hit` at every word size). The checks `x_ungapped_fast.rs` makes on every
   call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
   sentinel at each end for a subject (whose codes are NCBIstdaa's, below 28, from where it is made: the FASTA
   encoder writes no other, and the check of a database block, `database::prepare_search_block`, refuses a block
@@ -3107,8 +3147,7 @@ Rebuilding less:
   is longer than the matrix's table takes (`127 / M` letters for its largest score `M`, the check of
   `x_ungapped_fast::two_hit_of`; every matrix LOSAT reads takes 7) run the matrix's closure without the
   sentinel walks (`extend_two_hit_blosum62` with BLOSUM62, `extend_two_hit_table` with another matrix): those
-  are the bounds where the sentinel stop is exact. So do the scans of ranges (`-lcase_masking` subjects with
-  lower case, masked databases). A negative window (search strategies) and `-window_size 0` run the one-hit
+  are the bounds where the sentinel stop is exact. A negative window (search strategies) and `-window_size 0` run the one-hit
   extension, not the two-hit closures. BLASTX has its
   own switch, `LOSAT_X_BXUNGAPSENT`; its reference extension is `extend_two_hit_blosum62`, or with another
   matrix (item SC6b of line NP) `extend_two_hit` with that matrix.
@@ -4051,8 +4090,10 @@ Rebuilding less:
   letters go through `ncbi4na_of` and `resolve_ncbi4na_base`. Before, every letter of such a record went through
   both. NCBI draws from `CRandom` only for an ncbi4na value outside `ctable` (not 1, 2, 4 or 8;
   blast_objmgr_tools.cpp:441-450), so the draws and the bases are those of the letter-by-letter walk (a lib test
-  compares every cell of the table with the resolve and every frame of both walks). Conditional: a record of A, C,
-  G and T only copies its letters, and a `-db` sequence is read from its stored codes (`x_reach!` per record).
+  compares every cell of the table with the resolve and every frame of both walks). Class always, with no rule of
+  its own (since #2430; `LOSAT_X_REACH` no longer records it): a record of A, C, G and T only copies its letters on
+  either side, and a `-db` sequence is read from its stored codes. With `LOSAT_X_STATS` the run prints the records
+  resolved each way, counted once per query batch: `[X_STATS] TBXRESOLVE table= letters=`.
   Found by the gate-gap audit's `-subject` packing item (line G, 2026-10-24): with the fruit fly genome FASTA as
   `-subject`, `translate` took 2.31 s against 0.91 s for the same genome as `-db` (`LOSAT_TIMING`, 3 transcripts,
   one thread), and `resolve_ncbi4na_base` plus its caller were 15 % of the cycles. Measured on the workstation
@@ -6244,9 +6285,10 @@ Scheduling (each value computed by one thread with the original function; order 
   take units, never a loop of the flow. With `LOSAT_WASI_THREADS_DEBUG=1` each
   subject whose units ran on the pool prints a `prelim_units` stage line with
   `parallel_selected=true`; `LOSAT/tests/tblastn_oid_chunk.rs` counts them.
-- `LOSAT_X_TBXNEXT=1` (TBLASTX, speed; in the strict set since 2026-10-17, on by default; acts only
-  where the parallel subject loop runs: two or more threads and more than one subject; native builds, and the
-  threaded Wasm module (`wasm-threads`, LOSAT Web) since 2026-10-20) each thread of the pool takes the next subject from one
+- `LOSAT_X_TBXNEXT=1` (TBLASTX, speed; in the strict set since 2026-10-17, on by default; native builds, and the
+  threaded Wasm module (`wasm-threads`, LOSAT Web) since 2026-10-20; class always since #2430, not recorded by
+  `LOSAT_X_REACH`: one thread, one subject and a build without threads run the same loop with one worker, the
+  calling thread, so `=0` changes only two or more threads with more than one subject) each thread of the pool takes the next subject from one
   counter when it is free (`tblastx/x_subject_next.rs`, one broadcast job per thread), with one worker
   state per thread made when it takes its first subject. Without it the loop gives rayon the subject indices
   as one indexed range (`for_each_init`), which rayon cuts into pieces before the search, so the long
@@ -7833,9 +7875,11 @@ Scheduling (each value computed by one thread with the original function; order 
   being copied out of one chain per cell. The chain builder holds every chain, and
   the arena blocks the chains left when they doubled (LUTARENA), until the table is complete (NCBI
   frees each chain as it copies it); with `-threshold +inf` (NCBI's INT_MIN: every word) all chains
-  grow in step and the dead blocks are never reused. Diagnostics mode keeps the chain builder.
-  `LOSAT/tests/tblastx_ref_lut.rs` compares reports with and without the switch (the reach file shows the
-  in-place build); a unit test of `x_lut_direct.rs` compares the table with the chain builder's field by field.
+  grow in step and the dead blocks are never reused. Diagnostics mode keeps the chain builder; every other full
+  table is built in place (class always since #2430, not recorded by `LOSAT_X_REACH`).
+  `LOSAT/tests/tblastx_ref_lut.rs` compares reports with and without the switch; a unit test of `x_lut_direct.rs`
+  compares the table with the chain builder's field by field and checks that the
+  direct builder declines none of three matrices at word sizes 2 to 4.
   Another matrix than BLOSUM62 or another word size than 3 (item X2e of line RG, 2026-11-14; before, those tables
   always took the chain builder): TBLASTN's builders without chains (`backbone.rs` `x_table_without_chains`: the lean
   build, no neighbour memo kept after it, and for `-word_size 4` the joint builder of 32-bit indices, one task).

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "e6bxq",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/e6bxq.faa",
+  "number-of-letters": 133,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-04T13:18:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49563,
+  "bytes-to-cache": 239,
+  "files": [
+    "e6bxq.pdb",
+    "e6bxq.phr",
+    "e6bxq.pin",
+    "e6bxq.pog",
+    "e6bxq.pos",
+    "e6bxq.pot",
+    "e6bxq.psq",
+    "e6bxq.ptf",
+    "e6bxq.pto"
+  ]
+}

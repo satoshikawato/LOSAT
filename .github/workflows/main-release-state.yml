@@ -1,0 +1,77 @@
+name: Main and release state
+
+# Two states that no pull request's checks can show, because they are about branches, tags and time
+# (SWEBOK audit of 2026-12-22, areas 6, 8, 10 and 12; line SW, stage SW13):
+#
+#  - job `main is in dev`: a change that went to `main` first and that `dev` does not have a day later
+#    (CONTRIBUTING.md, "Changes that go to `main` first"; scripts/check_main_in_dev.py). The error
+#    lines name each pull request and its branch, so that the line that merged it is known;
+#  - job `release texts agree with the tag`: `main`'s texts against the newest published release, and
+#    every tag `v*` annotated (RELEASE.md, "Release checklist"; scripts/check_release_texts.py).
+#
+# It runs daily from main (GitHub starts schedules only there) and by hand, which is the last step of
+# a release. On a pull request it runs the scripts' tests only: the state of main is not the pull
+# request's. Not in dev-head.yml: a red run there says that dev's own checks failed.
+on:
+  schedule:
+    - cron: '23 20 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/check_main_in_dev.py'
+      - 'scripts/check_release_texts.py'
+      - 'LOSAT/tests/test_check_main_in_dev.py'
+      - 'LOSAT/tests/test_check_release_texts.py'
+      - '.github/workflows/main-release-state.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tool-tests:
+    name: checker tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_main_in_dev.py'
+      - run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_release_texts.py'
+
+  main-in-dev:
+    name: main is in dev
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Changes of main that dev does not have
+        # The whole history of both branches, its commits only (11 MB).
+        run: |
+          set -euo pipefail
+          branches="$RUNNER_TEMP/branches"
+          git init --quiet --bare "$branches"
+          git -C "$branches" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -C "$branches" fetch --quiet --no-tags --filter=tree:0 origin \
+            '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/dev:refs/remotes/origin/dev'
+          python3 -I scripts/check_main_in_dev.py --root "$branches"
+
+  release-texts:
+    name: release texts agree with the tag
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Texts of main and the tags
+        # The history of main and the tags without file contents: on main the checkout has the files.
+        run: |
+          set -euo pipefail
+          git fetch --quiet --unshallow --filter=blob:none origin \
+            '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*'
+          python3 -I scripts/check_release_texts.py --repository "$GITHUB_REPOSITORY"

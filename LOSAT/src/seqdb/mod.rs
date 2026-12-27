@@ -724,7 +724,7 @@ const fn memory_file_site(line: u32, function: &'static str) -> ThrowSite {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5735-5756
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
 // `CMemoryFileMap`'s constructor throws before it opens the file when `GetFileSize()` is below 0:
 // `CFile::GetLength` is -1 when `stat` fails (a missing path, the empty name) and for an entry

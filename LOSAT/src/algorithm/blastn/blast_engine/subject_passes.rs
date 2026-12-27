@@ -447,7 +447,7 @@ impl SubjectPasses<'_> {
         let excluded = match stage.excluded.as_ref() {
             Some(excluded) => excluded
                 .excludes(ordinal)
-                .map_err(|error| database::fetch_refusal(stage.database, (ordinal, error))),
+                .map_err(|error| database::fetch_refusal(stage.database, (ordinal, error), true)),
             None => Ok(false),
         };
         let finished = excluded.and_then(|excluded| {
@@ -569,8 +569,10 @@ impl SubjectPasses<'_> {
         sink: &mut M,
     ) -> Result<()> {
         // What the preliminary search of every subject and chunk of the batch reads besides
-        // `PrelimBatch`: its lookup tables (`ScanBatch`), built once for the pass.
-        let scan = ScanBatch::new(self.prelim_batch, lookup_tables);
+        // `PrelimBatch`: its lookup tables (`ScanBatch`) and the bound of its seeds, built once for
+        // the pass.
+        let seed_bound = ScanBatch::seed_bound_of(self.prelim_batch, lookup_tables);
+        let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
                 self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
@@ -783,7 +785,7 @@ impl SubjectPasses<'_> {
                     if let Some(excluded) = database::fetch_excluded(database) {
                         let fetched = excluded
                             .retain(&mut listed, |(ordinal, _)| Some(*ordinal))
-                            .map_err(|failed| database::fetch_refusal(database, failed))?;
+                            .map_err(|failed| database::fetch_refusal(database, failed, false))?;
                         // The traceback fetches every listed sequence (its first read of a
                         // UTF8String header: `FetchedUtf8::traceback_first`).
                         if let Some(ordinal) =

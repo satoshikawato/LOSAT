@@ -95,6 +95,8 @@ gh attestation verify LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz --repo satoshi
 
 Requires [Rust](https://rustup.rs/) (Rust 1.92 or later; repository pins `1.92.0`) and the linker that Rust uses: `cc` of GCC or Clang on Linux (Debian and Ubuntu: `sudo apt install build-essential`), the Xcode command line tools on macOS (`xcode-select --install`), or [Visual Studio's C++ build tools](https://rust-lang.github.io/rustup/installation/windows-msvc.html) on Windows. LOSAT itself has no C or C++ code to compile.
 
+Avoid Rust 1.97.0 as a precaution: `cargo install --locked losat` accepts it, but 1.97.0 has a [compiler bug](https://github.com/rust-lang/rust/issues/159035) that makes some comparisons of nested optional values give the wrong answer (fixed in 1.97.1). Run `rustc --version` first; if it shows 1.97.0, run `rustup update stable` to install the newest Rust (Rust 1.92 to 1.96 and 1.97.1 or later do not have the bug).
+
 From crates.io (`--locked` uses the release build's dependency versions; without it Cargo picks the newest compatible ones; installs to `~/.cargo/bin`):
 
 ```bash

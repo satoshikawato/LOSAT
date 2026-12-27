@@ -137,7 +137,6 @@ batch-driver	LOSAT/src/algorithm/blastx/native.rs	loop	3	3
 batch-driver	LOSAT/src/algorithm/blastx/native.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/native.rs	reader	4	4	
 batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3	
-batch-driver	LOSAT/src/algorithm/blastx/native/batch_views.rs	reader	1	0	feature/rg-kb7d: BLASTX reads the query file again for the earlier records of repeated ids under -parse_deflines (EarlierRecords::read_again)
 batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	

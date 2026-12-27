@@ -419,11 +419,11 @@ impl<R: Read> RecordsAgain<R> {
     }
 
     /// Whether the input records `inputs` (ascending) all lie after those read so far.
-    pub(crate) fn reaches(&self, inputs: &[usize]) -> bool {
+    pub(crate) fn all_ahead(&self, inputs: &[usize]) -> bool {
         inputs.first().is_none_or(|&first| first >= self.read)
     }
 
-    /// The input records `inputs` (ascending, `reaches`), each whole, as a repeat reads it
+    /// The input records `inputs` (ascending, `all_ahead`), each whole, as a repeat reads it
     /// (`HeldRecord::of`, `around`), with its number; one that the input does not hold (any more), or
     /// that a reader error comes before, is left out.
     pub(crate) fn records(
@@ -434,28 +434,18 @@ impl<R: Read> RecordsAgain<R> {
     ) -> Vec<(usize, HeldRecord)> {
         let Self { stream, read } = self;
         let mut records = Vec::with_capacity(inputs.len());
-        // Batches of one record, so that the reading stops right after the last record asked, with an
-        // error of its own that is dropped, as the reader's. No range: every record is read whole.
-        let _ = stream.read_batches(
-            lowercase,
-            1,
-            None,
-            &mut |batch| {
-                for record in batch {
-                    if inputs.binary_search(read).is_ok() {
-                        records.push((*read, HeldRecord::of(record, around)));
-                    }
-                    *read += 1;
-                }
-                if records.len() == inputs.len() {
-                    anyhow::bail!("the records are read");
-                }
-                Ok(())
-            },
-            &mut |_| Ok(()),
-            // The input is read again after the read of the search: nothing waits.
-            &mut no_wait,
-        );
+        // The input is read again after the read of the search: nothing waits, and its messages are
+        // written already. The reading stops right after the last record asked.
+        while records.len() < inputs.len() && !stream.source.end() {
+            let next = next_record(&mut stream.source, lowercase, &mut |_| Ok(()));
+            let Ok(Some(record)) = next else {
+                break;
+            };
+            if inputs.binary_search(read).is_ok() {
+                records.push((*read, HeldRecord::of(&record, around)));
+            }
+            *read += 1;
+        }
         records
     }
 }

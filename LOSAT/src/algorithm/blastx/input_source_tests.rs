@@ -889,7 +889,7 @@ fn records_asked_in_order_read_the_input_once_more() {
     });
     for first in (0..RECORDS).step_by(10) {
         let asked = [first, first + 3];
-        assert!(again.reaches(&asked));
+        assert!(again.all_ahead(&asked));
         let records = again.records(&asked, false, false);
         let read: Vec<usize> = records.iter().map(|&(input, _)| input).collect();
         assert_eq!(read, asked);
@@ -898,7 +898,7 @@ fn records_asked_in_order_read_the_input_once_more() {
             assert_eq!(record.whole_letters(), letters(*input).as_bytes());
         }
         // What was read is not read again: the caller starts at the input's start for it.
-        assert!(!again.reaches(&[first + 3, RECORDS]));
+        assert!(!again.all_ahead(&[first + 3, RECORDS]));
     }
     assert!(
         bytes.get() <= data.len(),

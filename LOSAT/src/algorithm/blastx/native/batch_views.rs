@@ -522,7 +522,7 @@ fn reread_query_records(
     inputs: &[usize],
     around: usize,
 ) -> Result<Vec<(usize, HeldRecord)>> {
-    let mut again = match reading.take().filter(|again| again.reaches(inputs)) {
+    let mut again = match reading.take().filter(|again| again.all_ahead(inputs)) {
         Some(again) => again,
         None => {
             let program = settings.program.upper;

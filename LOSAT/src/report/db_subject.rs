@@ -13177,8 +13177,9 @@ impl HitLoads {
     /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
     /// call's reports are of one batch's scope (the scope finds the subject in every report of it
     /// that shows it, or in none: the walk records no throw for a found subject). The writers read
-    /// `thrown_in`. Every table row asks this: a run without a load that throws makes the one test
-    /// here, in the caller.
+    /// `thrown_in`, but the default rows of BLASTN, TBLASTX, TBLASTN and BLASTX and
+    /// `blast_xml::HitNames::of`, which read this. Every table row asks this: a run without a
+    /// load that throws makes the one test here, in the caller.
     #[inline]
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         if self.throws.is_empty() {
@@ -13204,9 +13205,10 @@ impl HitLoads {
     /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]), which is never a throw where
     /// the call's answer is none: that is asked first, and the finds are searched only for a throw
     /// (line DBID dlz-thr-f0 fix 3: a check of a subject that throws in no report, as every check
-    /// of a run where none throws, does what the call's answer alone does; the writers of BLASTP's
-    /// pairwise reports ask the call's answer before they read a group's query,
-    /// `report::pairwise::group_thrown_load`).
+    /// of a run where none throws, does what the call's answer alone does; the headings and the
+    /// ends of the alignments of every program's pairwise reports ask the call's answer before
+    /// they read a group's query, `report::pairwise::group_thrown_load`, and the description
+    /// tables of BLASTN, TBLASTX and TBLASTN read it first, once a table).
     #[inline]
     pub fn thrown_in(
         &self,

@@ -3943,12 +3943,10 @@ impl BatchPrefetch {
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
     /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while no TBLASTN report
-    /// finds a subject (its call spans the query batches): `report::pairwise`'s
-    /// `TblastnSections::thrown` and `write_blastn_description_table` (with BLASTN's and
-    /// TBLASTX's), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
-    /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
-    /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
-    /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is whichever of line RG-KB's X7-3 PR-D (which
+    /// finds a subject (its call spans the query batches): `TblastnDatabase::open_for_rows` and
+    /// `subject_read_texts`, `tblastn::stage_e_report`'s default rows and `stopped_subject`,
+    /// `common::tabular::TabularSubjects::stopped_subject` (with BLASTN's and TBLASTX's) and
+    /// `blast_xml::HitNames::of`. Its owner is whichever of line RG-KB's X7-3 PR-D (which
     /// produces these programs' finds) and line DBID's dlz-thr-f0 reaches dev second: it passes
     /// the finds here, to `CallReads::found` and to [`PrefetchQueries::finding`], moves TBLASTN's
     /// readers to the report's answer, with outfmt 18 rows and the rows `db.thr.tblastn.*`

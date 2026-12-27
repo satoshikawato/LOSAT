@@ -4247,8 +4247,8 @@ impl ScopeWalk {
 
     /// The prefetch of a batch whose reported subjects are `subjects` (key and parsed record, in
     /// any order): each Seq-align id resolved once, in NCBI's pass order ([`pass_places`]: in
-    /// `CSeq_id_Handle`'s order, [`IdKeys`], within each piece of a pass of more than 200 ids), by
-    /// the cache, then the loader with the registrations of the ids before it, then the lookup
+    /// `CSeq_id_Handle`'s order, `mask_handle_order`, within each piece of a pass of more than 200
+    /// ids), by the cache, then the loader with the registrations of the ids before it, then the lookup
     /// ([`ScopeWalk`]); where two different handles have the same place in that order and the
     /// order decides what one of them gives (another's blob registers its handle),
     /// `ShownBy::Order`. The answers by key, as [`ScopeWalk::load`] gives them; the reports find

@@ -3536,6 +3536,7 @@ fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> Lo
         section,
         domain,
         ordinal,
+        served: true,
         prefetched,
         batch_load: prefetched,
         pssm_read: false,

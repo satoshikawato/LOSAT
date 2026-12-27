@@ -2795,6 +2795,10 @@ enum CaughtLoad {
     /// the walk of `-db`'s loads (`report::db_subject::ScopeWalk`) shows a `-db` sequence that an
     /// earlier load of `-db`'s registers for the id, the subject's own too.
     DomainAlone,
+    /// Another sequence of `-db` alone: no failed load, but a domain section's subject that `-db`'s
+    /// loader serves by its lookup, in whose place NCBI shows such a sequence once a main report's
+    /// load, which the section's walk does not know, has registered the id for it.
+    MainServed,
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
@@ -2918,6 +2922,9 @@ pub(super) struct LoaderAsk {
     domain: bool,
     /// The answering sequence's ordinal id in its database.
     ordinal: u32,
+    /// Whether a sequence answered; else `ordinal` is the subject's own, which no loader gives for
+    /// the id, so that a sequence loaded for another id shows in its place and none in its.
+    served: bool,
     /// For a main report's ask: whether the batch's prefetch makes it (the subjects of the
     /// reports, and psiblast's further prefetched ones; not the PSSMs' later reads).
     prefetched: bool,
@@ -2940,7 +2947,8 @@ pub(super) struct LoaderAsk {
 /// An id of an ask in `LoaderAnswers`: the ask, its batch, whether it comes before the batch's
 /// asks of the other kind of call, whether the id is another id of the domain Bioseq that
 /// answered the ask rather than the Seq-align id that it asked for, and how NCBI asks it in its
-/// batch's scope and whether in the next batch's (`AskEntry::scopes`).
+/// batch's scope and whether in the next batch's (`AskEntry::scopes`). For an ask that `-db`
+/// answers for a domain section, the other ids are all those of the sequence that its loader loads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AskEntry {
     ask: LoaderAsk,
@@ -3068,7 +3076,7 @@ impl AskEntry {
     /// before the first query's round 2 asks for its subject `pdb|2XYZ|B`, which the domain
     /// database answers, and round 3's PSSM reads the `-db` sequence's letters).
     fn shows_load_of(self, load: AskEntry) -> bool {
-        !self.held && self.in_batch == InBatch::Shown && !self.before(load)
+        load.ask.served && !self.held && self.in_batch == InBatch::Shown && !self.before(load)
     }
 }
 
@@ -3082,6 +3090,9 @@ impl LoaderAsk {
     /// The answering sequence, in the words of LOSAT's refusals: `domain` is the domain
     /// database, `main` `-db`.
     fn sequence(self, (domain, main): (&BlastpDatabase, &BlastpDatabase)) -> String {
+        if !self.served {
+            return "no sequence".to_owned();
+        }
         match self.domain {
             true => format!(
                 "the domain database's sequence {}",
@@ -3176,7 +3187,8 @@ impl LoaderAnswers {
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
-    /// the other ids `held` of the Bioseq that its loader builds, and returns the first of them
+    /// the other ids `held` of the Bioseq that its loader builds (where `-db`'s does for a domain
+    /// section, those of the sequence that it loads), and returns the first of them
     /// with an earlier ask of its handle that NCBI's scope joins to it (`joins`), with whether one of
     /// the two is another id of a domain Bioseq (`held`). An id without a
     /// handle of its own (a `giim` id, a Textseq-id with neither accession nor name) joins no
@@ -3240,8 +3252,11 @@ impl LoaderAnswers {
     fn entry(&self, ask: LoaderAsk, held: bool) -> AskEntry {
         let deferred = ask.last_report && self.last_report != LastReport::InBatch;
         let shown = !deferred || self.last_report == LastReport::Both || ask.pssm_read;
+        // The other ids of an ask are those of a sequence that a loader has loaded for it, also
+        // where the scope does not get that sequence for the asked id.
+        let served = ask.served || held;
         AskEntry {
-            ask,
+            ask: LoaderAsk { served, ..ask },
             batch: self.batch,
             early: match ask.section {
                 true => self.sections_first,
@@ -3291,7 +3306,10 @@ impl LoaderAnswers {
     /// the domain database does not answer. Another id of a domain Bioseq joins an id that a
     /// report asks after its load, or where that order is not known, there or in a later batch
     /// (its data source keeps it); two such ids are asked for by neither ask. Two asks join where
-    /// they do in one of the scopes that NCBI asks each in (`AskEntry::scopes`).
+    /// they do in one of the scopes that NCBI asks each in (`AskEntry::scopes`). Another id of a
+    /// sequence that `-db`'s loader loads for a domain section's hit (`section_shown`) joins an id
+    /// asked for after that load alike, but where the domain database answers the ask; an ask that
+    /// no sequence answers (`LoaderAsk::served`) loads none that another could show.
     fn joins(&self, earlier: AskEntry, later: AskEntry) -> bool {
         earlier
             .scopes()
@@ -3301,7 +3319,7 @@ impl LoaderAnswers {
     /// `joins` for the asks `earlier` and `later` in the scopes of their batches.
     fn joins_in(&self, earlier: AskEntry, later: AskEntry) -> bool {
         let (x, y) = (earlier.ask, later.ask);
-        if (x.domain, x.ordinal) == (y.domain, y.ordinal)
+        if (x.domain, x.ordinal, x.served) == (y.domain, y.ordinal, y.served)
             || (x.section == y.section && x.own() && y.own())
         {
             return false;
@@ -3312,8 +3330,11 @@ impl LoaderAnswers {
                     true => (x, y),
                     false => (y, x),
                 };
-                first.domain || !second.domain
+                first.served && (first.domain || !second.domain)
             }
+            // The scope asks `-db`'s data source only where the domain's does not answer.
+            (true, false) if y.domain && !x.domain => false,
+            (false, true) if x.domain && !y.domain => false,
             _ => later.shows_load_of(earlier) || earlier.shows_load_of(later),
         }
     }
@@ -3853,6 +3874,7 @@ impl ListedTitles<'_> {
             (domain, main),
             loads,
             |answer| {
+                let mut served = true;
                 let ordinal = match answer.served {
                     Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
                     Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
@@ -3882,6 +3904,7 @@ impl ListedTitles<'_> {
                                 None
                             }
                         });
+                        served = unloaded.is_none();
                         if let Some((hit, load)) = unloaded {
                             self.refuse_held_catch(
                                 answers.holder_reads(hit, prefetch_runs),
@@ -3897,6 +3920,7 @@ impl ListedTitles<'_> {
                     section: false,
                     domain: answer.served.is_some(),
                     ordinal,
+                    served,
                     prefetched: batch_prefetches && !answer.read_after,
                     batch_load: prefetch_runs || answer.pssm_read,
                     pssm_read: answer.pssm_read,
@@ -4338,6 +4362,7 @@ impl ListedTitles<'_> {
                     section: true,
                     domain: true,
                     ordinal: served,
+                    served: true,
                     prefetched: false,
                     batch_load,
                     pssm_read: false,
@@ -4390,24 +4415,45 @@ impl ListedTitles<'_> {
             let id = subject.alignment_id();
             // A subject with parsed Seq-ids: never a sequence without them (`loader_shown`). The
             // loads of `-db`'s loader are not the domain loader's.
-            match self.loader_shown(
+            let mut main_loads = Vec::new();
+            let served = self.loader_shown(
                 loader,
                 (rank, Some(subject), id),
                 &refuse,
                 &mut faults,
-                None,
-            )? {
+                Some(&mut main_loads),
+            )?;
+            // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+            // The load registers every id of the sequence (`RegisterIds`), which `-db`'s loader
+            // then gives for a `-db` subject of such an id, whatever its lookup gives: the main
+            // reports' walk knows no load of a domain section. Where nothing of the run shows what
+            // a load of a `-db` subject gives, no id but the asked one counts.
+            if let Some(&oid) = main_loads.first() {
+                let ordinal = main.seqdb().ordinal_of(oid);
+                let set = (main.seqdb().defline_set(ordinal))
+                    .map_err(|error| shared::database_error(error, self.program))?;
+                let ask = LoaderAsk {
+                    section: true,
+                    domain: false,
+                    ordinal,
+                    served: matches!(served, Some(LoaderShown::Bioseq(_))),
+                    prefetched: false,
+                    batch_load,
+                    pssm_read: false,
+                    last_report,
+                };
+                let reads = answers.holder_reads(UnloadedHit::MainMissing, batch_load);
+                let held = set.ids().filter(|_| reads.is_some());
+                self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
+            }
+            match served {
                 Some(LoaderShown::Bioseq(bioseq)) => {
-                    let ask = LoaderAsk {
-                        section: true,
-                        domain: false,
-                        ordinal: bioseq.ordinal(),
-                        prefetched: false,
-                        batch_load,
-                        pssm_read: false,
-                        last_report,
-                    };
-                    self.joined_ask(&mut answers, (rank, (id, []), ask), (domain, main))?;
+                    self.refuse_held_catch(
+                        reads,
+                        (rank, id),
+                        (domain, main),
+                        CaughtLoad::MainServed,
+                    )?;
                     shown.push((rank, bioseq));
                 }
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
@@ -4456,7 +4502,7 @@ impl ListedTitles<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
     /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as a load of its
     /// Seq-align id `id` that gives no sequence (`domain_shown`, `section_shown`; `load`, which one:
-    /// `CaughtLoad`), where another sequence of the domain database `domain` or of `-db` (`main`)
+    /// `CaughtLoad`; or, `MainServed`, by a load that gives it `-db`'s own), where another sequence of the domain database `domain` or of `-db` (`main`)
     /// holds the id: each load registers every id of its sequence for the whole run, which the
     /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
     /// it. Only the holders that the run's reads of the subject's id can meet count (`reads`:
@@ -4476,19 +4522,24 @@ impl ListedTitles<'_> {
         use crate::report::query_bioseq::{
             ScopeLookups, Served, Unsure, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
         };
-        let Some(loads) = reads else {
-            return Ok(());
+        let loads = match (reads, load) {
+            (None, _) => return Ok(()),
+            // The sequence that `-db`'s lookup gives is the one shown: no other holder.
+            (Some(LoaderLoads::AnyOfRun), CaughtLoad::MainServed) => LoaderLoads::OtherBatches,
+            (Some(loads), _) => loads,
         };
         let of_domain = (
             DOMAIN_DATABASE_SEQUENCE,
             "the domain database (-rpsdb)",
             (domain, main),
         );
-        let of_main = match load {
-            CaughtLoad::Reported => Some((DATABASE_SEQUENCE, "-db", (main, domain))),
-            CaughtLoad::DomainAlone => None,
+        let of_main = (DATABASE_SEQUENCE, "-db", (main, domain));
+        let (of_domain, of_main) = match load {
+            CaughtLoad::Reported => (Some(of_domain), Some(of_main)),
+            CaughtLoad::DomainAlone => (Some(of_domain), None),
+            CaughtLoad::MainServed => (None, Some(of_main)),
         };
-        for (sequence, place, (database, other)) in std::iter::once(of_domain).chain(of_main) {
+        for (sequence, place, (database, other)) in of_domain.into_iter().chain(of_main) {
             let lookups = ScopeLookups::of(database.seqdb());
             let (served, _) = lookups
                 .database(sequence, Some(other.seqdb()))
@@ -4631,6 +4682,12 @@ impl ListedTitles<'_> {
                  -outfmt 5, else the domain database's sequence where it answered the earlier \
                  ask, and -db's where it answered the earlier ask and the domain database does \
                  not answer the later one"
+            }
+            // Two asks that `-db` answers, or none does: the other id is of a `-db` sequence.
+            true if !ask.domain && !earlier.domain => {
+                "the -db sequence that the load of a domain hit's Seq-align id gives, which holds \
+                 the id too, where the id is asked for after that load; LOSAT refuses also where \
+                 that order is not known"
             }
             true => {
                 "the domain sequence that holds the id besides its Seq-align id where the id is \

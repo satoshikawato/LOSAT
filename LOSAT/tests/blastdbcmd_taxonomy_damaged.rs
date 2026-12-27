@@ -508,6 +508,12 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     // changes nothing (review 3)
     ("w_pt_page", Ncbi::Intact),
     ("t_prow_page", Ncbi::T2),
+    // `taxid REAL`, `parent` the rowid, and a taxid of 2^53 + 1, which the query reads as the real
+    // 2^53 and seeks so (review 4 of #2346, 2026-12-27; `root0`: an index of NCBI's form at root 0)
+    ("t_real_row", Ncbi::T2),
+    ("t_real_root0", Ncbi::T2),
+    // the same for `parent REAL` in the key's rows read whole (`WITHOUT ROWID`, key `taxid`)
+    ("w_real_scan", Ncbi::T2),
     // `foo2` with 9606 under 9605 and 7776, 7955 under 7954 and 7776: a taxid met twice is no
     // cycle (T44)
     ("w_foo2_diamond", Ncbi::Intact),

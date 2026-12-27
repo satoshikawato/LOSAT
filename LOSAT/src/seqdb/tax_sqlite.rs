@@ -5266,7 +5266,8 @@ enum Plan {
     // side; the seek of an index, only the key it seeks)
     /// A table `TaxidInfo` made `WITHOUT ROWID`, or an index that holds both columns of it, at this
     /// root page, that the query reads whole for each taxid: [`Plan::Table`], but for a text in a
-    /// numeric column `parent` that reads as a number, which equals that number here.
+    /// numeric column `parent` that reads as a number, which equals that number here, and for an
+    /// integer in a `REAL` column `parent`, which is read as a real.
     Scan(i32),
     /// The primary key of a table made `WITHOUT ROWID` that starts with `parent`
     /// ([`KeyHead::Parent`]), at this root page, sought by each taxid.
@@ -6778,22 +6779,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if let Some(pl) = self.seek_rowid(root, x)? {
             let default = self.key_cols.taxid_default.as_ref();
             let (taxid, _) = self.full_value(&mut self.row(pl)?, self.layout.taxid, default, x)?;
-            let key = taxid.clone().and_then(|v| self.rowid_key(v));
-            out.push(Child {
-                key: key.map(SeekKey::Int),
-                ..self.taxid_child(taxid)
-            });
+            out.push(self.row_taxid_child(taxid));
         }
         Ok(())
     }
 
     // SQLite 3.26.0: src/vdbe.c:4318-4334 (OP_SeekRowid), src/vdbemem.c:611-634
     // (sqlite3VdbeIntegerAffinity: no real of -2^63 becomes an integer)
-    /// The rowid that the seek of a row takes a `taxid` for, if any: an integer, or a text or a
-    /// real of an integer value, but no real of -2^63.
+    /// The rowid that the seek of a row takes the value `v` for, if any: an integer, or a text or
+    /// a real of an integer value, but no real of -2^63.
     fn rowid_key(&self, v: Value) -> Option<i64> {
         let int = match &v {
-            Value::Int(_) => self.key_cols.taxid_aff != Aff::Real,
+            Value::Int(_) => true,
             Value::Text(z) => atoi64(&narrow(z, self.enc).0).1 == 0,
             _ => false,
         };
@@ -6808,14 +6805,29 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // becomes a real)
     /// What the query makes of the value `taxid` of an index entry.
     fn taxid_child(&self, taxid: Option<Value>) -> Child {
-        let (cols, enc) = (&self.key_cols, self.enc);
+        self.child_by(taxid, |v| {
+            Some(seek_key(v, self.key_cols.parent_aff, self.enc))
+        })
+    }
+
+    /// What the query that seeks rows by their rowid makes of a row's `taxid`.
+    fn row_taxid_child(&self, taxid: Option<Value>) -> Child {
+        self.child_by(taxid, |v| self.rowid_key(v).map(SeekKey::Int))
+    }
+
+    /// The child of the value `taxid` as the query reads it, `key` its key.
+    fn child_by(&self, taxid: Option<Value>, key: impl Fn(Value) -> Option<SeekKey>) -> Child {
         let taxid = match taxid {
-            Some(Value::Int(i)) if cols.taxid_aff == Aff::Real => Some(Value::Real(i as f64)),
+            Some(Value::Int(i)) if self.key_cols.taxid_aff == Aff::Real => {
+                Some(Value::Real(i as f64))
+            }
             taxid => taxid,
         };
-        let out = taxid.as_ref().map_or(0, |v| column_int(v, enc));
-        let key = taxid.map(|v| seek_key(v, cols.parent_aff, enc));
-        Child { key, out }
+        let out = taxid.as_ref().map_or(0, |v| column_int(v, self.enc));
+        Child {
+            key: taxid.and_then(key),
+            out,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
@@ -6844,8 +6856,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 self.full_value(&mut row, layout.taxid, cols.taxid_default.as_ref(), at)?;
             let default = Dflt::of(cols.parent_default.as_ref());
             self.int_key(&mut row, layout.parent, default, at)?;
-            out.push(taxid.as_ref().map_or(0, |v| column_int(v, self.enc)));
-            let Some(next) = taxid.and_then(|v| self.rowid_key(v)) else {
+            let child = self.row_taxid_child(taxid);
+            out.push(child.out);
+            let Some(SeekKey::Int(next)) = child.key else {
                 break;
             };
             if !seen.insert(next) {
@@ -6972,10 +6985,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// ([`Plan::Table`]), made at the first query; a walk that fails is made again at the next.
     /// The record of a row over [`MAX_LENGTH`] fails the walk ([`TOO_BIG`]) unless it fits the
     /// buffer an earlier record left ([`RecordRegister`]); then the query that reads its entry
-    /// fails ([`AutoIndex::children`]). An entry holds `parent` as the record holds it and the
-    /// taxid as the query reads it ([`Child`]): an integer of a `REAL` column `taxid` as a real
-    /// (`OP_RealAffinity`), its key under the affinity of `parent` ([`seek_key`]) and its result
-    /// ([`column_int`]).
+    /// fails ([`AutoIndex::children`]). An entry holds `parent` as the record holds it (for `scan`,
+    /// as the query reads it) and the taxid as the query reads it ([`Child`]): an integer of a
+    /// `REAL` column `taxid` as a real (`OP_RealAffinity`), its key under the affinity of `parent`
+    /// ([`seek_key`]) and its result ([`column_int`]).
     /// The rows of a table made `WITHOUT ROWID` are the entries of its index b-tree
     /// ([`Self::walk_index`]); no record is written of them, and `taxid` is read of the rows of
     /// the parent sought alone. `scan` for [`Plan::Scan`].
@@ -7048,10 +7061,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             record.push(int_serial(rowid));
             let over =
                 layout.key.is_none() && register.make(record_size(record.iter().copied()))?;
-            // a NULL parent equals no key
-            let parent = parent.map(|v| match scan {
-                true => seek_key(v, cols.parent_aff, enc),
-                false => v.key(),
+            // a NULL parent equals no key; `scan` reads `parent` from the row (OP_RealAffinity)
+            let parent = parent.map(|v| match (scan, v) {
+                (true, Value::Int(i)) if cols.parent_aff == Aff::Real => {
+                    Value::Real(i as f64).key()
+                }
+                (true, v) => seek_key(v, cols.parent_aff, enc),
+                (false, v) => v.key(),
             });
             let Some(parent) = parent else {
                 return Ok(());

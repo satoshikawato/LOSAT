@@ -3040,6 +3040,31 @@ fn the_seek_of_a_row_takes_no_real_of_the_least_integer() {
     }
 }
 
+/// An integer of a `REAL` column is read as a real (`OP_RealAffinity`) where the query seeks rows by
+/// their rowid (`taxid`) and where it reads the rows whole (`parent`): 2^53 + 1 is 2^53, whose low 32
+/// bits are 0 (files written by SQLite 3.26.0).
+#[test]
+fn an_integer_of_a_real_column_is_a_real_in_every_plan() {
+    for (file, plan) in [
+        ("idx_t_real_row.sqlite3", "Row("),
+        ("idx_t_real_root0.sqlite3", "Index {"),
+        ("idx_w_real_scan.sqlite3", "Scan("),
+    ] {
+        let data = load(file);
+        let db = TaxonomySqlite::open(&data).unwrap();
+        assert!(
+            format!("{:?}", db.plan).starts_with(plan),
+            "{file}: {:?}",
+            db.plan
+        );
+        assert_eq!(
+            sorted_descendants(&data, 7742).unwrap(),
+            [0, 9606],
+            "{file}"
+        );
+    }
+}
+
 /// SQLite's automatic index of a wide `TaxidInfo` holds every column from the 64th on
 /// (src/where.c:800-815), with the defaults of the statement, and takes the `INTEGER PRIMARY KEY`
 /// among them for the rowid (src/expr.c:3229-3241): a primary key of one column whose declared

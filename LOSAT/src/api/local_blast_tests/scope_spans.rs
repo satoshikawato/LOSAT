@@ -1444,7 +1444,7 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
 // of one search. `tfn` has two volumes, and each TBLASTN query has records in both. The
 // `-db_soft_mask` changes no record here but the case of the subject's row, which shows the masked
 // letters in lower case as outfmt 0 does; every other option changes the letters or numbers
-// (`acts`).
+// (`acts`). At 1 and 2 threads: each batch has a pool of its own.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
 #[test]
 fn the_batches_of_a_call_read_one_restricted_database() {
@@ -1527,6 +1527,22 @@ fn the_batches_of_a_call_read_one_restricted_database() {
             true,
         ),
         (
+            Program::Blastx,
+            tfp,
+            &nucleotides,
+            none,
+            ["-seqidlist", of_tfp.as_str()],
+            true,
+        ),
+        (
+            Program::Tblastx,
+            tfn,
+            &nucleotides,
+            none,
+            ["-seqidlist", of_tfn.as_str()],
+            true,
+        ),
+        (
             Program::Blastn,
             edge,
             &masked,
@@ -1546,6 +1562,12 @@ fn the_batches_of_a_call_read_one_restricted_database() {
     for (program, db, queries, others, restriction, acts) in cases {
         let options = [others, &restriction[..]].concat();
         let call = assert_batches_as_one_search(program, &options, db, queries);
+        #[cfg(feature = "parallel")]
+        {
+            let options = [&options[..], &["-num_threads", "2"]].concat();
+            let threaded = assert_batches_as_one_search(program, &options, db, queries);
+            assert_eq!(threaded.hsps, call.hsps, "{options:?}: the records");
+        }
         let context = format!("{program:?} {options:?}");
         assert!(!call.hsps.is_empty(), "{context}: records");
         let whole = validate(program, others).unwrap();

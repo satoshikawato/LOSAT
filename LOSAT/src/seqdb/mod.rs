@@ -4238,7 +4238,8 @@ impl SeqDb {
     /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
     /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
     /// files and the search's own database's are never open at the same time in the first query
-    /// batch, so the table holds the larger of their two rooms, not their sum
+    /// batch, or lie below the room where an earlier search of a held database opened them, so the
+    /// table holds the larger of their two rooms, not their sum
     /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).

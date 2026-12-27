@@ -114,6 +114,15 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     assert!(last.hsps.is_empty());
     assert_eq!(String::from_utf8_lossy(&last.diagnostics), warning);
     assert!(batches.next().is_none());
+    // The run ends in its second batch, with queries left for a third: the database closes there.
+    let mut three = two.clone();
+    three.extend([record("q3", &long), record("q4", letters[0])]);
+    let mut batches = run_batches(&search, Inputs::database(&three, &db)).unwrap();
+    batches.next().unwrap().unwrap();
+    assert!(batches.start.databases().blastp.holds_database());
+    assert_eq!(batches.next().unwrap().unwrap().query_indices, 1..4);
+    assert!(!batches.start.databases().blastp.holds_database());
+    assert!(batches.next().is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -186,7 +195,8 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
 /// The database of a call is held between its batches and closes with the last, while the caller
-/// still holds the iterator; each call's records are `run_collect`'s. At 1 and 2 threads, in a
+/// still holds the iterator; the records of the batches on `-subject` are `run_collect`'s (those on
+/// a database: `the_batches_of_a_call_read_one_restricted_database`). At 1 and 2 threads, in a
 /// child process of its own (`BATCH_SIZE=1`: a batch per query).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]

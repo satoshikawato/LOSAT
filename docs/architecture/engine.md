@@ -445,7 +445,7 @@ into the NCBI order" ("Program and target boundaries").
 - `x_with_search_pool_local` keeps one pool across a loop of query batches, and `with_run_pool`
   keeps one pool across the searches of a run (the library and the Web adapter).
 - Each batch of a `run_batches` call makes its own pool: the call returns to its caller between two
-  batches and holds only its database there.
+  batches and holds its database there, not a pool.
 - The code receives a `&SearchPool` and runs parallel work inside `pool.install(..)`, after
   checking `pool.enabled()`. Free rayon calls (`rayon::scope`, `in_place_scope`, `broadcast`,
   `spawn`) run on the pool of the calling worker; outside a worker they would start rayon's global

@@ -9886,8 +9886,8 @@ pub struct Shown {
 
 /// What one query's pairwise report (outfmt 0 to 4) reads where its batch's prefetch is off, as
 /// its writer reads it (`report::x_pairwise_par::QueryGroup::read_order`, for [`HitLoads::of_call`] and
-/// the texts of its reads): its hits in its order, each the subjects that it shows (its own
-/// first, then those of the copies of its record shown in it, each once), the hits whose
+/// the texts of its reads): its hits in its order, each the subjects that it shows (each once, in
+/// the order of its HSPs, also where a sort orders those), the hits whose
 /// description lines it shows (indices of `hits`, in the order of the lines:
 /// `x_pairwise_par::described_subjects`), and the number of its first hits whose alignments it
 /// shows (`QueryGroup::aligned`). Where its lines or alignments end the run is the run's answer

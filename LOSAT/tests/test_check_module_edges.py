@@ -125,6 +125,15 @@ class EdgeTests(TreeTestCase):
         })
         self.assertEqual(self.edges(), {"a b": (1, 1), "a c": (0, 1), "a d": (0, 1), "b d": (1, 0)})
 
+    def test_a_module_of_test_builds_only_is_open_to_every_test(self) -> None:
+        user = "#[cfg(test)]\nmod tests { use crate::help::run; }\n"
+        self.tree({"lib.rs": LIB + "#[cfg(test)]\nmod help;\n", "help.rs": "", "a.rs": user})
+        self.assertEqual(self.edges(), {})
+        self.tree({"a.rs": user + "use crate::help::run;\n"})
+        self.assertEqual(self.edges(), {"a help": (1, 0)})
+        self.tree({"lib.rs": LIB + "mod help;\n", "a.rs": user})
+        self.assertEqual(self.edges(), {"a help": (0, 1)})
+
     def test_names_that_lib_rs_gives(self) -> None:
         self.tree({
             "lib.rs": LIB + (

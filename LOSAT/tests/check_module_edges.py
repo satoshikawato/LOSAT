@@ -14,7 +14,8 @@ module B, A != B:
   A, each leaf of a `use` group and a `pub use` too; a name that lib.rs re-exports is of the module it
   comes from, and an item of lib.rs itself or of another crate is of none;
 - `include!`, `include_str!` or `include_bytes!` of a file in B's directory.
-An edge's scope is `code` when it has a site outside test code, else `test`.
+An edge's scope is `code` when it has a site outside test code, else `test`. Test code that names a
+module lib.rs declares under `#[cfg(test)]` (a helper shared by the tests) makes no edge.
 
 `LOSAT/tests/module_edges.tsv` lists the edges (`src<TAB>dst<TAB>scope`). Delete a row when its edge
 goes. A row may be added only for a module that the same pull request adds, or for the one module
@@ -92,6 +93,7 @@ class Root:
     """What the names right under `crate::` are."""
 
     modules: frozenset[str]
+    test_modules: frozenset[str]  # those of them that only test builds have
     reexports: dict[str, str]  # name -> the module it comes from
     items: frozenset[str]  # defined in lib.rs, or another crate's
 
@@ -107,7 +109,9 @@ def read_root(lib: SourceFile) -> Root:
     def top(offset: int) -> bool:
         return not lib.inline_chain(offset)
 
-    modules = frozenset(d.name for d in lib.mods + lib.inline_mods if top(d.at))
+    decls = [d for d in lib.mods + lib.inline_mods if top(d.at)]
+    modules = frozenset(d.name for d in decls)
+    test_modules = modules - {d.name for d in decls if not lib.in_test(d.at)}
     reexports: dict[str, str] = {}
     items = {m.group(1) for m in ROOT_ITEM_RE.finditer(lib.masked) if top(m.start())}
     if "self" in items:
@@ -139,7 +143,7 @@ def read_root(lib: SourceFile) -> Root:
                              "`use` of its own")
         else:
             reexports[name] = origin
-    return Root(modules, reexports, frozenset(items))
+    return Root(modules, test_modules, reexports, frozenset(items))
 
 
 def included_module(source: SourceFile, end: int, modules: frozenset[str]) -> tuple[str, ...] | None:
@@ -168,11 +172,11 @@ def scan(repository: Path) -> Graph:
         masked = source.masked
 
         def add(at: int, src: str, dst: str | None, target: tuple[str, ...]) -> None:
-            if dst == src:
+            test = ctx.test or source.in_test(at)
+            if dst == src or (test and dst in root.test_modules):
                 return
             edge = (opaque.setdefault(src, Edge(src, ROOT_NAME)) if dst is None
                     else edges.setdefault((src, dst), Edge(src, dst)))
-            test = ctx.test or source.in_test(at)
             site = Site(prefix + rel, source.line(at), target, test)
             (edge.test if test else edge.code).append(site)
 

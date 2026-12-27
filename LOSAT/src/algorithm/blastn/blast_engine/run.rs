@@ -3956,27 +3956,28 @@ impl<T> XQuerySlots<T> {
                 *count += 1;
             }
         }
-        // The hits that follow one another with one query move together: the query's slot and its
-        // reservation are looked at once per such run, not once per hit, and each hit is copied
-        // once, into its list.
+        // The hits that follow one another with one query move together: the query's slot and
+        // whether its list is made are looked at once per such run, not once per hit.
         let mut hits = hits.into_iter();
         while let Some(query) = hits.as_slice().first().map(&query_of) {
-            let len = hits
+            let Some(slot) = slots.get_mut(query as usize) else {
+                hits.next();
+                continue;
+            };
+            // Full only at the query's first run (the slot has no buffer then, and one of the
+            // query's count after it).
+            if slot.len() == slot.capacity() {
+                *slot = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
+                touched.push(query);
+            }
+            while hits
                 .as_slice()
-                .iter()
-                .take_while(|hit| query_of(hit) == query)
-                .count();
-            let run = hits.by_ref().take(len);
-            if let Some(slot) = slots.get_mut(query as usize) {
-                // Full only at the query's first run (the slot has no buffer then, and one of the
-                // query's count after it).
-                if slot.len() == slot.capacity() {
-                    *slot = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
-                    touched.push(query);
+                .first()
+                .is_some_and(|hit| query_of(hit) == query)
+            {
+                if let Some(hit) = hits.next() {
+                    slot.push(hit);
                 }
-                slot.extend(run);
-            } else {
-                run.for_each(drop);
             }
         }
         // The subject's emptied list is freed before the lists go to the hit lists.

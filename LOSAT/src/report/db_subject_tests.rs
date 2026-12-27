@@ -5421,9 +5421,10 @@ fn check_loader_ids_by_count(ids: &LoaderIds, at: &str) {
 
 // Line RG-XT item X7-2g-R3 (cost): `LoaderIds` answers by the 1,000th latest use of each order and
 // the running count of the handles that are gone what a count of every handle answers, and drops
-// handles at the same uses: none until 2,000 are held and enough of them (a quarter, at least
-// 1,000) are gone, then every one that is; at a forced drop (the batch boundary) every one. Uses
-// as a walk makes them: half of them of new handles, the rest of the 3,000 before.
+// handles at the same uses: none until more than 2,000 are held and enough of them (a quarter, at
+// least 1,000) are gone, then every one that is; at a forced drop (the batch boundary) every one.
+// Uses as a walk makes them: half of them of new handles, the rest of the 3,000 before (the two
+// bounds themselves by hand below).
 #[test]
 fn the_loaders_ids_answer_and_drop_as_a_count_of_every_handle_does() {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
@@ -5522,6 +5523,41 @@ fn the_loaders_ids_drop_the_gone_handles_once_a_thousand_are() {
     assert_eq!(ids.places.len(), 1_900);
     assert!(ids.entry(199).is_none() && ids.entry(200).is_some());
     check_loader_ids_by_count(&ids, "forced");
+}
+
+// The two bounds of a drop that is not forced, by hand: 1,000 gone among exactly 2,000 stay until
+// one more is held; 1,100 gone among 4,500, more than 1,000 but less than a quarter, stay until
+// they are one.
+#[test]
+fn the_loaders_ids_drop_past_2000_handles_and_only_where_a_quarter_is_gone() {
+    let a = DbSequence::of_unrestricted(1);
+    let b = DbSequence::of_unrestricted(2);
+    // 1,200 handles used in turn, `new` others maybe used, of which the first `used` then are.
+    let ids_of = |new: HandleKey, used: HandleKey| {
+        let mut ids = LoaderIds::default();
+        ids.register(0..1_200, a);
+        for handle in 5_000..5_000 + new {
+            ids.maybe_use(handle, Registrant::of(b));
+        }
+        ids.register(5_000..5_000 + used, b);
+        ids
+    };
+    let mut ids = ids_of(800, 800);
+    assert_eq!((ids.places.len(), ids.gone), (2_000, 1_000));
+    check_loader_ids_by_count(&ids, "2,000 held");
+    ids.maybe_use(9_000, Registrant::of(b));
+    assert_eq!((ids.places.len(), ids.gone), (1_001, 0));
+    assert!(ids.entry(999).is_none() && ids.entry(1_000).is_some());
+    check_loader_ids_by_count(&ids, "2,001 held");
+    let mut ids = ids_of(3_300, 900);
+    assert_eq!((ids.places.len(), ids.gone), (4_500, 1_100));
+    check_loader_ids_by_count(&ids, "less than a quarter gone");
+    ids.register(5_900..5_924, b);
+    assert_eq!((ids.places.len(), ids.gone), (4_500, 1_124));
+    ids.register([5_924], b);
+    assert_eq!((ids.places.len(), ids.gone), (3_375, 0));
+    assert!(ids.entry(1_124).is_none() && ids.entry(1_125).is_some());
+    check_loader_ids_by_count(&ids, "a quarter gone");
 }
 
 // A walk that has the handle of a subject's Seq-align id reads the same handles, in the same order,

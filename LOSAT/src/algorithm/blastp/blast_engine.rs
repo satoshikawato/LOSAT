@@ -13114,9 +13114,10 @@ struct SetWrites {
     /// place of the set), for the recount.
     described: Vec<crate::report::pairwise::FoundRecord>,
     /// The set's own hit lists and engine counts, recounted on its letters; `None` while they are
-    /// the call's (`SetWrites::lists`): no set's letters differ from the subjects' own
-    /// (`report_prep::HeldLetters::reads_other_letters`), as in a self-search of several query
-    /// batches, whose found queries are the sequences' own records.
+    /// the call's (`SetWrites::lists`): neither this set's letters nor the first set's differ from
+    /// the subjects' own (`report_prep::HeldLetters::reads_other_letters`), whatever another later
+    /// set's do, as in a self-search of several query batches, whose found queries are the
+    /// sequences' own records.
     lists: Option<(Vec<Option<BlastpHitList>>, super::seqalign::EngineCounts)>,
     /// PHI-BLAST's occurrence lists, which `phi_hooks::PhiCall::push_set` keeps after the recount.
     occurrences: Option<Vec<Vec<Option<BlastpHitList>>>>,

@@ -1298,6 +1298,7 @@ impl Document {
                     if let Some(at) = taken {
                         let entry = QueryEntry::new(subject_bioseqs[at], self.head.believe);
                         entries.push(entry.at_location(kept).kept());
+                        unshown.push(QueryEntry::new(bioseq, self.head.believe));
                         continue;
                     }
                     let (located, index) = match &mut obj1_entries {
@@ -1326,6 +1327,7 @@ impl Document {
                             .is_some_and(|loc| compare(loc, id) == Sic::Yes)
                     }) {
                         entries.push(located[at].kept());
+                        unshown.push(QueryEntry::new(bioseq, self.head.believe));
                         continue;
                     }
                 }
@@ -1618,7 +1620,8 @@ impl Document {
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
-                located: inputs.seq_loc_list,
+                // A database's location is no `-subject` Bioseq's (`StaleQuery::location` neither).
+                located: inputs.seq_loc_list && inputs.database.is_none(),
                 numbers: numbered.then(|| rows.report_rows(q)),
             };
             query_groups.push(group_set(
@@ -3210,7 +3213,9 @@ fn indexed_groups(
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
 /// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), whether the
-/// set's query is a location (`located`), and the numbers in the object's table of the two
+/// set's query is a `-subject` location (`located`: the copies of the `-subject` Bioseqs answer
+/// it, `QueryScope::query_lookup`; a database is one data source in every object, whose
+/// location no lookup finds twice), and the numbers in the object's table of the two
 /// Seq-ids of each row of the set (`numbers`, [`AlignRows::report_rows`]; `None` where the
 /// object's rows are not numbered: each lookup finds its Seq-id).
 struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {
@@ -3379,27 +3384,28 @@ fn group_set<'a, 'r, 'db>(
         };
         if same {
             if let Some(group) = groups.last_mut() {
-                // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
-                // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
-                // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                // A Seq-align of another Bioseq, of the `-subject` or the database, than the
+                // hit's first Seq-align's (their ids match, as `gb|X|` and `gb|X.1|`): the hit is
+                // that one's, the HSP its own Bioseq's (its letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
                 // BLAST+ 2.17.0, line DBID s7wk S1); one whose own lookup finds none has the
-                // `catch`'s HSP. A database's subjects stay the hit's.
+                // `catch`'s HSP. Equal ids find the same: no lookup.
                 let first = match group.subject {
                     HitSubject::Source(first) => Some(first),
                     HitSubject::Unscoped(_) => None,
                 };
-                let source = if inputs.database.is_some() {
-                    first
-                } else {
-                    match found_before {
-                        Some((id, source)) if id == sid => source,
-                        _ => {
-                            let source = find(subjects, sid, subject_number)?
-                                .source
-                                .filter(|&source| !no_bioseq(subjects, source));
-                            found_before = Some((sid, source));
-                            source
+                let source = match found_before {
+                    Some((id, source)) if id == sid => source,
+                    _ => {
+                        let source = find(subjects, sid, subject_number)?
+                            .source
+                            .filter(|&source| !no_bioseq(subjects, source));
+                        if let Some(source) = source {
+                            // The HSP reads the letters of a database sequence.
+                            (inputs.loaders)
+                                .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
                         }
+                        found_before = Some((sid, source));
+                        source
                     }
                 };
                 let own = source.filter(|_| !query_conflicted);

@@ -638,7 +638,8 @@ enum QuerySequence<'r> {
     Database(u32),
     /// A query location of a Seq-id that neither the database nor the `-subject` Bioseqs hold and
     /// that the scope's last loader, GenBank's, asks NCBI's servers not for (`asks_no_server`): it
-    /// gives no Bioseq.
+    /// gives no Bioseq; or one that an earlier XML2/JSON object's query Bioseq holds, which the
+    /// lookups of the location find (`Located::Found`).
     Unresolved,
 }
 
@@ -917,7 +918,7 @@ impl<'r> QueryEntry<'r> {
             },
             QuerySequence::Unresolved => ScopeSequence::Unresolved(
                 UnresolvedKey::of(&self.located_ids[0])
-                    .expect("a local or SRA Seq-id has a handle key"),
+                    .expect("checked where the entry is made, or a local or SRA Seq-id"),
             ),
         }
     }
@@ -6752,8 +6753,10 @@ pub(super) enum Located<'r> {
     /// The sequence of each location, in order; a location of an id of `asks_no_server` that
     /// neither the database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`):
     /// NCBI's scope asks its last loader (GenBank's) for it, which gives nothing for such an id.
+    /// Neither has a location of any id that a query Bioseq of an earlier XML2/JSON object holds
+    /// (`SubjectScope::queries_answer`): the readers' lookups find that Bioseq.
     Found(Vec<QueryEntry<'r>>),
-    /// A location of another Seq-id that neither holds: NCBI's scope asks its last loader,
+    /// A location of another Seq-id that no place holds: NCBI's scope asks its last loader,
     /// NCBI's servers, for it.
     Elsewhere,
 }
@@ -6917,6 +6920,11 @@ fn located_in<'r>(
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
                 None if asks_no_server(id) => out.push(QueryEntry::unresolved(id, believe, None)),
+                // The scope asks the query data sources before a server: the lookups of the
+                // location find that query Bioseq (or refuse several), as a local id's.
+                None if scope.queries_answer(held, id) && UnresolvedKey::of(id).is_some() => {
+                    out.push(QueryEntry::unresolved(id, believe, None))
+                }
                 None => return Ok((Located::Elsewhere, None)),
                 Some(Finds::Several) => {
                     return Err(refused_in(
@@ -7701,7 +7709,8 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240
     /// The query Bioseqs that the query data source, which the scope asks first, finds for `id`
-    /// (its entry `entry`; `held.queries_hold`, none in a run of query locations), kept as the
+    /// (its entry `entry`; `held.queries_hold`: of a run of query locations, the query Bioseqs of
+    /// the XML2/JSON objects before), kept as the
     /// binding of its handle where it has one (`IdEntry::handle`): NCBI's scope binds
     /// a handle at its first resolution (`x_GetBioseq_Info` keeps the `CBioseq_ScopeInfo` found),
     /// so a later lookup of the handle reads the binding ([`Self::find_after_queries`]), as it
@@ -7720,9 +7729,16 @@ impl SubjectScope {
     }
 
     /// The `-subject` Bioseqs' answer of [`Self::find_after_queries`]: none where a query Bioseq
-    /// answers (never in a run of query locations, whose `held.queries_hold` is `None`).
+    /// answers ([`Self::queries_answer`]: in a run of query locations only one that an earlier
+    /// XML2/JSON object added).
     fn find(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) -> ScopeAnswer {
         self.find_after_queries(held, id).unwrap_or(Ok(None))
+    }
+
+    /// Whether a query Bioseq, or several, answers the lookup of `id`
+    /// ([`Self::find_after_queries`]), not the `-subject` Bioseqs.
+    fn queries_answer(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) -> bool {
+        self.find_after_queries(held, id).is_err()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369

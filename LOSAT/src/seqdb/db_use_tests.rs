@@ -175,14 +175,14 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
         complete
     );
     // Its kinds, once read, decide.
-    let gi_only = crate::blastdbcmd::entry_kinds(b"gi|1001");
+    let gi_only = crate::blastdbcmd::entry_lookups(b"gi|1001");
     let read = batch.with_entry_batch(gi_only);
     assert!(!read.has_unread_entry_batch());
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),
         ["ni", "nd"]
     );
-    let none = batch.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+    let none = batch.with_entry_batch(crate::blastdbcmd::EntryLookups::NONE);
     assert_eq!(
         reads(&id_reads(none.resolved(), false, &complete), Yes),
         Vec::<&str>::new()
@@ -190,7 +190,7 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     // A bare number in a batch looks the string index up before the GI index (but with
     // `-get_dups`, where it looks one line at a time as `-entry` does, the string index only
     // where the database finds the number as no GI: DECISIONS 166).
-    let number = crate::blastdbcmd::entry_kinds(b"1001");
+    let number = crate::blastdbcmd::entry_lookups(b"1001");
     let read = batch.with_entry_batch(number);
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),
@@ -210,6 +210,63 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     let search = DbUse::of_program("blastn");
     assert!(!search.has_unread_entry_batch());
     assert_eq!(search.with_entry_batch(gi_only), search);
+}
+
+// Row D35-ORD0: a version 4 lookup stops the run at an id whose simplification throws
+// (`gnl|BL_ORD_ID|0`), a version 5 one skips it. Of a version 4 volume the use is the one of the ids
+// before it (`DbUse::of_version4`); where the run writes each id's sequences before it looks the
+// next one up (`-entry`, `-entry_batch` with `-get_dups`), what those ids find is reached, and an
+// `-entry_batch` without `-get_dups`, which looks every id up first, reaches nothing there.
+#[test]
+fn a_version4_lookup_stops_at_an_id_that_throws() {
+    use IndexRead::Yes;
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    let yields = |db_use: DbUse, version5: bool| {
+        let has = |ext: &str| complete.contains(&ext);
+        db_use.volume_can_yield_entries(version5, true, &has)
+    };
+    let v4 = |db_use: DbUse| db_use.of_version4().resolved();
+    let batch = |ids: &[u8], get_dups: bool| {
+        let mut db_use = DbUse::of_program("blastdbcmd");
+        db_use.note_option(
+            "entry_batch",
+            Some(OsStr::new("/nonexistent/ord0/batch.txt")),
+        );
+        if get_dups {
+            db_use.note_option("get_dups", None);
+        }
+        db_use.with_entry_batch(crate::blastdbcmd::entry_lookups(ids))
+    };
+    let entry = |ids: &str| {
+        let mut db_use = DbUse::of_program("blastdbcmd");
+        db_use.note_option("entry", Some(OsStr::new(ids)));
+        db_use
+    };
+    let orders: [&[u8]; 2] = [b"gnl|BL_ORD_ID|0,n3", b"n3,gnl|BL_ORD_ID|0"];
+    for ids in orders {
+        let text = String::from_utf8_lossy(ids);
+        let no_dup = batch(ids, false);
+        assert!(!yields(v4(no_dup), false), "no-dup batch {text}: version 4");
+        assert!(
+            yields(no_dup.resolved(), true),
+            "no-dup batch {text}: version 5"
+        );
+    }
+    // The ids before the stop are looked up (and their indexes opened); those after are not.
+    let first = v4(batch(b"gnl|BL_ORD_ID|0,n3", false));
+    assert!(reads(&id_reads(first, false, &complete), Yes).is_empty());
+    let last = v4(batch(b"n3,gnl|BL_ORD_ID|0", false));
+    assert_eq!(reads(&id_reads(last, false, &complete), Yes), ["si", "sd"]);
+    assert!(!yields(v4(batch(b"gnl|BL_ORD_ID|0,n3", true)), false));
+    assert!(yields(v4(batch(b"n3,gnl|BL_ORD_ID|0", true)), false));
+    assert!(!yields(v4(entry("gnl|BL_ORD_ID|0,n3")), false));
+    assert!(yields(v4(entry("n3,gnl|BL_ORD_ID|0")), false));
+    assert!(yields(entry("gnl|BL_ORD_ID|0,n3").resolved(), true));
+    // An id that does not throw changes nothing: the version 4 use is the use.
+    let n3 = entry("n3");
+    assert_eq!(v4(n3), n3.resolved());
+    let search = DbUse::of_program("blastn");
+    assert_eq!(search.of_version4(), search);
 }
 
 // `blastdbcmd -entry`/`-entry_batch` that finds no id in a volume opens neither its header nor

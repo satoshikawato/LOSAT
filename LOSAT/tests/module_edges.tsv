@@ -317,6 +317,7 @@ seqdb	blast_formatter	code
 seqdb	blastdbcmd	code
 seqdb	blastinput	code
 seqdb	cli	code
+seqdb	config	test
 seqdb	core	test
 seqdb	ncbi_app	code
 seqdb	ncbi_exception	code

@@ -19,9 +19,9 @@ fn hsp(
         num_ident,
         length,
         query_from: query.0,
-        query_to: query.1,
+        query_to_open: query.1 + 1,
         query_sort_start: query.0.min(query.1) as i64,
-        subject_from: subject,
+        subject_sort_start: subject as i64,
         unconverted: false,
         untranslated: false,
         unread_rows: [false; 2],
@@ -119,9 +119,9 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         let scores = HspScores::of(hit);
         (
             scores.query_from,
-            scores.query_to,
+            scores.query_to_open,
             scores.query_sort_start,
-            scores.subject_from,
+            scores.subject_sort_start,
         )
     };
     // BLASTX, query frame +3: `Query  12 ... 11`, 27 + 3 residues from its high end 92.
@@ -131,7 +131,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(27), Del(2), Sub(3)],
         [Some(3), None],
     );
-    assert_eq!(ranges(&blastx), (2, 91, 2, 758));
+    assert_eq!(ranges(&blastx), (2, 92, 2, 758));
     // TBLASTN, subject frame +3: `Sbjct  102 ... 98`, 33 + 1 + 32 residues from 200.
     let tblastn = pairwise(
         (101, 165),
@@ -139,7 +139,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(33), Del(1), Sub(32)],
         [None, Some(3)],
     );
-    assert_eq!(ranges(&tblastn), (100, 164, 100, 2));
+    assert_eq!(ranges(&tblastn), (100, 165, 100, 2));
     // A minus-frame row: from its stop to its start.
     let minus = pairwise(
         (92, 3),
@@ -147,10 +147,10 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(27), Del(2), Sub(3)],
         [Some(-2), None],
     );
-    assert_eq!(ranges(&minus), (2, 91, 2, 758));
+    assert_eq!(ranges(&minus), (2, 92, 2, 758));
     // blastp: protein rows of frame 1, from start to end.
     let blastp = pairwise((5, 40), (7, 42), vec![Sub(36)], [Some(1), Some(1)]);
-    assert_eq!(ranges(&blastp), (4, 39, 4, 6));
+    assert_eq!(ranges(&blastp), (4, 40, 4, 6));
 }
 
 #[test]
@@ -212,6 +212,130 @@ fn query_coverage_is_the_union_of_the_query_ranges() {
         hsp(1.0, 1.0, 1, 1, (10, 20), 0),
     ];
     assert_eq!(query_coverage(&contained), 100);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+// The tabular `qcovs` of an archive reads `GetMasterCoverage` as the pairwise query cover does
+// (one `master_range`, one `master_covered_length`): a query row of length 0 at 0 (0-based ends
+// 0 and 2^32 - 1) and the empty range of an all-empty Dense-diag row (2^32 - 1, 2^32 - 2) cover
+// no letter, where closed ranges counted 2^32 letters (an `int` of 0: `N/A`) and 2 (nbs probe
+// rows bp3_7, bp4_7, bn3_7: NCBI's 80, 100 and 15).
+#[test]
+fn master_ranges_of_length_0_cover_no_letter() {
+    let max = u64::from(u32::MAX);
+    assert_eq!(master_range((0, max)), (0, 0));
+    assert_eq!(master_range((max, max - 1)), (max - 1, 0));
+    assert_eq!(master_range((29, 0)), (0, 30));
+    assert_eq!(master_range((7, 7)), (7, 8));
+    let covered = |ends: &[(u64, u64)]| {
+        let mut ranges: Vec<(u64, u64)> = ends.iter().map(|&e| master_range(e)).collect();
+        master_covered_length(&mut ranges)
+    };
+    assert_eq!(covered(&[(0, max)]), 0);
+    assert_eq!(covered(&[(0, 29), (max, max - 1)]), 30);
+    // An empty range sorted between two that intersect splits their merge: 20-29 count twice.
+    assert_eq!(covered(&[(0, 29), (20, 39), (0, max)]), 50);
+    assert_eq!(covered(&[(0, 29), (20, 39)]), 40);
+    assert_eq!(covered(&[]), 0);
+}
+
+// Review rvnbs4 F1 and F2 of item nbs of line RG-KB (agent fxnbs8 of ad-RG-KB-94, 2026-12-25):
+// `HspScores::of_values` reads the 1-based ends that `GetSeqStart` and `GetSeqStop` plus 1 give
+// as NCBI's `TSeqPos`, whether they wrapped in 64 bits or in 32 (wasm32): the query cover reads
+// their `CRange<TSeqPos>` after `GetMasterCoverage`'s swap, the HSP sorts the lesser end
+// (the query's as NCBI's `int`).
+#[test]
+fn of_values_reads_the_rows_as_ncbis_tseqpos_ranges() {
+    let of = |query: (usize, usize), subject: (usize, usize)| {
+        let scores = HspScores::of_values(1.0, 1.0, 1, 1, query, subject);
+        (
+            scores.query_from,
+            scores.query_to_open,
+            scores.query_sort_start,
+            query_coverage(&[scores]),
+        )
+    };
+    let tseqpos_end = |stop: u32| (stop as usize).wrapping_add(1);
+    // A query row of length 0 at 0: (0, 2^32 - 1), whose `ToOpen` wraps to 0: empty, sorted at 0,
+    // its end 1-based 2^32 in 64 bits and 0 in 32.
+    for end in [tseqpos_end(u32::MAX), 0] {
+        assert_eq!(of((1, end), (11, 20)), (0, 0, 0, 0));
+    }
+    // A query row of length 0 at 5: (5, 4), swapped to 4 up to 6: 2 letters, sorted at 4.
+    assert_eq!(of((6, 5), (11, 20)), (4, 6, 4, 2));
+    // A Dense-diag whose query diagonals are all of length 0: the empty `CRange` (2^32 - 1,
+    // 2^32 - 2), swapped to 2^32 - 2 up to 0: empty, sorted at NCBI's `int` -2.
+    for start in [tseqpos_end(u32::MAX), 0] {
+        assert_eq!(
+            of((start, u32::MAX as usize), (11, 20)),
+            (u64::from(u32::MAX - 1), 0, -2, 0)
+        );
+    }
+    // An HSP of the report: its own ends.
+    assert_eq!(of((11, 50), (11, 20)), (10, 50, 10, 40));
+    assert_eq!(of((50, 11), (11, 20)), (10, 50, 10, 40));
+    // The subject's least end, 0-based: a Dense-seg subject row of length 0 at 0 that starts at
+    // 10 (starts {10, 0}, lens {5, 0}) ends at 2^64 - 1, 1-based 0, and sorts at 10 as NCBI's
+    // `SortHspBySubjectStartAscending` reads min(10, 2^32 - 1); one that starts at 0, at 0.
+    let subject = |subject: (usize, usize)| {
+        HspScores::of_values(1.0, 1.0, 1, 1, (1, 10), subject).subject_sort_start
+    };
+    assert_eq!(subject((11, 0)), 10);
+    assert_eq!(subject((1, 0)), 0);
+    assert_eq!(subject((20, 11)), 10);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1432-1458
+    // The empty range of an all-empty Dense-diag subject row (0-based From 2^32 - 1, To
+    // 2^32 - 2; 1-based From 2^32, which wraps to 0 on a 32-bit target) sorts at NCBI's `int` of
+    // 2^32 - 2, -2, before an HSP at 0 (nbs probe row bn3_s4: NCBI's -sorthsps 4 shows it
+    // first); a row with letters keeps its least end at its value, past 2^31 and 2^32 too.
+    let empty = (u32::MAX as usize).wrapping_add(1);
+    assert_eq!(subject((empty, u32::MAX as usize)), -2);
+    assert_eq!(subject((0, u32::MAX as usize)), -2);
+    assert_eq!(
+        subject((u32::MAX as usize, u32::MAX as usize)),
+        i64::from(u32::MAX - 1)
+    );
+    assert_eq!(subject((3_000_000_100, 3_000_000_001)), 3_000_000_000);
+    // Review rvnbs5 L1: a minus-strand row (a `Hit` holds it from its high end) whose low end is
+    // 2^32 - 2 and high end past 2^32 is not the empty range: it sorts at its low end, at its
+    // value (exception 40), where the test of the empty range's To alone gave -2.
+    if cfg!(target_pointer_width = "64") {
+        let low = u64::from(u32::MAX - 1);
+        let one_based = |end: u64| (end + 1) as usize;
+        assert_eq!(subject((one_based(low + 9), one_based(low))), low as i64);
+    }
+    let at = |subject: (usize, usize), evalue: f64| {
+        HspScores::of_values(1.0, evalue, 1, 1, (1, 10), subject)
+    };
+    let (nowhere, first) = (at((empty, u32::MAX as usize), 7e-54), at((1, 10), 1e-5));
+    assert!(hsp_by_subject_start_ascending(&nowhere, &first));
+    assert!(!hsp_by_subject_start_ascending(&first, &nowhere));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2966
+// `s_MergeRangeList` merges a range into the one before it in the stable sort by `From` only where
+// the two intersect, which an empty range (a query row of length 0 at 0, From 0 and ToOpen 0)
+// never does: between two ranges it splits their merge, so that their common positions count
+// twice; after them it counts 0.
+#[test]
+fn query_coverage_merges_the_ranges_as_ncbis_s_merge_range_list() {
+    let range = |query: (usize, usize)| HspScores::of_values(1.0, 1.0, 1, 1, query, (1, 10));
+    let past_tseqpos = (u32::MAX as usize).wrapping_add(1);
+    let a = range((1, 40));
+    let empty_at_0 = range((1, past_tseqpos));
+    let b = range((21, 60));
+    let empty = range((past_tseqpos, u32::MAX as usize));
+    // Sorted A, the empty range at 0, B: 40 + 0 + 40.
+    assert_eq!(query_coverage(&[a, empty_at_0, b]), 80);
+    assert_eq!(query_coverage(&[a, b, empty_at_0]), 80);
+    assert_eq!(query_coverage(&[b, a, empty_at_0]), 80);
+    // Sorted the empty range at 0, A, B: 0 + 60.
+    assert_eq!(query_coverage(&[empty_at_0, a, b]), 60);
+    assert_eq!(query_coverage(&[b, empty_at_0, a]), 60);
+    assert_eq!(query_coverage(&[a, empty, b]), 60);
+    assert_eq!(query_coverage(&[empty_at_0]), 0);
+    assert_eq!(query_coverage(&[empty, empty_at_0]), 0);
 }
 
 fn sorted(sort: ReportSort, tblastx: bool, hits: &[Vec<HspScores>]) -> SortedHits {
@@ -396,6 +520,86 @@ fn the_sorts_compare_the_seqalign_s_e_values() {
             vec![vec![0, 1]],
             "-sorthsps {hsp_sort}"
         );
+    }
+}
+
+// Item bf-nobioseq-shape F1: `GivenScores::scores`, the one reader of an HSP's values for the
+// report, gives the HSP's row's values with the ranges of the rows and the `seq_` scores that an
+// archive gives of it by its index: a row's range only where one is given, nothing where the
+// index has none, and no lookup of the index where nothing is given (every search).
+#[test]
+fn given_scores_replace_only_what_an_archive_gives() {
+    let hit = pairwise_hit(2e-3);
+    let own = HspScores::of(&hit);
+    assert_eq!(
+        GivenScores::NONE.scores(&hit, || unreachable!("no lookup")),
+        own
+    );
+    let ranges = [(1, [Some((1, 410)), None]), (3, [None, Some((5, 9))])];
+    let seq = [(1, [1e-5, 90.0]), (2, [2e-5, 80.0])];
+    let given = GivenScores {
+        seq_scores: &seq,
+        row_ranges: &ranges,
+    };
+    let at = |index: Option<usize>| given.scores(&hit, || index);
+    assert_eq!(at(None), own);
+    assert_eq!(at(Some(0)), own);
+    assert_eq!(at(Some(4)), own);
+    let one = at(Some(1));
+    assert_eq!(
+        (one.query_from, one.query_to_open, one.query_sort_start),
+        (0, 410, 0)
+    );
+    assert_eq!(one.subject_sort_start, own.subject_sort_start);
+    assert_eq!((one.seq_evalue, one.seq_percent_identity), (1e-5, 90.0));
+    assert_eq!(at(Some(2)), own.with_seq_scores(Some([2e-5, 80.0])));
+    let three = at(Some(3));
+    assert_eq!(
+        (three.query_from, three.query_to_open),
+        (own.query_from, own.query_to_open)
+    );
+    assert_eq!(three.subject_sort_start, 4);
+    let only_ranges = GivenScores {
+        seq_scores: &[],
+        row_ranges: &ranges,
+    };
+    assert_eq!(only_ranges.scores(&hit, || Some(1)).seq_evalue, -1.0);
+}
+
+// Item bf-nobioseq-shape F1: the readers of a report row's values (the sorts, the models of
+// their reads, the description table's columns) read them through `GivenScores::scores`, so that
+// what an archive gives of an HSP reaches each; none calls `HspScores::of` itself
+// (`blast_formatter`'s models of the sorted reads read the Seq-align itself, `SortValues`).
+#[test]
+fn the_report_reads_hsp_values_through_the_given_scores() {
+    let path = "HspScores::of";
+    for (file, text) in [
+        (
+            "report/x_pairwise_par.rs",
+            include_str!("x_pairwise_par.rs"),
+        ),
+        ("report/pairwise.rs", include_str!("pairwise.rs")),
+        (
+            "report/subject_scores.rs",
+            include_str!("subject_scores.rs"),
+        ),
+        (
+            "blast_formatter/pairwise.rs",
+            include_str!("../blast_formatter/pairwise.rs"),
+        ),
+    ] {
+        for line in text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+        {
+            for (at, _) in line.match_indices(path) {
+                let next = line[at + path.len()..].chars().next();
+                assert!(
+                    next.is_some_and(|c| c.is_alphanumeric() || c == '_'),
+                    "{file}: {line}"
+                );
+            }
+        }
     }
 }
 

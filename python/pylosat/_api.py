@@ -270,7 +270,8 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 
 @dataclass(frozen=True)
 class SubjectHits:
-    """The HSPs of one query against one subject in one round."""
+    """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
+    with `phi_pattern`, round 1 can give one subject several entries."""
 
     q_idx: int
     s_idx: int
@@ -294,15 +295,25 @@ class QueryHits:
     """The statistics of the rounds of the view, from its first round (`rounds`)."""
 
     def subjects(self) -> list[SubjectHits]:
-        """The subjects with HSPs for this query, in the order of the hit list, round after round
-        (a subject found again in a later round comes again there)."""
+        """Consecutive HSPs of this query grouped by subject and round, in hit-list order.
+
+        In multi-round `psiblast`, a subject found again in a later round comes back as another
+        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
+        (`Hsp.occurrence`), so a subject found for several occurrences can come back as several
+        entries.
+        """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round)
             for s_idx, round, hsps in self.hsps._subjects()
         ]
 
     def subject(self, s_idx: int) -> SubjectHits | None:
-        """The HSPs of this query against subject `s_idx` in the first round where it has any."""
+        """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
+
+        In multi-round `psiblast`, its round is the first round in this view with hits for
+        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
+        is 1, this one starts with the HSPs of the first pattern occurrence that found it.
+        """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 
     def rounds(self) -> list[QueryHits]:
@@ -421,8 +432,12 @@ class Batch:
 class Batches(Iterator[Batch]):
     """A search of one query batch at a time; each step searches one batch.
 
-    Leaving the loop stops the search, and Ctrl-C does so between two batches. The GIL is released
-    while a batch runs.
+    Leaving the loop stops the search, and Ctrl-C does so between two batches: its
+    `KeyboardInterrupt` carries nothing, and the batches before keep their diagnostics. A step that
+    fails raises `LosatError` with what the failing batch wrote before the failure in
+    `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
+    call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
+    error.diagnostics_bytes`. The GIL is released while a batch runs.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -544,7 +559,12 @@ class Search:
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. The GIL is released. Without reports, Ctrl-C stops the search between two query
-        batches. With reports the engine runs in one call, and Ctrl-C takes effect when it returns.
+        batches; its `KeyboardInterrupt` carries nothing. With reports the engine runs in one call,
+        and Ctrl-C takes effect when it returns. A failure raises `LosatError` with what the call
+        wrote before it: `diagnostics_bytes`, and with reports `reports`, the bytes of each
+        requested report up to the failure (a search that fails in a later query batch has
+        written the reports of the batches before, as the command line has; a format whose search
+        did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
         reports, hsps, stats, rounds, diagnostics = _pylosat.run(
@@ -572,7 +592,8 @@ class Search:
 
         Outfmt 13 and 14 come through here: their side files lie next to `path`. Returns what the
         command line writes to its standard error (`FileOutcome`). `phi_pattern` as `run`'s. The
-        GIL is released.
+        GIL is released. A failure raises `LosatError` with the diagnostics written before it in
+        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it.
         """
         return FileOutcome(
             _pylosat.run_to_file(
@@ -594,7 +615,9 @@ class Search:
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` as `run`'s."""
+        `phi_pattern` as `run`'s. A failure of the inputs or of the search's start raises
+        `LosatError` here (a start's with the messages it wrote in `diagnostics_bytes`), one of a
+        batch from the step that meets it (`Batches`)."""
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -608,7 +631,11 @@ class Search:
 
 @dataclass(frozen=True)
 class ToolOutput:
-    """What a database program writes: its standard output and its standard error."""
+    """What a database program writes: its standard output and its standard error.
+
+    A program that fails writes them too: its exception holds them in `output_bytes` and
+    `diagnostics_bytes` (`LosatError`).
+    """
 
     bytes: bytes
     """The standard output's bytes."""
@@ -644,7 +671,9 @@ def blastdbcmd(*words: str, input: bytes | str = b"") -> ToolOutput:
 
     `input` is what the command line reads as standard input (`-entry_batch -`, `-ipg_batch -`,
     `-taxidlist -`), so a batch of ids can be given from memory. A failure raises `SearchError`
-    with what the command line writes to its standard error. The GIL is released.
+    with what the command line writes to its standard error; an id of a batch that is not found
+    fails so (`Skipped`, exit status 1 on the command line) after the records of the others are
+    written, which the exception's `output_bytes` holds. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blastdbcmd(list(words), data))

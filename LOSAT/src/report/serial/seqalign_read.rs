@@ -159,6 +159,25 @@ pub(crate) enum ListReads {
     Table,
 }
 
+/// What a read of a Seq-align's scores says of its "use this seqid" list
+/// ([`ReadAlign::use_this_seq`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+    /// It has none.
+    No,
+    /// No score names a GI: the list is that of the `ext`, if any ([`ReadAlign::ext_list`]).
+    Ext,
+    /// A score names a GI.
+    Scores,
+}
+
+impl Listed {
+    /// Whether the Seq-align may have a list.
+    pub(crate) fn may(self) -> bool {
+        self != Self::No
+    }
+}
+
 /// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none
 /// (`comp_adjustment_method` 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,9 +191,8 @@ pub(crate) struct AlnScores {
     pub(crate) sum_n: i64,
     /// The "comp_adjustment_method" score (outfmt 0's `Method:`; -1 for one past `i32`).
     pub(crate) comp_adjustment_method: i32,
-    /// Whether the Seq-align may have a "use this seqid" list ([`ReadAlign::use_this_seq`]): a
-    /// score that names a GI, or an `ext`.
-    pub(crate) listed: bool,
+    /// Whether the Seq-align may have a "use this seqid" list, and what tells it.
+    pub(crate) listed: Listed,
 }
 const _: () = assert!(std::mem::size_of::<AlnScores>() == 48);
 
@@ -600,7 +618,10 @@ impl<'a> ReadAlign<'a> {
     #[inline(never)]
     fn ext_scores(&self) -> Result<AlnScores, ReadStop> {
         let scores = self.display_scores()?;
-        self.ext_gis_convert(ListReads::Scores)?;
+        // A list of the scores is of GIs alone, which convert.
+        if scores.listed == Listed::Ext {
+            strings_convert(&self.ext_list(), ListReads::Scores)?;
+        }
         Ok(scores)
     }
 
@@ -609,9 +630,14 @@ impl<'a> ReadAlign<'a> {
     #[inline(never)]
     fn ext_table_scores(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
         let mut scores = self.scores_of::<true>(table)?;
-        scores.listed = true;
-        self.ext_gis_convert(ListReads::Scores)?;
-        self.ext_gis_convert(ListReads::Table)?;
+        if scores.listed == Listed::Scores {
+            // The table's list may still be the `ext`'s (GIs of the first segment's scores).
+            self.ext_gis_convert(ListReads::Table)?;
+        } else {
+            scores.listed = Listed::Ext;
+            // Both lists are the `ext`'s; the table converts each string that the scores do.
+            strings_convert(&self.ext_list(), ListReads::Table)?;
+        }
         Ok(scores)
     }
 
@@ -624,7 +650,9 @@ impl<'a> ReadAlign<'a> {
     /// `ParsedSubject::tax_deflines`).
     pub(crate) fn display_scores(&self) -> Result<AlnScores, ReadStop> {
         let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
-        scores.listed |= self.has_ext();
+        if scores.listed == Listed::No && self.has_ext() {
+            scores.listed = Listed::Ext;
+        }
         Ok(scores)
     }
 
@@ -633,7 +661,7 @@ impl<'a> ReadAlign<'a> {
     /// The Seq-align's "use this seqid" list as `reads` reads it (`use_this_seq::shows`): the GIs
     /// of its scores named `use_this_gi` or `gi:N` (its own list's, then its first segment's where
     /// the own list does not end the read), as `gi:N`; where it has none, the strings of its `ext`
-    /// ([`Self::ext_seqids`]). Empty where it has neither. A score that does not read is
+    /// ([`Self::ext_list`]). Empty where it has neither. A score that does not read is
     /// [`Self::scores`]' and [`Self::table_values`]' to refuse.
     pub(crate) fn use_this_seq(&self, reads: ListReads) -> Result<Vec<Cow<'a, [u8]>>, ReadStop> {
         let mut gis = Vec::new();
@@ -647,7 +675,7 @@ impl<'a> ReadAlign<'a> {
             }
         }
         if gis.is_empty() {
-            return Ok(self.ext_seqids().into_iter().map(Cow::Borrowed).collect());
+            return Ok(self.ext_list());
         }
         Ok(gis
             .into_iter()
@@ -663,15 +691,7 @@ impl<'a> ReadAlign<'a> {
     #[cold]
     #[inline(never)]
     fn ext_gis_convert(&self, reads: ListReads) -> Result<(), ReadStop> {
-        let list = self.use_this_seq(reads)?;
-        let read =
-            |string: &&Cow<'_, [u8]>| reads == ListReads::Table || string.starts_with(b"gi:");
-        if list.iter().filter(read).all(|string| converts(&[string])) {
-            return Ok(());
-        }
-        Err(ReadStop::Unsupported(
-            "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws",
-        ))
+        strings_convert(&self.use_this_seq(reads)?, reads)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4446-4467
@@ -680,7 +700,8 @@ impl<'a> ReadAlign<'a> {
     /// string `use_this_seqid`, the strings of each of its fields labelled `SEQIDS` whose data are
     /// strings, in order (`gi:N` or `seqid:ID`); none otherwise, nor for a piece of an ungapped
     /// Seq-align (`PrepareBlastUngappedSeqalign` makes it without an `ext`).
-    fn ext_seqids(&self) -> Vec<&'a [u8]> {
+    /// [`Self::use_this_seq`] of either read where no score names a GI ([`Listed::Ext`]).
+    pub(crate) fn ext_list(&self) -> Vec<Cow<'a, [u8]>> {
         let mut seqids = Vec::new();
         if self.piece.is_some() {
             return seqids;
@@ -718,7 +739,7 @@ impl<'a> ReadAlign<'a> {
             }
             if let Value::List(strs) = data.as_ref() {
                 seqids.extend(strs.iter().filter_map(|text| match text {
-                    Value::Str(text) => Some(text.as_slice()),
+                    Value::Str(text) => Some(Cow::Borrowed(text.as_slice())),
                     _ => None,
                 }));
             }
@@ -753,7 +774,7 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            listed: false,
+            listed: Listed::No,
         };
         let mut named = false;
         if let Some(list) = self.own_scores() {
@@ -927,22 +948,33 @@ impl<'a> ReadAlign<'a> {
     /// ([`Self::table_hsp_num`]'s reads), and no other score: where their `hsp_num` is not 0, all
     /// that the description table reads of the subject's run.
     pub(crate) fn table_values(&self) -> Result<TableValues, ReadStop> {
+        let table = self.table_scores_alone()?;
+        if self.has_ext() {
+            self.ext_gis_convert(ListReads::Table)?;
+        }
+        Ok(table)
+    }
+
+    /// [`Self::table_values`] without the conversion of the list's strings.
+    fn table_scores_alone(&self) -> Result<TableValues, ReadStop> {
         let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
             if table_scores(list, &mut table)? {
-                if self.has_ext() {
-                    self.ext_gis_convert(ListReads::Table)?;
-                }
                 return Ok(table);
             }
         }
         if let Some(list) = self.segment_scores()? {
             table_scores(list, &mut table)?;
         }
-        if self.has_ext() {
-            self.ext_gis_convert(ListReads::Table)?;
-        }
         Ok(table)
+    }
+
+    /// Whether [`Self::table_hsp_num`] reads and is not 0: the list's strings are converted only
+    /// where the scores give a number.
+    pub(crate) fn gives_hsp_num(&self) -> bool {
+        self.table_scores_alone()
+            .is_ok_and(|table| table.hsp_num != 0)
+            && (!self.has_ext() || self.ext_gis_convert(ListReads::Table).is_ok())
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592
@@ -1534,6 +1566,18 @@ fn check_rows(value: V<'_>, dim: M, ids: M) -> Result<(), ReadStop> {
     Ok(())
 }
 
+/// Refuses the strings `list` of a "use this seqid" list where NCBI's conversion to GIs throws on
+/// one that `reads` converts ([`ReadAlign::ext_gis_convert`]).
+fn strings_convert(list: &[Cow<'_, [u8]>], reads: ListReads) -> Result<(), ReadStop> {
+    let read = |string: &&Cow<'_, [u8]>| reads == ListReads::Table || string.starts_with(b"gi:");
+    if list.iter().filter(read).all(|string| converts(&[string])) {
+        return Ok(());
+    }
+    Err(ReadStop::Unsupported(
+        "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws",
+    ))
+}
+
 /// `s_GetBlastScore` of `list` into `scores`: whether it has an `e_value` or `sum_e`.
 fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
     read_scores_of::<false>(list, scores, &mut TableValues::default())
@@ -1593,7 +1637,7 @@ fn read_scores_of<const TABLE: bool>(
             b"use_this_gi" => {
                 // `use_this_seq` lists it.
                 int()?;
-                scores.listed = true;
+                scores.listed = Listed::Scores;
             }
             b"sum_n" => {
                 scores.sum_n = int()?;
@@ -1609,7 +1653,7 @@ fn read_scores_of<const TABLE: bool>(
                 if gi_of_name(text).is_none() {
                     return Err(ReadStop::Unsupported(GI_THROWS));
                 }
-                scores.listed = true;
+                scores.listed = Listed::Scores;
             }
             b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen"
                 if TABLE =>

@@ -356,7 +356,7 @@ pub(super) fn print_object(
             distinct.insert((id, subject));
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949,989-993
             // The read of the scores says whether there can be a list (`AlnScores::listed`).
-            let list = if scores.listed {
+            let list = if scores.listed.may() {
                 align
                     .use_this_seq(ListReads::Scores)
                     .map_err(|stop| match stop {

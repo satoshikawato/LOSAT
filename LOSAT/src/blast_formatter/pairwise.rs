@@ -76,7 +76,7 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::{row_text, ColumnRuns};
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
-    iter_set, AlnScores, ListReads, PairDenseg, ReadAlign, ReadStop, TableValues,
+    iter_set, AlnScores, ListReads, Listed, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
 use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
@@ -414,9 +414,22 @@ struct PlannedQuery<'a> {
     /// scores (`AlnScores::listed`), or does not read those of a Seq-align, or finds that they
     /// do not read. Where it is not set, every Seq-align's scores read and none has a list.
     may_list: AtomicBool,
+    /// With `may_list`, whether a Seq-align's scores must be read again for its list: noted where
+    /// scores name a GI (`Listed::Scores`), are not read or do not read. Where it is not set,
+    /// every Seq-align's scores read and its list is its `ext`'s (`ReadAlign::ext_list`).
+    lists_in_scores: AtomicBool,
 }
 
 impl PlannedQuery<'_> {
+    /// Notes that a Seq-align may have a "use this seqid" list (`may_list`), with `in_scores`
+    /// one that its scores must be read again for (`lists_in_scores`).
+    fn note_list(&self, in_scores: bool) {
+        self.may_list.store(true, Ordering::Relaxed);
+        if in_scores {
+            self.lists_in_scores.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Whether the description table runs (`table_rows` without a sort, `sorted_table` under one).
     fn shows_table(&self) -> bool {
         self.table_rows > 0 || self.sorted_table
@@ -863,6 +876,7 @@ fn plan_hit_lists(
         if pq.hits == 0 || !(has_own || may_list) {
             continue;
         }
+        let in_scores = pq.lists_in_scores.load(Ordering::Relaxed);
         let shows_table = pq.shows_table();
         let shows_heading = view == PairwiseView::Pairwise && num_alignments > 0;
         let ends = of_query(unread, q);
@@ -903,7 +917,7 @@ fn plan_hit_lists(
                         break;
                     }
                     let skipped = ends.is_some_and(|ends| ends.skips(i))
-                        || (may_list && matches!(align.scores(), Err(ReadStop::Stop(_))));
+                        || (in_scores && matches!(align.scores(), Err(ReadStop::Stop(_))));
                     if !skipped {
                         heads += 1;
                         let listed = may_list.then_some(index);
@@ -936,7 +950,7 @@ fn plan_hit_lists(
             Ok::<(), anyhow::Error>(())
         };
         if sort.sorts() {
-            let has_list = |align: &ReadAlign<'_>| !matches!(align.use_this_seq(ListReads::Scores), Ok(list) if list.is_empty());
+            let has_list = |align: &ReadAlign<'_>| !matches!(pq.list_in(align, ListReads::Scores), Ok(list) if list.is_empty());
             if !has_own && !pq.aligns.iter().any(has_list) {
                 continue;
             }
@@ -1009,8 +1023,21 @@ impl PlannedQuery<'_> {
         reads: ListReads,
     ) -> std::result::Result<Vec<std::borrow::Cow<'_, [u8]>>, ReadStop> {
         match at {
-            Some(at) => self.aligns[at as usize].use_this_seq(reads),
+            Some(at) => self.list_in(&self.aligns[at as usize], reads),
             None => Ok(Vec::new()),
+        }
+    }
+
+    /// The list of the query's Seq-align `align`, as `reads` reads it.
+    fn list_in<'a>(
+        &self,
+        align: &ReadAlign<'a>,
+        reads: ListReads,
+    ) -> std::result::Result<Vec<std::borrow::Cow<'a, [u8]>>, ReadStop> {
+        if self.lists_in_scores.load(Ordering::Relaxed) {
+            align.use_this_seq(reads)
+        } else {
+            Ok(align.ext_list())
         }
     }
 
@@ -1031,8 +1058,7 @@ impl PlannedQuery<'_> {
     /// Whether the description line of a hit that the Seq-align `i` starts reads its "use this
     /// seqid" list: its scores give an `hspNum`.
     fn lists_description(&self, i: usize) -> bool {
-        let number = self.aligns[i].table_hsp_num();
-        number.is_ok_and(|number| number != 0)
+        self.aligns[i].gives_hsp_num()
     }
 
     /// Whether the lists `found` of a hit of the source `source` can change what the report
@@ -1903,6 +1929,7 @@ pub(super) fn print_object(
             mask_mismatch: mask_check.mismatch,
             hit_lists: OnceLock::new(),
             may_list: AtomicBool::new(false),
+            lists_in_scores: AtomicBool::new(false),
         });
         // NCBI's display throws in this query's report: no later query's is made.
         if ended {
@@ -4313,7 +4340,7 @@ fn validate_object_hits<'r>(
             // The Seq-aligns from the first that does not convert are never converted, or those
             // of `placeholders` (under a sort, or of a run past `-num_alignments`).
             if pq.never_converted(i).is_some() {
-                pq.may_list.store(true, Ordering::Relaxed);
+                pq.note_list(true);
                 continue;
             }
             // The first Seq-align of a run that the deferred description table reads gives it
@@ -4365,7 +4392,7 @@ fn validate_object_hits<'r>(
             let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
                 Ok(ds) => ds,
                 Err(ReadStop::Stop(Stop::Exception(_))) if s_idx as usize >= pq.unread_from => {
-                    pq.may_list.store(true, Ordering::Relaxed);
+                    pq.note_list(true);
                     continue;
                 }
                 Err(ReadStop::Stop(Stop::Exception(_))) if align.variant() == "std" => {
@@ -7030,7 +7057,7 @@ const UNREAD_SCORES: AlnScores = AlnScores {
     num_ident: -1,
     sum_n: -1,
     comp_adjustment_method: 0,
-    listed: false,
+    listed: Listed::No,
 };
 
 /// The plan `pq` of a query whose Seq-aligns `validate_object_hits` reads, under a sort where
@@ -7125,17 +7152,17 @@ fn hsp_scores(
             Err(stop) => return stopped_scores(align, None, stop, readers),
         },
     };
-    if scores.listed {
-        note_list(readers);
+    if scores.listed.may() {
+        note_list(readers, scores.listed == Listed::Scores);
     }
     shown_scores(scores)
 }
 
 /// Notes that a Seq-align of the plan of `readers` may have a "use this seqid" list
-/// (`PlannedQuery::may_list`).
-fn note_list(readers: ScoreReaders<'_, '_, '_>) {
+/// (`PlannedQuery::note_list`).
+fn note_list(readers: ScoreReaders<'_, '_, '_>, in_scores: bool) {
     if let Some((plan, _)) = readers {
-        plan.pq.may_list.store(true, Ordering::Relaxed);
+        plan.pq.note_list(in_scores);
     }
 }
 
@@ -7148,7 +7175,7 @@ fn stopped_scores(
     stop: ReadStop,
     readers: ScoreReaders<'_, '_, '_>,
 ) -> std::result::Result<HspRead, ReadStop> {
-    note_list(readers);
+    note_list(readers, true);
     let read = match table {
         Some(sink) => match align.table_values() {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531

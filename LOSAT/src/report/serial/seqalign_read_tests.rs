@@ -1146,7 +1146,7 @@ fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
         let set = [V::new(named::SEQ_ALIGN, &align)];
         let aligns = read_set(&set, false);
         let display = aligns[0].display_scores().unwrap();
-        assert!(display.listed && display.score == 9);
+        assert!(display.listed == Listed::Ext && display.score == 9);
         let scores = aligns[0].scores();
         assert!(scores.as_ref().is_ok_and(|scores| *scores == display) || scores.is_err());
         let table = aligns[0].table_checked_scores(&mut TableValues::default());
@@ -1194,8 +1194,16 @@ fn scores_that_say_no_list_have_none() {
         assert_eq!(table.unwrap().listed, listed);
         let empty = [ListReads::Scores, ListReads::Table]
             .map(|reads| read.use_this_seq(reads).unwrap().is_empty());
-        assert!(listed || empty == [true, true]);
-        (listed, empty[0])
+        assert!(listed.may() || empty == [true, true]);
+        // Without a GI among the scores, both reads' list is the `ext`'s.
+        if listed != Listed::Scores {
+            for reads in [ListReads::Scores, ListReads::Table] {
+                assert_eq!(read.use_this_seq(reads).unwrap(), read.ext_list());
+            }
+        }
+        let number = read.table_hsp_num();
+        assert_eq!(read.gives_hsp_num(), number.is_ok_and(|number| number != 0));
+        (listed.may(), empty[0])
     };
     let read = |own: &str, segment: &str, ext: &str| {
         let [denseg, dendiag, std] = kinds

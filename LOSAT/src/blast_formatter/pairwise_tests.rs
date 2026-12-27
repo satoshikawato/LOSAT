@@ -752,6 +752,7 @@ fn plan_of(
         mask_mismatch: false,
         hit_lists: OnceLock::new(),
         may_list: AtomicBool::new(true),
+        lists_in_scores: AtomicBool::new(true),
     }
 }
 
@@ -2702,7 +2703,17 @@ fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
         };
         let error = plan();
         // Seq-aligns whose scores say that none has a list are asked for none, with the same end.
-        let unlisted = |align: &ReadAlign<'_>| align.scores().is_ok_and(|scores| !scores.listed);
+        let unlisted =
+            |align: &ReadAlign<'_>| align.scores().is_ok_and(|scores| !scores.listed.may());
+        let ext_alone = |align: &ReadAlign<'_>| {
+            let scores = align.scores();
+            scores.is_ok_and(|scores| scores.listed != Listed::Scores)
+        };
+        // Where every score reads and none names a GI, the lists of the `ext`s give the same end.
+        if planned[0].aligns.iter().all(ext_alone) {
+            planned[0].lists_in_scores.store(false, Ordering::Relaxed);
+            assert_eq!(plan(), error);
+        }
         if planned[0].aligns.iter().all(unlisted) {
             planned[0].may_list.store(false, Ordering::Relaxed);
             assert_eq!(plan(), error);

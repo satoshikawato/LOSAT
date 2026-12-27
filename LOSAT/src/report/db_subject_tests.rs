@@ -11565,17 +11565,23 @@ fn the_prefetch_pieces_follow_the_sorted_ids_of_more_than_200() {
         .expect("known")
         .iter()
         .all(|&piece| piece == 0));
-    // 251 distinct: 100, 100, 51.
-    let mut many: Vec<ParsedSeqId> = (1000..1251)
-        .map(|n| text_id(&format!("pir|AC{n}|")))
-        .collect();
-    many.reverse();
-    let refs: Vec<&ParsedSeqId> = many.iter().collect();
-    let pieces = pass_pieces(&refs).expect("known");
-    assert_eq!(pieces[250], 0, "pir|AC1000|");
-    assert_eq!(pieces[150], 1, "pir|AC1100|");
-    assert_eq!(pieces[50], 2, "pir|AC1200|");
-    assert_eq!(pieces[0], 2, "pir|AC1250|");
+    // 251 distinct: 100, 100, 51. The last two sets' ids are equal in the 16 bytes that the sort
+    // reads first (`seqid::defline_set::sortable_prefix`): their names, or versions, decide.
+    let sets: [&dyn Fn(u32) -> String; 3] = [
+        &|n| format!("pir|AC{}|", 1000 + n),
+        &|n| format!("lcl|scaffold_{n:011}"),
+        &|n| format!("gb|AAQ00001.{}|", 1 + n),
+    ];
+    for (set, name) in sets.into_iter().enumerate() {
+        let many: Vec<ParsedSeqId> = (0..251).rev().map(|n| text_id(&name(n))).collect();
+        let start = |n: usize| crate::seqid::defline_set::sortable_prefix(&many[n]);
+        assert_eq!(start(0) == start(250), set > 0, "{}", name(0));
+        let refs: Vec<&ParsedSeqId> = many.iter().collect();
+        let pieces = pass_pieces(&refs).expect("known");
+        let sorted: Vec<u32> = pieces.into_iter().rev().collect();
+        let expected: Vec<u32> = (0..251).map(|n| n / 100).collect();
+        assert_eq!(sorted, expected, "{}", name(0));
+    }
 }
 
 // Line DBID hlb step 2a (`RCA_O23` O2, O3): the record of a subject in each scope of a call's walk

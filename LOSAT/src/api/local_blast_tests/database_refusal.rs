@@ -760,7 +760,7 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
         }
         eprintln!("{}", search.program);
         let other_molecule = matches!(search.program, "blastx" | "tblastn");
-        let judged = |queries: &[(&str, bool, bool)], xml: bool| {
+        let judged = |queries: &[(&str, bool, bool)], xml: bool, weak_first: bool| {
             search.judged_with("gb|AAQ00009|", queries, &["-parse_deflines"], |argv| {
                 let (alone, sinks, _) = search_refusing(argv, &[("0", false)]);
                 assert_eq!(alone, Ok(()), "outfmt 0 alone");
@@ -768,10 +768,11 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                 assert!(report.contains(">AAQ00009.1 weak"), "{report}");
                 for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
-                        // BLASTX's and TBLASTN's shared search alone still takes the weak query
-                        // for the run's scope in the format beside a refused outfmt 5; the calls
-                        // of the library and LOSAT Web give each format its run alone there.
-                        if other_molecule {
+                        // BLASTX's and TBLASTN's shared search ends with the error of a refused
+                        // outfmt 5 where the weak query comes first, or where the other format is
+                        // refused too; the calls of the library and LOSAT Web give each format its
+                        // run alone there. With the own record first it writes outfmt 0 itself.
+                        if other_molecule && (weak_first || other.1) {
                             assert_owned_formats_as_alone(argv, &formats);
                         } else {
                             assert_formats_as_alone(argv, &formats);
@@ -785,9 +786,10 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
             ("lcl|kfill", false, true),
             ("gb|AAQ00009.1| weak", true, false),
         ];
-        judged(&own_first, other_molecule);
+        judged(&own_first, other_molecule, false);
         judged(
             &[("gb|AAQ00009.1| weak", true, true), (OWN, true, false)],
+            true,
             true,
         );
     }

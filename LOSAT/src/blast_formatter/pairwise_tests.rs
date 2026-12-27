@@ -1267,6 +1267,107 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
     }
 }
 
+/// The text of a protein Bioseq of the GenBank ids of the accessions `accs` (version 1) titled
+/// `title`.
+fn genbank_seq(accs: &[&str], title: &str) -> String {
+    let ids: Vec<String> = accs
+        .iter()
+        .map(|acc| format!("genbank {{ accession \"{acc}\", version 1 }}"))
+        .collect();
+    format!(
+        "seq {{ id {{ {} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, mol aa, length 4, \
+         seq-data iupacaa \"ACDE\" }} }}",
+        ids.join(", ")
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
+// The description line of a hit on a `-subject` Bioseq shows the title of the Bioseq that the
+// hit's display id finds (`ScopeBioseqs::line_shows`, `lines_of_others`, `describe_by_other`),
+// the id staying the hit's: an earlier `-subject` Bioseq's (cell `f_l83_32_min` of review 9 M-10
+// of line RG-F3 item WKF-L3) or a query Bioseq's (cell `m10b`), NCBI BLAST+ 2.17.0 rc 0, each
+// twice.
+#[test]
+fn a_subject_s_description_line_shows_the_title_that_its_display_id_finds() {
+    let (value, count) = parse_query_bioseqs(&[
+        genbank_seq(&["AB000051"], "S0"),
+        genbank_seq(&["AB000051", "AB000021"], "S1"),
+        genbank_seq(&["AB000051"], "own A"),
+        genbank_seq(&["AB000051"], ", ,"),
+    ]);
+    let entries = query_entries_of(&value, count);
+    let bioseqs: Vec<_> = (entries.iter())
+        .map(|entry| entry.bioseq().unwrap())
+        .collect();
+    let subjects = &bioseqs[..2];
+    let ids: Vec<&ParsedSeqId> = bioseqs[1].ids().collect();
+    let (best, other) = (ids[0], ids[1]);
+    let sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
+    let places = |line: Option<LineBioseq<'_>>| line.map(|(found, at)| (found.place(), at));
+    let subject = || {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            bioseqs[1].ids().cloned().collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        Arc::new(ParsedSubject::of_record(&ids, b"S1"))
+    };
+    let own_id = subject().description_line(true).0;
+
+    let scope = ScopeBioseqs::new(&[], subjects, &LoaderRun::default(), false);
+    let first = (bioseqs[0].place(), Some(0));
+    let shows = |source: usize, id| places(scope.line_shows(&sources[source], id).unwrap());
+    assert_eq!(shows(1, other), Some(first));
+    // The Bioseq that its display id finds, by another id and by that id.
+    assert_eq!(shows(0, other), None);
+    assert_eq!(shows(0, best), None);
+
+    // The lines that the table prints, each subject asked once.
+    let sort = (ReportSort::default(), false, 500);
+    let lines = |rows: usize| -> Vec<(usize, usize, Option<usize>)> {
+        let mut plan = plan_of(Vec::new(), vec![0, 1], 2, Vec::new());
+        plan.table_rows = rows;
+        let plans = [plan];
+        let others = lines_of_others(&plans, &sources, &scope, sort).unwrap();
+        let places = |(at, (found, subject)): (usize, LineBioseq<'_>)| (at, found.place(), subject);
+        others.into_iter().map(places).collect()
+    };
+    assert_eq!(lines(2), [(1_usize, first.0, first.1)]);
+    assert!(lines(1).is_empty());
+
+    let mut described = subject();
+    let line = scope.line_shows(&sources[1], other).unwrap().unwrap();
+    describe_by_other(&mut described, &scope, line, true).unwrap();
+    let (id, title, caught) = described.description_line(true);
+    assert_eq!(
+        (id, title.text.as_slice(), caught),
+        (own_id.clone(), &b"S0"[..], false)
+    );
+
+    // A query Bioseq answers first; its title is judged by its own molecule's rules, also on the
+    // line of a nucleotide subject (tblastn).
+    for (query, expected) in [(2, Some(&b"own A"[..])), (3, None)] {
+        let queries = &entries[query..=query];
+        let scope = ScopeBioseqs::new(queries, subjects, &LoaderRun::default(), false);
+        let line = scope.line_shows(&sources[1], other).unwrap();
+        assert_eq!(places(line), Some((bioseqs[query].place(), None)));
+        for protein_subjects in [true, false] {
+            let mut described = subject();
+            let made = describe_by_other(&mut described, &scope, line.unwrap(), protein_subjects);
+            let Some(expected) = expected else {
+                let message = format!("{:#}", made.unwrap_err());
+                assert!(
+                    message.contains("definition line generator reads past the end of"),
+                    "{message}"
+                );
+                continue;
+            };
+            made.unwrap();
+            let (id, title, _) = described.description_line(protein_subjects);
+            assert_eq!((id, title.text.as_slice()), (own_id.clone(), expected));
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498,1084,1126
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 // The subjects whose titles the pairwise report may read (`shown_subjects`): of each query, its

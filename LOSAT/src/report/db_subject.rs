@@ -7633,14 +7633,15 @@ pub fn check_pairwise_records(
 
 /// LOSAT's refusal of a `-subject` record in outfmt 0, as of a database sequence
 /// (`algorithm::common::database::check_shown_parsed_subject`): a protein title that NCBI's
-/// `x_CleanAndCompress` reads past the end of.
+/// `x_CleanAndCompress` reads past the end of. The title is that of its description line, a
+/// protein's where the Bioseq that the line describes is one (`description_protein`).
 fn check_pairwise_record(
     subject: &ParsedSubject,
     protein: bool,
     program: &str,
 ) -> anyhow::Result<()> {
     let (_, title) = subject.description(protein);
-    if protein && title.reads_past_end {
+    if (protein || subject.description_protein(protein)) && title.reads_past_end {
         return Err(subject.record_refusal(
             concat!(
                 "has a title ",

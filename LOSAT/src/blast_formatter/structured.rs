@@ -1527,7 +1527,7 @@ impl Document {
         // The subject id of each Seq-align that the pruning keeps (`group_set`'s scratch).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         let mut held_groups = Vec::with_capacity(held_sets.len());
-        let query_binds = Some(&query_scope).filter(|scope| is_xml2 && scope.asks());
+        let query_binds = is_xml2.then_some(&query_scope);
         for (set, &located) in held_sets.iter().zip(&held_values.located) {
             let place = GroupPlace {
                 scope: &scope,
@@ -2997,8 +2997,8 @@ fn indexed_groups(
 }
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
-/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), where a lookup in
-/// it can conflict (`QueryScope::asks`), and whether the set's query is a location (`located`).
+/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), and whether the
+/// set's query is a location (`located`).
 struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'db>,
@@ -3106,6 +3106,7 @@ fn group_set<'a, 'r, 'db>(
             query_conflict,
         })
     };
+    let query_scope = query_scope.filter(|scope| scope.asks());
     let all = read_set(set, ungapped);
     subject_ids.clear();
     let kept = prune_seqalign_len(&all, hitlist, |id, new_subject| {
@@ -4532,7 +4533,7 @@ fn made_at_error<'q>(
             scope: &scope,
             inputs: &inputs,
             scope_inputs: &scope_inputs,
-            query_scope: Some(&query_scope).filter(|scope| scope.asks()),
+            query_scope: Some(&query_scope),
             located,
         };
         groups.push(group_set(

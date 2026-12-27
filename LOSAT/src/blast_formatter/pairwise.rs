@@ -28,9 +28,9 @@ use rustc_hash::FxHashSet;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object, row_keys,
-    BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, PrefetchRead,
-    QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectRead,
-    SubjectSource, Subjects, TitlesRead,
+    BioseqKey, BioseqRecords, LetterCache, LetterEnd, LineBioseq, LoadsAt, ObjectInputs,
+    PrefetchRead, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -695,6 +695,9 @@ fn shown_sources(
     psi_task: bool,
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
+    // Before the titles are made: the lines' lookups note the untitled holders whose titles are
+    // refused (`ScopeBioseqs::made_titles`).
+    let others = lines_of_others(planned, &subjects.sources, scope, table)?;
     let mut records = BioseqRecords::of(
         &subjects.sources,
         scope,
@@ -719,6 +722,16 @@ fn shown_sources(
             show_gis,
         )?);
     }
+    // After `source_shown` has judged each subject's own title, which its heading shows.
+    for (at, line) in others {
+        let parsed = shown[at].parsed.as_mut();
+        describe_by_other(
+            parsed.expect("a Bioseq's record"),
+            scope,
+            line,
+            protein_subjects,
+        )?;
+    }
     refuse_shown_titles(planned, &records.title_refusals, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
@@ -726,6 +739,42 @@ fn shown_sources(
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
     refuse_writer_groups(planned, &shown)?;
     Ok(shown)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+/// The subjects (by index of `sources`) whose description lines, where the description table
+/// prints them (`described_runs`, `table`), show the title of another Bioseq of the request than
+/// their own, with that Bioseq (`ScopeBioseqs::line_shows`). A subject has one: the scope keeps
+/// what its display id found. Nothing is asked where the object's replay found no such line
+/// (`ScopeBioseqs::lines_show_others`), and in a run with a database, whose sequences' lines
+/// `described_by_query` reads, one pass over the sources where none is a query Bioseq.
+fn lines_of_others<'r>(
+    planned: &[PlannedQuery<'_>],
+    sources: &[SubjectSource],
+    scope: &ScopeBioseqs<'_, 'r>,
+    table: (ReportSort, bool, usize),
+) -> Result<Vec<(usize, LineBioseq<'r>)>> {
+    let of_request = |source: &SubjectSource| {
+        matches!(source, SubjectSource::Bioseq(_) | SubjectSource::Query(_))
+    };
+    let mut others = Vec::new();
+    if !scope.lines_show_others() || !sources.iter().any(of_request) {
+        return Ok(others);
+    }
+    let mut asked = vec![false; sources.len()];
+    for pq in planned {
+        for run in described_runs(pq, table) {
+            let at = pq.runs[run] as usize;
+            if std::mem::replace(&mut asked[at], true) {
+                continue;
+            }
+            let line = scope.line_shows(&sources[at], pq.run_ids[run]);
+            if let Some(line) = line.map_err(|what| refused(&what))? {
+                others.push((at, line));
+            }
+        }
+    }
+    Ok(others)
 }
 
 /// What the object's report reads of the run besides the hits (`report_parts`).
@@ -2334,13 +2383,18 @@ fn refuse_no_bioseq_lines(
 /// `-sorthits` or `-sorthsps` those after the sort (`sorted_table`; the order of
 /// `sorted_unread_refusal`, or every hit where it does not reach its end here).
 fn described_sources(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) -> Vec<u32> {
-    if !pq.sorted_table {
-        return pq.runs[..pq.hits.min(pq.table_rows)].to_vec();
-    }
-    first_runs(pq, table)
+    described_runs(pq, table)
         .into_iter()
         .map(|run| pq.runs[run])
         .collect()
+}
+
+/// The runs (indices of `runs`) of the hits of [`described_sources`].
+fn described_runs(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) -> Vec<usize> {
+    if !pq.sorted_table {
+        return (0..pq.hits.min(pq.table_rows)).collect();
+    }
+    first_runs(pq, table)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
@@ -6188,23 +6242,63 @@ fn described_by_query(
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
             let bioseq = query.bioseq().expect("a query Bioseq");
-            let ids: Vec<_> = bioseq.ids().cloned().collect();
-            let titles = super::tabular::bioseq_titles(bioseq, &ids)
-                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
-            let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                ids,
-                crate::report::archive::bioseq::SeqLocStrand::Unknown,
-            );
-            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
-                .with_bioseq_titles(titles);
-            Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
-            Ok(())
+            describe_as(subject, scope, (bioseq, None), !query.nucleotide)
         }
-        Some(Finds::Several) => Err(refused(&format!(
-            "a display id that names several query Bioseqs of the request, {}",
-            crate::seqid::relation::PICKED_BY_ADDRESS
+        Some(Finds::Several) => Err(refused(&super::tabular::display_by_address(
+            "query Bioseqs",
         ))),
     }
+}
+
+/// Sets the description line of `subject` to the title of the Bioseq `bioseq` of the request (the
+/// `-subject` Bioseq at `at` where it is one), a protein where `protein` is set
+/// (`ParsedSubject::set_described_as`).
+fn describe_as(
+    subject: &mut Arc<ParsedSubject>,
+    scope: &ScopeBioseqs<'_, '_>,
+    (bioseq, at): LineBioseq<'_>,
+    protein: bool,
+) -> Result<()> {
+    let ids: Vec<_> = bioseq.ids().cloned().collect();
+    let titles = scope.made_titles(bioseq, at, &ids).map_err(|what| {
+        let of = if at.is_some() { "subject" } else { "query" };
+        refused(&format!("a {of} Bioseq {what}"))
+    })?;
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        ids,
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
+        .with_bioseq_titles(titles);
+    Arc::make_mut(subject).set_described_as(Arc::new(record), protein);
+    Ok(())
+}
+
+/// The Bioseq of the request `subject` (of a run whose subjects are protein where
+/// `protein_subjects` is set) whose description line shows the title of the other Bioseq `line`
+/// (`lines_of_others`): `describe_as`, by the rules of that Bioseq's molecule, and the refusal of
+/// its title. Refused for a subject shown as a record, whose line the writers take from its own
+/// record alone (`ParsedSubject::shown_as_record`): its one local id is the hit's own id, so no
+/// line is known that gets here.
+fn describe_by_other(
+    subject: &mut Arc<ParsedSubject>,
+    scope: &ScopeBioseqs<'_, '_>,
+    line: LineBioseq<'_>,
+    protein_subjects: bool,
+) -> Result<()> {
+    if subject.shown_as_record() {
+        return Err(refused(
+            "a subject Bioseq of one local Seq-id whose description line shows the title of \
+             another Bioseq",
+        ));
+    }
+    let protein = super::tabular::bioseq_protein(line.0);
+    describe_as(subject, scope, line, protein)?;
+    crate::report::db_subject::check_pairwise_records(
+        std::slice::from_ref(&Some(Arc::clone(subject))),
+        protein_subjects,
+        PROGRAM,
+    )
 }
 
 /// What the HSP of a Seq-align reads besides it.

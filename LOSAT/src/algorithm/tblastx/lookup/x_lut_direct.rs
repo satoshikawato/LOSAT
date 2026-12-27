@@ -2738,7 +2738,6 @@ pub(super) fn x_bp_build_lookup(
         words,
         threshold,
         check_ideal,
-        |_| {},
         x_bp_build_direct,
         ScoringMatrix::Blosum62,
         LOOKUP_WORD_LENGTH,
@@ -2844,6 +2843,8 @@ pub(crate) fn x_bp_build_wide_lookup(
 
 /// EXPERIMENT (LOSAT_X_TBXLUT): `true` = TBLASTX's full table built in place by
 /// [`x_tbx_build_direct`], `false` = off (`build_ncbi_lookup_for_profile`, the chain builder).
+/// It has no rule of its own: the direct builder takes every matrix and every word size of
+/// TBLASTX (2 to 4) and declines only in diagnostics mode, whose counters the chain builder keeps.
 // No NCBI counterpart: chooses between two LOSAT code paths with the same result. A strict-set
 // switch (on unless it is `0`; `utils/xswitch.rs`).
 pub(super) fn x_tbxlut_on() -> bool {
@@ -2852,18 +2853,10 @@ pub(super) fn x_tbxlut_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXLUT"))
 }
 
-// No NCBI counterpart: records the side the switch took (`LOSAT_X_REACH`).
-/// EXPERIMENT (LOSAT_X_TBXLUT): a batch whose unit path builds its group tables directly
-/// (PAIRLUT) builds no full table, so the switch is not used for it.
-pub(crate) fn x_tbxlut_reach_stub() {
-    if x_tbxlut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_TBXLUT", false);
-    }
-}
-
 /// EXPERIMENT (LOSAT_X_TBXLUT): `build_ncbi_lookup_for_profile(.., matrix, word_length)` for the
-/// full table of a TBLASTX query batch (the table of the reference frame loop), with TBLASTX's
-/// switch; the same builder as BLASTP's [`x_bp_build_lookup`].
+/// full table of a TBLASTX query batch (the table of the reference frame loop): with the switch
+/// [`x_build_direct_or_reference`] with [`x_tbx_build_direct`], as BLASTP's [`x_bp_build_lookup`]
+/// with its builder; with `=0` the chain builder.
 pub(super) fn x_tbx_build_lookup(
     queries: &[Vec<QueryFrame>],
     threshold: i32,
@@ -2872,13 +2865,21 @@ pub(super) fn x_tbx_build_lookup(
     matrix: ScoringMatrix,
     word_length: usize,
 ) -> (BlastAaLookupTable, Vec<QueryContext>) {
-    x_build_ncbi_lookup_with(
-        x_tbxlut_on(),
+    if !x_tbxlut_on() {
+        return build_ncbi_lookup_for_profile(
+            queries,
+            threshold,
+            karlin_params,
+            check_ideal,
+            matrix,
+            word_length,
+        );
+    }
+    x_build_direct_or_reference(
         queries,
+        TableWords::All,
         threshold,
-        karlin_params,
         check_ideal,
-        |direct| crate::utils::xreach::x_reach!("LOSAT_X_TBXLUT", direct),
         x_tbx_build_direct,
         matrix,
         word_length,
@@ -2957,56 +2958,15 @@ type XBuildDirect = fn(
     usize,
 ) -> std::result::Result<BlastAaLookupTable, PreparedLookupQuery>;
 
-/// The body of [`x_tbx_build_lookup`]: with `direct` false it calls
-/// `build_ncbi_lookup_for_profile`; with `direct` true it is [`x_build_direct_or_reference`] with
-/// `build_direct`. `reach` is called with `direct` true with whether the table was built without
-/// the chains (`LOSAT_X_REACH`).
-#[allow(clippy::too_many_arguments)]
-fn x_build_ncbi_lookup_with(
-    direct: bool,
-    queries: &[Vec<QueryFrame>],
-    threshold: i32,
-    karlin_params: &KarlinParams,
-    check_ideal: bool,
-    reach: fn(bool),
-    build_direct: XBuildDirect,
-    matrix: ScoringMatrix,
-    word_length: usize,
-) -> (BlastAaLookupTable, Vec<QueryContext>) {
-    if !direct {
-        return build_ncbi_lookup_for_profile(
-            queries,
-            threshold,
-            karlin_params,
-            check_ideal,
-            matrix,
-            word_length,
-        );
-    }
-    x_build_direct_or_reference(
-        queries,
-        TableWords::All,
-        threshold,
-        check_ideal,
-        reach,
-        build_direct,
-        matrix,
-        word_length,
-    )
-}
-
-/// The table of [`x_bp_build_lookup`] and of [`x_build_ncbi_lookup_with`] with `direct` true: the
-/// query is prepared as `build_ncbi_lookup_for_profile(.., matrix, word_length)` prepares it and
-/// the table is built with `build_direct` ([`x_tbx_build_direct`] for TBLASTX,
-/// [`x_bp_build_direct`] for BLASTP), falling back to the reference builder where that declines.
-/// `reach` is called with whether the table was built without the chains.
-#[allow(clippy::too_many_arguments)]
+/// The table of [`x_bp_build_lookup`] and of [`x_tbx_build_lookup`] with its switch on: the query
+/// is prepared as `build_ncbi_lookup_for_profile(.., matrix, word_length)` prepares it and the
+/// table is built with `build_direct` ([`x_tbx_build_direct`] for TBLASTX, [`x_bp_build_direct`]
+/// for BLASTP), falling back to the reference builder where that declines.
 fn x_build_direct_or_reference(
     queries: &[Vec<QueryFrame>],
     words: TableWords<'_>,
     threshold: i32,
     check_ideal: bool,
-    reach: fn(bool),
     build_direct: XBuildDirect,
     matrix: ScoringMatrix,
     word_length: usize,
@@ -3015,14 +2975,8 @@ fn x_build_direct_or_reference(
     // build_lookup_from_prepared returns the prepared contexts unchanged.
     let contexts = prepared.contexts.clone();
     match build_direct(prepared, threshold, matrix, word_length) {
-        Ok(table) => {
-            reach(true);
-            (table, contexts)
-        }
-        Err(prepared) => {
-            reach(false);
-            build_lookup_from_prepared(prepared, threshold, matrix, word_length)
-        }
+        Ok(table) => (table, contexts),
+        Err(prepared) => build_lookup_from_prepared(prepared, threshold, matrix, word_length),
     }
 }
 

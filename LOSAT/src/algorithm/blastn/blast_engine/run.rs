@@ -3200,12 +3200,12 @@ pub(super) fn x_bn_ext_first() -> bool {
 /// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
 /// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
 /// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
-/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
-pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
+/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side,
+/// when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call).
+pub(super) fn x_bn_scan_tile(packed: bool, x_reach_recording: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
-    // (Asked for every chunk of a database: one inlined test, no call, when nothing records.)
-    if on && crate::utils::xreach::recording() {
+    if on && x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
     on && packed

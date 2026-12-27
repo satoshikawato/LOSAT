@@ -313,6 +313,9 @@ pub(super) struct ScanBatch<'a> {
     pub(super) min_ungapped_score: i32,
     pub(super) timing_ref: Option<&'a BlastnTiming>,
     pub(super) timing_enabled: bool,
+    /// Whether the run records the sides of its switches (`xreach::recording`), read once here:
+    /// the marks that every chunk of a database passes test this value.
+    pub(super) x_reach_recording: bool,
 }
 
 /// The word finders of a batch that replace the scan of a chunk (`prelim_chunk_hits`): the
@@ -452,6 +455,7 @@ impl<'a> ScanBatch<'a> {
             min_ungapped_score: batch.min_ungapped_score,
             timing_ref: batch.timing_ref,
             timing_enabled: batch.timing_ref.is_some(),
+            x_reach_recording: crate::utils::xreach::recording(),
         }
     }
 }
@@ -656,8 +660,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
         // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo (the
         // strips stage of dc-megablast records its own side). Recorded only when LOSAT_X_REACH is
-        // set (`xreach::recording`, one test for every chunk).
-        if crate::utils::xreach::recording() && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
+        // set (`ScanBatch::x_reach_recording`, one test for every chunk).
+        if scan.x_reach_recording && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
             crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
         }
         if use_array_indexing {
@@ -724,6 +728,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 !scan.small_na_compressed_query.is_empty(),
                 scan.diagnostics,
                 !batch.use_parallel && reuse_prelim_hits,
+                scan.x_reach_recording,
             ) && x_pair_seed::run(
                 &x_pair_seed::Inputs {
                     two_stage,

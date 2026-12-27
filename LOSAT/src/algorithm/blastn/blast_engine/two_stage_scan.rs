@@ -614,7 +614,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // vector is not read: its bit is set for every non-empty cell, so the words it keeps
             // in front of the head's bits (a head of more than 4^11 cells) are the words of
             // non-empty cells either way.
-            Some(packed) if x_bn_scan_tile(true) => {
+            Some(packed) if x_bn_scan_tile(true, scan.x_reach_recording) => {
                 let head = packed;
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
@@ -642,12 +642,12 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                     && packed.x_present(k as usize))
             }
             None => {
-                x_bn_scan_tile(false);
+                x_bn_scan_tile(false, scan.x_reach_recording);
                 x_scan_csr!(csr, |k| pv_view.has_hits(k))
             }
         }
     } else {
-        x_bn_scan_tile(false);
+        x_bn_scan_tile(false, scan.x_reach_recording);
         let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
         // A word whose chain is empty (the presence vector, which `for_each_hit` tests first)
         // adds no pair: tested here, inline in the scan, so such a word makes no call to

@@ -1,0 +1,6 @@
+# Rows of review 10 (line RG-F3, ad-RG-F3-114, item FIXT, 2026-12-27): keptjoin: object 2's first query keeps object 1's location and its second one joins the held report; dbqloc: a database run whose later object's query location has an id (gb AB000021.2) that the database does not hold and an earlier object's query Bioseq does; dbback: one object with -db whose hit's Seq-aligns name a query Bioseq's Seq-id and a database sequence's that match it, each HSP with its own Bioseq's letters. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), twice and once each with tcache_count=0, tcache_max=64 and mmap_threshold=2000, identical bytes; by remaining-gaps-20261112/F/f3/tmp/s112/r10/fixt/freeze.py.
+wkfl3_keptjoin_15	-archive in/wkfl3_keptjoin.asn -outfmt 15
+wkfl3_dbqloc_15	-archive in/wkfl3_dbqloc.asn -outfmt 15
+wkfl3_dbback_0	-archive in/wkfl3_dbback.asn -outfmt 0
+wkfl3_dbback_1	-archive in/wkfl3_dbback.asn -outfmt 1
+wkfl3_dbback_4	-archive in/wkfl3_dbback.asn -outfmt 4

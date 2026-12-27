@@ -865,9 +865,11 @@ impl<'r> QueryEntry<'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
     /// The query location of the Seq-id `id` that neither the database nor the `-subject` Bioseqs
-    /// hold and NCBI asks no server for (`QuerySequence::Unresolved`), of a formatter of the
-    /// database `database` whose `-parse_deflines` is `believe`: found by its rows' query ids as
-    /// `id`, its length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
+    /// hold (`QuerySequence::Unresolved`), of a formatter of the database `database` whose
+    /// `-parse_deflines` is `believe`. It stands for an id that NCBI asks no server for, and for
+    /// one that a query Bioseq of an earlier XML2/JSON object holds, which the readers' lookups
+    /// then find (`located_queries`). The entry is found by its rows' query ids as `id`, its
+    /// length `GetLength`'s of an id without a Bioseq (`GetSequenceLength` gives
     /// `kInvalidSeqPos`), its residue type the scope's for an id that nothing holds
     /// (`unheld_id_nucleotide`).
     fn unresolved(id: &ParsedSeqId, believe: bool, database: Option<&SeqDb>) -> Self {
@@ -6824,7 +6826,8 @@ pub(super) enum Located<'r> {
     /// neither the database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`):
     /// NCBI's scope asks its last loader (GenBank's) for it, which gives nothing for such an id.
     /// Neither has a location of any id that a query Bioseq of an earlier XML2/JSON object holds
-    /// (`SubjectScope::queries_answer`): the readers' lookups find that Bioseq.
+    /// (`SubjectScope::queries_answer`, with a database `ScopeBioseqs::queries_holding` of those
+    /// Bioseqs): the readers' lookups find that Bioseq (row `wkfl3_dbqloc_15`).
     Found(Vec<QueryEntry<'r>>),
     /// A location of another Seq-id that no place holds: NCBI's scope asks its last loader,
     /// NCBI's servers, for it.
@@ -6919,6 +6922,9 @@ fn located_in<'r>(
         })
     };
     let refuse = |miss: SubjectMiss| refused_in(format, &miss.words());
+    // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
+    // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
+    let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
     let Some((name, db)) = database else {
         // The locations up to the first that is not a whole sequence or an interval, which is
         // refused at its turn (after an earlier location that no place holds).
@@ -6940,9 +6946,6 @@ fn located_in<'r>(
             (aligns.and_then(|aligns| aligns.table)).map_or_else(Handles::default, Cell::take);
         let ranks = inputs.loaders.object_ranks();
         let mut scope = SubjectScope::new(ranks, subjects, &locations, table);
-        // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
-        // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
-        let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
         // That scope binds no handle: its data sources read the entry's own keys alone.
         let queries_hold = |entry: &IdEntry, id: &ParsedSeqId, blockers: NameBlockers<'_>| {
             query_bioseqs.and_then(|scope| scope.query_bioseqs_holding(entry, id, blockers))
@@ -7053,7 +7056,13 @@ fn located_in<'r>(
         let id = id?;
         let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
         else {
-            if !asks_no_server(id) {
+            // As without a database: the scope asks the query data sources before a server. With
+            // a database `query_bioseqs` holds no location's Bioseq, so its answer is theirs.
+            let queries_answer = || {
+                query_bioseqs.is_some_and(|scope| !matches!(scope.queries_holding(id), Ok(None)))
+                    && UnresolvedKey::of(id).is_some()
+            };
+            if !asks_no_server(id) && !queries_answer() {
                 return Ok((Located::Elsewhere, None));
             }
             out.push(QueryEntry::unresolved(id, believe, Some(db)));

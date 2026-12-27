@@ -272,8 +272,8 @@ struct StaleQuery {
     /// The results' query id (`ends_held`, [`StaleQuery::result_id`]) where it is another id than
     /// `seq_id`; `None` where it is the same id as `seq_id` (the same object, as a query Bioseq
     /// shown for its own result, or an id equal to it in every field, as a location's id that is
-    /// its Bioseq's best id: every reader reads the two alike) or the query has none (`seq_id`
-    /// stands for it). Boxed: the field of a query without one is a pointer's width.
+    /// its Bioseq's best id: every reader reads the two alike). Boxed: the field of a query
+    /// without one is a pointer's width.
     result_id: Option<Box<ParsedSeqId>>,
     /// The location of the query that the report shows (`shown_of`) where a `-subject` Bioseq
     /// gives its sequence, which NCBI's report looks up (`QueryScope::query_lookup`); `None` for any
@@ -1360,7 +1360,8 @@ impl Document {
                         ids
                     },
                 );
-                let result_ids = asked.iter().map(|ids| ids[1]);
+                let own = queries.iter().take(own_queries).enumerate();
+                let result_ids = own.map(|(q, query)| own_bioseqs.result_id(q, query));
                 let held = self.held_iters.first().and_then(|h| h.query.result_id());
                 let holds = self.writer.holds_back();
                 let shown = shown_or_refused(shown_of(&asked), result_ids, holds, held)?;
@@ -3198,13 +3199,19 @@ impl<'a> OwnQueries<'a> {
     /// is `entry`: the best id of its own query Bioseq of the request
     /// (`s_ExtractQueryIdsFromBioseqSet`), also where NCBI's scope gives it another Bioseq (one
     /// that an earlier lookup bound its handle to, or object 1's: `QueryEntry::new` of that
-    /// Bioseq); the entry's own
-    /// for any other query (a location's Seq-id; none for one that object 1's location
-    /// resolved). Line RG-F3 item WKF-L3, cells `K2ISS_15` and `K2SII_15` of WKFL3-17k (NCBI
+    /// Bioseq) or the sequence that object 1's location resolved (`QueryEntry::kept`, which
+    /// [`Self::seq_ids`] gives no id to show a query for); a query location's Seq-id. The one id
+    /// that the readers of an object's results compare with a held report's ([`joins_held`]).
+    /// Line RG-F3 item WKF-L3, cells `K2ISS_15` and `K2SII_15` of WKFL3-17k (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 2's prefetch binds `lcl|"5"` to object 2's query
-    /// `lcl|5`, and object 3's query `lcl|"5"` reads that Bioseq: its HSP is aligned.
+    /// `lcl|5`, and object 3's query `lcl|"5"` reads that Bioseq: its HSP is aligned. Row
+    /// `wkfl3_keptjoin_15`: object 2's first query keeps object 1's location, and its second one
+    /// joins the held report all the same.
     fn result_id<'q>(&'q self, q: usize, entry: &'q QueryEntry<'_>) -> Option<&'q ParsedSeqId> {
-        self.seq_ids(q, entry)[1]
+        match self.ids.get(q) {
+            Some(&[_, own]) => own,
+            None => entry.seq_ids()[1],
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
@@ -3214,7 +3221,8 @@ impl<'a> OwnQueries<'a> {
     /// (`QueryEntry::request_bioseq_ids`: the vector holds the whole of its first id), also where
     /// NCBI's scope gives it another Bioseq (one that an earlier lookup bound its handle to, or
     /// object 1's), whose report shows what the scope finds for that first id; the entry's own
-    /// for any other query. Line RG-F3 item WKF-L3, rows `wkfl3_L2Rsgs_*` of WKFL3-17k4 (NCBI
+    /// for any other query (none for one that object 1's location resolved, which its report
+    /// shows itself; its result's id is [`Self::result_id`]). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rsgs_*` of WKFL3-17k4 (NCBI
     /// BLAST+ 2.17.0 rc 0, twice): object 3's query `lcl|"5"`, bound to object 2's Bioseq
     /// \[`gb|AB000021.1|`, `lcl|"5"`\], shows that Bioseq's `AB000021.1` and title.
     fn seq_ids<'q>(&self, q: usize, entry: &'q QueryEntry<'_>) -> QueryIds<'q>

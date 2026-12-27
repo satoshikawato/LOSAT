@@ -306,7 +306,7 @@ impl<'a> MaskIdCheck<'a> {
 /// rows' Seq-ids, which `x_FillLocList` compares with the masks' (`query_masks`, `row_pairs`,
 /// `ReportSequences::subject_seq_id`, `ReportSequences::row_seq_id`).
 /// Past the first `hits` entries (one per run, the hit ranks), `runs` and `run_ids` hold the
-/// `-subject` Bioseqs shown in a run's hit that are not its first Seq-align's (`joined_aligns`):
+/// Bioseqs (of the request or the database) shown in a run's hit that are not its first Seq-align's (`joined_aligns`):
 /// each is its own subject, as the search's `-subject` records are (`db_subject::joins_in_hit`).
 struct PlannedQuery<'a> {
     aligns: Vec<ReadAlign<'a>>,
@@ -325,7 +325,7 @@ struct PlannedQuery<'a> {
     hsp_queries: Vec<SeqKey>,
     /// The runs (hits) among `runs`.
     hits: usize,
-    /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
+    /// The Seq-aligns (index in `aligns`) of a Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
     joined_aligns: Vec<(usize, usize)>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
@@ -410,7 +410,7 @@ struct PlannedQuery<'a> {
 
 impl PlannedQuery<'_> {
     /// The subject of the Seq-align `i` (the row whose letters and Seq-id its HSP shows): its
-    /// run's, or the `-subject` Bioseq shown in that run's hit whose Seq-align it is
+    /// run's, or the other Bioseq shown in that run's hit whose Seq-align it is
     /// (`joined_aligns`).
     fn subject_of(&self, i: usize) -> u32 {
         match self
@@ -552,8 +552,8 @@ impl PlannedQuery<'_> {
     }
 }
 
-/// The `-subject` Bioseqs shown in a run's hit of one query that are not its first Seq-align's
-/// (their ids match): the run, the source and the first Seq-align's id of each (`joined`), and
+/// The Bioseqs shown in a run's hit of one query that are not its first Seq-align's (their ids
+/// match; of the request or the database): the run, the source and the first Seq-align's id of each (`joined`), and
 /// their Seq-aligns with the index of their Bioseq in `joined` (`PlannedQuery::joined_aligns`).
 #[derive(Default)]
 struct JoinedBioseqs<'a> {
@@ -1365,12 +1365,14 @@ pub(super) fn print_object(
                 runs_before += 1;
                 runs.len() - 1
             };
-            // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
-            // ids match): the hit is the run's, the HSP that Bioseq's (its letters, its row), as
+            // A Seq-align of another Bioseq, of the request or the database, than its run's first
+            // Seq-align's (their ids match): the hit is the run's, the HSP that Bioseq's (its
+            // letters, its row), as in the XML and JSON reports (`structured::group_set`) and as
             // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
-            // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+            // review 1 S1 of line DBID s7wk; rows `wkfl3_dbback_*`: `gb|X|` a query Bioseq's,
+            // `gb|X.1|` the database's).
+            let subject_id = if same_hit && runs[s_idx] != source_at {
                 joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]
@@ -2082,8 +2084,9 @@ fn object_config(
 /// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
 /// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
 /// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its
-/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
-/// `scope`, `LoaderRun::note_subjects_read`).
+/// own), whose taxid its rows ask; else it loads the subject alone, as it does each other Bioseq
+/// shown in the hit (`PlannedQuery::joined_aligns`; `sources` in the scope `scope`,
+/// `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
@@ -2128,6 +2131,10 @@ fn note_shown_subjects_read(
             shown.iter().filter(|run| !extracts(run)).map(source),
             SubjectRead::Loads,
         );
+        let joined = (pq.joined_aligns.iter())
+            .filter(|&&(align, _)| shown.contains(&(pq.align_s_idx[align] as usize)))
+            .map(|&(_, at)| &sources[pq.runs[pq.hits + at] as usize]);
+        loaders.note_subjects_read(joined, SubjectRead::Loads);
     }
 }
 

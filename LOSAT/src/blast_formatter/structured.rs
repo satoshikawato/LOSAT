@@ -1206,7 +1206,7 @@ impl Document {
         let query_sources = (is_xml2 && self.obj1_queries.is_some()).then(|| {
             let made = (subject_bioseqs.iter().flat_map(|&bioseq| bioseq.ids()))
                 .chain(request_queries.seq_locs().filter_map(seq_loc_id))
-                .chain(prefetch_ids.into_iter().flatten().copied());
+                .chain(prefetch_ids.into_iter().flatten().map(|&(_, id)| id));
             let holders = holders.decide(
                 &self.earlier,
                 &table,
@@ -2533,12 +2533,11 @@ impl ScopeBindings {
     /// first data source's Bioseq (also where a single lookup conflicts), which it touches
     /// ([`ScopeSources::prefetch_finds`]), of those that [`Self::binds_by`] makes.
     fn prefetch_binds<'i>(
-        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+        ids: impl IntoIterator<Item = Asked<'i>>,
         scope: &QueryScope<'_, '_>,
         table: &Handles,
     ) -> Vec<(ScopeHandle, QueryPick)> {
-        let asked = ids.into_iter().map(|id| (None, id));
-        Self::binds_by(asked, scope, table, |sources, own, id| {
+        Self::binds_by(ids, scope, table, |sources, own, id| {
             sources.prefetch_finds(own, id)
         })
     }

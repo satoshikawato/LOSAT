@@ -190,7 +190,12 @@ impl<'i> AlignRows<'i> {
     /// as the archive holds them (the prefetch reads every one, cut or not): the one reference of
     /// each Seq-id noted here, so that equal ids of two rows have one address.
     pub(super) fn prefetch_id(&self, align: usize) -> Option<&'i ParsedSeqId> {
-        self.id(self.whole.rows.get(align)?[1])
+        self.id(self.prefetch_number(align)?)
+    }
+
+    /// The number of [`Self::prefetch_id`].
+    pub(super) fn prefetch_number(&self, align: usize) -> Option<u32> {
+        Some(self.whole.rows.get(align)?[1]).filter(|&number| number != NO_ID)
     }
 
     /// Every row (query, subject) of the result set `set` as the report reads its Seq-aligns

@@ -917,14 +917,11 @@ fn c5_large_buffers_of_kept_plans_are_mapped() {
     // Where another test of this process left a free chunk above the threshold's ceiling in the
     // arena, glibc takes that instead of a mapping: nothing to check (not with a process per test).
     let room = (32 << 20) + 4096; // not from `x_mapped`: a wrong constant there must not end the test
-    if std::hint::black_box(Vec::<u8>::with_capacity(room))
-        .as_ptr()
-        .addr()
-        % page
-        != 16
-    {
+    let fresh = std::hint::black_box(Vec::<u8>::with_capacity(room));
+    if fresh.as_ptr().addr() % page != 16 {
         return;
     }
+    drop(fresh);
     // Subjects of 65,536 bases (128 KiB of residues) to 1,000,000 (a buffer per frame).
     for bases in [65_536, 100_000, 786_000, 800_000, 1_000_000] {
         let letters = b"ACGTTGCA".repeat(bases / 8);

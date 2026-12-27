@@ -1149,15 +1149,22 @@ impl Document {
         let ungapped = !self.head.formatter.gapped;
         let numbered = is_xml2 && (self.obj1_queries.is_some() || !subject_bioseqs.is_empty());
         if numbered {
-            let locations = request_queries.seq_locs().filter_map(seq_loc_id);
-            for id in (request_queries.bioseqs().iter())
-                .flat_map(|b| b.ids())
-                .chain(locations)
-            {
-                rows.note(id, &mut table);
+            // Of each query the id that the rows of its result set name, with its number.
+            let mut named = Vec::with_capacity(sets.len());
+            for (bioseq, [_, best]) in own_bioseqs.bioseqs.iter().zip(&own_bioseqs.ids) {
+                for id in bioseq.ids() {
+                    let number = rows.note(id, &mut table);
+                    if best.is_some_and(|best| std::ptr::eq(best, id)) {
+                        named.push((id, number));
+                    }
+                }
+            }
+            for id in request_queries.seq_locs().filter_map(seq_loc_id) {
+                named.push((id, rows.note(id, &mut table)));
             }
             let own_sets = sets.iter().map(|set| &alignments[set.clone()]);
-            rows.add_sets(own_sets, (self.head.hitlist, ungapped), &mut table);
+            let cut = (self.head.hitlist, ungapped);
+            rows.add_sets(own_sets, &named, cut, &mut table);
             // The Seq-aligns after the last result set's match no query
             // (`Results::alignment_sets`): no report reads them, the scope's finds do.
             let of_sets = (sets.iter().filter(|set| !set.is_empty()))

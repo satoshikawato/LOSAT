@@ -105,7 +105,7 @@ impl<'i> AlignRows<'i> {
         'i: 's,
     {
         let mut rows = AlignRows::default();
-        rows.add_sets(sets, read, table);
+        rows.add_sets(sets, &[], read, table);
         rows
     }
 
@@ -122,10 +122,12 @@ impl<'i> AlignRows<'i> {
 
     /// Adds the result sets `sets` pruned to `cut` subjects, of a search that is `ungapped` or
     /// not, whose Seq-ids `table` numbers in the order in which the report looks them up: of
-    /// each row the subject's (the `Hit`'s), then the query's.
+    /// each row the subject's (the `Hit`'s), then the query's. `queries`: the Seq-id of the query
+    /// of each set with its number ([`Self::note`]), where the caller has them.
     pub(super) fn add_sets<'s>(
         &mut self,
         sets: impl Iterator<Item = &'s [V<'i>]> + Clone,
+        queries: &[(&'i ParsedSeqId, u32)],
         (cut, ungapped): (u32, bool),
         table: &mut Handles,
     ) where
@@ -135,9 +137,11 @@ impl<'i> AlignRows<'i> {
             ungapped && (sets.clone()).any(|set| iter_set(set, true).nth(set.len()).is_some());
         let mut whole = std::mem::take(&mut self.whole);
         let mut split = splits.then(RowList::default);
-        // Each row's Seq-id before with its number: most rows repeat it.
-        let mut last: [Option<(&'i ParsedSeqId, u32)>; 2] = [None; 2];
-        let mut numbers = |align: &ReadAlign<'i>| {
+        // Each row's Seq-id before with its number (of a set's first row, its query's): most
+        // rows repeat it.
+        type Last<'l> = [Option<(&'l ParsedSeqId, u32)>; 2];
+        let mut last: Last<'i> = [None; 2];
+        let mut numbers = |last: &mut Last<'i>, align: &ReadAlign<'i>| {
             let mut row = [NO_ID; 2];
             for side in [1, 0] {
                 let Ok(id) = align.seq_id(side) else { continue };
@@ -149,13 +153,16 @@ impl<'i> AlignRows<'i> {
             }
             row
         };
-        for set in sets {
+        for (at, set) in sets.enumerate() {
+            if let Some(&query) = queries.get(at) {
+                last[0] = Some(query);
+            }
             let kept = prune_seqalign_len(set, cut, |_, _| {}).ok();
             // The segments first: they hold every Seq-id that the Seq-align gives.
             if let Some(split) = &mut split {
-                split.add(set, kept, true, &mut numbers);
+                split.add(set, kept, true, |align| numbers(&mut last, align));
             }
-            whole.add(set, kept, false, &mut numbers);
+            whole.add(set, kept, false, |align| numbers(&mut last, align));
         }
         self.whole = whole;
         self.split = split;

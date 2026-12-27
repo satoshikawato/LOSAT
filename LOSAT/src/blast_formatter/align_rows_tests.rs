@@ -64,7 +64,12 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
         .collect();
     let mut table = Handles::default();
     let mut rows = AlignRows::default();
-    rows.add_sets(sets.iter().map(Vec::as_slice), (cut, ungapped), &mut table);
+    rows.add_sets(
+        sets.iter().map(Vec::as_slice),
+        &[],
+        (cut, ungapped),
+        &mut table,
+    );
     for (number, id) in rows.entries() {
         assert_eq!(table.number(id), (number, false));
     }

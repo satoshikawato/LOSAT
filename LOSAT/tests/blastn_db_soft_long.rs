@@ -484,8 +484,9 @@ impl Drop for Damaged {
 const MASK_READ_ERROR: &str = "Database memory map file error";
 
 // The long sequence's mask starts 100,000 letters past its end, which LOSAT refuses before the
-// search. Where the masks of the sequence before it do not read, NCBI ends with that read error;
-// the check stops there, and the search must not cut the long sequence by a mask not checked.
+// search. Where the masks of the sequence before it do not read, NCBI ends with that read error at
+// one thread (with more it can crash); the check stops there, and the search must not cut the long
+// sequence by a mask not checked.
 #[test]
 fn a_sequence_after_masks_that_do_not_read_is_not_searched() {
     let db = Damaged::new("db-unread-long", &[3_000, LONG, 3_000]);
@@ -520,20 +521,29 @@ fn a_sequence_after_masks_that_do_not_read_is_not_searched() {
     }
 }
 
-// An ambiguity offset at the sequence's start gives NCBI a length below 0: one thread passes over
-// the sequence and searches the ones after it, but it reads the sequence's masks first.
+// An ambiguity offset at the sequence's start gives NCBI a length below 0, one a byte further (that
+// byte 0) a length of 0: one thread passes over the sequence and searches the ones after it, but it
+// reads the sequence's masks first.
 #[test]
 fn a_sequence_without_a_length_does_not_end_the_check_of_the_masks() {
     let db = Damaged::new("db-unread-length", &[3_000; 4]);
-    db.offset("nin", (1, 1), (2, 1), 0);
-    for kind in ["-db_hard_mask", "-db_soft_mask"] {
+    let index = std::fs::read(db.dir.join("db.nin")).unwrap();
+    let at = db.entry(&index, 2, 1);
+    let start = u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    db.patch("nsq", |bytes| bytes[start] = 0);
+    for (add, kind) in [
+        (1, "-db_hard_mask"),
+        (0, "-db_hard_mask"),
+        (0, "-db_soft_mask"),
+    ] {
+        db.offset("nin", (1, 1), (2, 1), add);
         let (code, rows, error) = db.search(&[kind, "11"]);
-        assert_eq!((code, error.as_str()), (Some(0), ""), "{kind}");
+        assert_eq!((code, error.as_str()), (Some(0), ""), "{kind} {add}");
         let expected: String = [0, 2, 3]
             .iter()
             .map(|i| format!("q{i}\td{i}\t100.000\t600\n"))
             .collect();
-        assert_eq!(rows, expected, "{kind}");
+        assert_eq!(rows, expected, "{kind} {add}");
     }
     let at = db.blob(1) + 9;
     for ext in ["nac", "nab"] {

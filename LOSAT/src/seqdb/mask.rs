@@ -944,7 +944,8 @@ impl SeqDb {
                         if protein {
                             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
                             // A protein whose NCBI 32-bit length is not positive (`0` or `>= 2^31`)
-                            // is skipped by the search (`s_SeqDbGetSequence` returns error).
+                            // is skipped by the search (`s_SeqDbGetSequence` returns error), as is
+                            // a nucleotide of a length of 0 or less (below).
                             volume
                                 .x_protein_lengths_i32(run.first, run.end)
                                 .map(|lengths| {
@@ -966,11 +967,14 @@ impl SeqDb {
                     .get((vol_oid - run.first) as usize)
                     .copied()
                     .flatten();
-                if protein && length_bounds.is_none() {
-                    if let Ok(len) = self.protein_length_i32(seq_ordinal) {
-                        if len <= 0 {
-                            continue;
-                        }
+                if length_bounds.is_none_or(|(low, _)| low == 0) {
+                    let length = if protein {
+                        self.protein_length_i32(seq_ordinal).map(i64::from)
+                    } else {
+                        volume.nucleotide_letters_len(vol_oid, oid)
+                    };
+                    if length.is_ok_and(|length| length <= 0) {
+                        continue;
                     }
                 }
                 let length = || {
@@ -998,14 +1002,7 @@ impl SeqDb {
                     Ok(Some(found)) => {
                         return Some((sequence.oid, volume.base().to_path_buf(), found))
                     }
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-                    // (cited above): a sequence without a positive length is skipped.
-                    Err(())
-                        if !scanned(oid)
-                            || (!protein
-                                && volume
-                                    .nucleotide_letters_len(vol_oid, oid)
-                                    .is_ok_and(|letters| letters <= 0)) => {}
+                    Err(()) if !scanned(oid) => {}
                     Err(()) => {
                         *unread = Some(seq_ordinal);
                         return None;

@@ -1,4 +1,4 @@
-use super::{seq_range, FastaRecord, KeptFind, RunQueries, Together};
+use super::{seq_range, FastaRecord, KeptFind, RunQueries, Together, Walks};
 use crate::algorithm::blastn::blast_engine::QueryReading;
 use crate::blastinput::query_batch::{
     read_query_batches, repeat_views, QueryScopeSpan, QueryScopes,
@@ -151,4 +151,26 @@ fn a_batch_with_a_query_read_otherwise_is_another_batch() {
         Some(2),
         "its own letters tell its hits before the search"
     );
+}
+
+// Fuzz `f2` 526 of the item: the first walk told a find, by which LOSAT refuses the run before its
+// first report (two types of one accession's prefix); that walk told none, whose reading led to the
+// first one again, without end.
+#[test]
+fn walks_that_a_refusal_leads_back_end_in_it() {
+    let own = |letters: &str| letters.to_string();
+    let records = records(&pairs(2, own, own));
+    let finds = expected(&read_run(&records, 1, &[]), &records);
+    assert_eq!(finds.len(), 2);
+    let refused = || Some(anyhow::anyhow!("refused"));
+    let mut walks = Walks::default();
+    let told = walks.next(Vec::new(), (finds.clone(), None)).unwrap();
+    assert_eq!(told, finds);
+    let ended = walks.next(told, (Vec::new(), refused())).unwrap_err();
+    assert_eq!(ended.to_string(), "refused");
+    // A walk that a refusal ended tells another reading: the refusal may not be that one's.
+    let mut walks = Walks::default();
+    let told = walks.next(Vec::new(), (finds[..1].to_vec(), refused()));
+    let told = walks.next(told.unwrap(), (finds.clone(), None));
+    assert_eq!(told.unwrap(), finds);
 }

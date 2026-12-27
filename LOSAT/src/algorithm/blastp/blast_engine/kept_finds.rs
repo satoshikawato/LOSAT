@@ -9,8 +9,10 @@
 //! (`QueryScopes::finds_to_expect`) give other letters. The checks of the reports
 //! (`resolve_seen_queries`) then walk the batches as read, each with the hits of the searched batch
 //! of its letters, until they tell the finds that the batches were read with. A walk reads one more
-//! batch as NCBI does than the walk before it at least, so the walks end. A batch is the unit, as
-//! the redo and the query split read all of a batch's queries.
+//! batch as NCBI does than the walk before it at least, unless LOSAT refuses the run: the finds that
+//! the reports tell before a refusal may be those of a walk before it, whose reading then leads to
+//! the refusal again. Such a run ends in it ([`Walks`]). A batch is the unit, as the redo and the
+//! query split read all of a batch's queries.
 //!
 //! So a run is searched once, whatever its number of such queries, but where a batch is read in a
 //! way that nothing told before the walk (some of its queries by a find, others not; one of three
@@ -60,6 +62,48 @@ struct Together {
     by_batch: FxHashMap<Vec<u8>, usize>,
     /// The first record of these letters.
     by_query: FxHashMap<Vec<u8>, usize>,
+}
+
+/// The walks of a run's reports so far: the finds that each read the batches with, and the last
+/// refusal that ended one.
+#[derive(Default)]
+struct Walks {
+    read_with: Vec<Vec<KeptFind>>,
+    refusal: Option<anyhow::Error>,
+}
+
+impl Walks {
+    /// The finds to read the batches with after a walk of them as read with `finds`, which told the
+    /// others `told` up to LOSAT's refusal `refused`, if any: `told`. Where a walk before it read
+    /// them so, the walks would go on for ever, as only a refusal keeps one from reading more of the
+    /// batches as NCBI does than those before it: `Err`, that refusal.
+    fn next(
+        &mut self,
+        finds: Vec<KeptFind>,
+        (told, refused): (Vec<KeptFind>, Option<anyhow::Error>),
+    ) -> Result<Vec<KeptFind>> {
+        self.read_with.push(finds);
+        self.refusal = refused.or(self.refusal.take());
+        if self.read_with.contains(&told) {
+            return Err((self.refusal.take()).unwrap_or_else(|| {
+                anyhow::anyhow!("LOSAT internal error: the reports of a run tell no reading of it")
+            }));
+        }
+        Ok(told)
+    }
+}
+
+/// `refusal` as the error of every format of `outputs` that has not failed alone, as in its run
+/// alone: `Err` where it fails the call or no format is left.
+#[cold]
+fn refuse_formats(outputs: &mut ReportOutputs<'_>, refusal: anyhow::Error) -> Result<()> {
+    let mut refusal = crate::report::query_bioseq::SharedRefusal::of(refusal);
+    for format in &mut outputs.formats {
+        if !format.refusal.refused() {
+            format.refusal.check(Err(refusal.own()))?;
+        }
+    }
+    outputs.end_if_all_failed()
 }
 
 /// The letters of the queries of a batch, in order.
@@ -214,6 +258,7 @@ impl Settling<'_> {
         let mut finds: Vec<KeptFind> = Vec::new();
         let mut sure = 0;
         let mut limit = usize::MAX;
+        let mut walks = Walks::default();
         loop {
             let together = Together::of((&base, &ahead), (sure, limit), batch_size);
             let mut call = match self.search(&together, outputs, pool) {
@@ -240,12 +285,22 @@ impl Settling<'_> {
             };
             let (homes, end) = loop {
                 let (homes, end) = together.homes(&base, limit);
-                let told = self.told(&mut call, &homes, &base, outputs);
+                let (told, refused) = self.told(&mut call, &homes, &base, outputs);
                 let scopes = base.batches.query_scopes.as_ref();
                 if scopes.is_none_or(|scopes| scopes.reads_by(&told)) {
                     break (homes, end);
                 }
-                finds = told;
+                finds = match walks.next(std::mem::take(&mut finds), (told, refused)) {
+                    Ok(told) => told,
+                    Err(refusal) => {
+                        refuse_formats(outputs, refusal)?;
+                        // No format is left to report.
+                        return Ok(SettledRun {
+                            finds: Vec::new(),
+                            searched: None,
+                        });
+                    }
+                };
                 base = self.read(reader, &finds, outputs);
             };
             if end == base.batches.searched_done {
@@ -295,16 +350,16 @@ impl Settling<'_> {
     }
 
     /// The finds that the reports of `run` tell of the batches of the queries `homes`, whose hits
-    /// are those of their records in `call`, up to the first that LOSAT refuses.
+    /// are those of their records in `call`, up to the first that LOSAT refuses, and that refusal.
     fn told(
         &self,
         call: &mut SearchedCall<'_>,
         homes: &[Option<usize>],
         run: &RunQueries<'_>,
         outputs: &ReportOutputs<'_>,
-    ) -> Vec<KeptFind> {
+    ) -> (Vec<KeptFind>, Option<anyhow::Error>) {
         let (Some(listed), Some(held)) = (call.listed_subjects.as_ref(), call.titles.take()) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let queries = &run.searched()[..homes.len()];
         let input = run.input.first_queries(queries.len(), queries.len());
@@ -338,11 +393,12 @@ impl Settling<'_> {
         let seen = titles.seen_state();
         let (mut hit_lists, takers) = lent_lists(&mut call.hit_lists, homes);
         // A refusal is the run's own check's, which meets it again where the batches as they are
-        // then read still have it: none of a walk marks the call (`FormatRefusal::of_walk`).
+        // then read still have it, or ends the walks (`Walks`): none of a walk marks the call
+        // (`FormatRefusal::of_walk`).
         let mut refusals: Vec<FormatRefusal> = (outputs.formats.iter())
             .map(|format| format.refusal.of_walk())
             .collect();
-        let _ = resolve_seen_queries(
+        let checked = resolve_seen_queries(
             (Some(&mut titles), Some(self.database)),
             &hit_lists,
             queries,
@@ -358,7 +414,7 @@ impl Settling<'_> {
                 call.hit_lists[home] = hit_lists[taker].take();
             }
         }
-        records.take_finds_kept()
+        (records.take_finds_kept(), checked.err())
     }
 }
 

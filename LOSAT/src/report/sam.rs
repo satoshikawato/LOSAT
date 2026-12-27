@@ -65,13 +65,15 @@ impl SamSpec {
 ///
 /// The Seq-id is the one of the alignment's own Seq-loc (`FastaRecord::seq_loc_believed`): a
 /// repeated query is named by its own record's id, not the earlier record's that the scope finds
-/// (line RG-XT item X7-2c, R7a defect A).
+/// (line RG-XT item X7-2c, R7a defect A), but where that id has no accession and version (a GI): then
+/// by an id of the Bioseq that the scope finds for it, the earlier record's (`believed`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :133-142
 pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> SeqId<'_> {
     match record.seq_loc_believed() {
         Some(ids) => SeqId::Db(crate::report::db_subject::forced_accession(
-            &ids.best, &ids.ids,
+            &ids.best,
+            &record.believed().unwrap_or(ids).ids,
         )),
         None => SeqId::Local(&record.local_id),
     }

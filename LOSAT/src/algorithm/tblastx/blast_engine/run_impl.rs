@@ -5698,6 +5698,8 @@ fn run_batch_loop(
                 (start, end, query_records, input.placements.ranged()),
                 batch.hits.as_slice(),
             ));
+            // NCBI reads the next batch by what the scope found for the records reported.
+            (reports.seen.borrow_mut()).hand_finds_to(reports.query_scopes.borrow_mut().as_mut());
         }
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();

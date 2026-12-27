@@ -13145,6 +13145,39 @@ fn looks_record_up(
                 .any(|hsp| psi_round::included(hsp.e_value, inclusion_ethresh)))
 }
 
+/// The pairs (the call's query, the record) of the `-subject` records `finds` in the hit lists
+/// `hit_lists`, before the formatter's cut of psiblast's, that a call of the reports `formats` looks
+/// up in NCBI's scope (`looks_record_up`), ascending: psiblast looks up the hits that its reports
+/// cut too (NCBI BLAST+ 2.17.0, `-max_target_seqs 1`). Where an info has two types, every pair: the
+/// Seq-align id's type is then in outfmt 8, 9 and 12 too (`SubjectFinds::resolve`).
+#[cold]
+#[inline(never)]
+fn looked_up_records(
+    finds: &crate::blastinput::query_batch::SubjectFinds,
+    hit_lists: &[Option<BlastpHitList>],
+    args: &ResolvedBlastpArgs,
+    formats: &[BlastpReport],
+    reports: &BlastpReports<'_>,
+) -> Vec<(usize, u32)> {
+    let writers = BlastpReport::found_writers(args, formats, reports.psi_round);
+    let types_apart =
+        (reports.query_scopes).is_some_and(|scopes| scopes.run().has_unfollowed_ids());
+    let mut pairs = Vec::new();
+    for (query, hit_list) in hit_lists.iter().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        let looked_up = (hit_list.hsplist_array[..count].iter()).filter(|hsp_list| {
+            finds.named(hsp_list.oid).is_some()
+                && (types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list))
+        });
+        pairs.extend(looked_up.map(|hsp_list| (query, hsp_list.oid)));
+    }
+    pairs.sort_unstable();
+    pairs
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 /// The check of line RG item X7 (`report::query_bioseq::check` with `Named::Record`) of the
 /// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
@@ -13162,7 +13195,10 @@ fn looks_record_up(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn check_subject_finds(
-    finds: &crate::blastinput::query_batch::SubjectFinds,
+    (finds, looked_up): (
+        &crate::blastinput::query_batch::SubjectFinds,
+        Option<&[(usize, u32)]>,
+    ),
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
     query_records: &[FastaRecord],
@@ -13201,18 +13237,21 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
-    let lists = hit_lists.iter().flatten().flat_map(|hit_list| {
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        &hit_list.hsplist_array[..count]
-    });
-    // Reports of the Seq-align id alone show no record that they look up: only the call's PSSM
-    // tells a find. The id's type is theirs too where an info has two (`resolve`).
-    let types_apart = scopes.run().has_unfollowed_ids();
-    let looked_up = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
-        types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list)
+    let listed = |query: usize| {
+        let list = hit_lists.get(query).and_then(Option::as_ref);
+        list.map_or(&[][..], |hit_list| {
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+        })
     };
     // The hits of every batch of the call are at hand.
-    let shown = (lists.filter(|&hsp_list| looked_up(hsp_list))).map(|hsp_list| hsp_list.oid);
+    let of_lists = (0..hit_lists.len()).flat_map(listed);
+    let shown: Vec<u32> = match looked_up {
+        Some(looked_up) => looked_up.iter().map(|&(_, record)| record).collect(),
+        None => of_lists.map(|hsp_list| hsp_list.oid).collect(),
+    };
+    let looks_up = |query: usize, record: u32| {
+        looked_up.is_none_or(|looked_up| looked_up.binary_search(&(query, record)).is_ok())
+    };
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
@@ -13244,14 +13283,11 @@ fn check_subject_finds(
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|
          -> Result<()> {
             for query in queries {
-                let Some(Some(hit_list)) = hit_lists.get(query) else {
-                    continue;
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                for hsp_list in
-                    (hit_list.hsplist_array[..count].iter()).filter(|&list| looked_up(list))
-                {
+                for hsp_list in listed(query) {
                     let index = hsp_list.oid;
+                    if !looks_up(query, index) {
+                        continue;
+                    }
                     let (Some(named), Some(Some(subject))) =
                         (finds.named(index), records_parsed.get(index as usize))
                     else {
@@ -13302,6 +13338,24 @@ fn check_subject_finds(
     // the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
+    // The finds of the records that the formatter's cut left out of psiblast's reports, by the
+    // batch.
+    let cut = (looked_up.into_iter().flatten())
+        .filter(|&&(query, record)| !listed(query).iter().any(|hits| hits.oid == record));
+    for &(query, record) in cut {
+        let batch = query_batches
+            .iter()
+            .find(|batch| batch.searched.contains(&query));
+        let end = batch.map_or(usize::MAX, |batch| batch.input.end);
+        let subject = records_parsed.get(record as usize).and_then(Option::as_ref);
+        let id = subject.map(|subject| subject.alignment_id());
+        let run = scopes.run();
+        told.extend(id.and_then(|id| {
+            let kept = run.record_kept(id).filter(|&kept| kept < end)?;
+            Some((run.record_find_to_keep(id, kept)?, end))
+        }));
+    }
+    told.sort_by_key(|&(_, end)| end);
     // A later batch's query read as the first batch's query that no report before it showed the
     // record as: NCBI reads that query as itself.
     for &index in finds.finds() {
@@ -14964,6 +15018,11 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
+    // The `-subject` finds that the call looks up, before the formatter's cut of psiblast's lists; a
+    // PHI-BLAST call's lists are of its pattern's occurrences below: every one of theirs.
+    let looked_up = (args.subject_finds.as_deref())
+        .filter(|_| phi_call.is_none())
+        .map(|finds| looked_up_records(finds, &hit_lists, &args, &requested_formats, reports));
     let report_prep::ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -15125,7 +15184,7 @@ fn prefetch_call<'a>(
     let seen = crate::report::query_bioseq::FoundShown::of_run(outputs);
     let subject_seen = match args.subject_finds.as_deref() {
         Some(finds) => check_subject_finds(
-            finds,
+            (finds, looked_up.as_deref()),
             &records_parsed,
             (&hit_lists, &query_batches),
             query_records,

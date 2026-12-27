@@ -4889,7 +4889,7 @@ impl QueryScopes {
     /// that the scope finds by either id of the record, and one line for the queries that a
     /// repeated id joins though their other ids differ, where one of them has an id of the record
     /// (a query that is not at hand has none). A record that a report before showed as a query
-    /// (`record_kept`) is that query in every line, whose Bioseq NCBI looks up again by its best
+    /// (`record_kept`), or whose Seq-align id is a query's GI, is that query in every line, whose Bioseq NCBI looks up again by its best
     /// text id, as it does each query of the batch: followed where each of these finds itself.
     fn sam_unsure<'r>(
         &self,
@@ -4897,7 +4897,14 @@ impl QueryScopes {
         ids: &dyn Fn(usize) -> Option<&'r BelievedIds>,
     ) -> bool {
         use crate::seqid::relation::OwnKeys;
-        if let Some(kept) = self.record_kept(subject.alignment_id()) {
+        // An id whose own key is its handle (a GI) finds the first query that has it, read by it.
+        let of_own_handle = |id: &crate::seqid::ParsedSeqId| {
+            (!crate::seqid::relation::query_handle_into(id, &mut Vec::new()))
+                .then(|| self.first_with_own_key(id))
+                .flatten()
+        };
+        let align = subject.alignment_id();
+        if let Some(kept) = (self.record_kept(align)).or_else(|| of_own_handle(align)) {
             // The scope keeps another query for an id of the query `item`.
             let hidden = |item: usize| {
                 ids(item).is_some_and(|query| {

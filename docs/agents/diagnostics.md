@@ -4299,15 +4299,15 @@ Scheduling (each value computed by one thread with the original function; order 
   Until #2290 that count decided whether the round ran at all, and the round touched every page of the first chunk's
   words: on 300 kb of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the table's 12,289 pages)
   it raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b). The forms tried and not taken are in
-  `docs/decisions/OWNER_DECISIONS.d/2290.md`. Its form against dev cf7d7630fb (ws A/B
-  pfab7, 23 rows with and without huge pages, 10 runs per cell) is in the text of #2290.
+  `docs/decisions/OWNER_DECISIONS.d/2290.md`. The present form against dev 39a38dfeeb (ws A/B pfab8, 23 rows with and
+  without huge pages, 14 runs per cell) is in the text of #2290.
   Memory: the readers' marks, one bit per page per reader on whole cache lines (for a 4^12 table 1,600 bytes per reader
-  with cells of 3 bytes, 25 KiB at 16 threads, and 2,112 with cells of 4 bytes), and their OR (one row); two rows more
-  in a table that a later build may take; freed with the fill. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds
-  `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the marking of the later chunks and the round, as the
-  other phases) and `prefault_rounds= prefault_touches= prefault_advised=` (fills that ran it, zeros written, 2 MiB
-  regions advised). (Until 2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and
-  compared every element.)
+  with cells of 3 bytes, 25 KiB at 16 threads, and 2,112 with cells of 4 bytes), and their OR (one row); one row more in
+  a table that a later build may take whose first chunk is below `prefault_gate`; freed with the fill. With
+  `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the
+  marking of the later chunks and the round, as the other phases) and `prefault_rounds= prefault_touches=
+  prefault_advised=` (fills that ran it, zeros written, 2 MiB regions advised). (Until 2026-10-22 the shadow of
+  `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and compared every element.)
   Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli
   genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns
   to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took whole runs to

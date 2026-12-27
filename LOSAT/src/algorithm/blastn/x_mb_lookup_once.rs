@@ -754,11 +754,11 @@ impl Fill<'_, '_, '_> {
     /// The prefault round (module documentation; before the first phase B, after the marks and the
     /// advice of the regions marked below half, `fill_chunked`), toucher `j`: writes 0 to the
     /// middle element of each page of `hashtable` set in `marked` (the OR of the readers' marks,
-    /// or for a table that a later build may take the marks `later_pages` keeps) that lies in a
-    /// block of owner `j`, so that phase B finds the page mapped. A marked page holds the cell of a
-    /// word of the fill, which phase B writes; no phase B has run, so the element holds the 0 it
-    /// was allocated with, and each page has one toucher: the round writes 0 over 0 and changes no
-    /// value (no NCBI counterpart; scheduling only).
+    /// or where `later_pages` chose, the marks it keeps) that lies in a block of owner `j`, so that
+    /// phase B finds the page mapped. A marked page holds the cell of a word of the fill, which
+    /// phase B writes; no phase B has run, so the element holds the 0 it was allocated with, and
+    /// each page has one toucher: the round writes 0 over 0 and changes no value (no NCBI
+    /// counterpart; scheduling only).
     /// `H24` (LOSAT_X_MB24): `hashtable` holds 3-byte cells in its words, and the middle word goes
     /// to the owner of the cell of its first byte (the jobs of the round write different words, so
     /// a word that holds bytes of two owners' cells is still written by one job only).
@@ -1725,8 +1725,9 @@ fn fill_chunked(
                         // (`Fill::mark`), after every job's OR (the barrier) and before the next
                         // OR (the barrier); after the last OR no job writes `marked` (`choose` only
                         // reads it), and every toucher writes, and reads `later`, after the barrier
-                        // that follows `choose`; toucher `i < parts` alone uses slot `i` of
-                        // `touched`, the round runs before the first phase B, on the zeroed
+                        // that follows `choose`, or where it does not run (`later` is never set
+                        // then) the one after the last OR; toucher `i < parts` alone uses slot `i`
+                        // of `touched`, the round runs before the first phase B, on the zeroed
                         // `hashtable`, and `marked` and `later` hold marked pages of `hashtable`
                         // only.
                         phase(&mut || unsafe {
@@ -1787,8 +1788,8 @@ fn fill_chunked(
             let current = bounds(k);
             // In the first chunk (with `round_on`) the readers mark their words' pages, then (but
             // with `kept_later`) those of the later chunks until every region whole inside the
-            // table is marked at half or more (`Fill::mark`), and the prefault round runs before phase B (`Fill::prefault`);
-            // the later chunks' phases run neither.
+            // table is marked at half or more (`Fill::mark`), and the prefault round runs before
+            // phase B (`Fill::prefault`); the later chunks' phases run neither.
             let mark = round_on && k == 0;
             run_phase(&mut clock, 0, parts, in_pool, |a| {
                 if k > 0 {

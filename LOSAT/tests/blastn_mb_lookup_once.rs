@@ -15,21 +15,22 @@
 //! The prefault round of the read-once fill (`LOSAT_X_MBLUTPREFAULT`, in the strict set since
 //! 2026-10-19) touches pages of the table that the fill writes before the fill does: those that the
 //! words of the first chunk mark, and of the later chunks until every 2 MiB region (512 pages) whole
-//! inside the table has half of its pages marked. A region that stays below the half is advised
-//! against huge pages first, where glibc maps the table. Here megablast of LC738868 (306 kb, a table
-//! of 4^12 cells of 3 bytes on 12,289 pages, `LOSAT_X_MB24` in the strict set since 2026-10-26;
-//! 16,385 pages with 4 bytes, `LOSAT_X_MB24=0`) at 8 and 2 threads, counted by `prefault_rounds=` /
-//! `prefault_touches=` of `[TIMING] x_mb_lookup_once`: a round in every fill; at 8 threads the first
-//! chunk marks nearly every page; at 2 it marks more than half of every region but fewer pages, and
-//! no later chunk adds to them; no round with `LOSAT_X_MBLUTPREFAULT=0`; the report is the same
-//! either way.
+//! inside the table has half of its pages marked (a table that a later query batch may take: of the
+//! first chunk alone). A region that stays below the half is advised against huge pages first,
+//! where glibc maps the table and no later batch may take it. Here megablast of LC738868 (306 kb, a
+//! table of 4^12 cells of 3 bytes on 12,289 pages, `LOSAT_X_MB24` in the strict set since
+//! 2026-10-26; 16,385 pages with 4 bytes, `LOSAT_X_MB24=0`) at 8 and 2 threads, counted by
+//! `prefault_rounds=` / `prefault_touches=` of `[TIMING] x_mb_lookup_once`: a round in every fill;
+//! at 8 threads the first chunk marks nearly every page; at 2 it marks more than half of every
+//! region but fewer pages, and no later chunk adds to them; no round with
+//! `LOSAT_X_MBLUTPREFAULT=0`; the report is the same either way.
 //!
 //! The round's advice (`prefault_advised=`, the 2 MiB regions advised against huge pages) goes to
 //! the fresh table of the batch loop's last build only: a query of 300 kb of one 60 bp unit writes
 //! far fewer than half of the pages of every region, so its table is advised when it is the only
 //! batch, and is not when a later batch may take the table (`LOSAT_X_MBLUTKEEP`), whatever that
-//! batch's table. In a table not advised for that reason the round touches in the regions below the
-//! half only the first chunk's pages, and at 2 threads, whose chunk is too small, none. The count is
+//! batch's table. In a table not advised for that reason the round touches the first chunk's pages
+//! only, and at 2 threads, whose chunk is too small, none of a region below the half. The count is
 //! of the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is
 //! not 64-bit glibc's.
 //!

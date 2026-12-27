@@ -82,7 +82,8 @@
 //! there, which is slower. It marks the pages of the first chunk's words alone, and touches those in
 //! a region they leave below half only where that chunk is dense enough
 //! (`x_mb_lookup_once::later_pages`, `prefault_gate`), because a touched page there can map its
-//! whole 2 MiB region as a huge page, and the later tables may all be smaller. Its writes are zeros over zeros, so the arrays are the same either way.
+//! whole 2 MiB region as a huge page, and the later tables may all be smaller. Its writes are zeros
+//! over zeros, so the arrays are the same either way.
 //!
 //! Where. Only the batch loop of `run_in_pool` keeps a table, for the batches it searches (and the
 //! query chunks of a split batch). Until 2026-10-28 it kept none while the query-batch slots of

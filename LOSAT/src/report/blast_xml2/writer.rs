@@ -748,8 +748,8 @@ struct Xml2Hsps<'a, E> {
     scratch: &'a mut Scratch,
     hsps: i32,
     /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
-    /// (`Xml2Hits::query_unloaded`): each `Hsp` is the `catch`'s
-    /// (`blast_xml::writer::write_caught_hsp`).
+    /// (`Xml2Hits::query_unloaded`): each `Hsp` of that subject is the `catch`'s
+    /// (`HspSink::unaligned`).
     unloaded: bool,
 }
 
@@ -766,15 +766,6 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
 
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.hsps += 1;
-        if self.unloaded {
-            crate::report::blast_xml::writer::write_caught_hsp(
-                &mut *self.enc,
-                self.hsps,
-                hsp,
-                true,
-            );
-            return Ok(());
-        }
         let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259

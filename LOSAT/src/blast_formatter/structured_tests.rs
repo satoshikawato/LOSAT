@@ -880,6 +880,227 @@ fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
     assert!(!scope.query_lookup(None, Some(id_y), &table).conflicted);
 }
 
+/// XML2/JSON's one scope over the objects 2..N of a document, as `Document::object` makes it.
+/// `whole`: without verdicts, every query Bioseq found in the data sources and each lookup made.
+#[derive(Default)]
+struct ObjectScopes {
+    store: EarlierStore,
+    bindings: ScopeBindings,
+    whole: bool,
+}
+
+impl ObjectScopes {
+    /// The verdict on each of `ids`, and what the scope gives it, once an object of the query
+    /// Bioseqs `own` looked them up in that order.
+    fn object(
+        &mut self,
+        own: &[Bioseq<'_>],
+        ids: &[&ParsedSeqId],
+    ) -> Vec<(Holder, Option<FlushedQuery>)> {
+        let ObjectScopes {
+            store,
+            bindings,
+            whole,
+        } = self;
+        let loaders = super::super::tabular::LoaderRun::default();
+        let located = ScopeIds::default();
+        let mut table = Handles::default();
+        let new = table.note_new(ids.iter().copied());
+        let own = OwnQueries::new(own.to_vec(), store.len());
+        store.index_own(&own.bioseqs);
+        let mut found = store.found(&table, new.iter().copied(), []);
+        let holders = std::mem::take(&mut found.holders);
+        let earlier = found.queries(&[]);
+        let of_own = (&own.bioseqs[..], own.base);
+        let sources = if *whole {
+            let touched = std::mem::take(&mut bindings.touched);
+            ScopeSources::new(store, &earlier, of_own, &loaders, [], touched, None)
+        } else {
+            let new = new.iter().copied();
+            let kept = (&bindings.answers, &located);
+            let holders = holders.decide(store, &table, new, (&earlier, Some(&own)), kept);
+            bindings.sources(store, (&earlier, holders), of_own, &loaders, [])
+        };
+        let scope = QueryScope::new(Some(&sources), &located, &bindings.answers, true);
+        let asked = ids.iter().map(|&id| (None, id));
+        let binds = ScopeBindings::single_binds(asked, &scope, &table);
+        bindings.bind(binds);
+        let scope = QueryScope::new(Some(&sources), &located, &bindings.answers, true);
+        let answers = (ids.iter())
+            .map(|&id| (scope.holder(None, id, &table), scope.answer(id, &table)))
+            .collect();
+        bindings.touched = sources.touched.take();
+        store.add(&own.bioseqs);
+        answers
+    }
+
+    /// [`Self::object`] of an Error object, which adds the queries of the object before it again.
+    fn error_object(&mut self, ids: &[&ParsedSeqId]) -> Vec<(Holder, Option<FlushedQuery>)> {
+        self.store.readd();
+        self.object(&[], ids)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1784, 2117-2157
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+/// The verdicts on the handles ([`Holders`]) and what is moved late to the scope's history
+/// ([`ScopeBindings::carry_over`]) give each lookup NCBI's answer: a resolved handle stays, a
+/// data source answers from its touched Bioseqs first (a bound one before the others), and two
+/// data sources conflict.
+#[test]
+fn a_sole_holder_decides_a_lookup_and_its_history_is_kept_for_the_objects_after_it() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    const S: &str = "local str \"5\"";
+    const X: &str = "local str \"6\"";
+    const N5: &str = "local id 5";
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const EMBL: &str = "embl { accession \"AB000021\", version 1 }";
+    const G2: &str = "genbank { accession \"AB000021\", version 2 }";
+    const V0: &str = "genbank { accession \"AB000021\" }";
+    const GIIM: &str = "giim { id 5 }";
+    let bioseq_ids: [&[&str]; 14] = [
+        &[S],
+        &[X],
+        &[N5],
+        &[G],
+        &[EMBL],
+        &[G2],
+        &[V0],
+        &[GIIM],
+        &[S, G],
+        &[X, G],
+        &[X, S],
+        &[G, S],
+        &[GIIM, S],
+        &[S, G2],
+    ];
+    let values = bioseq_values(&bioseq_ids);
+    let bioseq = |ids: &[&str]| {
+        let at = bioseq_ids.iter().position(|&held| held == ids);
+        Bioseq::of(V::new(
+            named::BIOSEQ,
+            &values[at.expect("a Bioseq of the test")],
+        ))
+    };
+    let first_id = |id: &str| bioseq(&[id]).ids().next().expect("its Seq-id");
+    let [s, x, g, embl, v0, giim] = [S, X, G, EMBL, V0, GIIM].map(first_id);
+    let one = |at| Some(FlushedQuery::Query(SourceFinds::One(QueryPick::One(at))));
+    let conflict = |first| {
+        let by_address = false;
+        Some(FlushedQuery::Query(SourceFinds::Conflict {
+            first,
+            by_address,
+        }))
+    };
+    let sole = |at, slot| Holder::Sole { at, slot };
+    let known = |doc: &ObjectScopes, of: &[((usize, usize), bool)]| {
+        assert_eq!(doc.bindings.touched.known, of.iter().copied().collect());
+    };
+
+    // A sole holder's lookup is one bit; the next object, which several can answer, reads it as
+    // the first data source's bound Bioseq. `gb|AB000021.1|`, never asked before, conflicts.
+    let mut doc = ObjectScopes::default();
+    let answers = doc.object(&[bioseq(&[S, G])], &[s, x]);
+    assert_eq!(answers, [(sole(0, 0), one(0)), (Holder::None, None)]);
+    assert!(doc.bindings.answers.is_empty());
+    known(&doc, &[]);
+    let answers = doc.object(&[bioseq(&[G])], &[g]);
+    assert_eq!(answers, [(Holder::Several, conflict(0))]);
+    known(&doc, &[((1, 0), true), ((2, 1), false)]);
+    assert!(doc.bindings.answers.contains(&ScopeHandle::of(s).unwrap()));
+
+    // The handle asked before stays bound to its Bioseq; not asked before, it conflicts.
+    for (asked, answer) in [(&[s][..], one(1)), (&[][..], conflict(1))] {
+        let mut doc = ObjectScopes::default();
+        doc.object(&[bioseq(&[X]), bioseq(&[X, S])], asked);
+        let answers = doc.object(&[bioseq(&[S])], &[s]);
+        assert_eq!(answers, [(Holder::Several, answer)]);
+    }
+
+    // Of two touched Bioseqs, the one that a sole lookup bound: `lcl|"6"` only conflicts.
+    let mut doc = ObjectScopes::default();
+    doc.object(&[bioseq(&[S, G]), bioseq(&[X, G])], &[s]);
+    let answers = doc.object(&[bioseq(&[X])], &[x, g]);
+    assert_eq!(
+        answers,
+        [(Holder::Several, conflict(1)), (Holder::Several, one(0))]
+    );
+
+    // A lookup that several can answer prefers the touched Bioseq, so the other handles of its
+    // holders are no sole one's: of a holder of the handle itself, and of a weak match, where
+    // the untouched Bioseqs would give the later version.
+    let mut doc = ObjectScopes::default();
+    let answers = doc.object(&[bioseq(&[S, G]), bioseq(&[X, G])], &[s, g]);
+    assert_eq!(
+        answers,
+        [(Holder::Several, one(0)), (Holder::Several, one(0))]
+    );
+    let own = [bioseq(&[S, G]), bioseq(&[G2])];
+    let answers = ObjectScopes::default().object(&own, &[s, v0]);
+    assert_eq!(
+        answers,
+        [(Holder::Several, one(0)), (Holder::Several, one(0))]
+    );
+    let answers = ObjectScopes::default().object(&own, &[v0]);
+    assert_eq!(answers, [(Holder::Several, one(1))]);
+
+    // An Error object adds the object's Bioseqs again: a handle looked up before stays bound.
+    let mut doc = ObjectScopes::default();
+    doc.object(&[bioseq(&[S]), bioseq(&[X])], &[s]);
+    let answers = doc.error_object(&[s, x]);
+    assert_eq!(
+        answers,
+        [(Holder::Several, one(0)), (Holder::Several, conflict(1))]
+    );
+
+    // C1: a packed GenBank and EMBL accession are one handle, whichever Seq-id the Bioseq has.
+    // `lcl|"5"` and `lcl|5` are two: a Bioseq that has only the other is no sole holder.
+    let answers = ObjectScopes::default().object(&[bioseq(&[G])], &[embl]);
+    assert_eq!(answers, [(sole(0, 0), one(0))]);
+    let answers = ObjectScopes::default().object(&[bioseq(&[N5])], &[s]);
+    assert_eq!(answers[0].0, Holder::Several);
+    // The verdict is that of all the Seq-ids of a handle.
+    let mut holders = Holders::default();
+    holders.note(Some(1), &[3, 3]);
+    assert_eq!(holders.of_handle(1), sole(3, 0));
+    assert_eq!(holders.of_handle(0), Holder::Undecided);
+    holders.note(Some(1), &[]);
+    assert_eq!(holders.of_handle(1), Holder::Several);
+    assert_eq!(holders.contested, [3]);
+
+    // C2: a `giim` id has no handle: each lookup asks the data sources, which hold its Bioseq.
+    let answers = ObjectScopes::default().object(&[bioseq(&[GIIM, S])], &[giim, s]);
+    assert_eq!(
+        answers,
+        [(Holder::Undecided, one(0)), (Holder::Several, one(0))]
+    );
+
+    // Every document of two objects of these Bioseqs, against the lookups made one by one.
+    let pool: Vec<_> = [&[S][..], &[G], &[V0], &[S, G], &[X, G], &[S, G2]]
+        .map(bioseq)
+        .into();
+    let ids = [s, g, v0, x];
+    for one in &pool {
+        for other in &pool {
+            for later in &pool {
+                for asked in ids.iter().flat_map(|&a| ids.map(|b| [a, b])) {
+                    let answers = |whole: bool| {
+                        let mut doc = ObjectScopes {
+                            whole,
+                            ..Default::default()
+                        };
+                        let first = doc.object(&[*one, *other], &asked);
+                        let rest = doc.object(&[*later], &[g, s, v0, x]);
+                        let answers = first.into_iter().chain(rest);
+                        answers.map(|(_, answer)| answer).collect::<Vec<_>>()
+                    };
+                    assert_eq!(answers(false), answers(true), "{asked:?}");
+                }
+            }
+        }
+    }
+}
+
 /// A query's summary keeps the results' query id only where it is another id than its best id:
 /// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
 /// and reads as that id; an id that differs in any field (here only the version) is kept.

@@ -3549,6 +3549,26 @@ fn a_named_querys_type_counts_where_dust_reads_its_letters() {
     }
 }
 
+// Fuzz h7 183 and d7 72: a query of one Seq-id that repeats an earlier one is written as that one, so
+// its type mixes no info where no report writes the queries' own Seq-ids (`with_queries_as_found`).
+#[test]
+fn the_type_of_a_repeat_counts_where_a_report_writes_its_own_id() {
+    use super::{outfmts_write_found_queries, QueryScopeSpan, QueryScopes};
+    let (first, repeat): (&[u8], &[u8]) =
+        (b">emb|KCW91009.2| d\nMKVL\n", b">dbj|KCW91009.2| e\nMKVL\n");
+    for (outfmts, refuses) in [
+        (&["5"][..], false),
+        (&["0", "6 qseqid", "15", "17"][..], false),
+        (&["8"][..], true),
+        (&["5", "11"][..], true),
+    ] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+            .with_queries_as_found(outfmts_write_found_queries(outfmts));
+        let refusal = read_batches(&mut scopes, &[SPLIT, first, repeat]);
+        assert_eq!(refusal.is_some(), refuses, "{outfmts:?}: {refusal:?}");
+    }
+}
+
 // Review RVPPOG K4: NCBI reads the Seq-ids of every definition line of a sequence that it reports.
 #[test]
 fn the_types_of_a_reported_sequences_other_definition_line_count() {

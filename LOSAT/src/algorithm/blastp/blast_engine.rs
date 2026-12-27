@@ -8041,6 +8041,10 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
+            .with_queries_as_found(
+                args.strategy.is_none()
+                    && crate::blastinput::query_batch::outfmts_write_found_queries(outfmts()),
+            )
             // Not a library call of one batch of a run. psiblast's and deltablast's rounds are
             // followed only in the reports that look no record up, while no PSSM takes it.
             .with_record_finds(

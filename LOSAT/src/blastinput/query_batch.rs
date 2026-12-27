@@ -203,6 +203,18 @@ pub(crate) fn outfmts_look_no_record_up<O: AsRef<[u8]>>(
     !(outfmts.into_iter()).any(|outfmt| outfmts_look_records_up([outfmt]))
 }
 
+/// Whether no report of the `-outfmt` values `outfmts` writes a query's own Seq-id where NCBI's scope
+/// finds an earlier query for it: the Seq-aligns (outfmt 8, 9 and 12) and the archive (11) do.
+pub(crate) fn outfmts_write_found_queries<O: AsRef<[u8]>>(
+    outfmts: impl IntoIterator<Item = O>,
+) -> bool {
+    use crate::blastinput::app::parse_formatting_string;
+    outfmts.into_iter().all(|outfmt| {
+        parse_formatting_string(outfmt)
+            .is_ok_and(|choice| !matches!(choice.number, 8 | 9 | 11 | 12))
+    })
+}
+
 /// Whether the `-outfmt` values `outfmts` of one call of a database search have both spans
 /// (`QueryScopes::with_batch_starts`): outfmt 5, whose scope is the run's, beside another format,
 /// whose scope is one batch's (`QueryScopeSpan::of`, `report::query_bioseq::FoundWriters::span_of`).
@@ -2527,6 +2539,9 @@ pub(crate) struct QueryScopes {
     record_finds: bool,
     /// Whether it follows also the finds of the records' display ids (`with_record_finds`).
     display_finds: bool,
+    /// Whether no query is written by its own Seq-id where the scope finds an earlier one
+    /// (`with_queries_as_found`).
+    writes_found_queries: bool,
     /// Whether the program's check of the reported `-subject` records refuses those that it
     /// follows only unshown (`SubjectFinds::unfollowed`): the programs of `with_record_finds`.
     shown_checked: bool,
@@ -3662,6 +3677,7 @@ impl QueryScopes {
             finds_kept: false,
             record_finds: false,
             display_finds: false,
+            writes_found_queries: false,
             shown_checked: false,
             finds_ahead: false,
             read_ahead: false,
@@ -3984,6 +4000,14 @@ impl QueryScopes {
     /// be read so, `BatchCount::later_batch_meets_earlier`).
     pub(crate) fn with_finds_kept(mut self, kept: bool) -> Self {
         self.finds_kept = kept && self.span == QueryScopeSpan::Run;
+        self
+    }
+
+    /// With `found_only`, the run writes no query by its own Seq-id where NCBI's scope finds an
+    /// earlier query for it (`outfmts_write_found_queries`, and no search strategy request): the type
+    /// of such an id is written nowhere (`types`).
+    pub(crate) fn with_queries_as_found(mut self, found_only: bool) -> Self {
+        self.writes_found_queries = found_only;
         self
     }
 
@@ -4463,9 +4487,10 @@ impl QueryScopes {
                 let ids = believed.map_or(&[][..], |believed| &believed.ids);
                 // A query of one Seq-id that repeats an earlier one is written as that one alone.
                 let read = reads.next_if(|&&(at, _)| at == place);
-                let repeats = read.is_some_and(|(_, read)| {
-                    matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
-                });
+                let repeats = self.writes_found_queries
+                    && read.is_some_and(|(_, read)| {
+                        matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
+                    });
                 types.note(ids, named, !repeats);
                 if ids.len() > 1 && self.doubled.is_none() {
                     self.doubled = crate::seqid::relation::doubled_id(ids).cloned();

@@ -9464,6 +9464,12 @@ fn blastn_query_scopes(
             // (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the
             // finds of the reports before it (`check_batch_found_queries`).
             .with_batch_starts(!subject_records)
+            .with_queries_as_found(
+                args.strategy.is_none()
+                    && !(found_writers(formats, false).writers.iter()).any(|writer| {
+                        matches!(writer, crate::report::query_bioseq::FoundWriter::Annots)
+                    }),
+            )
             .with_record_finds(
                 subject_records,
                 !(found_writers(formats, true).writers.iter()).any(|writer| {

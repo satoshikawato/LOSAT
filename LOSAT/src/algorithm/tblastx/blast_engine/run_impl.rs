@@ -4787,7 +4787,7 @@ fn tblastx_query_scopes(
 ) -> Option<QueryScopes> {
     use crate::blastinput::query_batch::{
         outfmts_describe_beside_xml, outfmts_have_both_spans, outfmts_have_xml,
-        outfmts_look_records_up,
+        outfmts_look_records_up, outfmts_write_found_queries,
     };
     let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
     let xml = args.parse_deflines && outfmts_have_xml(outfmts());
@@ -4814,6 +4814,7 @@ fn tblastx_query_scopes(
         .with_finds_kept(!subject_records && xml && !outfmts_have_both_spans(outfmts()))
         .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
         .with_record_finds(subject_records, outfmts_look_records_up(outfmts()), false)
+        .with_queries_as_found(args.strategy.is_none() && outfmts_write_found_queries(outfmts()))
     })
 }
 

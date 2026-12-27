@@ -626,7 +626,7 @@ fn seats_armed_again_under_stale_helpers_lose_and_mix_nothing() {
                         // Units are left on the seat: the test ends with a unit helped with.
                         wait_for(|| helped.load(Ordering::Relaxed) > 0, "a helper");
                     }
-                    if s % 64 == 0 {
+                    if s.is_multiple_of(64) {
                         // The other thread gets the processor inside a unit.
                         std::thread::yield_now();
                     }

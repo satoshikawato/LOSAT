@@ -307,7 +307,7 @@ impl XScratch {
             };
             // A flag comes with a right extension's end, above the pending marks of
             // x_tbx_extbatch.rs (its module doc).
-            let flagged = last_hit >= window as u32 && random() % 2 == 0;
+            let flagged = last_hit >= window as u32 && random().is_multiple_of(2);
             cell.set_raw_bits(last_hit | if flagged { 1 << 31 } else { 0 });
         }
         scratch

@@ -2192,10 +2192,14 @@ fn search_delta_batch(
                 }),
             !one_round || plan.save_last,
         );
-        answers.note_describes((outputs.formats.iter()).any(|format| {
-            crate::report::db_subject::FormatThrow::describes(format.outfmt)
-                || (!one_round && super::blastp_is_archive(format.outfmt))
-        }));
+        // No line, no lookup: with `-num_descriptions 0` the reports have none.
+        let mains = args.num_descriptions > 0
+            && (outputs.formats.iter())
+                .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
+        let archive = args.num_descriptions > 0
+            && !one_round
+            && (outputs.formats.iter()).any(|format| super::blastp_is_archive(format.outfmt));
+        answers.note_describes(mains || archive, mains);
     }
     let scope_next = scope_side
         .as_deref()
@@ -2457,28 +2461,7 @@ fn search_delta_batch(
                 &reports,
             );
             match done {
-                Ok(Some((searched, done))) => {
-                    // The domain sections' titles read what the reports before them load.
-                    if let (true, Some((_, answers)), Some(titles)) =
-                        (one_round, scope_next, searched.titles.as_ref())
-                    {
-                        let served = done.prefetched.domain.as_ref();
-                        answers
-                            .lock()
-                            .expect("deltablast's loader answers")
-                            .note_main_loads(
-                                call.query,
-                                (titles.parsed(), &searched.hit_lists),
-                                done.prefetched.hit_loads(),
-                                |rank| {
-                                    served.is_some_and(|served| {
-                                        served.records().iter().any(|(at, _)| *at == rank)
-                                    })
-                                },
-                            );
-                    }
-                    prefetched.push((call, searched, done))
-                }
+                Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
                     round_stop = Some((error, Some(call)));

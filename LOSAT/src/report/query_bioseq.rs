@@ -5751,6 +5751,17 @@ pub(crate) enum LoaderLoads {
     ThrownOfRun,
 }
 
+/// What [`ScopeDatabase::holder_beside`] finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HolderBeside {
+    /// No other sequence holds the Seq-id.
+    None,
+    /// The sequence of this OID does.
+    Sequence(u32),
+    /// The lookup does not open or fails.
+    Unsure,
+}
+
 impl Served {
     /// The sequence that the loader gives for the id, whether its load throws or not.
     pub(crate) fn given(self) -> Option<u32> {
@@ -6172,6 +6183,45 @@ impl ScopeDatabase<'_, '_> {
             }
         }
         Ok(found)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+    /// Whether a sequence of this database other than `shown` holds the Seq-id `id`: an id of its
+    /// handle, or one that NCBI's scope matches with it (`CSeq_id::Match`: the same accession and
+    /// version with another name or none), of those that the lookup gives for `id` and for its
+    /// keys in another letter case (`case_holders`). `Err`: the read of a header fails.
+    pub(crate) fn holder_beside(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        shown: Option<u32>,
+    ) -> Result<HolderBeside, crate::seqdb::SeqDbError> {
+        use crate::algorithm::common::database::{header_holds_handle, header_holds_match};
+        let Some(lookup) = self.lookup else {
+            return Ok(HolderBeside::Unsure);
+        };
+        let oids = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
+            oids.extend(case_holders(lookup, id)?);
+            Ok(oids)
+        });
+        // LOSAT's own lookup: its notes are no post of NCBI's (as in `serves_loading`).
+        let _ = lookup.take_utf8();
+        let Ok(oids) = oids else {
+            return Ok(HolderBeside::Unsure);
+        };
+        let key = crate::seqid::mask_handle::mask_handle_key(id);
+        for oid in oids.into_iter().filter(|&oid| Some(oid) != shown) {
+            let header = self.seqdb.read_header(self.seqdb.ordinal_of(oid))?;
+            let holds = match &key {
+                Ok(Some(key)) => {
+                    header_holds_handle(&header, key) || header_holds_match(&header, id)
+                }
+                _ => true,
+            };
+            if holds {
+                return Ok(HolderBeside::Sequence(oid));
+            }
+        }
+        Ok(HolderBeside::None)
     }
 
     /// The first of `oids`, other than `served`, whose header holds an id of the handle whose key

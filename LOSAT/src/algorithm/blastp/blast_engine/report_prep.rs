@@ -4122,7 +4122,7 @@ fn call_domain_records(
                     Vec::new()
                 };
                 let mut loads = Vec::new();
-                let shown = titles.domain_shown(
+                let mut shown = titles.domain_shown(
                     reported_lists,
                     (&call_reads.prefetched, &after),
                     (
@@ -4132,6 +4132,15 @@ fn call_domain_records(
                     &mut loads,
                     (side.answers(), batch_prefetch),
                     last_report,
+                )?;
+                titles.describe_shown(
+                    (&mut shown.0, false),
+                    reported_lists,
+                    (
+                        side.database(),
+                        database.expect("listed titles are a database's"),
+                    ),
+                    side.answers(),
                 )?;
                 args.dropped_queries.note_domain_loads(loads);
                 (!shown.0.is_empty() || !shown.1.is_empty())
@@ -4150,11 +4159,11 @@ fn call_domain_records(
                         (answers, batch_prefetch),
                         (last_report, &section_scope),
                     )?;
-                    titles.describe_section(
-                        &mut records,
+                    titles.describe_shown(
+                        (&mut records, true),
+                        reported_lists,
                         (database.expect("listed titles are a database's"), main),
                         answers,
-                        (prep.ranges.searched_base, batch_prefetch),
                     )?;
                     args.dropped_queries.note_domain_loads(loads);
                     caught = section_caught;

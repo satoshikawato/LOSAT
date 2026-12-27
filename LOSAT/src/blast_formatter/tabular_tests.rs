@@ -3351,3 +3351,106 @@ fn a_query_location_and_the_hits_go_by_one_find() {
     // An id not asked before finds the first added of the loaded holders, not of all.
     assert_eq!(find(&finds, "gb|AB000013.2|"), 1);
 }
+
+/// `test` with a scope of the `-subject` Bioseqs `seqs` (`with_bioseqs`) as a request whose
+/// queries are locations on them has it, without the prefetch.
+fn with_located_scope(seqs: &[String], test: impl FnOnce(&mut ScopeBioseqs<'_, '_>)) {
+    with_bioseqs(seqs, |bioseqs| {
+        let index = scope_index(bioseqs, |_, _, _| {});
+        let mut scope = ScopeBioseqs::new(&[], bioseqs, index, &LoaderRun::default(), false);
+        scope.located = true;
+        scope.own_finds.at_reads = true;
+        scope.own_finds.ordered.set(true);
+        test(&mut scope);
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142
+/// The id that SAM writes for a Seq-align id of a request with query locations
+/// (`Subjects::located_name`): the first accession with a version of the Bioseq that holds the id
+/// (rows `d75_h082_17sr` and `d75_ql_c_17_np`), which is the first added of the holders whatever
+/// was loaded before; the id itself where it is one, where that Bioseq has none, where no Bioseq
+/// holds it, and in a request of other queries.
+#[test]
+fn a_located_id_is_written_as_its_bioseqs_accession_with_a_version() {
+    let genbank = |accession: &str, version: u32| {
+        format!("genbank {{ accession \"{accession}\", version {version} }}")
+    };
+    let (v13, v14) = (genbank("AB000013", 2), genbank("AB000014", 1));
+    let seqs = [
+        seq_text(&format!("local str \"s0\", local str \"x\", {v13}"), "MKVL"),
+        seq_text(
+            &format!("local str \"s1\", local str \"x\", {v14}, {v13}"),
+            "MKVA",
+        ),
+        seq_text("local str \"s2\"", "MKVC"),
+        seq_text(&genbank("AB000099", 1), "MKVD"),
+    ];
+    with_located_scope(&seqs, |scope| {
+        let mut subjects = Subjects::default();
+        let format = super::super::refusals::SAM_FORMAT;
+        // The id at the place `held` (a Bioseq, one of its ids), else the id itself.
+        type Held = Option<(usize, usize)>;
+        let written = |scope: &ScopeBioseqs<'_, '_>, subjects: &Subjects<'_>, text, held: Held| {
+            let id = seq_id(text);
+            let name = subjects.located_name(scope, &id, format).unwrap();
+            let want = held
+                .and_then(|(at, n)| scope.subjects[at].ids().nth(n))
+                .unwrap_or(&id);
+            assert!(std::ptr::eq(name, want), "{text}: {name:?}");
+        };
+        written(scope, &subjects, "lcl|s1", Some((1, 2)));
+        written(scope, &subjects, "gb|AB000099|", Some((3, 0)));
+        for itself in ["gb|AB000013.2|", "lcl|s2", "lcl|none"] {
+            written(scope, &subjects, itself, None);
+        }
+        // `lcl|x` after `lcl|s1` loaded the second Bioseq: a lookup of the Bioseq finds that one,
+        // the written id is still of the first.
+        subjects.located.note(scope, &seq_id("lcl|s1"), 1);
+        let x = seq_id("lcl|x");
+        let handle = subjects
+            .located
+            .find(scope, &OwnKeys::of(&x), &x, Lookup::Handle);
+        assert!(matches!(handle, Ok(Some(Finds::One(1)))));
+        written(scope, &subjects, "lcl|x", Some((0, 2)));
+        scope.located = false;
+        written(scope, &subjects, "lcl|s1", None);
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
+/// A Seq-align's query id that is not its location's own (`AB000013` at a location on
+/// `AB000013.1`, archive in/d75_nq3.asn) finds the highest version loaded by then: version 1
+/// before the hits of the table, version 2 after the hit on `AB000013.2`. NCBI's display reads it
+/// after the table, as `pairwise::print_object` does (row `d75_nq3_0_np`).
+#[test]
+fn a_late_query_id_finds_what_the_hits_loaded() {
+    let seqs = [("AB000013", 1), ("AB000013", 2), ("AB000099", 1)].map(|(accession, version)| {
+        let id = format!("genbank {{ accession \"{accession}\", version {version} }}");
+        seq_text(&id, "MKVL")
+    });
+    with_located_scope(&seqs, |scope| {
+        let (taxdb, loaders) = (TaxdbRun::default(), LoaderRun::default());
+        let inputs = ScopeInputs {
+            database: None,
+            taxdb: &taxdb,
+            loaders: &loaders,
+            believe: false,
+            format: super::super::refusals::ARCHIVE_FORMATS,
+        };
+        let found = |hits: &[(&str, usize)]| {
+            let (mut lookups, mut subjects) = (QueryLookups::new(), Subjects::default());
+            for &(text, at) in [("gb|AB000013.1|", 0)].iter().chain(hits) {
+                subjects.located.note(scope, &seq_id(text), at);
+            }
+            let id = seq_id("gb|AB000013|");
+            let row = scope
+                .row_query(&id, &mut lookups, &inputs, &mut subjects)
+                .unwrap();
+            lookups.entry(&[], row).subject
+        };
+        let hits = [("gb|AB000099.1|", 2), ("gb|AB000013.2|", 1)];
+        assert_eq!(found(&hits[..1]), Some(0));
+        assert_eq!(found(&hits), Some(1));
+    });
+}

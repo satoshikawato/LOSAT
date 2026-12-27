@@ -439,9 +439,10 @@ fn search_together(
 }
 
 /// Of the finds `expected` of `-subject` records by which NCBI may read a later batch's query
-/// (`QueryScopes::record_finds_to_expect`), those that a report before that query's batch tells: one
-/// that shows the record. The run `run`, read without a find, is searched for it once, without a
-/// report (the queries before that batch are the same in either reading). NCBI reads the later query
+/// (`QueryScopes::record_finds_to_expect`), those that a report before that query's batch tells: the
+/// first that shows the record, where the scope holds the query found by then (that query's batch is
+/// not after it). The run `run`, read without a find, is searched for it once, without a report (the
+/// queries before the later query's batch are the same in either reading). NCBI reads the later query
 /// of another as itself.
 pub(super) fn told_record_finds(
     (args, subjects, source, subject_label): SearchOf<'_>,
@@ -450,29 +451,45 @@ pub(super) fn told_record_finds(
     formats: &CallFormats<'_>,
     pool: &SearchPool<'_>,
 ) -> Result<SettledRun> {
-    let settled = |tells: &dyn Fn(&RecordFind) -> bool| SettledRun {
-        finds: (expected.iter().filter(|find| tells(find)))
+    let spans = || run.batches.searched_spans();
+    // The searched queries of the batches from that of the query found to the later query's: none
+    // where one batch holds both, and in a run that searches no batch of the query found.
+    let between = |find: &RecordFind| {
+        let start_of = |query: usize| {
+            spans()
+                .find(|span| span.contains(&query))
+                .map(|span| span.start)
+        };
+        let end = start_of(find.later).unwrap_or(usize::MAX);
+        start_of(find.find.query).unwrap_or(end)..end
+    };
+    let settled = |tells: &dyn Fn(std::ops::Range<usize>, u32) -> bool| SettledRun {
+        finds: (expected.iter())
+            .filter(|find| {
+                let between = between(find);
+                !between.is_empty() && tells(between, find.record)
+            })
             .map(|find| find.find.clone())
             .collect(),
         searched: None,
     };
-    let spans = || run.batches.searched_spans();
-    if spans().next().is_none() {
-        return Ok(settled(&|_| true));
-    }
     let together = Together::of((run, run), (0, usize::MAX), args.query_batch_size()?);
     let search = (args, subjects, source, subject_label);
     let Ok(call) = search_together(search, &together, formats, pool) else {
         // The run's own search fails so, or its check refuses a find that no report tells.
-        return Ok(settled(&|_| true));
+        return Ok(settled(&|_, _| true));
     };
-    Ok(settled(&|find| {
-        let batch = spans().find(|span| span.contains(&find.later));
-        let before = batch.map_or(call.hit_lists.len(), |batch| batch.start);
-        (call.hit_lists.iter().take(before).flatten()).any(|list| {
-            let count = list.hsplist_count.min(list.hsplist_array.len());
-            (list.hsplist_array[..count].iter()).any(|hits| hits.oid == find.record)
+    // The first query whose report shows the record.
+    let first_shown = |record: u32| {
+        call.hit_lists.iter().position(|list| {
+            list.as_ref().is_some_and(|list| {
+                let count = list.hsplist_count.min(list.hsplist_array.len());
+                (list.hsplist_array[..count].iter()).any(|hits| hits.oid == record)
+            })
         })
+    };
+    Ok(settled(&|between, record| {
+        first_shown(record).is_some_and(|query| between.contains(&query))
     }))
 }
 

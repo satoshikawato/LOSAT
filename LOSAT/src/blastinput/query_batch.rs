@@ -2135,7 +2135,8 @@ impl SubjectFinds {
     ///    (`FoundWriters::pairwise_reads_subject_finds`).
     ///
     /// Before them, a record found as a query that is not in the run's first batch (its number at
-    /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format:
+    /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format, but
+    /// where the reports told that find (`QueryScopes::record_kept`):
     /// NCBI's scope keeps a sequence's first lookup for the run (bl2seq never resets its history),
     /// so such a query shows the record as itself where a batch before looked its id up, or NCBI
     /// reads the query's letters in the record's and fails (review R-b of #1991, FINDING 1), and
@@ -2333,7 +2334,7 @@ impl SubjectFinds {
                     query,
                 );
             let refused = unseen
-                || item.is_some_and(|item| item >= read.start)
+                || item.is_some_and(|item| kept.is_none() && item >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)
@@ -4755,11 +4756,12 @@ impl QueryScopes {
         std::iter::once(subject.alignment_id()).chain(display)
     }
 
-    /// The finds of the `-subject` records `records` (by subject index) that the reports of the
-    /// run's first batch may tell (`record_find_to_keep`), for a program that reads all batches
-    /// before it searches: each where a later batch's query is the first with the handle of an id
-    /// that the reports look up (`later_own_handle`), as the first query with its own key, one of
-    /// the first batch. The run is read by those that a search of it as read without them tells
+    /// The finds of the `-subject` records `records` (by subject index) that the reports of a batch
+    /// may tell (`record_find_to_keep`), for a program that reads all batches before it searches:
+    /// each where a query past the first batch is the first with the handle of an id that the
+    /// reports look up (`later_own_handle`), as an earlier query, the first with its own key. Told
+    /// where the first report that shows the record is of the earlier query's batch or a later one,
+    /// before the later query's. The run is read by those that a search of it as read without them tells
     /// (`blastp::blast_engine::kept_finds::told_record_finds`, `keep_finds_ahead`), and refused
     /// where its own reports do not tell them before that later query's batch
     /// (`record_find_untold`).
@@ -4775,8 +4777,7 @@ impl QueryScopes {
         for (record, subject) in records {
             expected.extend(self.followed_ids(subject).filter_map(|id| {
                 let later = self.later_own_handle(id, best)?;
-                let query =
-                    (self.first_with_own_key(id)).filter(|&first| first < self.first_end)?;
+                let query = (self.first_with_own_key(id)).filter(|&first| first < later)?;
                 let mut handle = Vec::new();
                 crate::seqid::relation::query_handle_into(id, &mut handle).then_some(RecordFind {
                     find: KeptFind { handle, query },

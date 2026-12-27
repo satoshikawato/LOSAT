@@ -3180,6 +3180,81 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     assert!(run.record_find_untold(subject, &[(told, 2)], &best));
 }
 
+// Review RVPPOJ N4: the first query of the pair may be past the run's first batch too; the find that
+// the reports told is then that query's, which the resolution does not refuse for its batch.
+#[test]
+fn a_records_find_may_be_of_any_batch_before_the_later_querys() {
+    use super::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::report::query_bioseq::{
+        FoundWriter, FoundWriters, QueryRecordRef, SearchReads, WrittenFinds,
+    };
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let records =
+        parsed_records(b">lcl|z z\nMK\n>gb|KCW91010.1|KCNA a\nMKVL\n>gb|KCW91010.1| b\nMKVLA\n");
+    let subjects = parsed_records(b">gb|KCW91010.1| s\nMKVLAM\n");
+    let ids = subjects[0].believed().unwrap();
+    let subject = &crate::report::db_subject::ParsedSubject::of_record(ids, b"s");
+    let best = |item: usize| Some(&records.get(item)?.believed()?.best);
+    let read = |finds: Vec<super::KeptFind>| {
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_record_finds(true, true, false);
+        let ahead = !finds.is_empty();
+        scopes.keep_finds_ahead(finds, ahead);
+        for (at, record) in records.iter().enumerate() {
+            let batch = std::slice::from_ref(record);
+            // The last batch's set-up fails where the query is read past its earlier record's end.
+            assert_eq!(
+                scopes.add_batch(batch, &[false], at).is_err(),
+                ahead && at == 2
+            );
+        }
+        scopes
+    };
+    let base = read(Vec::new());
+    let expected = base.record_finds_to_expect([(0, subject)], &best);
+    assert_eq!(expected.len(), 1);
+    assert_eq!((expected[0].find.query, expected[0].later), (1, 2));
+    let mark = |record: &crate::blastinput::fasta_reader::FastaRecord| {
+        Some(RecordMark::new(
+            b">x",
+            true,
+            record.seq(),
+            std::iter::empty(),
+        ))
+    };
+    let scope = IdScope::new();
+    scope.add_record(&ids.ids, mark(&subjects[0]), "subject");
+    for query in &records {
+        scope.add_record(&query.believed().unwrap().ids, mark(query), "query");
+    }
+    let writers = FoundWriters {
+        program: crate::blastinput::app::Program::Blastp,
+        writers: vec![FoundWriter::Table(None)],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+        split: false,
+    };
+    // Without the find, the run is followed only where no report shows the record.
+    for (finds, unshown) in [(Vec::new(), true), (vec![expected[0].find.clone()], false)] {
+        let scopes = read(finds);
+        let resolved = SubjectFinds::resolve(
+            &scope,
+            scopes.read_finds(0),
+            [(0, subject)],
+            &|item| records.get(item).map(QueryRecordRef::of),
+            &writers,
+            "BLASTP",
+        )
+        .unwrap();
+        assert_eq!(resolved.finds(), [0]);
+        assert_eq!(
+            resolved.unfollowed([0], |_| false, "BLASTP").is_some(),
+            unshown
+        );
+    }
+}
+
 // Reviews RVPPOE E1, RVPPNY H7 and RVPPOF F1, F6, G1: a record that LOSAT follows only while no
 // report shows it (`SubjectFinds::unshown`) refuses the reports that show it, and a run whose
 // reports before showed it.

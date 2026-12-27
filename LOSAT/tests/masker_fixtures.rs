@@ -1238,6 +1238,42 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
         losat_err: "data loader gives that sequence for the id only if it was loaded",
     },
+    // The second id in a report where NCBI's order of loads decides, which LOSAT does not follow:
+    // only the row's own query id loads its sequence (`pigl_rowac_*`); the description table reads
+    // the id before a later hit's load gives it to the alignments, or a sort puts that hit first
+    // (`pigl_late_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_rowac_fmt5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_fmt0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_late_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
     // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).

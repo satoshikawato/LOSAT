@@ -1947,9 +1947,12 @@ impl LoaderState {
         false
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     /// The loads and lookups of the object that ends, into the maps of the earlier objects;
     /// `unsure`: the OIDs of its loads that NCBI may not have made; those that it did not make
-    /// (`Unsure::Rows`) are none.
+    /// (`Unsure::Rows`) are none: `GetSequenceLength` asks the database alone, so no handle of
+    /// such a sequence stays, nor the record of its ids' families (NCBI BLAST+ 2.17.0,
+    /// `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt '6 qseqid slen'`: row `pigl_fam_0_slen`).
     fn flush_pending(&mut self, unsure: &FxHashMap<u32, Unsure>) {
         if self.pending_loads.is_empty()
             && self.pending_handles.is_empty()
@@ -3198,7 +3201,9 @@ impl<'db> Subjects<'db> {
     ///   first `twice` hits): NCBI's table meets the throw, and its alignments, which look the hit
     ///   up again, find that sequence. A hit that one of them reads, or none, keeps its throw.
     /// - Under a sort (`sorted`), a hit whose lookup throws, anywhere, and the only load of its
-    ///   sequence in this query: the sort decides which NCBI reads first.
+    ///   sequence in this query: the sort decides which NCBI reads first. (Where the hit comes
+    ///   after the load's, both are one subject, which `hits_of_one_subject` refused before; the
+    ///   second arm is for a load of a later Seq-align of a hit.)
     pub(super) fn refuse_registered_later(
         &self,
         (runs, before): (&[u32], usize),
@@ -5805,7 +5810,7 @@ struct RowLoads {
     plans: usize,
     rows: usize,
     /// The queries (`true`, by their index of `QueryLookups::entry`) and subjects read.
-    seen: FxHashSet<(bool, u32)>,
+    seen: FxHashSet<(bool, usize)>,
     /// The ordinal id of the sequence of each id of every definition line (`RegisterIds`); `None`
     /// where two sequences hold it.
     ids: FxHashMap<FoundKey, Option<u32>>,
@@ -5919,7 +5924,7 @@ impl<'p> PrePass<'p, '_, '_> {
     /// The load of the query `at` (`QueryLookups::entry`) into `loads`, where it is a database
     /// sequence.
     fn add_query(&self, loads: &mut RowLoads, at: usize) {
-        if loads.seen.insert((true, at as u32)) {
+        if loads.seen.insert((true, at)) {
             let query = self.lookups.entry(self.scope.queries, at);
             if let Some((ordinal, subject)) = query.database_sequence() {
                 loads.add(ordinal, subject);
@@ -5938,16 +5943,15 @@ impl<'p> PrePass<'p, '_, '_> {
         if self.loads_query(row.caught, align) {
             self.add_query(loads, row.query as usize);
         }
+        let at = row.subject as usize;
         if let SubjectSource::Database {
             ordinal,
             header: ReportedHeader::Parsed(subject),
             ..
-        } = &subjects.sources[row.subject as usize]
+        } = &subjects.sources[at]
         {
-            if !loads.seen.contains(&(false, row.subject))
-                && self.loads_subject(row, align, subjects)
-            {
-                loads.seen.insert((false, row.subject));
+            if !loads.seen.contains(&(false, at)) && self.loads_subject(row, align, subjects) {
+                loads.seen.insert((false, at));
                 loads.add(*ordinal, subject);
             }
         }

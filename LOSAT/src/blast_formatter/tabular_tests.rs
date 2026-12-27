@@ -2653,7 +2653,8 @@ fn own_lines_of_a_bioseq_without_a_title_are_refused_for_the_title() {
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let subject_ids = scope_index(&subjects, |_, _, _| {});
+    let scope = ScopeBioseqs::new(&[], &subjects, subject_ids, &LoaderRun::default(), false);
     let why = |lines: LinesRead| {
         let shown = TitlesRead::Shown {
             shown: &[true],
@@ -2709,7 +2710,8 @@ fn a_report_that_reads_no_lines_walks_no_bioseq_for_them() {
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)));
     let sources = [0, 1, 2].map(SubjectSource::Bioseq);
     for reads_lines in [true, false] {
-        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let subject_ids = scope_index(&subjects, |_, _, _| {});
+        let scope = ScopeBioseqs::new(&[], &subjects, subject_ids, &LoaderRun::default(), false);
         let asked = RefCell::new(Vec::new());
         let lines = |at: usize| {
             asked.borrow_mut().push(at);

@@ -8491,14 +8491,6 @@ impl<'p> PrePass<'p, '_, '_> {
         let subject_block = spec.reads_subject_bioseq();
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
-        // Such a subject whose lookup in the database throws on the id: each load of it throws
-        // that exception (`SubjectSource::load_throws`), at each read of the subject below
-        // (`thrown_end`). Only a subject that no Bioseq holds is asked.
-        let thrown = if no_bioseq {
-            subjects.sources[s_idx].load_throws()
-        } else {
-            None
-        };
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {
@@ -8581,6 +8573,14 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = u32::try_from(length).ok();
             }
         }
+        // Such a subject whose lookup in the database throws on the id: each load of it throws
+        // that exception (`SubjectSource::load_throws`), at each read of the subject below
+        // (`thrown_end`). Only a subject that no Bioseq holds is asked.
+        let thrown = if no_bioseq {
+            subjects.sources[s_idx].load_throws()
+        } else {
+            None
+        };
         if let Some(key) = subject_key {
             if spec.has(TabularField::SubjectLength)
                 && (!subject_block || row.subject_length.map_or(declared_zero(key), |l| l == 0))

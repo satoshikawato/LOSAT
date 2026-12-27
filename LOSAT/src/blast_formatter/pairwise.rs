@@ -842,10 +842,9 @@ fn shown_sources<'a>(
             taxdb_found,
             show_gis,
         )?);
-        // The title of a Bioseq with definition lines of its own is its line's, whichever Bioseq
-        // the display id finds.
-        let own_line = records.own_lines.iter().any(|own| own.at == at);
-        if let Some(record) = described.remove(&at).filter(|_| !own_line) {
+        // Of a Bioseq with definition lines of its own too: the line's title is that of the Bioseq
+        // that its display id finds (`OwnLines::description`).
+        if let Some(record) = described.remove(&at) {
             let subject = shown[at].parsed.as_mut().expect("a Bioseq's record");
             Arc::make_mut(subject).set_described_as(Arc::new(record));
         }

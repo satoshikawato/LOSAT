@@ -4143,12 +4143,18 @@ fn call_domain_records(
             (None, Some(titles)) => match scope_next {
                 Some((main, answers)) => {
                     let mut loads = Vec::new();
-                    let (records, section_caught) = titles.section_shown(
+                    let (mut records, section_caught) = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
                         &mut loads,
                         (answers, batch_prefetch),
                         (last_report, &section_scope),
+                    )?;
+                    titles.describe_section(
+                        &mut records,
+                        (database.expect("listed titles are a database's"), main),
+                        answers,
+                        (prep.ranges.searched_base, batch_prefetch),
                     )?;
                     args.dropped_queries.note_domain_loads(loads);
                     caught = section_caught;

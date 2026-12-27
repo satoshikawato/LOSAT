@@ -5473,6 +5473,11 @@ impl ParsedSubject {
             && self.resolution.gives_build == GivenBuild::Bioseq
     }
 
+    /// The sequence of [`ParsedSubject::lookup_gives_holder`], where the lookup gives one.
+    pub fn lookup_holder(&self) -> Option<DbSequence> {
+        (self.resolution.gives).filter(|&sequence| self.lookup_gives_holder(sequence))
+    }
+
     /// Whether `sequence`, which NCBI's places give for this subject's Seq-align id, is not what
     /// the lookup gives (step 4 of [`ScopeWalk::load`]): another sequence than this record or the
     /// copy of it that the lookup gives, or this subject's own where the lookup gives another
@@ -5649,6 +5654,30 @@ impl ParsedSubject {
     /// is the Seq-align id's own).
     pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
         display_other_id_of(&self.set, &self.alignment_id)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// This record as the load of its display id gives it, where that is another lookup than the
+    /// Seq-align id's ([`ParsedSubject::display_other_id`]): asked for by that id, and viewed by
+    /// the first line that holds it (`GetBioseq`'s).
+    pub fn by_display_id(&self) -> Option<Self> {
+        let id = self.display_other_id()?.clone();
+        let line = self.set.bioseq_defline(&loader_seq_id(&id))?;
+        let asked = Self {
+            alignment_id: id,
+            ..self.clone()
+        };
+        Self::shown_by(self, line, &asked).ok()
+    }
+
+    /// Whether NCBI's scope finds the Bioseq of this record (its line's ids) by `id`.
+    pub(crate) fn found_by(&self, id: &ParsedSeqId) -> crate::seqid::relation::LoadedFind {
+        crate::seqid::relation::loaded_find(
+            &self.bioseq_defline().ids,
+            || self.set.ids(),
+            id,
+            crate::seqid::relation::NameBlockers::Unknown,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
@@ -9840,6 +9869,13 @@ impl FormatThrow {
     pub fn is_xml2(outfmt: impl AsRef<[u8]>) -> bool {
         Self::report_format(outfmt)
             .and_then(super::blast_xml2::Xml2Kind::of)
+            .is_some()
+    }
+
+    /// Whether `outfmt` writes a description table (outfmt 0 to 4).
+    pub fn describes(outfmt: impl AsRef<[u8]>) -> bool {
+        Self::report_format(outfmt)
+            .and_then(super::pairwise::PairwiseView::of)
             .is_some()
     }
 

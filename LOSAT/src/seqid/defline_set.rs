@@ -545,7 +545,8 @@ pub(crate) fn held_by_own_lines(
     for defline in deflines {
         let mut classes = 0u32;
         for id in &defline.ids {
-            // 0: those compared across alternatives (else the local ids', of no usual form).
+            // Bit 0: the ids compared across alternatives (the alternative 0, a local id, has no
+            // usual form).
             let class = match compared_across(id) {
                 true => 1,
                 false => 1 << id.alternative(),
@@ -580,10 +581,7 @@ fn usual_form(id: &ParsedSeqId) -> bool {
             pdb.chain == chain && pdb.rel.is_none()
         }
         ParsedSeqId::Pir(text) | ParsedSeqId::Prf(text) => {
-            text.accession.is_none()
-                && text.name.is_some()
-                && text.version.is_none()
-                && text.release.is_none()
+            text.accession.is_none() && text.version.is_none() && text.release.is_none()
         }
         _ => id
             .textseq()

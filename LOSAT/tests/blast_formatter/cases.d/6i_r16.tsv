@@ -1,0 +1,31 @@
+# Rows of review R-6IR-10 (item 6i, agent 6I-R16r of ad-RG-F3-106, 2026-12-26; remaining-gaps-20261112/F/f3/tmp/s106/6ir16r/RECORD.md). NCBI BLAST+ 2.17.0, the official release build on the local machine, tools/ncbi.sh there, each twice (runs equal). 6i_bnfoth_*: a blastn archive with minus-strand HSPs whose query Bioseqs have the molecule other (in/6h_bnf.asn with "mol na" made "mol other"). 6i_tnoth_*: a tblastn query Bioseq of the molecule other with nucleotide letters (in/6i_tn150.asn, "mol aa"/ncbieaa made "mol other"/iupacna): the query's rows are nucleotides. 6i_txaa_*: a tblastx query Bioseq of the molecule aa (hand-edited in/6i_tx150.asn): no alignment at -outfmt 1 to 4. 6i_tnloc_*: an archive NCBI's tblastn wrote, its query a location that the database in/db/6i_tnloc/d answers with a nucleotide record of the query's id (the archive's database path alone edited, from db2/d): the query's rows are nucleotides. 6i_dqoth_*: a blastn database sequence (in/db/6i_tnloc/d) described by a query Bioseq of its display id, of the molecule other, titled with ". [" and ", [" (both kept, as for na; mol aa drops them): blastn -parse_deflines of a query gb|ZZ000011.1|, its query location replaced by the Bioseq of AB000011.1 with that title, by tools/mk_dq.py.
+6i_bnfoth_0	-archive in/6i_bnfoth.asn -outfmt 0
+6i_bnfoth_1	-archive in/6i_bnfoth.asn -outfmt 1
+6i_bnfoth_1h	-archive in/6i_bnfoth.asn -outfmt 1 -html
+6i_bnfoth_2	-archive in/6i_bnfoth.asn -outfmt 2
+6i_bnfoth_3	-archive in/6i_bnfoth.asn -outfmt 3
+6i_bnfoth_4	-archive in/6i_bnfoth.asn -outfmt 4
+6i_tnoth_0	-archive in/6i_tnoth.asn -outfmt 0
+6i_tnoth_1	-archive in/6i_tnoth.asn -outfmt 1
+6i_tnoth_1h	-archive in/6i_tnoth.asn -outfmt 1 -html
+6i_tnoth_2	-archive in/6i_tnoth.asn -outfmt 2
+6i_tnoth_3	-archive in/6i_tnoth.asn -outfmt 3
+6i_tnoth_4	-archive in/6i_tnoth.asn -outfmt 4
+6i_txaa_0	-archive in/6i_txaa.asn -outfmt 0
+6i_txaa_1	-archive in/6i_txaa.asn -outfmt 1
+6i_txaa_1h	-archive in/6i_txaa.asn -outfmt 1 -html
+6i_txaa_2	-archive in/6i_txaa.asn -outfmt 2
+6i_txaa_3	-archive in/6i_txaa.asn -outfmt 3
+6i_txaa_4	-archive in/6i_txaa.asn -outfmt 4
+6i_tnloc_0	-archive in/6i_tnloc.asn -outfmt 0
+6i_tnloc_1	-archive in/6i_tnloc.asn -outfmt 1
+6i_tnloc_1h	-archive in/6i_tnloc.asn -outfmt 1 -html
+6i_tnloc_2	-archive in/6i_tnloc.asn -outfmt 2
+6i_tnloc_3	-archive in/6i_tnloc.asn -outfmt 3
+6i_tnloc_4	-archive in/6i_tnloc.asn -outfmt 4
+6i_dqoth_0	-archive in/6i_dqoth.asn -outfmt 0
+6i_dqoth_1	-archive in/6i_dqoth.asn -outfmt 1
+6i_dqoth_1h	-archive in/6i_dqoth.asn -outfmt 1 -html
+6i_dqoth_2	-archive in/6i_dqoth.asn -outfmt 2
+6i_dqoth_3	-archive in/6i_dqoth.asn -outfmt 3
+6i_dqoth_4	-archive in/6i_dqoth.asn -outfmt 4

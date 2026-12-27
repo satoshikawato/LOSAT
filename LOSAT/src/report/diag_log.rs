@@ -716,12 +716,17 @@ impl Posts {
     /// is written; the archive alone's (`archive_alone`) only its handle saves. The lines of
     /// `cerr` are written with the archive's handle muted; the first
     /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
+    /// No post writes nothing (`write_posts` is not entered).
+    #[inline(always)]
     pub fn write(
         &self,
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> std::io::Result<()> {
-        self.write_with(diagnostics, archive, None)
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        self.write_posts(diagnostics, archive, &|_| ())
     }
 
     /// `write`, with `shared_posts` on while the posts other than the first format's own
@@ -735,6 +740,9 @@ impl Posts {
         archive: Option<&crate::report::archive::ArchiveHandle>,
         shared_posts: Option<&std::cell::Cell<bool>>,
     ) -> std::io::Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
         let shared = |on: bool| {
             if let Some(shared_posts) = shared_posts {
                 shared_posts.set(on);
@@ -746,9 +754,14 @@ impl Posts {
         written
     }
 
-    /// `write_with`'s posts, `shared` turned off around the first format's own and around a
-    /// warning that not every format's run writes here (`Post::Once`; the archive's handle holds
-    /// that one as any line, its run alone posts it).
+    // No NCBI counterpart: how LOSAT compiles `write`.
+    /// The posts of `write` and `write_with`, one or more, out of line: a run's queries mostly post
+    /// nothing, and a write of no post then costs the check of `write` where it is called, not the
+    /// entry and the return of this function, whose registers change with any code inlined into it
+    /// (the release of a request mark's strategy requests among them). `shared` is turned off
+    /// around the first format's own and around a warning that not every format's run writes here
+    /// (`Post::Once`; the archive's handle holds that one as any line, its run alone posts it).
+    #[inline(never)]
     fn write_posts(
         &self,
         diagnostics: &mut dyn std::io::Write,

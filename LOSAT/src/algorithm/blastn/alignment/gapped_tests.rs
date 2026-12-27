@@ -5,8 +5,8 @@ use super::blast_get_start_for_gapped_alignment_nucl;
 // or in its sign.
 #[test]
 fn x_same_matrix_is_the_slice_comparison() {
-    use super::{x_same_matrix, x_same_matrix_fold, BlastnaMatrix};
-    let mut cached: BlastnaMatrix = [0; 256];
+    use super::{x_same_matrix, x_same_matrix_fold};
+    let mut cached = [0i32; 256];
     for (k, v) in cached.iter_mut().enumerate() {
         *v = (k as i32 % 7) - 3;
     }
@@ -29,6 +29,38 @@ fn x_same_matrix_is_the_slice_comparison() {
         let mut other = cached;
         other[cell] = other[cell].wrapping_neg().wrapping_sub(1);
         assert_eq!(x_same_matrix_fold(&cached, &other), cached[..] == other[..]);
+    }
+}
+
+// `x_prepare_matrix`: a scratch keeps its tables and bounds for a copy of its matrix and for one of
+// another making with the same scores, whose `id` it takes, and makes them again for other scores,
+// each time with the scores it is given; two makings never share an `id`.
+#[test]
+fn a_scratch_knows_its_matrix_by_id_and_by_scores() {
+    use super::{build_blastna_matrix, x_prepare_matrix, XMatrix};
+    let tables = |x: &XMatrix| x.tables.as_deref().map(std::ptr::from_ref);
+    let (first, again, other) = (
+        build_blastna_matrix(2, -3),
+        build_blastna_matrix(2, -3),
+        build_blastna_matrix(1, -2),
+    );
+    assert_ne!(first.id, again.id);
+    assert_eq!(*first, *again);
+    let mut slot = None;
+    let made = tables(x_prepare_matrix(&mut slot, &first));
+    assert_eq!(made.is_some(), crate::utils::xdrop_simd::KERNEL_COMPILED);
+    let _ = x_prepare_matrix(&mut slot, &first).bounds();
+    let copy = first;
+    for matrix in [&copy, &again, &again, &first] {
+        let x = x_prepare_matrix(&mut slot, matrix);
+        assert_eq!((x.matrix.id, tables(x)), (matrix.id, made));
+        assert!(x.bounds.is_some());
+    }
+    for matrix in [&other, &first, &other] {
+        let x = x_prepare_matrix(&mut slot, matrix);
+        assert_eq!((x.matrix.id, **x.matrix), (matrix.id, **matrix));
+        assert!(x.bounds.is_none());
+        assert_eq!(x.bounds().high, matrix[0]);
     }
 }
 
@@ -570,7 +602,7 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     }
 
     // a score below NCBI's `MININT` (the gap letter's is `MININT`)
-    let mut low = build_blastna_matrix(2, -3);
+    let mut low = *build_blastna_matrix(2, -3);
     assert!(low.iter().all(|&v| v >= GAP_MININT));
     low[1] = GAP_MININT;
     assert!(dp_fits_int4(5, 2, 0, MatrixBounds::of(&low), 1000, 1000, [&[], &[]]).is_some());
@@ -2591,4 +2623,208 @@ fn x_drops_near_2_31_keep_ncbis_values_until_a_sum_leaves_int4() {
     }
     reach_ports_give(&q, &s, (reward, penalty), in_int4, Route::Kept);
     reach_ports_give(&q, &s, (reward, penalty), past_int4, Route::Checked);
+}
+
+// No NCBI counterpart: the score-only kernel of `utils/x_xdrop_ntso.rs` (LOSAT_X_DPNTSO) against
+// the scalar port of `s_BlastAlignPackedNucl`, on both instances the CPU runs (SSE4.1, AVX),
+// both directions, related and unrelated sequences, ambiguity codes and the gap letter in the
+// query, several scores, gap costs and X-drops (some past what the 8-bit lanes hold: the kernel
+// declines them), queries of nearly one letter (many equal best scores: NCBI keeps the first
+// cell), and long related pairs whose band crosses the rows' first size (the rows move down,
+// `NtSoRows::room`). In a debug build each block also asserts that it loads inside its buffers.
+// One set of rows serves every call and must be all zero after each.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn ntso_kernel_gives_the_scalar_ports_results() {
+    use crate::utils::x_xdrop_ntso::{align, NtSoRows};
+    let mut levels = Vec::new();
+    if is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1") {
+        levels.push(1u8);
+        if is_x86_feature_detected!("avx2")
+            && is_x86_feature_detected!("bmi1")
+            && is_x86_feature_detected!("lzcnt")
+            && is_x86_feature_detected!("popcnt")
+        {
+            levels.push(2u8);
+        }
+    }
+    let mut state = 0x2545_F491u32;
+    let mut next = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % n
+    };
+    let scorings = [
+        (1, -2),
+        (1, -3),
+        (2, -3),
+        (1, -1),
+        (2, -5),
+        (4, -5),
+        (5, -4),
+    ];
+    let gaps = [
+        (5, 2),
+        (2, 2),
+        (0, 2),
+        (3, 1),
+        (4, 4),
+        (0, 8),
+        (1, 8),
+        (0, 1),
+        (6, 3),
+    ];
+    let mut rows = NtSoRows::new();
+    let (mut ran, mut declined, mut far) = (0u32, 0u32, 0usize);
+    for case in 0..600 {
+        let (reward, penalty) = scorings[next(scorings.len() as u32) as usize];
+        let (gap_open, gap_extend) = gaps[next(gaps.len() as u32) as usize];
+        let x_drop = match next(4) {
+            0 => 1 + next(12) as i32,
+            1 => 10 + next(30) as i32,
+            2 => 1 + next(130) as i32,
+            _ => 20 + next(80) as i32,
+        };
+        let matrix = super::build_blastna_matrix(reward, penalty);
+        let long = case % 50 == 7;
+        let len = if long {
+            2500 + next(1500) as usize
+        } else {
+            20 + next(300) as usize
+        };
+        let related = long || next(3) != 0;
+        let low = case % 9 == 4;
+        let q: Vec<u8> = (0..len)
+            .map(|_| match next(60) {
+                2.. if low && next(10) != 0 => 1,
+                0 => 4 + next(11) as u8,
+                1 if !long => 15,
+                _ => next(4) as u8,
+            })
+            .collect();
+        let mut s = Vec::with_capacity(len + 8);
+        for (i, &c) in q.iter().enumerate() {
+            if !related {
+                s.push(next(4) as u8);
+                continue;
+            }
+            match next(if long { 80 } else { 25 }) {
+                0 => s.extend([c & 3, next(4) as u8]),
+                1 if i > 0 => {}
+                2..=4 => s.push(next(4) as u8),
+                _ => s.push(c & 3),
+            }
+        }
+        while s.len() < 16 {
+            s.push(next(4) as u8);
+        }
+        // unequal lengths on either side of the seed: the band meets the end of the shorter
+        // side (rows = subject bases, columns = query letters, never the other way round)
+        let mut q = q;
+        let (mut s_shift, mut q_shift) = (0usize, 0usize);
+        match next(6) {
+            0 => s.extend((0..1 + next(400)).map(|_| next(4) as u8)),
+            1 => q.extend((0..1 + next(400)).map(|_| next(4) as u8)),
+            2 => {
+                s_shift = 1 + next(400) as usize;
+                let mut p: Vec<u8> = (0..s_shift).map(|_| next(4) as u8).collect();
+                p.extend_from_slice(&s);
+                s = p;
+            }
+            3 => {
+                q_shift = 1 + next(400) as usize;
+                let mut p: Vec<u8> = (0..q_shift).map(|_| next(4) as u8).collect();
+                p.extend_from_slice(&q);
+                q = p;
+            }
+            _ => {}
+        }
+        // NCBI2NA: four bases a byte, the first in the high bits
+        let mut packed = vec![0u8; s.len() / 4 + 1];
+        for (k, &b) in s.iter().enumerate() {
+            packed[k / 4] |= b << (2 * (3 - k % 4));
+        }
+        let mut qs = next(q.len() as u32) as usize;
+        let mut ss = (qs + s_shift + next(9) as usize)
+            .saturating_sub(q_shift)
+            .min(s.len() - 8);
+        if case % 20 == 7 {
+            // a left extension that starts at the last letter of the query and crosses it all
+            qs = q.len() - super::COMPRESSION_RATIO;
+            ss = (s.len() - super::COMPRESSION_RATIO) & !3;
+        }
+        let adjustment = super::COMPRESSION_RATIO - (ss % super::COMPRESSION_RATIO);
+        let (mut q_length, mut s_length) = (qs + adjustment, ss + adjustment);
+        if q_length > q.len() || s_length > s.len() {
+            q_length = q_length.saturating_sub(super::COMPRESSION_RATIO);
+            s_length = s_length.saturating_sub(super::COMPRESSION_RATIO);
+        }
+        let mut calls = vec![(q_length, s_length, 0isize, true, 0isize)];
+        if q_length < q.len() && s_length < s.len() {
+            calls.push((
+                q.len() - q_length,
+                s.len() - s_length,
+                q_length as isize - 1,
+                false,
+                ((s_length + 3) / super::COMPRESSION_RATIO) as isize - 1,
+            ));
+        }
+        for (query_len, subject_len, query_offset, reverse, byte_offset) in calls {
+            let want = super::blast_align_packed_nucl_scalar(
+                &q,
+                &packed,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                byte_offset,
+                &mut super::GapAlignScratch::new(),
+            );
+            for &level in &levels {
+                let got = align(
+                    &mut rows,
+                    &q,
+                    &packed,
+                    query_len,
+                    subject_len,
+                    query_offset,
+                    &matrix,
+                    gap_open,
+                    gap_extend,
+                    x_drop,
+                    reverse,
+                    byte_offset,
+                    level,
+                );
+                assert!(
+                    rows.x_all_zero(),
+                    "case {case} level {level}: rows left dirty"
+                );
+                match got {
+                    Some((b, a, score, cells)) => {
+                        ran += 1;
+                        far = far.max(b);
+                        assert_eq!(
+                            (b, a, score, cells as usize),
+                            want,
+                            "case {case} level {level} reverse {reverse} x {x_drop} \
+                             {reward}/{penalty} gaps {gap_open}/{gap_extend} len {len}"
+                        );
+                    }
+                    None => declined += 1,
+                }
+            }
+        }
+    }
+    if !levels.is_empty() {
+        assert!(ran > 10 * declined.max(1), "ran {ran} declined {declined}");
+        // a best cell past the lanes the rows hold: the rows moved down (`NtSoRows::room`)
+        assert!(
+            far > rows.x_lanes(),
+            "the long pairs did not move the rows ({far})"
+        );
+    }
 }

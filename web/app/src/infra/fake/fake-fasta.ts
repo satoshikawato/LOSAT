@@ -8,8 +8,18 @@
 // `>?` gap line's size from its first digits (after `unk`), without NCBI's modifiers; and it
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
-import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
-import type { InputCheck, InputChecker, InputPieces, RecordScanner, ScanResponse } from 'losat/ports';
+import {
+  failureText,
+  recordColumns,
+  recordKeys,
+  type FastaParserKind,
+  type FastaReader,
+  type IndexedRecord,
+  type InputRole,
+  type ProgramId,
+  type RecordKey,
+} from 'losat/domain';
+import type { InputCheck, InputChecker, InputPieces, ReaderStop, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
@@ -37,12 +47,12 @@ export class FakeScanner implements RecordScanner {
 
 /** The records that the fake reads for a program's input, as the FakeEngine's `register` reports them. */
 export function fakeRecordKeys(bytes: Uint8Array, program: ProgramId, role: InputRole): RecordKey[] {
-  return fakeScan(bytes, program, role).records.map(recordKey);
+  return fakeRecords(bytes, program, role).records.map(recordKey);
 }
 
 /** The reader's error that ends the records of an input, as the engine's message of a run says it, if one does. */
 export function fakeReaderError(bytes: Uint8Array, program: ProgramId, role: InputRole): string | undefined {
-  const stop = fakeScan(bytes, program, role).reader_error;
+  const stop = fakeRecords(bytes, program, role).reader_error;
   return stop === undefined ? undefined : `LOSAT query error: ${stop.message}`;
 }
 
@@ -135,10 +145,23 @@ function plausible(line: readonly number[]): boolean {
 }
 
 /**
- * The records of `bytes` as the engine's reader of `program`'s input of `role` reads them, and the reader's error that ends
- * them; rejects with the reader's refusal of a record over 2147483647 letters, in its words (line WQA's D13 (d)).
+ * The records of `bytes` as the engine's reader of `program`'s input of `role` reads them, as columns (the *scan* response),
+ * and the reader's error that ends them; rejects with the reader's refusal of a record over 2147483647 letters, in its words
+ * (line WQA's D13 (d)).
  */
 export function fakeScan(bytes: Uint8Array, program: ProgramId, role: InputRole): ScanResponse {
+  const { records, reader_error } = fakeRecords(bytes, program, role);
+  return reader_error === undefined ? { records: recordColumns(records) } : { records: recordColumns(records), reader_error };
+}
+
+/** The records of a fake scan, one object each, and the reader's error that ends them. */
+interface FakeRecords {
+  readonly records: IndexedRecord[];
+  readonly reader_error?: ReaderStop;
+}
+
+/** The records of `bytes` as `fakeScan` reads them, one object each. */
+function fakeRecords(bytes: Uint8Array, program: ProgramId, role: InputRole): FakeRecords {
   const parser = fastaParser(programById(program), role);
   const records: IndexedRecord[] = [];
   let current: Builder | undefined;
@@ -248,9 +271,9 @@ export class FakeInputChecker implements InputChecker {
     const pieces: Uint8Array[] = [];
     if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) pieces.push(piece);
     const bytes = input instanceof Uint8Array ? input : concatBytes(pieces);
-    let scanned: ScanResponse;
+    let scanned: FakeRecords;
     try {
-      scanned = fakeScan(bytes, program, role);
+      scanned = fakeRecords(bytes, program, role);
     } catch (error) {
       return { ok: false, message: `failed to read ${role} FASTA: ${failureText(error).message}` };
     }
@@ -266,7 +289,7 @@ export class FakeInputChecker implements InputChecker {
         message: `${role} record ${refused.index + 1} (${refused.id}) has '!' in its sequence (FAKE ENGINE check, not LOSAT's)`,
       };
     }
-    const keys = records.map(recordKey);
+    const keys = recordKeys(records.map(recordKey));
     return stop === undefined ? { ok: true, records: keys } : { ok: true, records: keys, readerError: `LOSAT query error: ${stop.message}` };
   }
 }

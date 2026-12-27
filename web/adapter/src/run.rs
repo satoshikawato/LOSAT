@@ -8,10 +8,10 @@ use losat::api::{FastaRecord, QueryEnd};
 use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope, AlonePosts,
     ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
-    ReportOutputs, RunFiles, StrategyFile,
+    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, LaterPosts, OutputSink,
+    PairwiseHit, ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -1615,6 +1615,9 @@ struct RangeRecorder {
     positions: Vec<Arc<AtomicU64>>,
     open: Vec<Option<(HspIndex, u64)>>,
     parts: Vec<RecordedPart>,
+    /// The part that the events now fill: the last, or the part of a round that began again
+    /// (`round_again`: a format's run alone, the library's `ReportOutputs::search_formats_alone`).
+    current: usize,
     rounds: bool,
     /// The start of the heading being written, and the last complete heading.
     subject_start: Option<u64>,
@@ -1631,6 +1634,7 @@ impl RangeRecorder {
             positions,
             open: vec![None; len],
             parts: vec![RecordedPart::new(0, None)],
+            current: 0,
             rounds: false,
             subject_start: None,
             subject: None,
@@ -1643,9 +1647,7 @@ impl RangeRecorder {
     }
 
     fn current_mut(&mut self) -> &mut RecordedPart {
-        self.parts
-            .last_mut()
-            .expect("recorder has at least one part")
+        &mut self.parts[self.current]
     }
 
     /// Checks that the collected hit lists match the recorded parts (one per call / round), as
@@ -1703,9 +1705,20 @@ impl FormatObserver for RangeRecorder {
     fn round_begin(&mut self, query: usize, round: u32) {
         if self.rounds {
             self.parts.push(RecordedPart::new(query, Some(round)));
+            self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
             self.parts[0] = RecordedPart::new(query, Some(round));
+        }
+        self.subject_start = None;
+        self.subject = None;
+    }
+
+    // A format's run alone gives the events of its rows in a round that the search gave before
+    // (`FormatObserver::round_again`): they fill that round's part.
+    fn round_again(&mut self, nth: usize) {
+        if nth < self.parts.len() {
+            self.current = nth;
         }
         self.subject_start = None;
         self.subject = None;
@@ -2074,41 +2087,38 @@ struct Searched {
     /// it failed alone: the first written format's is a copy of what its reports wrote to the
     /// search's warnings, a later format's its own lines, which the search does not write. For
     /// stream 3 where the run completes (`search_all`, `Diagnostics::format`), counted on top of
-    /// the lines that the run of every format of the search writes (`Diagnostics::shared`).
-    later: Vec<Vec<u8>>,
-    /// The run alone of the joined archive that the search stopped, where it had one.
-    rerun: Option<Rerun>,
+    /// the lines that the run of every format of the search writes (`Diagnostics::shared`); a
+    /// format's `alone`, where it has one, in place of both (`Diagnostics::alone`).
+    later: Vec<LaterPosts>,
+    /// The lines of the search's warnings that its formats' reports wrote there (`copied_lines`).
+    copied: Vec<u8>,
 }
 
-/// What the run alone of a joined archive wrote to its standard error (`search`,
-/// `losat::web_adapter::rerun_archives`): the CLI's standard error of the archive's run up to its
-/// error, so stream 3 takes it in place of the archive's receiver of the shared search
-/// (`Diagnostics::rerun`).
-struct Rerun {
-    /// The archive's position among the search's formats.
-    position: usize,
-    /// All that the run wrote.
-    warnings: Vec<u8>,
-    /// The copy of what its reports wrote there (its receiver, `ReportOutputs::later_warnings`).
-    later: Vec<u8>,
+/// The lines of a search's warnings that the reports of its formats wrote there, after the search
+/// and before its joined archive's run alone: where the first format ended in its run alone, whose
+/// standard error the warnings are, the lines of its reports (`AlonePosts::own`); else the
+/// receivers (`later`) that hold a copy of what the reports wrote, the first written format's, and
+/// those of the formats before it, which failed alone or ended in runs alone (the first format of
+/// each batch's reports that the search still writes writes them, `LaterReceivers::copy`; one that
+/// stopped before its report holds nothing). `failed`: by format, whether it failed alone.
+fn copied_lines(later: &[LaterPosts], failed: impl Iterator<Item = bool>) -> Vec<u8> {
+    if let Some(LaterPosts {
+        alone: Some(first), ..
+    }) = later.first()
+    {
+        return first.own.clone();
+    }
+    let lead = (later.iter().zip(failed))
+        .position(|(posts, failed)| !failed && posts.alone.is_none())
+        .unwrap_or(later.len());
+    let copies = later.iter().take(lead + 1).map(|posts| &posts.own[..]);
+    copies.collect::<Vec<_>>().concat()
 }
 
 impl Searched {
     /// Whether the format of `stream` failed alone.
     fn refused(&self, stream: u32) -> bool {
         self.refused.iter().any(|(refused, _)| *refused == stream)
-    }
-
-    /// The receivers (`later`) that hold a copy of what the reports of the search's formats
-    /// `group` wrote to its warnings: the first written format's, and those of the formats before
-    /// it, which failed alone (the first format of each batch's reports that has not failed writes
-    /// them, `LaterReceivers::copy`; one that failed before its report holds nothing).
-    fn copied<'s>(&'s self, group: &[Output]) -> impl Iterator<Item = &'s [u8]> {
-        let first = group
-            .iter()
-            .position(|output| !self.refused(output.stream))
-            .unwrap_or(group.len());
-        self.later.iter().take(first + 1).map(Vec::as_slice)
     }
 }
 
@@ -2126,7 +2136,10 @@ fn search(
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
-    settings: &ApplicationSettings,
+    (settings, again): (
+        &ApplicationSettings,
+        &dyn Fn(bool) -> Result<Commands, String>,
+    ),
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
     let RunInputs {
@@ -2139,19 +2152,18 @@ fn search(
     set_id_scope(&mut command, id_scope);
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
-    // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
-    // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
-    // `api::run` reads for its joined archives): the engine stops it where its own run may differ
-    // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
-    // command of that run (the search takes the call's).
+    // The archive that the argv does not ask for, where it shares a psiblast search that makes a
+    // PSSM of its subjects with the formats before it (`joined_archives_of`, the engine's one owner
+    // of that fact, which `api::run` reads for its joined archives): the engine stops it where its
+    // own run may differ from the shared search (`ArchiveDiverged`, or before the search where the
+    // rule refuses), and its run alone writes it whole after the search (`api::alone`). Its position in `formats`; the
+    // command of that run is made only where it stopped (`again`, below).
     let joined = match &command {
         Commands::Blastp(args) => {
             let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
             losat::web_adapter::joined_archives_of(args, &numbers)
                 .into_iter()
                 .find(|&position| !formats[position].requested)
-                .map(|position| (position, command.clone()))
         }
         _ => None,
     };
@@ -2164,7 +2176,7 @@ fn search(
         writers.iter().map(StreamWriter::position).collect(),
     );
     let mut collected: Vec<std::sync::Arc<Vec<PairwiseHit>>> = Vec::new();
-    let mut later = vec![Vec::new(); formats.len()];
+    let mut later = vec![LaterPosts::default(); formats.len()];
     // Outfmt 13 and 14: the master file goes to memory and the side files to a ZIP archive on the
     // format's stream, to which the master file is added after the run (`ArchivedFiles`).
     let mut archives: Vec<Option<(Vec<u8>, Arc<ArchivedFiles>)>> = formats
@@ -2304,7 +2316,30 @@ fn search(
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
         // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let (result, searched) = run_search(command, &mut outputs);
+        // Each format that the search cannot serve takes its run alone (the library's
+        // `ReportOutputs::search_formats_alone`, as `api::run`'s searches), of the argv parsed
+        // again for it (`again`: the run's PSSM files for the first format of the argv's own
+        // search, which writes them, else kept by no one) as that run's command (`alone_command`).
+        let mut command = Some(command);
+        let mut searched = None;
+        let result = outputs.search_formats_alone(&mut |place, outputs| match place {
+            None => {
+                let (result, ordinals) =
+                    run_search(command.take().expect("the search runs once"), outputs);
+                searched = ordinals;
+                result
+            }
+            Some(place) => {
+                let mut alone =
+                    again(place == 0).map_err(losat::web_adapter::alone_command_error)?;
+                set_id_scope(&mut alone, id_scope);
+                run_search(
+                    losat::web_adapter::alone_command(alone, place == 0),
+                    outputs,
+                )
+                .0
+            }
+        });
         ordinals = searched;
         // The refusals of the formats that failed alone, by format.
         let refusals: Vec<_> = outputs
@@ -2315,46 +2350,54 @@ fn search(
         (result, refusals)
     };
     let (outcome, mut refusals) = outcome;
+    let copied = copied_lines(&later, refusals.iter().map(Option::is_some));
     // The joined archive's end, as `api::run` ends it (`joined_ends`): whole; failed on its own (the
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
     // run alone (`rerun_archives`: of no other format, with the command of the archive's rerun)
-    // writes the rest of it to the same stream. That run's standard error is kept for stream 3
-    // (`Searched::rerun`), also where the run fails: its reads may differ from the shared
-    // search's, so a warning of them may be one that the shared search did not write. An error of
-    // that run fails the archive alone.
-    let mut own_run = None;
-    if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
+    // writes the rest of it to the same stream. That run's standard error is the archive's text of
+    // stream 3 in place of what the shared search posted of it (`LaterPosts::alone`), also where the
+    // run fails: its reads may differ from the shared search's. An error of that run fails the
+    // archive alone.
+    if let (Ok(()), Some(position)) = (&outcome, joined) {
         let written = writers[position]
             .position()
             .load(std::sync::atomic::Ordering::SeqCst);
         let refused = refusals[position].take().map(|error| (0, error));
+        // The command of the archive's run alone, made only where it stopped (the argv parsed
+        // again, `again`; PLAN_X72H rule 4).
+        let rerun = || -> Result<Commands, String> {
+            let mut rerun = again(false)?;
+            set_id_scope(&mut rerun, id_scope);
+            Ok(rerun)
+        };
         match losat::web_adapter::joined_ends([(position, refused, written)]) {
             Err(error) => refusals[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
-            Ok(_) => {
-                let (mut warnings, mut receiver) = (Vec::new(), [Vec::new()]);
-                let archive = (
-                    formats[position].outfmt.as_bytes(),
-                    &mut writers[position],
-                    written,
-                );
-                let result = losat::web_adapter::rerun_archives(
-                    rerun,
-                    vec![archive],
-                    &mut warnings,
-                    Some(&mut receiver),
-                    None,
-                    |command, outputs| run_search(command, outputs).0,
-                );
-                let [later] = receiver;
-                own_run = Some(Rerun {
-                    position,
-                    warnings,
-                    later,
-                });
-                refusals[position] = result.err();
-            }
+            Ok(_) => match rerun() {
+                Err(error) => {
+                    refusals[position] = Some(losat::web_adapter::alone_command_error(error))
+                }
+                Ok(rerun) => {
+                    let (mut whole, mut receiver) = (Vec::new(), [LaterPosts::default()]);
+                    let archive = (
+                        formats[position].outfmt.as_bytes(),
+                        &mut writers[position],
+                        written,
+                    );
+                    let result = losat::web_adapter::rerun_archives(
+                        rerun,
+                        vec![archive],
+                        &mut whole,
+                        Some(&mut receiver),
+                        None,
+                        |command, outputs| run_search(command, outputs).0,
+                    );
+                    let [LaterPosts { own, .. }] = receiver;
+                    later[position].alone = Some(AlonePosts { whole, own });
+                    refusals[position] = result.err();
+                }
+            },
         }
     }
     // The archives: the master file after the side files and the central directory, on the
@@ -2426,7 +2469,7 @@ fn search(
         ordinals,
         refused,
         later,
-        rerun: own_run,
+        copied,
     })
 }
 
@@ -3033,6 +3076,50 @@ fn search_all(
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
     let mut command = Some(command);
+    // The command of a search of the run (`groups`) or of a format's run alone in one (`search`,
+    // the library's `ReportOutputs::search_formats_alone`): `command` where given (the argv's, for
+    // the run's first search), else the argv parsed again, as the run's later searches take it;
+    // psiblast's as BLASTP's arguments, its PSSM files the run's where `files` (the argv's own
+    // search, and the run alone of its first format, which write them), else kept by no one; and its
+    // search strategy file `strategy` where given (the argv's own search's), else one kept by no one
+    // (whose refusal it keeps; the engine writes a run alone's strategy nowhere, `alone_command`).
+    let made = |command: Option<Commands>,
+                files: bool,
+                strategy: Option<Option<StrategyFile>>|
+     -> Result<Commands, String> {
+        let mut command = match command {
+            Some(command) => command,
+            None => parse(words)?.1,
+        };
+        if let Commands::Psiblast(psi) = command {
+            let mut blastp = psi
+                .into_blastp_args()
+                .map_err(|error| format!("{error:#}"))?;
+            let pssm_files = match files {
+                true => run_files.clone(),
+                false => kept_by_no_one(run_files),
+            };
+            losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
+            command = Commands::Blastp(blastp);
+        }
+        give_run_resources(&mut command, counts.as_ref(), settings);
+        let file = match strategy {
+            Some(file) => file,
+            None => losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
+                .map_err(|error| format!("{error:#}"))?,
+        };
+        if let Some(file) = file {
+            losat::web_adapter::give_strategy(
+                &mut command,
+                file,
+                requested.number.map(|number| number as i32),
+            );
+        }
+        Ok(command)
+    };
+    // The command of a format's run alone: the argv parsed again, its PSSM files the run's where
+    // `files` (`made`).
+    let again = |files: bool| made(None, files, None);
     // The warnings of the argv's own search go to `diagnostics` whatever the outcome: as the first
     // search it writes them as it goes (with a copy, whose lines the other formats' repeat,
     // `Diagnostics`), else they are held until the searches end. Those of the other search are
@@ -3049,50 +3136,27 @@ fn search_all(
     // the next pool starts, so each pool of its own needed thread workers of its own.
     losat::web_adapter::with_run_pool(threads, program.name(), || -> Result<(), String> {
         for (position, group) in groups.iter().enumerate() {
-            let mut command = match command.take() {
-                Some(command) => command,
-                None => parse(words)?.1,
-            };
-            if let Commands::Psiblast(psi) = command {
-                let mut blastp = psi
-                    .into_blastp_args()
-                    .map_err(|error| format!("{error:#}"))?;
-                let pssm_files = if position == own {
-                    run_files.clone()
-                } else {
-                    kept_by_no_one(run_files)
-                };
-                losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
-                command = Commands::Blastp(blastp);
-            }
-            give_run_resources(&mut command, counts.as_ref(), settings);
-            let file = match position == own {
-                true => strategy.take(),
-                false => {
-                    losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
-                        .map_err(|error| format!("{error:#}"))?
-                }
-            };
-            if let Some(file) = file {
-                losat::web_adapter::give_strategy(
-                    &mut command,
-                    file,
-                    requested.number.map(|number| number as i32),
-                );
-            }
+            let command = made(
+                command.take(),
+                position == own,
+                (position == own).then(|| strategy.take()),
+            )?;
             let mut warnings = Vec::new();
+            // The run alone of a format of this search: the run's PSSM files are the argv's own
+            // search's first format's (`again`).
+            let again = |first: bool| again(first && position == own);
             let result = match streamed && position == 0 {
                 true => search(
                     command,
                     group,
                     inputs,
-                    settings,
+                    (settings, &again),
                     &mut Kept {
                         sink: &mut *diagnostics,
                         copy: &mut warnings,
                     },
                 ),
-                false => search(command, group, inputs, settings, &mut warnings),
+                false => search(command, group, inputs, (settings, &again), &mut warnings),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -3132,7 +3196,7 @@ fn search_all(
     // after the first of the search (which the search does not write: `handler_warnings`), what
     // its reports write (`Searched::later`: the queries' warnings where it writes them, its
     // writer's lines; of a joined archive that its run alone ended, the standard error of that
-    // run, `Diagnostics::rerun`), and its refusal if it failed alone; a search that failed alone
+    // run, `Diagnostics::alone`), and its refusal if it failed alone; a search that failed alone
     // (its formats are empty) adds the handler's warnings and its error (line WQA's sweep, D3
     // review r2, 2026-11-19; the order by format: review r1 of the later formats' warnings, L1,
     // 2026-11-20). Each stream that failed, alone or with its search, is signalled with the place
@@ -3161,11 +3225,8 @@ fn search_all(
                 }
             }
             Ok(done) => {
-                let shared = Diagnostics::shared(
-                    warnings,
-                    &handlers[position][0],
-                    done.copied(&groups[position]),
-                );
+                let shared =
+                    Diagnostics::shared(warnings, &handlers[position][0], [done.copied.as_slice()]);
                 for (index, output) in groups[position].iter().enumerate() {
                     // The CLI's run of the format: the lines of every format's run, its
                     // formatting handler's (the search writes its first format's) and what its
@@ -3177,9 +3238,15 @@ fn search_all(
                         0 => &[][..],
                         _ => &handlers[position][index],
                     };
-                    match done.rerun.as_ref().filter(|rerun| rerun.position == index) {
-                        Some(rerun) => texts.rerun(&shared, handler, rerun, diagnostics),
-                        None => texts.format(&shared, [handler, &done.later[index]], diagnostics),
+                    let posts = &done.later[index];
+                    match &posts.alone {
+                        Some(alone) => {
+                            texts.alone(&shared, &handlers[position][index], alone, diagnostics);
+                            // A format that the search served beside a first one that ended in its
+                            // run alone has no handler's line in its text (`LaterPosts::alone`).
+                            texts.warnings(handler, diagnostics);
+                        }
+                        None => texts.format(&shared, [handler, &posts.own], diagnostics),
                     }
                     let refused = done
                         .refused
@@ -3325,8 +3392,8 @@ type LineCounts<'t> = std::collections::HashMap<&'t [u8], usize>;
 /// search's order, the lines of the CLI's run of it that stream 3 does not hold
 /// (`Diagnostics::format`): the lines that the run of every format of the search writes
 /// (`Diagnostics::shared`), its formatting handler's lines, what its reports write
-/// (`Searched::later`: the queries' warnings where it writes them, its writer's lines; or what a
-/// joined archive's run alone wrote, `Diagnostics::rerun`), and then its refusal where it failed
+/// (`Searched::later`: the queries' warnings where it writes them, its writer's lines; or what the
+/// format's run alone wrote, `Diagnostics::alone`), and then its refusal where it failed
 /// alone (every format of the other search fails alone); the error of a search that failed follows
 /// that search's warnings. An error or a refusal comes once as a whole text (streams 6 and 7 of a
 /// search stop at the same row). What is added goes where the sink writes it (`CallerSink::add`,
@@ -3403,28 +3470,28 @@ impl<'t> Diagnostics<'t> {
         }
     }
 
-    /// What the run alone `rerun` of a search's joined archive adds to stream 3, `handler` being
-    /// the archive's formatting handler's lines: the run's whole text, in its order, counted after
+    /// What the run alone `alone` of a search's format adds to stream 3, `handler` being
+    /// the format's formatting handler's lines: the run's whole text, in its order, counted after
     /// the lines `shared` that it did not write itself (`Diagnostics::unwritten`).
-    fn rerun(
+    fn alone(
         &mut self,
         shared: &LineCounts<'t>,
         handler: &[u8],
-        rerun: &'t Rerun,
+        alone: &'t AlonePosts,
         sink: &mut CallerSink<'_>,
     ) {
-        let unwritten = Self::unwritten(shared, handler, rerun);
-        self.format(&unwritten, [&rerun.warnings, &[]], sink);
+        let unwritten = Self::unwritten(shared, handler, alone);
+        self.format(&unwritten, [&alone.whole, &[]], sink);
     }
 
     /// The lines `shared` of a search (`Diagnostics::shared`) beyond those that the run alone
-    /// `rerun` of its joined archive wrote itself, its handler's lines `handler` and its reports'
+    /// `alone` of a format wrote itself, its handler's lines `handler` and its reports'
     /// left out. Counted after them, the run's text holds a line as many times as the archive's
     /// own lines hold it on top of the most that the search or that run has of it: a warning that
     /// both wrote comes once, one that the run alone wrote is added, and a line of the archive's
     /// own that equals one of the search's is a further copy.
-    fn unwritten(shared: &LineCounts<'t>, handler: &[u8], rerun: &Rerun) -> LineCounts<'t> {
-        let own = Diagnostics::shared(&rerun.warnings, handler, [rerun.later.as_slice()]);
+    fn unwritten(shared: &LineCounts<'t>, handler: &[u8], alone: &AlonePosts) -> LineCounts<'t> {
+        let own = Diagnostics::shared(&alone.whole, handler, [alone.own.as_slice()]);
         shared
             .iter()
             .map(|(&line, &count)| {
@@ -3663,6 +3730,9 @@ mod subject_scores_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    // The record columns of an answer (stream 16), and `register` and `register_inputs` with their
+    // records as version 20 gave them on stream 2.
+    use crate::columns::captured;
 
     /// NCBI's text in LOSAT's words (`losat::web_adapter::losat_text`): the tests state what NCBI
     /// writes and compare it with what LOSAT writes.
@@ -4284,7 +4354,7 @@ pub(crate) mod tests {
                 continue;
             }
             let (query_handle, subject_handle, response) =
-                crate::store::register_inputs(&words, &query, &subject).unwrap();
+                captured::register_inputs(&words, &query, &subject).unwrap();
             crate::store::release(query_handle).unwrap();
             crate::store::release(subject_handle).unwrap();
             let split = response.find(",\"subject\":").unwrap();
@@ -4399,7 +4469,7 @@ pub(crate) mod tests {
                 words.extend(["-outfmt", "6"]);
                 let (query, subject) = (read(query), read(subject));
                 let (query_handle, subject_handle, inputs) =
-                    crate::store::register_inputs(&words, &query, &subject).unwrap();
+                    captured::register_inputs(&words, &query, &subject).unwrap();
                 crate::store::release(query_handle).unwrap();
                 crate::store::release(subject_handle).unwrap();
                 let split = inputs.find(",\"subject\":").unwrap();
@@ -4583,7 +4653,7 @@ pub(crate) mod tests {
         let streams = registered_streams(&words("6"), good, ranged);
         assert!(text(&streams[&6]).starts_with("s1\tranged\t100.000\t48\t"));
         let (query, subject, response) =
-            crate::store::register_inputs(&words("6"), good, ranged).unwrap();
+            captured::register_inputs(&words("6"), good, ranged).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();
         assert_eq!(shown_ids(&response), ["s1", "ranged"]);
@@ -4627,7 +4697,7 @@ pub(crate) mod tests {
         bad.extend_from_slice(b">bad\nMKVL%%%%\n");
         let line = bad.iter().filter(|&&b| b == b'\n').count();
         let cli = ncbi_in_losat_words(&format!("BLAST query error: CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."));
-        let (handle, response) = crate::store::register("blastp", 0, true, false, &bad).unwrap();
+        let (handle, response) = captured::register("blastp", 0, true, false, &bad).unwrap();
         crate::store::release(handle).unwrap();
         assert!(
             response.contains(r#"{"index":10,"id":"q11","length":1100}],"reader_error":""#),
@@ -4644,10 +4714,18 @@ pub(crate) mod tests {
         let (result, _) = registered_run(&parse, &other, &subject).unwrap();
         let error = result.unwrap_err();
         assert!(error.contains("names a database ordinal"), "{error}");
-        let (query, subject_handle, response) =
+        captured::take_frames();
+        let (query, subject_handle, answer) =
             crate::store::register_inputs(&parse, &other, &subject).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject_handle).unwrap();
+        // The answer gives a shown ID for each of the 11 records that the reader read, of the
+        // scan's 13 (column 8 of input 0).
+        let columns = captured::take();
+        assert_eq!(columns.ids(0, crate::columns::IDS).len(), 13);
+        let shown = columns.ids(0, crate::columns::SHOWN_IDS);
+        assert_eq!(shown, names);
+        let response = columns.inputs_json(&answer);
         let split = response.find(",\"subject\":").unwrap();
         let listed = &response[..split];
         assert!(
@@ -4850,7 +4928,7 @@ pub(crate) mod tests {
         let parsed = ["blastp", "-db", "d", "-query", "q", "-parse_deflines"];
         assert!(inputs_together(&parsed));
         let (query, subject, response) =
-            crate::store::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
+            captured::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
         assert_eq!(subject, 0);
         assert!(response.ends_with(",\"subject\":null}"), "{response}");
         crate::store::with_inputs(
@@ -4890,7 +4968,7 @@ pub(crate) mod tests {
         assert_eq!(data_loaders(&on), Ok(true));
         let seq_id = b"2HHB\nMKTAYIAKQR\n";
         // The host registers the query with the data loaders of each argv's `validate`.
-        let (query, response) = crate::store::register("blastp", 0, false, false, seq_id).unwrap();
+        let (query, response) = captured::register("blastp", 0, false, false, seq_id).unwrap();
         assert!(response.contains(r#""length":13"#), "{response}");
         let error = crate::store::register("blastp", 0, true, false, seq_id).unwrap_err();
         assert!(
@@ -4933,8 +5011,7 @@ pub(crate) mod tests {
             .map(|&word| if word == "d" { paja.as_str() } else { word })
             .collect();
         for words in [&parsed[..], &in_paja[..]] {
-            let (query, subject, response) =
-                crate::store::register_inputs(words, seq_id, b"").unwrap();
+            let (query, subject, response) = captured::register_inputs(words, seq_id, b"").unwrap();
             assert_eq!(subject, 0);
             assert!(
                 response.ends_with(&format!(r#","reader_error":"{cli}"}},"subject":null}}"#)),
@@ -8706,7 +8783,7 @@ pub(crate) mod tests {
         assert_eq!(added(reader, b"", &[reader, reader], [b"", reader]), b"");
     }
 
-    /// Stream 3's count of the run alone of a joined archive (`Diagnostics::rerun`): the lines
+    /// Stream 3's count of the run alone of a joined archive (`Diagnostics::alone`): the lines
     /// that it alone wrote, beside its reports too, are added once, in its order, and its reports'
     /// lines count on top of the lines of every format's run (review of #2426, L2, 2026-12-27:
     /// what the run wrote beside its reports was dropped).
@@ -8716,10 +8793,9 @@ pub(crate) mod tests {
         /// reports `later` of it, after a search that wrote `warnings`, all of them the lines of
         /// every format's run.
         fn added(warnings: &[u8], text: &[u8], handler: &[u8], later: &[u8]) -> Vec<u8> {
-            let rerun = Rerun {
-                position: 1,
-                warnings: text.to_vec(),
-                later: later.to_vec(),
+            let alone = AlonePosts {
+                whole: text.to_vec(),
+                own: later.to_vec(),
             };
             let shared = Diagnostics::shared(warnings, b"", [&b""[..]]);
             let mut start = start(
@@ -8730,10 +8806,10 @@ pub(crate) mod tests {
             )
             .unwrap_or_else(|(message, _)| panic!("{message}"));
             let mut stream_3 = Vec::new();
-            Diagnostics::after(warnings).rerun(
+            Diagnostics::after(warnings).alone(
                 &shared,
                 handler,
-                &rerun,
+                &alone,
                 &mut start.sink(&mut stream_3),
             );
             stream_3

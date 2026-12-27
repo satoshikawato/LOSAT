@@ -1,0 +1,159 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: 6h_f.fa
+           4 sequences; 2,000 total letters
+
+
+
+<b>Query=</b> qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000012.1 </a>present one                                                <a href=#AB000012.1>527</a>     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        <a href=#p6>377</a>     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      <a href=#p8>294</a>     3e-83 
+
+
+
+Query_1     1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+AB000012.1  101  ................A......................................A....  160
+p6          101  ....G.........................C...G.....G.....T....CT..A....  160
+p8          101  .......CA..............................A......T.CC.....C...C  160
+
+Query_1     61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+AB000012.1  161  ............................................................  220
+p6          161  .............G.......................A...........T..........  220
+p8          161  ........G.A....T..G.A......G....C.......A....T.A...AA...G...  220
+
+Query_1     121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+AB000012.1  221  .....................................................G......  280
+p6          221  ...........TC...C..G.G...G..T...............G.G...GA......G.  280
+p8          221  ....................C.....A..........A....GT...CC.........T.  280
+
+Query_1     181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+AB000012.1  281  .......T....................................................  340
+p6          281  .....G........G.......G.......T.............................  340
+p8          281  ......................T..TT....T.......T.GC.................  340
+
+Query_1     241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+AB000012.1  341  .............................................G..............  400
+p6          341  .................C.............G.....A..A..G................  400
+p8          341  ...C......................CC.TA....A..C.......A..G.C....T...  400
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+<b>Query=</b> qnone no hits
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+<b>Query=</b> qrc reverse complement
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000012.1 </a>present one                                                <a href=#AB000012.1>527</a>     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        <a href=#p6>377</a>     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      <a href=#p8>294</a>     3e-83 
+
+
+
+Query_3     1    ATACCCGTCGGATCTCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  60
+AB000012.1  400  ..............C.............................................  341
+p6          400  ................C..T..T.....C.............G.................  341
+p8          400  ...A....G.C..T.......G..T....TA.GG......................G...  341
+
+Query_3     61   GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAATCGTTCCA  120
+AB000012.1  340  ....................................................A.......  281
+p6          340  .............................A.......C.......C........C.....  281
+p8          340  .................GC.A.......A....AA..A......................  281
+
+Query_3     121  TTCGTCGCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  180
+AB000012.1  280  ......C.....................................................  221
+p6          280  .C......TC...C.C...............A..C...C.C..G...GA...........  221
+p8          280  .A.........GG...AC....T..........T.....G....................  221
+
+Query_3     181  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  240
+AB000012.1  220  ............................................................  161
+p6          220  ..........A...........T.......................C.............  161
+p8          220  ...C...TT...T.A....T.......G....C......T.C..A....T.C........  161
+
+Query_3     241  AAGTAACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCCTTTTCCTGTGAAACAT  300
+AB000012.1  160  ....T......................................T................  101
+p6          160  ....T..AG....A.....C.....C...G.........................C....  101
+p8          160  G...G.....GG.A......T..............................TG.......  101
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+  Database: 6h_f.fa
+    Posted date:  Dec 8, 2026  1:03 AM
+  Number of letters in database: 2,000
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

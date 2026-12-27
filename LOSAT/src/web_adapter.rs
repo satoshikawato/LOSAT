@@ -978,11 +978,21 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
-// format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
+// psiblast's archive that shares a search that makes a PSSM with other formats, through the one
+// owner of a format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
-// LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
+// LOSAT Web's archive as `api::run` does for a joined archive; and the command of the run alone of
+// a format that a search cannot serve (`alone_command`, for `ReportOutputs::search_formats_alone`,
+// which LOSAT Web's searches run as `api::run`'s).
+pub use crate::api::alone::{alone_command, joined_archives_of, joined_ends, rerun_archives};
+
+/// The error of a format's run alone whose command LOSAT Web's adapter could not make again (its
+/// argv parsed again for that run, `alone_command`): the text `text`, as the engine's own errors of
+/// a text come (`anyhow::Error::msg`), for the run alone's result and the format's refusal, whose
+/// error type `web/adapter` does not name.
+pub fn alone_command_error(text: String) -> anyhow::Error {
+    anyhow::Error::msg(text)
+}
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
@@ -991,9 +1001,9 @@ pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
 pub use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
-    ReportOutputs, ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool, AlonePosts,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, LaterPosts, OutputSink,
+    PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};

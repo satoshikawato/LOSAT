@@ -44,10 +44,10 @@
 //! The worker's diagonal table (`WorkerState.diag_array`) is read and written only by the
 //! reference frame loop. (a) A batch that the unit path takes
 //! never runs that loop, so its workers are created with a table of zero cells
-//! (`XSeedBatch::worker_table_cells`); (b) otherwise the worker whose stage end released the
-//! batch's lookup table drops its own table there (`drop_worker_table`). There is no per-subject
-//! release in the reference loop: a batch of many subjects would pay an allocation of the whole
-//! table per subject.
+//! and no offset pairs (`XSeedBatch::worker_table_cells`); (b) otherwise the worker whose stage end
+//! released the batch's lookup table drops its own table there (`drop_worker_table`). There is no
+//! per-subject release in the reference loop: a batch of many subjects would pay an allocation of
+//! the whole table per subject.
 //!
 //! Known limits, accepted:
 //! - The gain is for the last subject of a batch (the only one of a pairwise search). While

@@ -16,7 +16,7 @@
 //!    pool's work its own scratch).
 //! 2. A chunk's init list is the k-way merge of its units' sorted lists (`x_kway`) in a Vec of their
 //!    total length: the smallest head by the comparator, ties to the lower unit. No sort of the
-//!    chunk list.
+//!    chunk list. A subject without an init HSP returns before any chunk is merged (`x_merge`).
 //! 3. The conversion runs the ported loop (`convert_init_hsps_unsorted`); its final sort is a stable
 //!    sort of each maximal run of HSPs equal in K1 = (score desc, subject start asc, subject end
 //!    desc), the first three keys of `ScoreCompareHSPs` (`x_sort_k1_runs`). A list that is not in

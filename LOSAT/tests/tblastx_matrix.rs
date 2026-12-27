@@ -393,9 +393,10 @@ fn units_reached(dir: &Path) -> u64 {
 
 /// Series SCT, SC7b: another matrix's search takes the unit path (PAIRLUT's group tables with its
 /// neighbour words, PAIRPAR's units, the table walks of TBXUNGAP with its byte table) and prints
-/// what the reference frame loop prints. A query of 3 kb (6,000 letters) against 20 kb of the related genome: at one thread with the units (`LOSAT_X_REACH`
-/// records LOSAT_X_PAIRPAR's own side) and without them
-/// (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, the reference frame loop), and at four threads (the units of the one subject).
+/// what the reference frame loop prints. A query of 3 kb (6,000 letters) against 20 kb of the
+/// related genome: at one thread with the units (`LOSAT_X_REACH` records LOSAT_X_PAIRPAR's own
+/// side) and without them (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, the reference frame loop), and at
+/// four threads (the units of the one subject).
 #[test]
 fn another_matrix_takes_the_unit_path_with_the_reference_output() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

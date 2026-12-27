@@ -1,8 +1,9 @@
 //! Which query batches TBLASTX searches on its unit path (`decide` in
 //! `src/algorithm/tblastx/x_pair_par.rs`): every batch, whatever its length, the thread count, the
 //! lookup threshold, the matrix and the subjects, except those of a gate or a guard. The gates
-//! keep the reference frame loop for the diagnostics, for `-window_size 0` and for `-lcase_masking`
-//! with a lower-case subject.
+//! keep the reference frame loop for the diagnostics, for `-window_size 0`, for `-lcase_masking`
+//! with a lower-case subject, for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`), for the two
+//! scan-chunk variables and for threaded Wasm with a subject of more than one chunk.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-505
 //! Both paths give NCBI's list of each subject (module doc of x_pair_par.rs), so a report may not
@@ -233,8 +234,8 @@ fn a_batch_with_nothing_to_search_ends_as_on_the_reference_loop() {
     }
 }
 
-// The one-hit word finder and a subject with lower-case masking run in the reference frame loop
-// only.
+// Two of the gates: the one-hit word finder and a subject with lower-case masking run in the
+// reference frame loop.
 #[test]
 fn the_gates_keep_the_reference_loop() {
     let dir = temp_dir("gates");

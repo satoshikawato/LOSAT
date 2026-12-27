@@ -7490,12 +7490,13 @@ Scheduling (each value computed by one thread with the original function; order 
   each step, a branch the data decides: on ViPTreeGen's 40 Autographivirales genomes all against all (six contexts a
   batch) it was mispredicted about once per search, 27 % of the unit scan's mispredictions (precise
   `br_misp_retired.all_branches`) and about 11 % of its cycles. The table gives the binary search's index for every
-  offset (no rule; an offset outside the table takes the binary search, and with `=0` the table covers no offset, so
-  every hit takes it: the path before). It acts where the unit path runs (`LOSAT_X_PAIRPAR`'s batches), in every unit-path batch (class `always` with
-  #<PR>, not recorded by `LOSAT_X_REACH`; `LOSAT_X_STATS=1` counts the batches that took the table as
-  `ctx_tables=` on the `[X_STATS] PAIRPAR` line); the reference
-  frame loop keeps the binary search. Memory: one table per batch, a coarse table of at most 64 KiB (42 KiB for a 42 kb query) and a copy of
-  the frame bases (4 bytes a context). Tests:
+  offset (no rule; an offset outside the table takes the binary search, and with `=0` the table
+  covers no offset, so every hit takes it: the path before). It acts where the unit path runs
+  (`LOSAT_X_PAIRPAR`'s batches), in every unit-path batch (class `always` with #<PR>, not recorded
+  by `LOSAT_X_REACH`; `LOSAT_X_STATS=1` counts the batches that took the table as `ctx_tables=` on
+  the `[X_STATS] PAIRPAR` line); the reference frame loop keeps the binary search. Memory: one table
+  per batch, a coarse table of at most 64 KiB (42 KiB for a 42 kb query) and a copy of the frame
+  bases (4 bytes a context). Tests:
   the lib test `the_context_table_gives_the_binary_search_index` (`x_pair_par.rs`; 240 random layouts of 0 to 300
   contexts with empty contexts, a first frame base above 0 and batches over 16,384 letters, every offset from below
   the first base to past the end, against `get_context_idx`, and `=0`'s table) and `LOSAT/tests/tblastx_ctx_table.rs`
@@ -7774,11 +7775,13 @@ Scheduling (each value computed by one thread with the original function; order 
   its header). The rule stays, per batch, in this order (`decide`): the reference frame loop runs
   ("fallback: gate") with the trace, debug, diagnostics and chunk switches
   (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS`, `LOSAT_TBLASTX_PARALLEL_CHUNKS` at 2+ threads, threaded Wasm
-  with a subject of more than one chunk); then ("fallback: guard") when `slack` (diagonal table size
-  minus query length) plus twice the longest subject chunk reaches 2^29 (only with `-window_size`
-  near 2^29) or, without `LOSAT_X_TBXBAND` (`=0`), no query context and no subject chunk is at most `slack` long. Otherwise the units run, at every
-  thread count and query length (until #<PR> a cost rule, with the switches of PAIRPARGATE and
-  PAIRPARN1, also sent short batches to the reference loop; both are removed).
+  with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
+  `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
+  guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
+  reaches 2^29 (only with `-window_size` near 2^29) or, without `LOSAT_X_TBXBAND` (`=0`), no query
+  context and no subject chunk is at most `slack` long. Otherwise the units run, at every thread
+  count and query length (until #<PR> a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
+  also sent short batches to the reference loop; both are removed).
   `LOSAT_X_STATS=1` counts `fallback_guard` / `fallback_gate` and `units` in
   `[X_STATS] PAIRPAR`, which is how the tests tell the frame loop from the units; `LOSAT_TIMING`
   prints one `x_pairpar` line. The shadow (`LOSAT_X_PAIRPARSHADOW=1`: the unit path and the reference
@@ -7828,8 +7831,8 @@ Scheduling (each value computed by one thread with the original function; order 
   cells, P the smallest power of two of at least its query group's extent plus the window, and finds
   a hit's cell as (q - s - lo) & (P - 1), instead of a table with a cell for every raw diagonal of its
   group and subject chunk: where the unmasked one has at least four times P cells and P is at most
-  the switch's KiB at eight threads or more, at most 4,096 cells at two to seven, and, in a batch
-  whose first guard fails
+  the switch's KiB at eight threads or more, at most 8,192 cells below (until #<PR> 4,096 at two to
+  seven), and, in a batch whose first guard fails
   (`LOSAT_X_TBXBAND`), wherever the subject chunk is longer than the reference table has cells, so
   that `LOSAT_X_TBXBAND`'s memory rule (`x_band_fits`) no longer keeps such batches on the reference
   frame loop. Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
@@ -7843,7 +7846,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `tests/tblastx_band.rs` runs a band batch against a genome through the binary. Measured
   (workstation node 1, 16, 8, 4 or 2 booked cores or one, each run after a 3 s warm-up of its cores,
   order rotated, medians of 8 runs, every report equal across arms and to NCBI BLAST+ 2.17.0 where
-  it ran), against `=0`: band batches against longer subjects, which ran the reference frame loop:
+  it ran; with the size rule of that time, at most 4,096 cells at two to seven threads), against
+  `=0`: band batches against longer subjects, which ran the reference frame loop:
   Sakai 1-500,000 x MG1655 at 16 threads 57.27 -> 5.34 s (x0.093; max RSS 217 -> 226 MiB, NCBI 315 MiB
   in 3,433 s), 3 fruit fly transcripts (2,005 bases) against the fruit fly genome database x0.351
   at 16 threads and x0.549 at 8 (311 MiB, NCBI 360), Sakai 100,001-101,900 x MG1655 x0.273 / x0.297 /

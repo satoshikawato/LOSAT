@@ -790,8 +790,8 @@ pub(super) struct XBatch<'a, M: TbxScore = Blosum62Score> {
     pub diag_array_size: i32,
     pub subjects: crate::algorithm::tblastx::subjects::Subjects<'a>,
     /// A trace, debug or diagnostics switch is on, the subject has lower-case letters with
-    /// `-lcase_masking`, or the word finder is the one-hit one (`-window_size 0`): they exist only
-    /// in the reference loop.
+    /// `-lcase_masking`, the `-db` is masked (`-db_soft_mask`, `-db_hard_mask`), or the word finder
+    /// is the one-hit one (`-window_size 0`): they exist only in the reference loop.
     pub reference_loop: bool,
     /// LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS or the parallel-chunk path is on.
     pub chunk_switches: bool,
@@ -806,7 +806,8 @@ pub(super) struct XBatch<'a, M: TbxScore = Blosum62Score> {
 /// What the unit path does with a batch (`decide`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum XDecision {
-    /// A trace, debug, diagnostics or chunk switch: the reference loop ("fallback: gate").
+    /// A trace, debug, diagnostics or chunk switch, or a subject or word finder that only the
+    /// reference loop has (`XGates::reference_loop`): the reference loop ("fallback: gate").
     Gate,
     /// An exactness guard fails (`last_hit_fits`, or `guard` without LOSAT_X_TBXBAND): the
     /// reference loop ("fallback: guard").

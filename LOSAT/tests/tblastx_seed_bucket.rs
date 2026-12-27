@@ -1,14 +1,14 @@
 //! The order of the TBLASTX two-hit stage (`src/algorithm/tblastx/x_seed_bucket.rs`) on a whole
 //! search, against the output of NCBI BLAST+ 2.17.0.
 //!
-//! The bucketed order runs by default where TBLASTX is in its scan loop with a diagonal table of
-//! at least 2^21 cells. The searches of the fixture suites do not get there (the unit path takes
-//! them, and their tables are smaller), so these tests bring a small search there: one thread
-//! with the diagnostic chunk scan (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, a gate of the unit path)
-//! for the scan loop (`[X_STATS] PAIRPAR units=0 fallback_gate=1`), `LOSAT_X_SEEDBUCKET_MIN_CELLS=0` for any table size, and
-//! `LOSAT_X_SEEDBUCKET_CELLS=256` with `LOSAT_X_SEEDBUCKET_BUDGET=64` for several buckets and
-//! several flushes per scan. Every test reads the `[X_STATS] SEEDBUCKET` line to check which
-//! order ran, not only that the output is equal.
+//! The bucketed order runs by default where TBLASTX is in its scan loop with a diagonal table of at
+//! least 2^21 cells. The searches of the fixture suites do not get there (the unit path takes them,
+//! and their tables are smaller), so these tests bring a small search there: one thread with the
+//! diagnostic chunk scan (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, a gate of the unit path) for the
+//! scan loop (`[X_STATS] PAIRPAR units=0 fallback_gate=1`), `LOSAT_X_SEEDBUCKET_MIN_CELLS=0` for
+//! any table size, and `LOSAT_X_SEEDBUCKET_CELLS=256` with `LOSAT_X_SEEDBUCKET_BUDGET=64` for
+//! several buckets and several flushes per scan. Every test reads the `[X_STATS] SEEDBUCKET` line
+//! to check which order ran, not only that the output is equal.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
 //! NCBI handles the hits of a scan in scan order. The bucketed order handles them one range of

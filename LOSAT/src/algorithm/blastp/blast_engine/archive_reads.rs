@@ -22,7 +22,13 @@
 //!   (`common::database::held_keys`, `asked_keys`);
 //! - (c) the read of the walk whose PSSM it is gave S's own letters (`PssmReads::is_held` of
 //!   that walk is false: the call's lead walk's, or an apart answer's for the PSSM of a line
-//!   apart, `SubjectKeys::held`);
+//!   apart, `SubjectKeys::held`), or the letters of the query whose Bioseq NCBI's scope finds for
+//!   S's Seq-align id (`SubjectKeys::found_letters`, `PssmReads::found`, line RG-XT item X7-2d):
+//!   such a read loads nothing in either run and takes that query's letters in both, as the
+//!   archive's own run notes every find that the shared walk notes (the shared notes are those of
+//!   the walk of the formats that stay, the archive among them, and `FoundWriters::shows_shown` is
+//!   the AND over those writers under the one program rule), and a find that the archive alone
+//!   would note and the shared walk does not is refused by that walk, so no shared PSSM reads it;
 //! - (d) no load posts a text, so no post depends on which loads came before
 //!   (`BlastpDatabase::loads_may_post`, and a UTF8String header at the lookup).
 //!
@@ -30,8 +36,9 @@
 //! shared run's first format makes the same (psiblast's at `PRE_FETCH_SEQS_LIMIT` `INT_MAX`, which
 //! prefetches every batch for every format: `PrefetchFormat::reads_at`), the archive's own run
 //! loads only members of R (the subjects read so far), so where none of them holds a key of S and
-//! the lookup gives S, its read of S gives S; (c) says the shared run's read gave S as well, so the
-//! PSSMs and their messages are the same.
+//! the lookup gives S, its read of S gives S; (c) says the shared run's read gave S as well (or,
+//! for a found S, the found query's letters in both runs), so the PSSMs and their messages are the
+//! same.
 //!
 //! No NCBI counterpart: NCBI's psiblast writes one format per run.
 
@@ -50,7 +57,8 @@ pub(crate) struct ReadKeys {
     /// (b): the lookup of its Seq-align id gives it, and no call before may hold the id.
     pub(crate) lookup_gives_self: bool,
     /// (c): the read of the walk whose PSSM it is gave another sequence's letters or none
-    /// (`PssmReads::is_held` of that walk).
+    /// (`PssmReads::is_held` of that walk). A read that a found query's Bioseq answers is not
+    /// held: it takes that query's letters in the archive's own run too (module doc, (c)).
     pub(crate) held: bool,
     /// (d): a load of this run can post a text, or the lookup reads a UTF8String header.
     pub(crate) load_posts: bool,

@@ -38,6 +38,17 @@ old_list_ws	makembindex -input db.fa -iformat fasta -old_style_index true -outpu
 old_lead_ws	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -index_name ' oidx,,0,0' -word_size 7
 old_atoi_ws	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.02.idx	-query q.fa -outfmt 6 -use_index true -db v1 -index_name 'oidx,x,1x,+2' -word_size 7
 old_short_ws	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx s.00.idx ; cut s.00.idx 20	-query q.fa -outfmt 6 -use_index true -db v1 -index_name s -word_size 6
+old_v2_version	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_version_t2	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 2
+old_v2_version_report	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 0 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_version_comments	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 7 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_version_archive	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 11 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_version_out	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 0 7	-query q.fa -outfmt 0 -use_index true -db v1 -index_name oidx -num_threads 1 -out o.txt
+old_v2_header	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 16 16	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_header_t2	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 16 16	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 2
+old_v2_header_short	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 16 16 ; cut oidx.01.idx 24	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v2_endianness	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; cp oidx.00.idx oidx.01.idx ; put oidx.01.idx 16 201326592	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 1
+old_v1_version	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; put oidx.00.idx 0 7	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx -num_threads 1
 task_blastn	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -task blastn
 task_dc	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -task dc-megablast
 subject	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -subject db.fa

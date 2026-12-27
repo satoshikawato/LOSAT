@@ -168,11 +168,6 @@ impl<'a> Subjects<'a> {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
                 let unambiguous = is_unambiguous(letters);
-                let by_table = x_resolve_by_table();
-                // A record of A, C, G and T only copies its letters with either side.
-                if by_table {
-                    crate::utils::xreach::x_reach!("LOSAT_X_TBXRESOLVE", !unambiguous);
-                }
                 if unambiguous {
                     let frames = x_subject_frames(
                         letters.len(),
@@ -184,7 +179,7 @@ impl<'a> Subjects<'a> {
                 }
                 Ok(Some((
                     letters.len(),
-                    x_resolved_record_frames(letters, table, by_table, pool),
+                    x_resolved_record_frames(letters, table, x_resolve_by_table(), pool),
                     false,
                     None,
                 )))
@@ -390,6 +385,26 @@ pub(crate) fn x_tbx_store() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXSTORE"))
 }
 
+// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
+/// Records resolved with the table (`[0]`) and letter by letter (`[1]`, `=0`), once a query batch.
+static X_RESOLVED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// The `[X_STATS] TBXRESOLVE table= letters=` line (printed by `main` at exit) with
+/// `LOSAT_X_STATS`, when TBLASTX resolved any record from its letters.
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(crate) fn x_resolve_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let [table, letters] = X_RESOLVED
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if table + letters > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] TBXRESOLVE table={table} letters={letters}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:424-425,441-450
 // NCBI draws from `CRandom` only for an ncbi4na value that `ctable` does not map (not 1, 2, 4 or
 // 8). EXPERIMENT (LOSAT_X_TBXRESOLVE): the bytes whose value `ncbi4na_of` gives is one of those
@@ -424,6 +439,7 @@ fn x_resolved_record_frames(
     by_table: bool,
     pool: &SearchPool<'_>,
 ) -> Vec<QueryFrame> {
+    X_RESOLVED[usize::from(!by_table)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if x_frame_par() {
         return x_resolved_frames_on_pool(
             letters,
@@ -512,28 +528,23 @@ fn x_resolved_frames_on_pool(
     block: usize,
 ) -> Vec<QueryFrame> {
     let blocks = letters.len().div_ceil(block);
-    let counts: Vec<AtomicUsize> = (0..blocks).map(|_| AtomicUsize::new(0)).collect();
+    let mut firsts: Vec<AtomicUsize> = (0..blocks).map(|_| AtomicUsize::new(0)).collect();
     x_each_on_pool(pool, blocks, &|b| {
         let to = ((b + 1) * block).min(letters.len());
-        counts[b].store(x_drawn(&letters[b * block..to]), Ordering::Release);
+        firsts[b].store(x_drawn(&letters[b * block..to]), Ordering::Release);
     });
-    // The draws before each block.
+    // From the draws of each block to the draws before it.
     let mut total = 0usize;
-    let firsts: Vec<usize> = counts
-        .iter()
-        .map(|count| {
-            let first = total;
-            total += count.load(Ordering::Acquire);
-            first
-        })
-        .collect();
-    drop(counts);
+    for first in &mut firsts {
+        let count = std::mem::replace(first.get_mut(), total);
+        total += count;
+    }
     let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
     let draws: Vec<u8> = (0..total).map(|_| (random.get_rand() % 12) as u8).collect();
     let fill = |from: usize, out: &mut [u8]| {
         let b = from / block;
         // The draw of the first letter of `from` on that takes one.
-        let mut k = firsts[b] + x_drawn(&letters[b * block..from]);
+        let mut k = firsts[b].load(Ordering::Relaxed) + x_drawn(&letters[b * block..from]);
         let mut resolve = |letter: u8| {
             let base =
                 crate::core::blast_encoding::resolve_ncbi4na_with(ncbi4na_of(letter), || {

@@ -68,7 +68,8 @@ the Linux arm64 cell of `platform-checks.yml` (since 2026-10-18, plan v4 D6 (a)(
   gives glibc 2.35's bits; glibc's (LGPL) source is not read (AGENTS.md). Do not call the `libm` crate
   (`LOSAT/tests/check_fp_contract.py` rejects `libm::<fn>`).
 - **Release builds.** `cargo build --release`: fat LTO, one codegen unit, `panic = "abort"`
-  (`LOSAT/Cargo.toml`) and the x86-64 loop alignment of `LOSAT/.cargo/config.toml`, for the
+  (`LOSAT/Cargo.toml`), the x86-64 loop alignment of `LOSAT/.cargo/config.toml` and, on Windows
+  x86-64 (MSVC), its `+crt-static` (the C runtime is linked into `losat.exe`), for the
   baseline CPU of the target; the AVX2 kernels are chosen at run time
   (`is_x86_feature_detected!`). Extra flags for one build go in `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`,
   which cargo joins with the configuration's `[target.'cfg(target_arch = "x86_64")']` flags;

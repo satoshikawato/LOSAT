@@ -310,7 +310,7 @@ const FOUND_QUERY: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 74] = [
+static ROUNDS: [Rounds; 74] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK

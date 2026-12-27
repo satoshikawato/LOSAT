@@ -292,8 +292,8 @@ use std::ops::RangeInclusive;
 /// as its value, `blastx/x_db_stream.rs`), `LOSAT_X_BXEVALEMPTY` (a subject without HSPs gets its
 /// empty list at once in the gapped evaluation, `blastx/statistics.rs`) and `LOSAT_X_BXLUTPOOL`
 /// (BLASTX's lookup tables built on shared neighbour lists and kept vectors,
-/// `tblastx/lookup/x_lut_direct.rs`; the one-thread build without the pool stays, chosen by
-/// `LOSAT_X_BXPOOLN1`) graduated on 2026-10-27: they left `STRICT_SET` and their previous code
+/// `tblastx/lookup/x_lut_direct.rs`; what the pool keeps is `LOSAT_X_BXPOOLN1`'s,
+/// `tblastx/lookup/x_bx_pool.rs`) graduated on 2026-10-27: they left `STRICT_SET` and their previous code
 /// was deleted (the copy of the whole database and the shadow modes of the first two went with
 /// them; a pass reads blocks of 256 KiB).
 /// `LOSAT_X_DISPTABLE` (the displayed residues of TBLASTX's and TBLASTN's rows read from a per-code

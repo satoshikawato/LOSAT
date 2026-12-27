@@ -1,0 +1,1 @@
+- `blastx` builds its lookup tables of 2- and 3-letter words the same way at every thread count, and keeps a dropped table's memory only while another query batch or chunk can use it: @NUMBERS@. `LOSAT_X_BXPOOLN1=0` now keeps all of it at any thread count, and `LOSAT_X_REACH` no longer records the switch. Reports do not change.

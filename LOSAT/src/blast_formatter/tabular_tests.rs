@@ -1061,7 +1061,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// `-subject` Bioseqs of one Seq-id that are not equal (another title, other letters), in either
 /// order, LOSAT takes the first added (the add order; NCBI's scope takes the copy that lies lower
 /// in memory, which is the first added in these archives of 2 or 3 `-subject` Bioseqs and, for
-/// some pairs from the 65th Bioseq on, the later one: a recorded departure, rows `d75_heap_*`,
+/// some pairs from the 65th Bioseq on, the later one: `PD-LOSAT-NCBI-DEFECTS` exception #2182, rows `d75_heap_*`,
 /// `subject_holding_own_handle`), for the id itself, for the same id without its version
 /// and for another database's form of it (`gb||LOCUSY` and `emb||LOCUSY`; `gb|AB000011.3|`,
 /// `gb|AB000011|` and `emb|AB000011.3|`, one handle), also where the later one holds another id

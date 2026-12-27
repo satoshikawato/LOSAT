@@ -2642,6 +2642,13 @@ impl<'r> QueryLookups<'r> {
         let source = kept_or_refused(source, inputs.format)?;
         inputs.loaders.note_source((name, db), &source);
         scope.note_load(&source);
+        if let SubjectSource::Database {
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } = &source
+        {
+            subjects.query_loads.push(Arc::clone(subject));
+        }
         let sequence = source.sequence(scope);
         if let Some(&q) = scope.query_of.get(&sequence) {
             self.load(
@@ -3070,6 +3077,12 @@ pub(super) struct Subjects<'db> {
     /// (`ParsedSubject::describes_hit_of`, true for the subject's own id), which the pairwise
     /// report refuses (`pairwise::refuse_hit_of_another_line`).
     other_ids: bool,
+    /// The database sequences that the rows' query ids loaded (`QueryLookups::database`):
+    /// read only for an id whose lookup throws (`registered`).
+    query_loads: Vec<Arc<ParsedSubject>>,
+    /// The subjects that a load of the object gave for an id whose lookup throws
+    /// (`index_registered`).
+    by_loads: Vec<usize>,
 }
 
 impl<'db> Subjects<'db> {
@@ -3101,7 +3114,7 @@ impl<'db> Subjects<'db> {
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
     /// it: one that a report reads, which loads it where it is (`ScopeWalk::load`). Every subject
     /// that such a report found before was a load, so the walk tells the sequence of an id whose
-    /// lookup throws (`index_by`; refused where the walk does not know it).
+    /// lookup throws (`index_by`, `registered`).
     pub(super) fn index_of(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3109,12 +3122,30 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
     ) -> Result<usize> {
         self.index_by(inputs, scope, id, |subjects, thrown| {
-            let Some((_, _, walk)) = &subjects.db_readers else {
-                return Ok(None);
-            };
-            walk.registered_ordinal(thrown)
-                .map_err(|()| refused_in(inputs.formats(), SCOPE_ELSEWHERE))
+            subjects.registered(thrown, inputs.formats())
         })
+    }
+
+    /// The ordinal id of the sequence that a load of a report whose every lookup loads registered
+    /// the subject id of `thrown` for (`ScopeWalk::registered_ordinal`), whose lookup in the
+    /// database throws; `None` where no load did. Refused in the formats `format` where the walk
+    /// does not know it, and where only the load of a row's own query id holds it: LOSAT does not
+    /// follow at which of the report's reads NCBI makes that load.
+    fn registered(&self, thrown: &ParsedSubject, format: FormatsName) -> Result<Option<u32>> {
+        let found = match &self.db_readers {
+            Some((_, _, walk)) => walk.registered_ordinal(thrown),
+            None => Ok(None),
+        };
+        let key = FoundKey::of(thrown.alignment_id());
+        let holds = |subject: &ParsedSubject| {
+            let mut ids = subject.deflines().iter().flat_map(|line| line.ids.iter());
+            key.is_some() && ids.any(|id| FoundKey::of(id) == key)
+        };
+        match found {
+            Ok(None) if !self.query_loads.iter().any(|loaded| holds(loaded)) => Ok(None),
+            Ok(Some(ordinal)) => Ok(Some(ordinal)),
+            Ok(None) | Err(()) => Err(refused_in(format, SCOPE_ELSEWHERE)),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
@@ -3159,22 +3190,41 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
-    /// Refuses, in the formats `format`, a query's report whose hits `runs` (indexes of `sources`)
-    /// hold a subject whose lookup throws and a load after it that registered its id
-    /// (`ScopeWalk::registered_ordinal`): NCBI's description table meets the throw, and its
-    /// alignments, which look the hit up again, find that sequence.
-    pub(super) fn refuse_registered_later(&self, runs: &[u32], format: FormatsName) -> Result<()> {
-        let Some((_, _, walk)) = &self.db_readers else {
-            return Ok(());
-        };
-        let registered = runs.iter().any(|&at| match self.sources.get(at as usize) {
-            Some(SubjectSource::NoBioseq(subject)) if subject.throws_on_id().is_some() => {
-                walk.registered_ordinal(subject) != Ok(None)
+    /// Refuses, in the formats `format`, two states of a query's pairwise report, whose hits are
+    /// `runs` (indexes of `sources`; the first `before` are those of the queries before):
+    ///
+    /// - A hit whose lookup throws and a later load of the query that registered its id
+    ///   (`registered`), where the description table and the alignments both read the hit (the
+    ///   first `twice` hits): NCBI's table meets the throw, and its alignments, which look the hit
+    ///   up again, find that sequence. A hit that one of them reads, or none, keeps its throw.
+    /// - Under a sort (`sorted`), a hit whose lookup throws, anywhere, and the only load of its
+    ///   sequence in this query: the sort decides which NCBI reads first.
+    pub(super) fn refuse_registered_later(
+        &self,
+        (runs, before): (&[u32], usize),
+        (twice, sorted): (usize, bool),
+        format: FormatsName,
+    ) -> Result<()> {
+        let read = if sorted { runs.len() } else { twice };
+        for at in runs.iter().take(read).map(|&at| at as usize) {
+            let refused = match &self.sources[at] {
+                SubjectSource::NoBioseq(subject) if subject.throws_on_id().is_some() => {
+                    self.registered(subject, format)?.is_some()
+                }
+                SubjectSource::Database { ordinal, .. }
+                    if sorted && self.by_loads.contains(&at) =>
+                {
+                    !self.sources[..before.min(self.sources.len())]
+                        .iter()
+                        .any(|source| {
+                            database_load(source).is_some_and(|(earlier, _)| earlier == *ordinal)
+                        })
+                }
+                _ => false,
+            };
+            if refused {
+                return Err(refused_in(format, SCOPE_ELSEWHERE));
             }
-            _ => false,
-        });
-        if registered {
-            return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
         Ok(())
     }
@@ -3195,7 +3245,9 @@ impl<'db> Subjects<'db> {
         let oid = (db.oid(ordinal).get(), true);
         let found = database_sequence_of(db, headers, id, oid, inputs.formats(), Some(scope))?;
         let source = self.load_found(inputs, found)?;
-        self.admit(inputs, scope, id, source, false)
+        let index = self.admit(inputs, scope, id, source, false)?;
+        self.by_loads.push(index);
+        Ok(index)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084

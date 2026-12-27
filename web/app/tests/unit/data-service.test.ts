@@ -1328,11 +1328,31 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       ['the ends of its IDs', () => refuseNew('Float64Array', 4)],
     ])('says so for a run input without %s', async (_, run) => {
       const records = recordKeys(['a', 'b', 'c', 'd'].map((id) => ({ id, length: 1 })));
-      const { data, ids } = await indexed(File, { checker: { check: async () => ({ ok: true, records }) } });
+      const checker: DataServiceDeps['checker'] = {
+        check: async (_reader, input) => {
+          if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) void piece;
+          return { ok: true, records };
+        },
+      };
+      const { data, ids } = await indexed(File, { checker });
       run();
       await expect(data.buildRunInput(ids)).rejects.toMatchObject(MEMORY);
       // A check reads its input in pieces: it neither joins the bytes nor makes the IDs and lengths of the records.
       await expect(data.checkInput(NUCLEOTIDE, ids)).resolves.toMatchObject({ ok: true, records: 4 });
+    });
+
+    it('says so for a run input and for a check without the list of the ranges to read', async () => {
+      const { data, ids } = await indexed();
+      const { revisionId } = await data.reviseDataset(ids[0]!, [1]);
+      const push = Array.prototype.push;
+      vi.spyOn(Array.prototype, 'push').mockImplementation(function (this: unknown[], ...items: unknown[]) {
+        const [range] = items;
+        // The range of record c, after the one left out.
+        if (Array.isArray(range) && range.length === 2 && range[0] === 21 && range[1] === 33) refuse();
+        return push.apply(this, items);
+      });
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(MEMORY);
     });
 
     it("says so for the bytes of a file's range, and for the digest's copy of a run input", async () => {

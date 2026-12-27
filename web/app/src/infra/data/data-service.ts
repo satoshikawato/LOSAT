@@ -445,9 +445,11 @@ export class DataService implements DataGateway {
           throw error;
         }
       };
-      const input = this.runInputPieces(revisionIds);
+      // The list of the ranges to read is the page's too: an entry for each run of included records.
+      const pieces = () => pageMemory(() => this.runInputPieces(revisionIds));
+      const input = await pieces();
       if (input.size <= this.checkPieceBytes) return check(input);
-      return this.afterLargeCheck(() => check(this.runInputPieces(revisionIds)));
+      return this.afterLargeCheck(async () => check(await pieces()));
     });
   }
 

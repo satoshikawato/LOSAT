@@ -328,10 +328,6 @@ pub struct FoundShown {
     /// The largest span of `holders` that [`FoundShown::read_pick`] made: a later batch's lookup
     /// reads on in its holders, so that a run keeps one reading of its queries, not one a batch.
     read_span: Option<std::ops::Range<usize>>,
-    /// What the lookups of `-subject` records' display ids found ([`FoundShown::read_pick`]), by the
-    /// id's first own key and the number of records read by then
-    /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change.
-    read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
     /// The queries that BLASTN's DUST masks ([`FoundShown::note_dusted`]); empty in every other run.
     dusted: DustedQueries,
 }
@@ -357,6 +353,8 @@ struct DustedQueries {
     /// By the reverse-match keys of the ids of the first `read` of `queries`.
     bound: rustc_hash::FxHashMap<u64, DustedHolders>,
     read: usize,
+    /// Whether one of `bound` holds another query ([`DustedHolders::other`]).
+    rebinds: bool,
 }
 
 /// The masked queries that an id is bound to, or would be ([`DustedQueries::bound`]).
@@ -401,6 +399,7 @@ impl DustedQueries {
                                 .is_none_or(|first| is_another_bioseq(found, first));
                         if another {
                             held.other = Some(query);
+                            self.rebinds = true;
                         }
                     }
                 }
@@ -501,11 +500,16 @@ impl ReadPick {
 /// empties it), and some writers look a record's display id up apart from its Seq-align id
 /// ([`FoundWriter::display_lookup`]): by the scope's key of that id (`ReportedKeys::display`), the
 /// first of those lookups of each kind (`described`, by [`DisplayLookup`]; [`DescribedFirst`],
-/// [`FoundShown::describe_record`]).
+/// [`FoundShown::describe_record`]), and what they found (`read_picks`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
     described: rustc_hash::FxHashMap<u64, [DescribedFirst; 2]>,
+    /// What the lookups of `-subject` records' display ids found ([`FoundShown::read_pick`]), by the
+    /// id's first own key and the number of records read by then
+    /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change, for a
+    /// later call and for a walk that reads the call's batches again alike.
+    read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
 }
 
 /// How a writer looks the display id of a reported sequence up in NCBI's scope, apart from its
@@ -1570,7 +1574,7 @@ impl FoundShown {
     /// (`QueryScopes::takes_none_at`). Else the holders do ([`SpanHolders`]): a span that ends at
     /// the caller's batch reads on in the holders of the batches before
     /// ([`FoundShown::read_span`]), one that ends before is read for this lookup alone. Each such
-    /// lookup once ([`FoundShown::read_picks`]).
+    /// lookup once for the run ([`FirstReports::read_picks`]).
     /// `Err` where the caller does not hold the whole span.
     fn read_pick(
         &mut self,
@@ -1597,17 +1601,18 @@ impl FoundShown {
                 };
                 // Kept for the lookups of the later batches, whose scope may find several.
                 if let Some(at) = at {
-                    self.read_picks.entry(at).or_insert(Some(pick));
+                    let picks = &mut self.first_reports.read_picks;
+                    picks.entry(at).or_insert(Some(pick));
                 }
                 return Ok(Some(pick));
             }
         }
-        if let Some(pick) = at.and_then(|at| self.read_picks.get(&at)) {
+        if let Some(pick) = at.and_then(|at| self.first_reports.read_picks.get(&at)) {
             return Ok(*pick);
         }
         if known && scopes.takes_none_at(of, &keys.display, &keys.display_weak) {
             if let Some(at) = at {
-                self.read_picks.insert(at, None);
+                self.first_reports.read_picks.insert(at, None);
             }
             return Ok(None);
         }
@@ -1631,7 +1636,7 @@ impl FoundShown {
             self.holders.remove(&span);
         }
         if let Some(at) = at {
-            self.read_picks.insert(at, pick);
+            self.first_reports.read_picks.insert(at, pick);
         }
         Ok(pick)
     }
@@ -1797,7 +1802,6 @@ impl FoundShown {
     pub(crate) fn walk_again(&mut self) {
         self.holders.clear();
         self.read_span = None;
-        self.read_picks.clear();
     }
 }
 
@@ -5057,7 +5061,7 @@ pub(crate) fn check_dusted_archive<'s>(
         return Ok(());
     }
     let read = seen.dusted.read_to(usize::MAX, &run.record);
-    if read && seen.dusted.bound.values().all(|held| held.other.is_none()) {
+    if read && !seen.dusted.rebinds {
         return Ok(());
     }
     let rebound = |id: &&crate::seqid::model::ParsedSeqId| {

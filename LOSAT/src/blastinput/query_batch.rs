@@ -1317,9 +1317,10 @@ pub(crate) struct SubjectFinds {
     finds: Vec<u32>,
     /// By `finds`: the Seq-id that LOSAT's refusals of the record name (`named`).
     named: Vec<crate::seqid::ParsedSeqId>,
-    /// The scope's numbers of the queries found for the records of `finds`, of any batch read: the
-    /// one query of a record, or, for SAM's letters, each of several that hold its display id: the
-    /// queries whose letters a report reads in a record's place (`queries`).
+    /// The scope's numbers of the queries found for the records of `finds`: the one query of a
+    /// record, of any batch read, or, for SAM's letters, each of several that hold its display id,
+    /// of the batch added last (`RepeatsRead::from`): the queries whose letters a report reads in a
+    /// record's place (`queries`).
     queries: Vec<usize>,
     /// The records of `finds` that a query repeats, where another query matches the id weakly
     /// (their subject indices, ascending; `report::query_bioseq::Named::Twin`).
@@ -1442,14 +1443,11 @@ impl SubjectFinds {
         // The queries read that hold a key of a find of several (`QueryHolders`), read on from the
         // resolution before at the first such find.
         let unkept = std::sync::Mutex::default();
-        let holders = std::cell::OnceCell::new();
         let holders = || {
-            holders.get_or_init(|| {
-                let kept = repeats.holders.unwrap_or(&unkept).lock();
-                let mut kept = kept.unwrap_or_else(|error| error.into_inner());
-                kept.read_to(read.end, scope, record);
-                kept
-            })
+            let kept = repeats.holders.unwrap_or(&unkept).lock();
+            let mut kept = kept.unwrap_or_else(std::sync::PoisonError::into_inner);
+            kept.read_to(read.end, scope, record);
+            kept
         };
         let describes = reports(&pairwise);
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
@@ -1498,7 +1496,9 @@ impl SubjectFinds {
                         Some(RecordFound { found, own })
                     });
                     if let Some(weak) = weak {
-                        let other = holders().holding(keys.of_find(weak)).find_map(|item| {
+                        let asked = AskedFind::of(index, weak, true);
+                        let held = keys.of_find(weak);
+                        let other = holders().first_of(asked, held, read.end, |item| {
                             let query = record(item)?.believed?;
                             let id = query.ids.iter().find(|&id| {
                                 index_of_bioseq_ids(std::slice::from_ref(id)).finds_as(keys, weak)
@@ -1554,10 +1554,14 @@ impl SubjectFinds {
                 (Some(_), _) => query.and_then(met_id),
                 // The first query read that the record's lookup finds as `found` does (a scope
                 // of that one query, `QueryIndex::finds_as`).
-                (None, Some(find)) => holders().holding(keys.of_find(find)).find_map(|item| {
-                    let query = record(item)?.believed?;
-                    met_id(query).filter(|_| index_of_bioseq_ids(&query.ids).finds_as(keys, find))
-                }),
+                (None, Some(find)) => {
+                    let asked = AskedFind::of(index, find, false);
+                    holders().first_of(asked, keys.of_find(find), read.end, |item| {
+                        let query = record(item)?.believed?;
+                        met_id(query)
+                            .filter(|_| index_of_bioseq_ids(&query.ids).finds_as(keys, find))
+                    })
+                }
                 (None, None) => None,
             }
             .unwrap_or(&ids[met])
@@ -1602,7 +1606,8 @@ impl SubjectFinds {
             resolved.asks_always |= !by_display;
             match (item, found) {
                 (Some(item), _) => resolved.queries.push(item),
-                // SAM writes the letters of the one of them that NCBI takes.
+                // SAM writes the letters of the one of them that NCBI takes: of the queries of the
+                // batches before, their own batch's resolution gave the letters.
                 (None, Some(find)) if !own && sam_letters => {
                     let holds = |&item: &usize| {
                         record(item)
@@ -1611,7 +1616,8 @@ impl SubjectFinds {
                                 index_of_bioseq_ids(&query.ids).finds_as(keys, find)
                             })
                     };
-                    let holding = holders().holding(keys.of_find(find));
+                    let kept = holders();
+                    let holding = kept.holding(keys.of_find(find), repeats.from..read.end);
                     resolved.queries.extend(holding.filter(holds));
                 }
                 _ => {}
@@ -1870,13 +1876,16 @@ struct ApartMet {
     paired: std::sync::atomic::AtomicBool,
 }
 
-/// The repeats that `SubjectFinds::resolve` judges (`QueryScopes::read_items`): those of the last
-/// batch read, in a program that resolves the finds of each batch before it reads the next; else
-/// every one of the run. `met`: what the run's resolutions before met; `holders`: the queries that
-/// they read (`QueryHolders`).
+/// The repeats that `SubjectFinds::resolve` judges (`QueryScopes::read_items`): those of the batch
+/// added last, in a program that resolves the finds of each batch, so that each repeat is read at
+/// one batch, not at every batch after it: a record whose display id a pair kept apart matches was
+/// refused, or noted (`ApartMet`), at the batch that brought the pair; else every one of the run.
+/// `from`: the first record of that batch (0: every batch's); `met`: what the run's resolutions
+/// before met; `holders`: the queries that they read (`QueryHolders`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RepeatsRead<'s> {
     repeats: &'s [RepeatRead],
+    from: usize,
     met: Option<&'s ApartMet>,
     holders: Option<&'s std::sync::Mutex<QueryHolders>>,
 }
@@ -1886,13 +1895,39 @@ pub(crate) struct RepeatsRead<'s> {
 /// (`SubjectFinds::resolve`), which ask for the queries that a find is of. The run's scope tells of
 /// such a key only the first query that holds it (`ScopeIndex`), and an ordinary run keeps no more.
 /// Kept from resolution to resolution (`QueryScopes::holders`), so that each query read is read
-/// here once, not at every batch after it for every record found.
+/// here once, not at every batch after it for every record found, and each find passes a query that
+/// is not its first (`first_of`) once.
 #[derive(Debug, Default)]
 struct QueryHolders {
     /// By key, the scope's numbers of the queries that hold it, ascending.
     by_key: rustc_hash::FxHashMap<u64, Vec<usize>>,
     /// The scope's numbers below it are read.
     read: usize,
+    /// By find, the number below which no query is its first (`first_of`).
+    passed: rustc_hash::FxHashMap<AskedFind, usize>,
+}
+
+/// A find of a `-subject` record whose first query `QueryHolders::first_of` gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct AskedFind {
+    /// The record's subject index.
+    record: u32,
+    /// As `RecordFound::own` and `Found::weak`.
+    own: bool,
+    weak: bool,
+    /// Whether the first query is asked beside one that repeats the record (`SubjectFinds::twins`).
+    twin: bool,
+}
+
+impl AskedFind {
+    fn of(record: u32, find: crate::seqid::relation::RecordFound, twin: bool) -> Self {
+        AskedFind {
+            record,
+            own: find.own,
+            weak: find.found.weak(),
+            twin,
+        }
+    }
 }
 
 impl QueryHolders {
@@ -1919,14 +1954,41 @@ impl QueryHolders {
         self.read = self.read.max(end);
     }
 
-    /// The queries read that hold one of the keys `keys`, each once, ascending.
-    fn holding<'s>(&'s self, keys: &[u64]) -> impl Iterator<Item = usize> + 's {
+    /// What `test` gives of the first query of the find `asked`, by the keys `keys`: the first of
+    /// the queries read before `end` that hold one of them for which it gives something. The
+    /// answer of a query is the same at every batch from its own on, so the queries that gave
+    /// nothing are not asked again.
+    fn first_of<T>(
+        &mut self,
+        asked: AskedFind,
+        keys: &[u64],
+        end: usize,
+        test: impl Fn(usize) -> Option<T>,
+    ) -> Option<T> {
+        let passed = self.passed.get(&asked).copied().unwrap_or(0);
+        let first = (self.holding(keys, passed..end)).find_map(|item| Some((item, test(item)?)));
+        let (passed, first) = match first {
+            Some((item, first)) => (item, Some(first)),
+            None => (passed.max(end), None),
+        };
+        self.passed.insert(asked, passed);
+        first
+    }
+
+    /// The queries read of the scope's numbers `numbers` that hold one of the keys `keys`, each
+    /// once, ascending.
+    fn holding<'s>(
+        &'s self,
+        keys: &[u64],
+        numbers: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = usize> + 's {
         let mut lists: Vec<&'s [usize]> = (keys.iter())
             .filter_map(|key| self.by_key.get(key))
-            .map(Vec::as_slice)
+            .map(|list| &list[list.partition_point(|&item| item < numbers.start)..])
             .collect();
         std::iter::from_fn(move || {
-            let next = *lists.iter().filter_map(|list| list.first()).min()?;
+            let next = (lists.iter().filter_map(|list| list.first()).min().copied())
+                .filter(|&next| next < numbers.end)?;
             for list in &mut lists {
                 if list.first() == Some(&next) {
                     *list = &list[1..];
@@ -3637,21 +3699,25 @@ impl QueryScopes {
     /// The scope's numbers (input records, skipped ones too) of the queries read: those of the
     /// run's first batch end at `start` (0 in a call after others of one run, `after_calls`),
     /// those of the batches added at `end` (`SubjectFinds::resolve`), with the repeats that it
-    /// judges: with `by_batch`, those of the last batch added, where the batches before were
-    /// resolved before it was read (no read before the search added it, `read_ahead`).
+    /// judges: with `by_batch`, those of the batch added last, where the batches before were
+    /// resolved each as it was added. The search adds its batches one by one also after a read of
+    /// them all (`read_ahead`), whose later ones are not read here.
     pub(crate) fn read_items(&self, by_batch: bool) -> (std::ops::Range<usize>, RepeatsRead<'_>) {
-        let by_batch = by_batch && !self.read_ahead;
-        let last = (self.batch_firsts.last()).filter(|_| by_batch);
-        let from = last.map_or(0, |&(_, batch)| {
+        let first_of = |batch: usize| self.batch_firsts.get(batch).map(|&(_, first)| first);
+        let end = first_of(self.added).unwrap_or(self.input_records);
+        let last = self.added.checked_sub(1).filter(|_| by_batch);
+        let from = last.and_then(first_of).unwrap_or(0);
+        let before = |record: usize| {
             self.repeats_read
-                .partition_point(|repeat| repeat.batch < batch)
-        });
+                .partition_point(|repeat| repeat.batch < record)
+        };
         let repeats = RepeatsRead {
-            repeats: &self.repeats_read[from..],
+            repeats: &self.repeats_read[before(from)..before(end)],
+            from,
             met: Some(&self.apart_met),
             holders: Some(&self.holders),
         };
-        (self.first_end..self.input_records, repeats)
+        (self.first_end..end, repeats)
     }
 
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as

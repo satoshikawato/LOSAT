@@ -7706,7 +7706,7 @@ fn a_display_id_first_looked_up_before_its_queries_reads_none() {
     .unwrap();
     assert!(seen.described_query(3, 0).is_none());
     assert!(seen.holders.is_empty());
-    assert_eq!(seen.read_picks.len(), 1);
+    assert_eq!(seen.first_reports.read_picks.len(), 1);
 }
 
 // Line RG-XT item qloc-ownid, P4 of the finds: the reports that look no display id up check no pair
@@ -7961,9 +7961,10 @@ fn finds_by_batch(
 }
 
 // Line RG-XT item qloc-ownid, P4 (review RVQLY B1): the find of a record as several queries names the
-// first of them, and SAM's letters are those of each. Every batch resolves the finds of the run's
-// records again, but reads a query for its keys once, then only the queries that a find is of: not
-// the run's queries up to it, for each record at each batch.
+// first of them, and SAM's letters are those of each of the batch. Every batch resolves the finds of
+// the run's records again, but reads a query for its keys once, then only the first query that a find
+// is of, and for the letters those of the batch: not the run's queries up to it, for each record at
+// each batch.
 #[test]
 fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
@@ -7981,8 +7982,8 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
         target_letters: true,
         subject_reference: false,
     };
-    // Of each find: the query that it names, and with SAM's letters both.
-    for (writer, letters, of_each) in [(FoundWriter::Table(None), false, 1), (sam, true, 3)] {
+    // Of each find: the query that it names; with SAM's letters, both of the batch's.
+    for (writer, letters) in [(FoundWriter::Table(None), 0), (sam, 2)] {
         let scope = IdScope::new();
         for sequence in &sequences {
             scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
@@ -8016,15 +8017,185 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
                 let named = id(&format!("gb|KCW91{n:03}.1|"));
                 assert_eq!(finds.named(n as u32), Some(&named));
             }
-            let held: Vec<usize> = if letters {
-                (0..start + 2).collect()
-            } else {
-                Vec::new()
-            };
+            let held: Vec<usize> = (start..start + letters).collect();
             assert_eq!(finds.queries(), held);
         }
         let found = BATCHES * (BATCHES + 1) / 2;
-        assert_eq!(asked.get(), 2 * BATCHES + of_each * found);
+        assert_eq!(asked.get(), (2 + letters) * BATCHES + found);
+    }
+}
+
+/// The resolutions of the finds of the `-subject` records `subjects` (ids; `=`: with the contents of
+/// the queries) after each batch of `batches` (the ids of its queries) of a table of BLASTN's, and
+/// with `ahead` again as a search that follows a read of every batch: for each resolution, how many
+/// records it finds and how many query records it reads.
+fn reads_by_batch(
+    subjects: &[String],
+    batches: &[Vec<String>],
+    ahead: bool,
+) -> Vec<(usize, usize)> {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let ids = subjects.iter().map(|ids| ids.trim_start_matches('='));
+    let sequences: Vec<ParsedSubject> = ids.map(subject).collect();
+    let fasta: String = (batches.iter().flatten())
+        .map(|id| format!(">{id} q\nACGTACGT\n"))
+        .collect();
+    let read = parsed_queries(fasta.as_bytes());
+    let writers = blastn_writers(FoundWriter::Table(None));
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let mut reads = Vec::new();
+    for search in 0..1 + usize::from(ahead) {
+        if search == 1 {
+            scopes = scopes.read_ahead(Vec::new());
+        }
+        let scope = IdScope::new();
+        for (sequence, ids) in sequences.iter().zip(subjects) {
+            let letters: &[u8] = if ids.starts_with('=') {
+                b"ACGTACGT"
+            } else {
+                b"TTTT"
+            };
+            scope.add_record(sequence.bioseq_ids(), mark(letters), "subject");
+        }
+        let mut start = 0;
+        for batch in batches {
+            let queries = &read[start..start + batch.len()];
+            for query in queries {
+                scope.add_record(&query.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+            }
+            scopes
+                .add_batch(queries, &vec![false; queries.len()], start)
+                .unwrap();
+            let end = start + batch.len();
+            let asked = std::cell::Cell::new(0);
+            let record = |h: usize| {
+                asked.set(asked.get() + 1);
+                read.get(h).filter(|_| h < end).map(QueryRecordRef::of)
+            };
+            let finds = SubjectFinds::resolve(
+                &scope,
+                scopes.of_query(start),
+                scopes.read_items(true),
+                (0..).zip(&sequences),
+                &record,
+                &writers,
+                "BLASTN",
+            )
+            .unwrap();
+            reads.push((finds.finds().len(), asked.get()));
+            start = end;
+        }
+    }
+    reads
+}
+
+// Line RG-XT item qloc-ownid, P4 (decision (i)(b) of the lead, 2026-12-27): a repeat of a query is
+// read for the pairs that NCBI keeps apart (`RepeatsRead::apart`) at its own batch alone, also by a
+// search whose queries a read before it has read (BLASTX's outfmt 5 and 13 to 16): not every repeat
+// of the run at every batch.
+#[test]
+fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
+    const BATCHES: usize = 12;
+    let subjects: Vec<String> = (0..BATCHES)
+        .map(|n| format!("gi|{}|gb|KCW91{n:03}|", n + 1))
+        .collect();
+    let batches: Vec<Vec<String>> = (0..BATCHES)
+        .map(|n| vec![format!("gb|KCW91{n:03}.1|"); 2])
+        .collect();
+    let reads = reads_by_batch(&subjects, &batches, true);
+    assert_eq!(reads.len(), 2 * BATCHES);
+    for (at, &(found, asked)) in reads.iter().enumerate() {
+        let (search, batch) = (at / BATCHES, at % BATCHES);
+        // The records of the batches so far, each with the query that it names; the repeat and the
+        // query that it repeats; and in the first read, the batch's queries for their keys.
+        let of_keys = if search == 0 { 2 } else { 0 };
+        assert_eq!((found, asked), (batch + 1, batch + 1 + 2 + of_keys), "{at}");
+    }
+}
+
+// Line RG-XT item qloc-ownid, P4: the queries that a find of several is of, but whose id LOSAT's
+// refusal of it does not name (each is a `-subject` record itself), are passed over once for the run,
+// not at every batch after them.
+#[test]
+fn a_query_that_a_find_does_not_name_is_passed_over_once() {
+    let subjects = ["gi|1|gb|KCW91004|", "=gb|KCW91004.1|"].map(String::from);
+    let batches = vec![vec!["gb|KCW91004.1|".to_string()]; 12];
+    let reads = reads_by_batch(&subjects, &batches, false);
+    // The first batch: a find of one query. The second: both queries for their keys, both passed
+    // over, the repeat and the query that it repeats. Each later one: its one query alike.
+    assert_eq!(reads[..2], [(1, 1), (1, 6)]);
+    assert!(reads[2..].iter().all(|&read| read == (1, 4)), "{reads:?}");
+}
+
+// Line RG-XT item qloc-ownid, P4 of the finds: what the first lookup of a display id found is read
+// once for the run, also where each call holds notes of its own (psiblast's, one query a call) and
+// where a walk of the next format reads the call's batches again: a later call reads the record of
+// the query found alone, not the queries up to the first lookup, for each record at each call.
+#[test]
+fn a_later_call_reads_no_query_again_for_a_first_lookup() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let named = id("gb|KCW91004.1|");
+    let writers = blastn_writers(FoundWriter::Pairwise);
+    let ids = [
+        "lcl|r",
+        "gb|KCW91004.1|",
+        "gb|KCW91004.2|",
+        "lcl|s",
+        "lcl|t",
+    ];
+    let fasta = ids.map(|id| format!(">{id} q\nACGTACGT\n")).concat();
+    let read = parsed_queries(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    for (at, query) in read.iter().enumerate() {
+        let query = std::slice::from_ref(query);
+        scopes.add_batch(query, &[false], at).unwrap();
+    }
+    let asked = std::cell::Cell::new(0);
+    let record = |h: usize| {
+        asked.set(asked.get() + 1);
+        read.get(h).map(QueryRecordRef::of)
+    };
+    let run = one_batch_run(&record, &writers);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let mut first_reports = FirstReports::default();
+    for query in 2..read.len() {
+        let mut seen = FoundShown::default();
+        seen.with_first_reports(std::mem::take(&mut first_reports));
+        let looked = Looked {
+            lines: Described::Yes,
+            ..Looked::NONE
+        };
+        let keys = sequence.reported_keys();
+        seen.first_reports.note_described(keys, query, looked);
+        for walk in 0..2 {
+            if walk == 1 {
+                seen.walk_again();
+            }
+            asked.set(0);
+            check(
+                &mut seen,
+                &sequence,
+                Named::Record(&named),
+                (query, 0),
+                &hsps,
+                &BatchQueries::Shown(&scopes),
+                &run,
+                "BLASTN",
+            )
+            .unwrap();
+            assert!(seen.described_query(query, 0).is_some());
+            assert_eq!(seen.made.keys().copied().collect::<Vec<_>>(), [2]);
+            let again = query > 2 || walk == 1;
+            assert_eq!(asked.get() == 1, again, "{query} {walk}: {asked:?}");
+        }
+        first_reports = seen.take_first_reports();
     }
 }
 

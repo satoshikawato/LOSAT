@@ -845,13 +845,14 @@ fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:244
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
-/// With `-phi_pattern` the errors of the first batch come in the search's order (`-searchsp`,
-/// subjects of fewer letters than sequences; NCBI 2.17.0 probes `notq_short`, `found_short` and
-/// `nokarlin_short` of line WQA-LOG D35-E1-READERR): the pattern's before the subjects', and a
-/// batch without a Karlin block (gap costs 13, 1) is not searched and meets none, so that LOSAT's
-/// refusal of the PSSM file stays (NCBI: a report without hits, exit status 0, no PSSM file).
+/// With `-phi_pattern` the errors of the first batch come in the run's order (`-searchsp`,
+/// subjects of fewer letters than sequences; NCBI 2.17.0 probes `notq_short`, `found_short`,
+/// `notq_nokarlin_short`, `nokarlin_short` and `later_empty` of line WQA-LOG D35-E1-READERR): the
+/// second `SetOptions`' (over a database without sequences too), the pattern's, the subjects'. A
+/// batch without a Karlin block (gap costs 13, 1) is not searched: a report without hits, exit
+/// status 0, no PSSM file, so nothing is refused.
 #[test]
-fn the_first_phi_batchs_errors_come_in_the_searchs_order_before_the_pssm_file_refusal() {
+fn the_first_phi_batchs_errors_come_in_the_runs_order_before_the_pssm_file_refusal() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let kinase = tests.join("fasta/psiblast/tk.faa");
     let kinase = kinase.to_str().expect("fixture path is UTF-8");
@@ -867,21 +868,32 @@ fn the_first_phi_batchs_errors_come_in_the_searchs_order_before_the_pssm_file_re
     let phi = ["-phi_pattern", pattern, "-searchsp", "1000"];
     let phi = [&TWO_ROUNDS[..], &phi].concat();
     let unsearched = [&phi[..], &["-gapopen", "13", "-gapextend", "1"]].concat();
-    for (query, extra, status, error) in [
-        (&*serpin, &phi, 3, "was not found in the query."),
-        (kinase, &phi, 3, "The average subject length is too short"),
-        (&*serpin, &unsearched, 3, "was not found in the query."),
-        (kinase, &unsearched, 1, "(dang) is not supported by LOSAT"),
+    let word_of_5 = [&phi[..], &["-word_size", "5"]].concat();
+    let empty = tests.join("seqdb/db/empty");
+    let empty = empty.to_str().expect("fixture path is UTF-8");
+    let not_found = "was not found in the query.";
+    let too_short = "The average subject length is too short";
+    let word_size = "Word-size must be less than 5 for psiblast";
+    for (query, database, extra, status, error) in [
+        (&*serpin, database, &phi, 3, not_found),
+        (kinase, database, &phi, 3, too_short),
+        (&*serpin, database, &unsearched, 3, not_found),
+        (kinase, database, &unsearched, 0, ""),
+        (&*serpin, database, &word_of_5, 1, word_size),
+        (kinase, empty, &word_of_5, 1, word_size),
     ] {
         let args = run_with_pssm_file("psiblast", (query, database), "dang", extra);
         let ended = run(&dir, &args, &[]);
         let stderr = String::from_utf8_lossy(&ended.stderr);
         assert_eq!(ended.status.code(), Some(status), "{args:?}: {stderr}");
         assert!(
-            stderr.contains(error) && stderr.contains("(dang) is not supported") == (status == 1),
+            stderr.contains(error) && !stderr.contains("not supported"),
             "{args:?}: {stderr}"
         );
-        assert!(!ended.stdout.is_empty(), "{args:?}: the prolog");
+        let stdout = String::from_utf8_lossy(&ended.stdout);
+        assert!(!stdout.is_empty(), "{args:?}: the prolog");
+        assert_eq!(stdout.contains("Query= "), status == 0, "{args:?}");
+        assert!(!dir.join("nowhere").exists(), "{args:?}: no PSSM file");
     }
 }
 

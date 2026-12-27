@@ -6118,14 +6118,14 @@ fn check_psiblast_pssm_files(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229, 246-258, 320
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
-/// Whether the first batch of a FASTA run of psiblast or deltablast ends the run in its set-up,
-/// before NCBI writes a PSSM file, with an error that the search gives, in the search's order
-/// (`split_steps::first_batch_setup`): with `-phi_pattern` the error of the second `SetOptions`
-/// (`PhiRounds::later`), then that of the pattern or of its first query `query` (as searched,
-/// `phi_hooks::first_batch`; a batch that is not searched meets no error of the subjects), then the
-/// subjects' (`split_steps::subjects_fail_set_up`; NCBI 2.17.0 probes `ps.short`, `ps.al`,
+/// Whether NCBI writes no PSSM file in a FASTA run of psiblast or deltablast for what its first
+/// batch meets before its search, in the run's order: with `-phi_pattern` the error of the second
+/// `SetOptions` (`PhiRounds::later`, `psi_round::phi_second_set_options`), then as
+/// `split_steps::first_batch_setup` that of the pattern or of the first query `query` (as searched,
+/// `phi_hooks::first_batch`; a batch that is not searched ends with a report without hits), then
+/// the subjects' (`split_steps::subjects_fail_set_up`; NCBI 2.17.0 probes `ps.short`, `ps.al`,
 /// `dl.short` and `dl.al` of line WQA-LOG D35-E1-READERR: exit 3, no PSSM file). LOSAT's own
-/// refusal of a pattern is not such an error: that of the file comes first.
+/// refusal of a pattern is not such an end: that of the file comes first.
 #[cold]
 #[inline(never)]
 fn first_batch_fails_set_up(
@@ -6141,8 +6141,11 @@ fn first_batch_fails_set_up(
         let frames = blastp_query_frames(resolved, std::slice::from_ref(query));
         match phi_hooks::first_batch(resolved, &frames) {
             Ok(phi_hooks::PhiBatchStart::Searched) => {}
-            Ok(phi_hooks::PhiBatchStart::Error(_)) => return true,
-            Ok(phi_hooks::PhiBatchStart::NotSearched) | Err(_) => return false,
+            // No batch searched, no alignments: NCBI writes no PSSM file.
+            Ok(phi_hooks::PhiBatchStart::Error(_) | phi_hooks::PhiBatchStart::NotSearched) => {
+                return true;
+            }
+            Err(_) => return false,
         }
     }
     split_steps::subjects_fail_set_up(resolved, database, subject_records)
@@ -6965,19 +6968,21 @@ fn psiblast_stop_at_invalid_query(
     // be opened stops the first batch when its query and `kbp_psi` are valid (the first read of the
     // preliminary search; volumes in the order NCBI reads them).
     // deltablast's first batch stops at its domain search before (`delta_hooks`) where its query's
-    // context is not valid. PHI-BLAST's first batch reads where the pattern and its table let it
-    // (`phi_hooks::first_batch`). A batch that fails before the read is the search's call to report
-    // (`split_steps::first_batch_setup`).
+    // context is not valid. PHI-BLAST's first batch reads where the second `SetOptions`
+    // (`PhiRounds::later`), the pattern and its table let it (`phi_hooks::first_batch`). A batch
+    // that fails before the read is the search's call to report (`split_steps::first_batch_setup`).
     let mut read_stop = match (&read_failure, contexts.first()) {
         (Some(failure), Some(context)) => {
             let precedes = failure.precedes_setup_checks();
             let searched = if args.phi.is_some() {
                 let batch = batches.searched_span(batches.starts[0].1);
                 let frames = blastp_query_frames(args, &searched_queries[batch]);
-                matches!(
-                    phi_hooks::first_batch(args, &frames),
-                    Ok(phi_hooks::PhiBatchStart::Searched)
-                )
+                let rounds = args.phi_rounds.as_deref();
+                rounds.is_none_or(|rounds| rounds.later.is_ok())
+                    && matches!(
+                        phi_hooks::first_batch(args, &frames),
+                        Ok(phi_hooks::PhiBatchStart::Searched)
+                    )
             } else if precedes {
                 (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
             } else {

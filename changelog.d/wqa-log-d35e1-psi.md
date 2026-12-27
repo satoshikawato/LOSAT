@@ -6,5 +6,6 @@
   archive and that of a `-subject` record found as the PSSM's query after the report header, as runs
   with `-query` do, and no longer writes its messages about the PSSM's query before an error of the
   formatter with `-outfmt 11`. The library does the same, and so does `psiblast` in LOSAT Web, except
-  that its check of the options still refuses a PSSM file name before the run starts. A search that
-  goes on gives the same output.
+  that its check of the options still refuses a PSSM file name before the run starts. A
+  `psiblast -phi_pattern` run whose gap costs or matrix have no PHI-BLAST statistics is no longer
+  refused for these names: it writes no PSSM file. A search that goes on gives the same output.

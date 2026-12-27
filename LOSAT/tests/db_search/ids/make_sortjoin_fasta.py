@@ -44,6 +44,18 @@ its codon): three records of 160 residues, which the search finds in the order s
 third: NCBI's outfmt 0 shows them as one hit (the third's id matches the second's), its outfmt 5 the third in a hit of
 its own (it does not match the first's).
 
+Two of the three alone (line WPUB S49):
+  psort_h2.faa  gb|JHT00001.1|, then gb|JHT00001|
+  psort_hr.faa  the same two in the other order, so that a lookup of gb|JHT00001| gives its own record
+  nsort_h2.fna  gb|JHT00001.1| and gb|JHT00001| with each other's letters, so that a search finds the first first
+Queries of the line WPUB S49, for these databases:
+  psort_qv.faa, nsort_qv.fna  three queries that find one record each: v1 the last 60 residues of the first, v2 those
+                              of the third, v3 the last 50 of the second (30 of them from Q1)
+  psort_qb.faa                v3, then residues 1-95 of Q1, which find the first and then the second
+  psort_qf.faa                Q1 as `psq1`, then its residues 1-159 as gb|JHT00001.3|: NCBI finds the second record's id
+                              as this query with -parse_deflines
+  nsort_qf.fna                N1 as gb|JHT00001.3|
+
 `psort_pdb1.faa` and `psort_pdb2.faa` (line WPUB S47): the letters of the three as `-subject` records with PDB ids, for
 `-parse_deflines`. An id without a chain matches both chains, and the chains do not match each other. With `psort_q.faa`
 the search finds the second record first, then the first, then the third:
@@ -147,6 +159,21 @@ def main() -> int:
         (out / name).write_text("".join(
             f">{title}\n{wrap(''.join(pair[column] for pair in record))}" for title, record in pieces))
     (out / "psort_qs.faa").write_text(f">psq1s query one, start\n{wrap(q1[:105])}")
+    exchanged = [(pieces[0][0], pieces[1][1]), (pieces[1][0], pieces[0][1])]
+    for name, column, pair_of in (("psort_h2.faa", 0, pieces[:2]), ("psort_hr.faa", 0, pieces[1::-1]),
+                                  ("nsort_h2.fna", 1, exchanged)):
+        (out / name).write_text("".join(
+            f">{title}\n{wrap(''.join(pair[column] for pair in record))}" for title, record in pair_of))
+    ends = [("v1 end of record one", pieces[0][1][100:]), ("v2 end of record one, new", pieces[2][1][100:]),
+            ("v3 end of record one again", pieces[1][1][110:])]
+    for name, column in (("psort_qv.faa", 0), ("nsort_qv.fna", 1)):
+        (out / name).write_text("".join(
+            f">{title}\n{wrap(''.join(pair[column] for pair in record))}" for title, record in ends))
+    (out / "psort_qb.faa").write_text(
+        f">{ends[2][0]}\n{wrap(''.join(pair[0] for pair in ends[2][1]))}>psq1b query one, start\n{wrap(q1[:95])}")
+    (out / "psort_qf.faa").write_text(
+        f">psq1 plain query\n{wrap(q1)}>gb|JHT00001.3| another query\n{wrap(q1[:159])}")
+    (out / "nsort_qf.fna").write_text(f">gb|JHT00001.3| query one\n{wrap(''.join(n1))}")
     for name, ids in (("psort_pdb1.faa", ("AA", "", "BB")), ("psort_pdb2.faa", ("", "AA", "BB"))):
         (out / name).write_text("".join(
             f">pdb|1ABC|{chain} chain record\n{wrap(''.join(pair[0] for pair in record))}"

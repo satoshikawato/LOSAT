@@ -231,7 +231,9 @@ Copies of one record that only `-sorthits` puts next to each other (line WPUB SO
 and `nsort_ab.nal`; `psort_m1.*`, `psort_m2.*`, `nsort_m1.*` and `nsort_m2.*` (records whose Seq-align ids match but
 that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order);
 `nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` once and its first 150 nt once more, line WPUB SORT23);
-`psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32).
+`psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32);
+`psort_h2.*`, `psort_hr.*` and `nsort_h2.*` (the first two of these alone: in this order, the second first, and with
+each other's letters), line WPUB S49.
 `--sortjoin-only` builds only these.
 
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
@@ -559,7 +561,9 @@ def build_sortjoin(args: argparse.Namespace) -> None:
                                 ("nsort_m1", "nsort_m1.fna", "nucl"), ("nsort_m2", "nsort_m2.fna", "nucl"),
                                 ("psort_so", "psort_so.faa", "prot"), ("nsort_so", "nsort_so.fna", "nucl"),
                                 ("nsort_rep", "nsort_rep.fna", "nucl"),
-                                ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl")):
+                                ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl"),
+                                ("psort_h2", "psort_h2.faa", "prot"), ("nsort_h2", "nsort_h2.fna", "nucl"),
+                                ("psort_hr", "psort_hr.faa", "prot")):
         subprocess.run(
             [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
              "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],

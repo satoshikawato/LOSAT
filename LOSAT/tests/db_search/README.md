@@ -1237,6 +1237,24 @@ Three `-subject` records with `-parse_deflines` (rows `db.sortjoin.<program>.pdb
 match each other. Where the id without a chain is found first (pdb1), outfmt 5 shows all three in one `Hit`; where chain
 AA is (pdb2), chain BB has its own.
 
+Such records with the prefetch off or found as a query (line WPUB S49; `make_ids.py --sortjoin-only`, FASTA and queries
+of `ids/make_sortjoin_fasta.py`):
+- Rows `db.sortjoin.<program>.pf1.ver.*` (`psort_hs`, `nsort_hs`; `psort_qv.faa`, `nsort_qv.fna`;
+  `PRE_FETCH_SEQS_LIMIT=1`): the first two queries load `gb|JHT00001.1|` and `gb|JHT00001.2|`, the third finds
+  `gb|JHT00001|`. NCBI's scope holds two sequences that this id matches and takes the higher version, not the one
+  loaded first, so the third query's rows show the letters of `gb|JHT00001.2|`. Where no version decides (two ids of
+  other databases, two records of one locus name), NCBI's choice follows the memory addresses of the ids and changes
+  with the output format: LOSAT refuses those by name.
+- Row `db.sortjoin.psiblast.pf1.held.6.qcov.reject` (`psort_hr`: `gb|JHT00001|`, then `gb|JHT00001.1|`; `psort_qb.faa`):
+  the first query loads `gb|JHT00001|`, the second finds both, and NCBI counts them as one hit in `qcovs`. They are not
+  copies, so LOSAT refuses the report.
+- Rows `db.sortjoin.<program>.*found*.reject` (`psort_h2`, `nsort_h2`, `psort_so`; `psort_qf.faa`, `nsort_qf.fna`;
+  `-parse_deflines`): the query `gb|JHT00001.3|` is what NCBI finds for the subject `gb|JHT00001|`, and not for
+  `gb|JHT00001.1|`, the other subject of the same hit. NCBI's reports then name the hit after the first of its sorted
+  alignments or leave rows out (BLASTX and PSIBLAST with the prefetch off, BLASTP and TBLASTN with a batch for each
+  query, BLASTX `-sorthsps 2` in the default environment); LOSAT refuses the pair by name. On `psort_so` NCBI's BLASTX
+  crashes in outfmt 1 (`.blastx.found.so.1.reject`).
+
 Two records that match, in a run that a load ends (line WPUB SORT; rows `db.sortjoin.<program>.end.*`, queries
 `runend/q_ej*` of `runend/make_runend.py`): LOSAT does not refuse two such records of a query that the run never
 reports, and of the query whose report ends it only those that its written description lines can show (with a sort,

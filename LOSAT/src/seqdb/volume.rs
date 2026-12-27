@@ -54,9 +54,10 @@ pub struct Volume {
 }
 
 // Every read of a sequence or header indexes the volumes, one multiplication by this size:
-// a field that takes the size past it costs each of them another instruction. The unit tests' build
+// a field that takes the size past it costs each of them another instruction. Asserted on Linux
+// alone: `PathBuf` (Windows) and `Mutex` (macOS) have other sizes elsewhere. The unit tests' build
 // has fields of its own.
-#[cfg(all(target_pointer_width = "64", not(test)))]
+#[cfg(all(target_os = "linux", target_pointer_width = "64", not(test)))]
 const _: () = assert!(std::mem::size_of::<Volume>() == 568);
 
 /// The most files that the opening of a database keeps open for one volume: its index file

@@ -1548,6 +1548,28 @@ fn refuse_unwritten_object(inputs: &ObjectInputs<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The query of each block of the object as the report shows it (its `Query=` lines), by query
+/// index: the entry that the block's own query id finds (`blocks`: by query index, in `lookups`),
+/// else the request's query.
+fn queries_of_blocks<'q, 'r>(
+    queries: &'q [QueryEntry<'r>],
+    blocks: &[usize],
+    lookups: &'q QueryLookups<'r>,
+) -> Vec<&'q QueryEntry<'r>> {
+    let of_block = |q: usize| match blocks.get(q) {
+        Some(&at) => lookups.entry(queries, at),
+        None => &queries[q],
+    };
+    (0..queries.len()).map(of_block).collect()
+}
+
+/// The masks of the queries `masks` (`query_masks`) without their frames, as the rows of an
+/// untranslated query read them.
+fn masks_without_frames(masks: &[Vec<(i32, i32, i8)>]) -> Vec<Vec<(i32, i32)>> {
+    let plain = |masks: &Vec<(i32, i32, i8)>| masks.iter().map(|mask| (mask.0, mask.1)).collect();
+    masks.iter().map(plain).collect()
+}
+
 /// The view of a subject under its hit's lists (`listed`) as the report's lines read it: its title
 /// where a query describes it (`query`), and the refusals of a subject without a list.
 fn describe_listed(
@@ -2137,13 +2159,7 @@ pub(super) fn print_object(
     // The sequences of the rows by their Bioseqs, once every subject of the object is known (a
     // deferred stop below only drops whole queries).
     identify_row_sequences(&mut planned, &queries, &lookups, &subjects, &scope);
-    // The query of each block as the report shows it (its `Query=` lines), by query index.
-    let block_queries: Vec<&QueryEntry<'_>> = (0..queries.len())
-        .map(|q| match blocks.get(q) {
-            Some(&at) => lookups.entry(&queries, at),
-            None => &queries[q],
-        })
-        .collect();
+    let block_queries = queries_of_blocks(&queries, &blocks, &lookups);
 
     // The values of each source as the writers show them, checked as the search programs check
     // the subjects that their reports show, and pre-pass validation of all HSPs, Bioseq/database
@@ -2200,11 +2216,7 @@ pub(super) fn print_object(
                 LoadsAt::Prefetch,
             )?;
             let query_masks = query_masks(&queries, pairwise.masks, &planned)?;
-            // The masks without their frames, as the rows of an untranslated query read them.
-            let plain_masks: Vec<Vec<(i32, i32)>> = query_masks
-                .iter()
-                .map(|masks| masks.iter().map(|&(from, to, _)| (from, to)).collect())
-                .collect();
+            let plain_masks = masks_without_frames(&query_masks);
             // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the
             // Std-seg conversion stay the program's (`translated`).
             let (rows, rows_nucleotide) =
@@ -2305,11 +2317,8 @@ pub(super) fn print_object(
         (&display_skips, &config, protein_subjects),
         (&subjects.sources, &shown),
     )?;
-    let query_titles: Vec<Arc<[u8]>> = block_queries
-        .iter()
-        .map(|query| Arc::from(query.title.as_slice()))
-        .collect();
-
+    let title_of = |query: &&QueryEntry<'_>| Arc::from(query.title.as_slice());
+    let query_titles: Vec<Arc<[u8]>> = block_queries.iter().map(title_of).collect();
     let ancillary = object_ancillary(options.program, request, results);
     let (database, num_sequences, total_letters) =
         database_lines(db, options.db_filtering_algorithm_id, &subject_bioseqs)?;

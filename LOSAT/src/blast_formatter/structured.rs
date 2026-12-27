@@ -1420,7 +1420,8 @@ impl Document {
         // (`QueryScope::binds`); the rows' lookups of the `-subject` Bioseqs read the object's
         // scope (`aligns.kept`).
         let (held_ids, _) = held_lookups(&self.held_iters);
-        let ids = rows.entries().map(|(_, id)| id).chain(held_ids);
+        let ids = (rows.entries().map(|(number, id)| (Some(number), id)))
+            .chain(held_ids.into_iter().map(|id| (None, id)));
         let places = (&earlier, Some(&own_bioseqs));
         bind_and_replay(
             &mut scope,
@@ -2919,7 +2920,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         &self,
         table: &Handles,
         positions: &[Option<usize>],
-        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+        ids: impl IntoIterator<Item = Asked<'i>>,
     ) -> QueryBinds {
         let mut binds = QueryBinds::default();
         let mut query_at: FxHashMap<usize, usize> = FxHashMap::default();
@@ -2929,8 +2930,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             }
         }
         // A handle without a number in the table would lose its answer.
-        let entry_of = |id: &ParsedSeqId| {
-            let entry = table.read(id);
+        let entry_of = |(number, id): Asked<'_>| {
+            let entry = number.map_or_else(|| table.read(id), |number| table.at(number));
             debug_assert!(entry.handle.is_some() || ScopeHandle::of(id).is_none());
             entry
         };
@@ -2940,8 +2941,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         let alike_at = |alike: Option<usize>| query_at.get(&alike?).copied();
         // Each handle once, by its number: the ids of one handle find the same.
         let mut seen: Vec<bool> = Vec::new();
-        for id in ids {
-            let entry = entry_of(id);
+        for (number, id) in ids {
+            let entry = entry_of((number, id));
             let Some(handle) = entry.handle else {
                 continue;
             };
@@ -4929,7 +4930,7 @@ fn bind_and_replay<'i>(
     query_scope: &QueryScope<'_, '_>,
     (queries, asked): (&[QueryEntry<'_>], &[QueryIds<'_>]),
     (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
-    ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ids: impl IntoIterator<Item = Asked<'i>>,
     aligns: &PrefetchAligns<'_, '_>,
 ) -> Result<()> {
     if query_scope.sources.is_some() {
@@ -5125,7 +5126,7 @@ fn made_at_error<'q>(
         &query_scope,
         (&queries, &[]),
         places,
-        held_ids,
+        held_ids.into_iter().map(|id| (None, id)),
         &aligns,
     )?;
     if let Some(lookups) = scope.subject_scope() {

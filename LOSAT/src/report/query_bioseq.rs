@@ -4879,33 +4879,29 @@ pub(crate) fn check_replaced_queries<'s>(
         return Ok(());
     }
     let looks_own_up = (writers.writers.iter()).any(FoundWriter::looks_seq_align_id_up);
-    let refused =
-        |taken: Option<bool>, named: Named<'_>| taken.unwrap_or(!matches!(named, Named::Twin(_)));
     for (named, subject) in records {
         let keys = subject.reported_keys();
         let reports = &seen.first_reports;
-        // The later query of the id itself is asked first: no other query is replaced.
-        let own = looks_own_up
-            && scopes.later_searched_holds(start, &keys.own)
-            && (reports.reported(keys))
-                .filter(|&first| first < start)
-                .is_some_and(|first| refused(scopes.taken_at(first, &keys.own, &keys.weak), named));
         let twin = matches!(named, Named::Twin(_));
+        // Whether the report of the query `first` looked an id up for which a later batch's query
+        // has the id itself (the keys `own`), and took another Bioseq.
+        let replaced = |first: usize, own: &[u64], weak: &[u64]| {
+            first < start
+                && scopes.later_searched_holds(start, own)
+                && scopes.taken_at(first, own, weak).unwrap_or(!twin)
+        };
+        let own =
+            || (reports.reported(keys)).is_some_and(|first| replaced(first, &keys.own, &keys.weak));
         let display = |lookup: DisplayLookup| {
             let first = reports.described(keys, start, lookup).possible;
-            first < start
-                && refused(
-                    scopes.taken_at(first, &keys.display, &keys.display_weak),
-                    named,
-                )
+            replaced(first, &keys.display, &keys.display_weak)
                 && match lookup {
                     DisplayLookup::Lines => !(twin && repeats_alone(scopes, start, keys)),
                     DisplayLookup::Rows => matches!(subject.sam_lookup(), SamLookup::Display),
                 }
         };
-        if own
-            || scopes.later_searched_holds(start, &keys.display)
-                && writers.display_lookups().any(display)
+        if looks_own_up && own()
+            || writers.display_lookups().any(display)
                 && (twin || scopes.of_query(start).found(keys).is_none())
                 && subject.display_other_id().is_some()
         {

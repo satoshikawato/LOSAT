@@ -3867,7 +3867,7 @@ pub(super) enum When {
     Never,
     /// In the order that a sort gives the hits of the query.
     Sorted,
-    /// In an order of the report's own, that of the SAM records.
+    /// In an order of the report's own, that of the SAM records (`Subjects::record_read`).
     Unordered,
 }
 
@@ -3942,6 +3942,11 @@ pub(super) struct Subjects<'db> {
     /// matches the id of a `-subject` Bioseq: the
     /// position of the id in `keys`, and when it is read. `end_query` decides them.
     further: Vec<(usize, When)>,
+    /// Those of `further` that took the Bioseq of their own key in the place of another match
+    /// (`loaded_by_own_key`), by the position of the id in `keys`.
+    own_key_reads: FxHashSet<usize>,
+    /// Whether the id looked up now did so.
+    took_own_key: bool,
     /// The ids for which NCBI's scope keeps another Bioseq than LOSAT's, one loaded before with
     /// equal letters (`end_query`): the index of that `-subject` Bioseq in the request, or of each
     /// that it may be.
@@ -4111,6 +4116,10 @@ impl<'db> Subjects<'db> {
             let SubjectSource::Bioseq(at) = self.sources[*index] else {
                 continue;
             };
+            // The table of a later hit loaded the better match before the alignments read the id.
+            if self.own_key_reads.remove(&key_at) && self.best_match_loaded(scope, id, at) {
+                return Err(loaded_match_refusal(formats));
+            }
             let others = self
                 .loaded_others(scope, id, at)
                 .map_err(|_| loaded_match_refusal(formats))?;
@@ -4130,6 +4139,58 @@ impl<'db> Subjects<'db> {
             }
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 208-245
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// The read of the subject `index` by a SAM record that writes it as `name`, without the
+    /// prefetch, once the driver knows the order of the query's records: it loads the subject,
+    /// but where a Bioseq that a record before loaded matches `name` NCBI's scope gives that one
+    /// (`gb|AB000013|` after `gb|AB000013.1|LOCN`). Refused where the record `differs` with it.
+    pub(super) fn record_read(
+        &mut self,
+        formats: FormatsName,
+        scope: &ScopeBioseqs<'_, '_>,
+        (name, index): (&ParsedSeqId, usize),
+        differs: impl Fn(Bioseq<'_>, Bioseq<'_>) -> bool,
+    ) -> Result<()> {
+        let SubjectSource::Bioseq(at) = self.sources[index] else {
+            return Ok(());
+        };
+        if !self.late.contains(&index) {
+            return Ok(());
+        }
+        let others = self
+            .loaded_others(scope, name, at)
+            .map_err(|_| loaded_match_refusal(formats))?;
+        if others.is_empty() {
+            self.late.remove(&index);
+        }
+        let own = scope.subjects[at];
+        if others
+            .iter()
+            .any(|&other| differs(own, scope.subjects[other]))
+        {
+            return Err(loaded_match_refusal(formats));
+        }
+        Ok(())
+    }
+
+    /// Whether the report has looked up subjects that it has not read yet (`late`).
+    pub(super) fn awaits_reads(&self) -> bool {
+        !self.late.is_empty()
+    }
+
+    /// Whether the choice among all matches of `id` is another Bioseq than `at` (that of the id's
+    /// own key, `loaded_by_own_key`) that the report has loaded by the read decided now.
+    fn best_match_loaded(&self, scope: &ScopeBioseqs<'_, '_>, id: &ParsedSeqId, at: usize) -> bool {
+        match scope.subjects_holding(&OwnKeys::of(id), id) {
+            Ok(Some(Finds::One(best))) => {
+                let index = self.index_of_bioseq(scope, best);
+                best != at && index.is_some_and(|index| self.is_loaded(index))
+            }
+            _ => true,
+        }
     }
 
     /// Whether the id `id`, for which LOSAT takes the `-subject` Bioseq `at`, matches the id of
@@ -4233,6 +4294,7 @@ impl<'db> Subjects<'db> {
         if self.when == When::InTurn && self.kept_other(id).is_some() {
             return Err(loaded_match_refusal(inputs.formats()));
         }
+        self.took_own_key = false;
         let index = match self.known(id) {
             Some(index) => {
                 // An id that the alignments or nothing read before, now in the table.
@@ -4268,8 +4330,12 @@ impl<'db> Subjects<'db> {
                 self.late.remove(&index);
             }
             When::Alignments | When::Letters => {
-                if self.late.contains(&index) || self.kept_other(id).is_some() {
+                let own_key = std::mem::take(&mut self.took_own_key);
+                if own_key || self.late.contains(&index) || self.kept_other(id).is_some() {
                     let read = self.last.map(|key_at| (key_at, self.when));
+                    if own_key {
+                        self.own_key_reads.extend(self.last);
+                    }
                     if self.further.last().copied() != read {
                         self.further.extend(read);
                     }
@@ -4824,7 +4890,9 @@ impl<'db> Subjects<'db> {
                     {
                         Some(Finds::One(mut at)) => {
                             if shown == Shown::Subject {
-                                at = self.loaded_by_own_key(scope, &own, id, at);
+                                let best = at;
+                                at = self.loaded_by_own_key(scope, &own, id, best);
+                                self.took_own_key = at != best;
                                 self.refuse_loaded_match(inputs.formats(), scope, id, at)?;
                             }
                             SubjectSource::Bioseq(at)
@@ -4887,8 +4955,10 @@ impl<'db> Subjects<'db> {
     /// without the prefetch: `at`, the choice among all matches, but where that one is not loaded
     /// and the loaded match is the one Bioseq that the own keys find, by another handle, that one
     /// (`gb|AB000013|LOCN` after `gb|AB000013|`, beside `gb|AB000013.1|LOCN`: NCBI BLAST+ 2.17.0
-    /// shows the Bioseq of `gb|AB000013|` for both). Under a sort the reads before are those that
-    /// the driver looked up before, and `own_key_found_other` decides the others.
+    /// shows the Bioseq of `gb|AB000013|` for both). A read of the alignments has before it those
+    /// that the driver looked up before, and `end_query` asks whether the table loads the better
+    /// match before it (`best_match_loaded`). Under a sort the reads before are those that the
+    /// driver looked up before, and `own_key_found_other` decides the others.
     fn loaded_by_own_key(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -4896,14 +4966,18 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
         at: usize,
     ) -> usize {
-        if !matches!(self.when, When::InTurn | When::Sorted) || !Self::reads_load(scope) {
+        let read = |index: usize| match self.when {
+            When::Alignments | When::Letters => !self.unnoted.contains(&index),
+            _ => self.is_loaded(index),
+        };
+        if matches!(self.when, When::Unordered | When::Never) || !Self::reads_load(scope) {
             return at;
         }
         match scope.subject_ids.finds_itself(own) {
             Some(Finds::One(held))
                 if held != at
                     && self
-                        .loaded_others(scope, id, at)
+                        .others_read(scope, id, at, read)
                         .is_ok_and(|others| others == [held]) =>
             {
                 held
@@ -4921,10 +4995,18 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
         at: usize,
     ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
-        let loaded = |at: usize| {
-            let index = self.index_of_bioseq(scope, at);
-            index.is_some_and(|index| self.is_loaded(index))
-        };
+        self.others_read(scope, id, at, |index| self.is_loaded(index))
+    }
+
+    /// `loaded_others`, a Bioseq being loaded where `read` says so of its subject index.
+    fn others_read(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        at: usize,
+        read: impl Fn(usize) -> bool,
+    ) -> std::result::Result<Vec<usize>, Cow<'static, str>> {
+        let loaded = |at: usize| self.index_of_bioseq(scope, at).is_some_and(&read);
         if scope.subjects_matched_weakly(id).is_none() || loaded(at) {
             return Ok(Vec::new());
         }
@@ -5008,7 +5090,7 @@ impl<'db> Subjects<'db> {
     /// The first look-up of the subject `index`, for the read of now (`when`): kept in `late` where
     /// NCBI's report does not load it in turn.
     fn note_late(&mut self, scope: &ScopeBioseqs<'_, '_>, index: usize) {
-        if !(self.when == When::InTurn || self.when.is_unordered())
+        if !matches!(self.when, When::InTurn | When::Sorted)
             && Self::reads_load(scope)
             && matches!(self.sources[index], SubjectSource::Bioseq(_))
         {

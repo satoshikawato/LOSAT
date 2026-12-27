@@ -719,6 +719,23 @@ impl SamDocument {
         result
     }
 
+    /// The order in which the formatter makes the records of `aligns` (`query_aligns`), and so
+    /// reads the subjects' ids: indices into `aligns`.
+    pub fn record_order(&self, aligns: &[SamAlign<'_>]) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..aligns.len()).collect();
+        if !self.spec.subject_as_reference {
+            let mut segments = Segments::default();
+            let mut key_of = |align: &SamAlign<'_>| {
+                segments.set_dense_seg(align.dense_seg);
+                let start = query_row_start(&segments, 0, true);
+                (start, align.sort_evalue.unwrap_or(-1.0))
+            };
+            let keys: Vec<_> = aligns.iter().map(&mut key_of).collect();
+            order.sort_by(|&a, &b| by_query_start(keys[a], keys[b]));
+        }
+        order
+    }
+
     /// The buffers of a query's records, emptied.
     fn take_scratch(&mut self) -> Scratch {
         let mut scratch = std::mem::take(&mut self.scratch);
@@ -773,13 +790,7 @@ impl SamDocument {
                 return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
             }
             // `list::sort` is stable.
-            scratch.rows.sort_by(|a, b| {
-                a.start.cmp(&b.start).then(
-                    a.evalue
-                        .partial_cmp(&b.evalue)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-            });
+            (scratch.rows).sort_by(|a, b| by_query_start((a.start, a.evalue), (b.start, b.evalue)));
         }
         if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
             self.list_reference(query, &mut scratch.name)?;
@@ -1247,6 +1258,14 @@ fn query_row_start(segments: &Segments, offset: SubjectPos, gapped: bool) -> Opt
     let start = start_of(start_seg) as u32;
     let stop = (start_of(stop_seg).wrapping_add(lens[stop_seg]) as u32).wrapping_sub(1);
     Some(start.min(stop) as i32)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// `SortHspByMasterStartAscending` of two records, each of the start of its query row
+/// (`Rendered::start`) and its e-value.
+fn by_query_start(a: (Option<i32>, f64), b: (Option<i32>, f64)) -> std::cmp::Ordering {
+    let evalues = || a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
+    a.0.cmp(&b.0).then_with(evalues)
 }
 
 /// The lowest start of the query row (row 0) of a translated search's Seq-align, in record

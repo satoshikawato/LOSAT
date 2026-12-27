@@ -25,9 +25,6 @@ pub const AA_HITS_PER_CELL: usize = 3;
 // file's private builder pieces).
 #[path = "x_lut_direct.rs"]
 mod x_lut_direct;
-// EXPERIMENT (LOSAT_X_TBXLUT): TBLASTX's full table built in place
-// (x_lut_direct.rs); no NCBI counterpart for the re-export itself.
-pub(crate) use x_lut_direct::x_tbxlut_reach_stub;
 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): the spares of exact blastp's table built ahead of its block
 // (x_lut_direct.rs); no NCBI counterpart for the re-export itself.
 pub(crate) use x_lut_direct::XAaSpares;

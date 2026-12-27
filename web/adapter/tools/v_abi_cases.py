@@ -684,6 +684,10 @@ def window_masker() -> list[dict]:
          "-subject", "tests/fixtures/blastn_regression/inputs/s60k.fa", "-task", "blastn",
          "-window_masker_taxid", "11", "-num_descriptions", "5", "-outfmt", "6"], None, True, prolog=True,
         window_masker_path=unknown)
+    # The last search of the other directory goes after them: from both ends of the list (v_abi.js, `--native-outputs`)
+    # they come with that directory's counts registered, which must not stand in for their own.
+    last = next(key for key in reversed(searches) if key[2] not in (None, unknown))
+    searches[last] = searches.pop(last)
     return list(searches.values())
 
 

@@ -5020,26 +5020,23 @@ impl ListedTitles<'_> {
             if title_reads != shared::TitleReads::Prefetched || run_ends {
                 return Ok(posts);
             }
-            if db.other_given() {
-                // As below: the loads of the batch hold what their lookups give.
-                for (batch, _) in batches {
-                    let (_, subjects) = aligned_in(batch);
-                    let loaded = |ordinal: u32| loaded_in(batch, ordinal);
-                    let loads = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
-                    db.prefetch_blobs(loads.kept());
-                }
-            } else {
+            if !db.other_given() {
                 #[cfg(debug_assertions)]
                 self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
                 for subjects in &self.seq_aligns.subjects {
                     db.prefetch_blobs(subjects);
                 }
+                return Ok(posts);
             }
-            return Ok(posts);
         }
         for (batch, number) in batches {
             let loaded = |ordinal: u32| loaded_in(batch, ordinal);
             let (reads, subjects) = aligned_in(batch);
+            if !replaced {
+                let loads = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
+                db.prefetch_blobs(loads.kept());
+                continue;
+            }
             let title_reads = match delta_loads {
                 Some(loads) => {
                     let read = shared::LoadedRecords::of(db, subjects.listed(), &loaded);

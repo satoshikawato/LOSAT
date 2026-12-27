@@ -4447,6 +4447,11 @@ fn check_found_records(
     };
     let queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
     let program = reports.args.app().name();
+    let shown = (ordered.iter()).map(|hsp| (start + hsp.hit.q_idx as usize, [hsp.hit.s_idx]));
+    let shown_before = |record: u32| reports.seen.borrow().shows_record(record);
+    if let Some(refusal) = finds.unfollowed((start, shown), shown_before, ranged, program) {
+        return Err(refusal);
+    }
     let found_hsps = || {
         ordered.iter().filter_map(|hsp| {
             let named = finds.named(hsp.hit.s_idx)?;
@@ -4674,7 +4679,8 @@ fn tblastx_query_scopes(
         .with_batch_starts(!subject_records)
         .with_finds_kept(!subject_records && xml && !outfmts_have_both_spans(outfmts()))
         .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
-        .with_id_types(outfmts_write_id_types(outfmts(), true, subject_records))
+        .with_id_types(outfmts_write_id_types(outfmts(), subject_records))
+        .with_record_finds(subject_records, false, false)
     })
 }
 

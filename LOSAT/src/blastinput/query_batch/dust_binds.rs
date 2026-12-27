@@ -678,6 +678,7 @@ impl CountedBatch {
         let read = RecordRead {
             meets,
             other_form: true,
+            past_another: self.read_of(place).past_another,
         };
         match self.reads.binary_search_by_key(&place, |&(at, _)| at) {
             Ok(at) => self.reads[at].1 = read,

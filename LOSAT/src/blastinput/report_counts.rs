@@ -150,6 +150,12 @@ pub struct ReportCounts {
 }
 
 impl ReportCounts {
+    /// Whether a pairwise report's description table has a line for every hit that the search
+    /// keeps.
+    pub(crate) fn describes_every_hit(&self) -> bool {
+        self.num_descriptions >= self.hitlist_size
+    }
+
     /// The counts of what the pairwise reports show of each query (`db_subject::Shown`):
     /// `num_descriptions` description lines, the alignments of the first `num_alignments` hits.
     pub fn shown(self) -> crate::report::db_subject::Shown {

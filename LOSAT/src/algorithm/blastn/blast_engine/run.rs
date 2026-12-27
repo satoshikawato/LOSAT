@@ -9440,10 +9440,10 @@ fn blastn_query_scopes(
             .with_batch_starts(!subject_records)
             .with_id_types(formats.iter().any(|format| match format {
                 BlastnOutputFormat::CustomTabular(spec) => spec.writes_id_types(),
-                BlastnOutputFormat::Archive => true,
-                BlastnOutputFormat::Seqalign(_)
-                | BlastnOutputFormat::Xml
-                | BlastnOutputFormat::Xml2(_) => subject_records,
+                BlastnOutputFormat::Xml2(_) => true,
+                BlastnOutputFormat::Archive
+                | BlastnOutputFormat::Seqalign(_)
+                | BlastnOutputFormat::Xml => subject_records,
                 _ => false,
             }))
             .with_record_finds(
@@ -9451,6 +9451,9 @@ fn blastn_query_scopes(
                 !(found_writers(formats, true).writers.iter()).any(|writer| {
                     matches!(writer, crate::report::query_bioseq::FoundWriter::Annots)
                 }),
+                args.report_counts.describes_every_hit()
+                    && (formats.iter())
+                        .all(|format| matches!(format, BlastnOutputFormat::Pairwise(_))),
             )
             .with_finds_kept(
                 !subject_records
@@ -10019,7 +10022,8 @@ fn check_batch_subject_finds(
         let records = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
         (start + query, records)
     });
-    if let Some(refusal) = finds.unfollowed((start, shown), ranged, program) {
+    let shown_before = |record: u32| query_bioseqs.shows_record(record);
+    if let Some(refusal) = finds.unfollowed((start, shown), shown_before, ranged, program) {
         return Err(refusal);
     }
     let searched = batch_records.searched();

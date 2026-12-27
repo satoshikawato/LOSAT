@@ -151,8 +151,10 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
         let batch = nucleotides(fasta.as_bytes());
         for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
             let mut scopes = QueryScopes::new(span, "BLASTN");
+            // The archive of a scope of the run holds no line (`Texts::exact`).
+            let archive = span == QueryScopeSpan::Batch;
             let (counted, refusal, warnings) =
-                read_batches(&mut scopes, std::slice::from_ref(&batch), (false, true));
+                read_batches(&mut scopes, std::slice::from_ref(&batch), (false, archive));
             assert_eq!(counted, [10, 9], "the reader looks no id up: {second}");
             assert_eq!(refusal, None, "{first} {second} {span:?}");
             // An id without its name is a handle that exists, then a synonym of its own.
@@ -245,7 +247,8 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
     let masked = nucleotides(b">gb|ZZZ91010.1|KCNB b\nACGTAAAACG\n");
     let [first, _] = batches("lcl|x", "ACGTACGTCG");
-    let (_, refusal, warnings) = read_batches(&mut scopes, &[first, masked.clone()], (false, true));
+    let (_, refusal, warnings) =
+        read_batches(&mut scopes, &[first, masked.clone()], (false, false));
     let line = warning(
         "gb|ZZZ91010.1|KCNB",
         "gb|ZZZ91010.1|KCNA",
@@ -255,7 +258,8 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
     // The earlier one masked too: its id without its name, which packs, comes first in the set.
     let first = nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
-    let (_, refusal, warnings) = read_batches(&mut scopes, &[first, masked.clone()], (false, true));
+    let (_, refusal, warnings) =
+        read_batches(&mut scopes, &[first, masked.clone()], (false, false));
     let line = |id| warning("gb|ZZZ91010.1|KCNB", id, "gb|ZZZ91010.1|KCNA");
     let nameless = line("gb|ZZZ91010.1|");
     let lines = nameless.clone() + &line("gb|ZZZ91010.1|KCNA") + &nameless;

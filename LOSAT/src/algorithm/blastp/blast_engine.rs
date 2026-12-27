@@ -7125,6 +7125,11 @@ struct RunReader<'r> {
     /// next has to tell again (`QueryScopes::keep_finds_ahead`): while a run is settled
     /// (`kept_finds::Settling`).
     finds_ahead: bool,
+    /// Whether the run is not settled yet (`search_batches_read`'s first reading), and the finds of
+    /// `-subject` records that the reports of the batches read may then tell
+    /// (`expected_record_finds`; empty in an ordinary run).
+    unsettled: bool,
+    record_finds: Vec<crate::blastinput::query_batch::RecordFind>,
 }
 
 impl<'r> RunReader<'r> {
@@ -7208,20 +7213,13 @@ impl<'r> RunReader<'r> {
         // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops
         // the run where the read's refusal did (`resolve_subject_finds`).
         let mut batches = batches;
-        // The finds of those records that the first batch's reports may tell: the run is read by
-        // them, and its reports' check refuses one that they do not tell (`check_subject_finds`).
-        let expected = (batches.query_scopes.as_ref())
-            .filter(|_| database.is_none() && !self.finds_ahead)
+        // Where the reports may tell how NCBI reads a later batch's query, once it is read so.
+        self.record_finds = (batches.query_scopes.as_ref())
+            .filter(|_| database.is_none() && self.unsettled)
             .map_or_else(Vec::new, |scopes| {
                 expected_record_finds(args, (&subjects.records, query_records), scopes)
             });
-        if !expected.is_empty() {
-            self.finds_ahead = true;
-            let run = self.read(args, (subjects, database), outputs, &expected);
-            self.finds_ahead = false;
-            return run;
-        }
-        if database.is_none() {
+        if database.is_none() && self.record_finds.is_empty() {
             args.subject_finds = resolve_subject_finds(
                 args,
                 &subjects.records,
@@ -7940,14 +7938,15 @@ fn resolve_subject_finds(
 }
 
 /// The finds of the `-subject` records `subjects` by which NCBI may read a later batch's query of
-/// the run whose queries' scopes are `scopes` (`QueryScopes::record_finds_to_expect`).
+/// the run whose queries' scopes are `scopes` (`QueryScopes::record_finds_to_expect`); none in an
+/// ordinary run.
 #[cold]
 #[inline(never)]
 fn expected_record_finds(
     args: &ResolvedBlastpArgs,
     (subjects, queries): (&[FastaRecord], &[FastaRecord]),
     scopes: &crate::blastinput::query_batch::QueryScopes,
-) -> Vec<crate::blastinput::query_batch::KeptFind> {
+) -> Vec<crate::blastinput::query_batch::RecordFind> {
     let Some(scope) = args.id_scope.as_deref().filter(|scope| scope.differs()) else {
         return Vec::new();
     };
@@ -7962,10 +7961,11 @@ fn expected_record_finds(
         let collision = scope.collision(ids, "subject");
         matches!(collision, crate::seqid::id_scope::Collision::Differs { .. })
     };
-    let ids = (parsed.iter().flatten())
-        .filter(|subject| differs(subject.bioseq_ids()))
-        .map(|subject| subject.alignment_id());
-    scopes.record_finds_to_expect(ids, &|item| {
+    let records = parsed.iter().enumerate().filter_map(|(index, subject)| {
+        let subject = (subject.as_deref()).filter(|subject| differs(subject.bioseq_ids()))?;
+        Some((u32::try_from(index).ok()?, subject))
+    });
+    scopes.record_finds_to_expect(records, &|item| {
         Some(&queries.get(item)?.seq_loc_believed()?.best)
     })
 }
@@ -8002,7 +8002,6 @@ fn blastp_query_scopes(
             .with_batch_starts(database.is_some())
             .with_id_types(crate::blastinput::query_batch::outfmts_write_id_types(
                 outputs.formats.iter().map(|format| format.outfmt),
-                false,
                 database.is_none(),
             ))
             // Not psiblast's or deltablast's rounds, nor a library call of one batch of a run.
@@ -8014,6 +8013,11 @@ fn blastp_query_scopes(
                 crate::blastinput::query_batch::outfmts_look_records_up(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
+                args.report_counts.describes_every_hit()
+                    && outputs.formats.iter().all(|format| {
+                        crate::blastinput::app::parse_formatting_string(format.outfmt)
+                            .is_ok_and(|choice| choice.number <= 4)
+                    }),
             )
             // A search of outfmt 5 alone reads a later batch by the finds of the reports before it
             // (`kept_finds::Settling`, `psi_round::search_rounds`).
@@ -8305,6 +8309,8 @@ fn search_after_formatter(
         reading,
         batch_size: formatter.batch_size,
         finds_ahead: false,
+        unsettled: true,
+        record_finds: Vec::new(),
     };
     let mut search = |args: ResolvedBlastpArgs, settled: Option<kept_finds::SettledRun>| {
         search_batches_read(
@@ -8318,8 +8324,10 @@ fn search_after_formatter(
             outputs,
         )
     };
-    // Only a database search under `-parse_deflines` keeps finds (`QueryScopes::with_finds_kept`).
-    if database.is_none() || !args.parse_deflines {
+    // Only a search under `-parse_deflines` keeps finds: of a database (`with_finds_kept`), or of a
+    // `-subject` record that is found as a query (`with_record_finds`).
+    let differs = || (args.id_scope.as_deref()).is_some_and(|scope| scope.differs());
+    if !args.parse_deflines || (database.is_none() && !differs()) {
         return search(args, None).map(|_| ());
     }
     match search(args.clone(), None)? {
@@ -8330,7 +8338,8 @@ fn search_after_formatter(
 
 /// `search_after_formatter` of the batches that `reader` reads with the finds of `settled`; without
 /// it, of those read without a find, or, where their reports may tell one, the run settled for a
-/// second call (`kept_finds::Settling`; nothing is searched for a report then).
+/// second call (`kept_finds::Settling`, `kept_finds::told_record_finds`; nothing is searched for a
+/// report then).
 #[allow(clippy::too_many_arguments)]
 fn search_batches_read(
     mut args: ResolvedBlastpArgs,
@@ -8347,12 +8356,18 @@ fn search_batches_read(
         (settled.finds, settled.searched)
     });
     let batch_size = reader.batch_size;
+    // The reports of a `-subject` search tell the finds that it is read by again, for their check
+    // (`check_subject_finds`).
+    reader.finds_ahead = database.is_none() && !finds.is_empty();
+    reader.unsettled = first_reading;
+    let run = reader.read(&mut args, (subjects, database), outputs, &finds);
+    reader.finds_ahead = false;
     let RunQueries {
         records,
         cut,
         input: query_input,
         batches,
-    } = reader.read(&mut args, (subjects, database), outputs, &finds);
+    } = run;
     // Whether the run holds NCBI's view of a query that it reads as an earlier record.
     let has_views = matches!(records, std::borrow::Cow::Owned(_));
     let query_records: &[FastaRecord] = &records;
@@ -8402,6 +8417,19 @@ fn search_batches_read(
             outputs,
         )?;
         return Ok(None);
+    }
+    if !reader.record_finds.is_empty() {
+        let run = RunQueries {
+            records,
+            cut,
+            input: query_input,
+            batches,
+        };
+        let search = (&args, subjects, subject_source, subject_label);
+        return crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
+            kept_finds::told_record_finds(search, &run, &reader.record_finds, outputs, pool)
+        })
+        .map(Some);
     }
     if let Some(database) = database.filter(|_| first_reading) {
         let expected = batches
@@ -13061,7 +13089,9 @@ fn check_subject_finds(
         });
         (scopes.first() + query, lists.map(|hsp_list| hsp_list.oid))
     });
-    if let Some(refusal) = finds.unfollowed((scopes.first(), shown), !can_show, args.app.name()) {
+    // The hits of every batch of the call are at hand (`shown`).
+    let shown = (scopes.first(), shown);
+    if let Some(refusal) = finds.unfollowed(shown, |_| false, !can_show, args.app.name()) {
         return Err(refusal);
     }
     let mut seen = crate::report::query_bioseq::FoundShown::default();
@@ -13153,10 +13183,10 @@ fn check_subject_finds(
     // record as: NCBI reads that query as itself.
     for &index in finds.finds() {
         let subject = records_parsed.get(index as usize).and_then(Option::as_ref);
-        if let Some(id) = subject.map(|subject| subject.alignment_id()) {
+        if let Some(subject) = subject {
             let best = |item: usize| Some(&query_records.get(item)?.seq_loc_believed()?.best);
-            if scopes.run().record_find_untold(id, &told, &best) {
-                let name = args.app.name();
+            if scopes.run().record_find_untold(subject, &told, &best) {
+                let (id, name) = (subject.alignment_id(), args.app.name());
                 return Err(crate::seqid::id_scope::subject_find_refusal(id, name));
             }
         }

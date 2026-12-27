@@ -1,0 +1,9 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:KCW99999.1	LN:240
+@SQ	SN:r	LN:120
+@SQ	SN:z	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -subject tests/db_search/ppn/ssubrep.fna -query tests/db_search/ppn/qn_subrep.fna -evalue 1e-10 -parse_deflines -dust no -outfmt 17 -num_threads 1 	PN:blastn
+KCW99999.1	0	KCW99999.1	1	255	20H240M	*	0	0	*	*	AS:i:240	EV:f:3.55486e-129	NM:i:0	PI:f:100.00	BS:f:444.316
+o	0	r	1	255	120M280H	*	0	0	*	*	AS:i:120	EV:f:8.72973e-63	NM:i:0	PI:f:100.00	BS:f:222.718
+o	0	r	1	255	120M280H	*	0	0	*	*	AS:i:120	EV:f:8.72973e-63	NM:i:0	PI:f:100.00	BS:f:222.718
+KCW99999.1	0	z	1	255	100H300M	*	0	0	*	*	AS:i:300	EV:f:1.98641e-162	NM:i:0	PI:f:100.00	BS:f:555.115

@@ -477,7 +477,7 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_id_types(id_types_written(&choice, true, database.is_none()))
+                .with_id_types(id_types_written(&choice, database.is_none()))
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
 use crate::common::{evalue_comp, GapEditOp, Hit};
-use crate::report::outfmt6::write_hit_fields_bytes;
+use crate::report::outfmt6::HitFields;
 use crate::report::OutputConfig;
 
 use super::tracing as blastn_trace;
@@ -1317,23 +1317,22 @@ pub(crate) fn write_hsp_rows<W: Write>(
             writer.flush()?;
             probe.begin(*hsp_index);
         }
-        write_hit_fields_bytes(
-            writer,
+        HitFields {
             query_id,
             subject_id,
-            hsp.identity,
-            hsp.num_ident,
-            hsp.length,
-            hsp.mismatch as i64,
-            hsp.gapopen,
-            hsp.q_start,
-            hsp.q_end,
-            hsp.s_start,
-            hsp.s_end,
-            hsp.e_value,
-            hsp.bit_score,
-            config,
-        )?;
+            identity: hsp.identity,
+            num_ident: hsp.num_ident,
+            length: hsp.length,
+            mismatch: hsp.mismatch as i64,
+            gapopen: hsp.gapopen,
+            q_start: hsp.q_start,
+            q_end: hsp.q_end,
+            s_start: hsp.s_start,
+            s_end: hsp.s_end,
+            e_value: hsp.e_value,
+            bit_score: hsp.bit_score,
+        }
+        .write(writer, probe.as_deref_mut(), config)?;
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
             probe.end(*hsp_index);

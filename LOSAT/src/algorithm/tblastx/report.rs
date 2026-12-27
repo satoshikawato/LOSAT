@@ -11,7 +11,7 @@ use crate::blastinput::seq_range::{record_frame, KeptSearched, Placements};
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
-use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
+use crate::report::outfmt6::{HitFields, OutputConfig};
 use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::row_letters::row_text;
 use crate::report::shown_bioseq::FoundBioseq;
@@ -1581,7 +1581,14 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                         hsp.hit.s_idx as usize,
                     )
                 });
-                write_tabular_row(writer, hsp, query_ids, subject_id, &config)?;
+                write_tabular_row(
+                    writer,
+                    hsp,
+                    query_ids,
+                    subject_id,
+                    &config,
+                    probe.as_deref_mut(),
+                )?;
             }
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
@@ -1654,36 +1661,37 @@ impl<'a> FoundIds<'a> {
     }
 }
 
-/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`.
+/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`, which `probe`
+/// marks (`HitFields::write`).
 pub(crate) fn write_tabular_row<W: Write>(
     writer: &mut W,
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],
     subject_id: &[u8],
     config: &OutputConfig,
+    probe: Option<&mut FormatProbe<'_>>,
 ) -> io::Result<()> {
     let hit = &hsp.hit;
     // The query ID of the record (`FastaRecord::shown_id`), as bytes.
     let query_id = query_ids
         .get(hit.q_idx as usize)
         .map_or(&b""[..], |id| id.as_ref());
-    write_hit_fields_bytes(
-        writer,
+    HitFields {
         query_id,
         subject_id,
-        hit.identity,
-        hit.num_ident,
-        hit.length,
-        hit.mismatch,
-        hit.gapopen,
-        hit.q_start,
-        hit.q_end,
-        hit.s_start,
-        hit.s_end,
-        hit.e_value,
-        hit.bit_score,
-        config,
-    )
+        identity: hit.identity,
+        num_ident: hit.num_ident,
+        length: hit.length,
+        mismatch: hit.mismatch,
+        gapopen: hit.gapopen,
+        q_start: hit.q_start,
+        q_end: hit.q_end,
+        s_start: hit.s_start,
+        s_end: hit.s_end,
+        e_value: hit.e_value,
+        bit_score: hit.bit_score,
+    }
+    .write(writer, probe, config)
 }
 
 /// The TBLASTX output formats (`-outfmt` 0 to 16 and 20).

@@ -2070,47 +2070,6 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
     }
 }
 
-/// A formatted text is one write of a caller's writer (`OutputSink::Writer`), and piece by piece
-/// NCBI's insertions on the command line's stream, whose file buffer writes at other bytes for one
-/// insertion of the whole text.
-#[test]
-fn a_formatted_text_is_one_write_of_a_callers_writer_and_insertions_of_ncbis_stream() {
-    use std::io::Write;
-    let (mut device, calls) = Recorder::new(&[]);
-    {
-        let mut sink = crate::api::local_blast::OutputSink::Writer(&mut device);
-        let mut out = NcbiOstream::sink(&mut sink).unwrap();
-        let (delimiter, score, length) = ('\t', 9.5, 7);
-        write!(out, "{delimiter}{score:4.1}").unwrap();
-        write!(out, "0.0").unwrap();
-        writeln!(out, "{length:3}").unwrap();
-    }
-    let written: Vec<Vec<u8>> = lock(&calls)
-        .iter()
-        .map(|(bytes, _)| bytes.clone())
-        .collect();
-    assert_eq!(written, [&b"\t 9.5"[..], b"0.0", b"  7\n"]);
-
-    // Two bytes of room in the file's buffer (8,191 bytes), then `ab` and `cd`.
-    let made = |write: &dyn Fn(&mut NcbiOstream<'_>)| {
-        let (device, calls) = Recorder::new(&[]);
-        let mut out = NcbiOstream::report(report_over(device, NcbiStdio::File));
-        out.write_all(&[b'x'; 8_189]).unwrap();
-        write(&mut out);
-        drop(out);
-        sizes(&calls)
-    };
-    let (first, second) = (String::from("ab"), String::from("cd"));
-    let formatted = made(&|out| write!(out, "{first}{second}").unwrap());
-    let pieces = made(&|out| {
-        out.write_all(b"ab").unwrap();
-        out.write_all(b"cd").unwrap();
-    });
-    let whole = made(&|out| out.write_all(b"abcd").unwrap());
-    assert_eq!(formatted, pieces);
-    assert_ne!(formatted, whole);
-}
-
 /// A side file's document (`write_side_file`) is written as the `-out` file's stream writes the
 /// same insertions, its object stream's pieces, and `Close`: a piece that the file buffer cannot
 /// keep (with what it holds, 8,191 bytes or more) is written with what the buffer holds in one

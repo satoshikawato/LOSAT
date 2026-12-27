@@ -209,3 +209,61 @@ fn an_infinite_bit_score_fills_a_field_of_five() {
     assert_eq!(out, b"  inf");
     assert_eq!(format_bitscore_ncbi(123456.0), "1.235e+05");
 }
+
+/// A writer that keeps each write apart.
+#[derive(Default)]
+struct Writes(Vec<Vec<u8>>);
+
+impl Write for Writes {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An observer that notes nothing.
+struct Unnoted;
+
+impl crate::api::local_blast::FormatObserver for Unnoted {
+    fn hsp_begin(&mut self, _format: usize, _hsp: usize) {}
+    fn hsp_end(&mut self, _format: usize, _hsp: usize) {}
+}
+
+// The default row that an observer's probe marks (the library's and LOSAT Web's calls) is one write
+// of the caller's writer, with the bytes of the row's pieces, each an insertion of NCBI's on the
+// command line's stream.
+#[test]
+fn a_row_that_a_probe_marks_is_one_write() {
+    let row = |e_value: f64, length: usize| HitFields {
+        query_id: b"q1",
+        subject_id: b"s1",
+        identity: 0.0,
+        num_ident: 9,
+        length,
+        mismatch: 1,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 10,
+        s_start: 30,
+        s_end: 21,
+        e_value,
+        bit_score: 9.5,
+    };
+    let config = OutputConfig::ncbi_compat();
+    let (mut pieces, mut whole) = (Writes::default(), Writes::default());
+    let mut observer = Unnoted;
+    let mut probe = crate::api::local_blast::FormatProbe::new(&mut observer, 0);
+    for row in [row(0.052, 10), row(0.0, 1000)] {
+        row.write(&mut pieces, None, &config).unwrap();
+        row.write(&mut whole, Some(&mut probe), &config).unwrap();
+    }
+    assert_eq!(whole.0.len(), 2);
+    assert_eq!(whole.0.concat(), pieces.0.concat());
+    assert!(whole.0[0].starts_with(b"q1\ts1\t90.000\t10\t1\t0\t1\t10\t30\t21\t0.052\t"));
+    let writes = pieces.0.len();
+    assert!((48..=2 * DEFAULT_ROW_WRITES).contains(&writes), "{writes}");
+}

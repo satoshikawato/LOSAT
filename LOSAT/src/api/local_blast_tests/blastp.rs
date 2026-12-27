@@ -1769,6 +1769,105 @@ fn a_format_searched_apart_in_later_rounds_gives_its_warnings_to_its_receiver() 
     }
 }
 
+/// Writes the protein database `path` of the FASTA text `fasta` with LOSAT's makeblastdb
+/// (`-parse_seqids`).
+fn write_protein_database(path: &Path, mut fasta: &[u8]) {
+    let args = crate::writedb::makeblastdb::MakedbArgs {
+        input: "-".into(),
+        input_type: "fasta".to_string(),
+        dbtype: "prot".to_string(),
+        title: Some("made by a test".into()),
+        out: Some(path.as_os_str().to_os_string()),
+        blastdb_version: 5,
+        max_file_sz: "1GB".into(),
+        metadata_output_prefix: None,
+        oid_masks: None,
+        logfile: None,
+        parse_seqids: true,
+        hash_index: false,
+        taxid: None,
+        taxid_map: None,
+        mask_data: None,
+        mask_id: None,
+        mask_desc: None,
+        gi_mask: false,
+        gi_mask_name: None,
+        randomize: false,
+    };
+    let now = crate::writedb::time::LocalTime {
+        year: 2026,
+        month: 12,
+        day: 27,
+        hour: 12,
+        minute: 0,
+        second: 0,
+        unix_seconds: 1_798_340_400,
+    };
+    let (mut log, mut messages) = (Vec::new(), Vec::new());
+    let status = crate::writedb::makeblastdb::run_with(
+        &args,
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        Some(&now),
+        crate::writedb::Platform::host(),
+        &mut fasta,
+        &mut log,
+        &mut messages,
+    );
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299
+// Where every format of one line of a query's rounds has failed alone (`psi_round::LineMask`),
+// that line ends and the formats of the other lines are written whole, the later queries too: the
+// library's outfmt 8 beside an outfmt 0 that fails alone in round 2, in its line apart after 8 or
+// in the call's first line before 8. The third database's one record, whose title is punctuation
+// only (LOSAT refuses it in outfmt 0), is found in round 2 only. The call ended there with exit
+// status 0, and outfmt 8 lost every later round and query (dev and v0.2.0 too; review RVU1CE F1 of
+// line RG-XT X7-2h unit U1b).
+#[test]
+fn a_line_whose_formats_all_failed_leaves_the_other_lines_formats_whole() {
+    let directory = temp_path("round_two_title");
+    std::fs::create_dir_all(&directory).unwrap();
+    let third = directory.join("z");
+    write_protein_database(
+        &third,
+        b">ref|NP_900001.1| , ,\nCRVYTNLNLYWGQHYGCCLVAWTYLVGGPGYKIEGAAWYSLCNFLSCGWVNNKKLKPWYPNILSTMRPWDRI\
+          GSPHWGRPFYCWGQGYIFMHCAIESVMSLNKKRYDDEERHAQKSDRNDLYSVRTVKANEKDGDTGFDH\n",
+    );
+    let database = format!(
+        "{} {}",
+        multidb_volumes(&["xpP", "vpP"]),
+        third.to_str().unwrap()
+    );
+    // Two queries.
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/multidb/pq_11.faa",
+        "-db",
+        &database,
+        "-num_iterations",
+        "2",
+        "-evalue",
+        "1e-30",
+    ];
+    let error = search_refusing(&argv, &[("0", false)])
+        .0
+        .expect_err("outfmt 0 alone refuses the title in round 2");
+    assert!(
+        error.contains("database sequence 2 has a title of punctuation"),
+        "{error}"
+    );
+    for whole in ["8", "9"] {
+        for formats in [[(whole, false), ("0", true)], [("0", true), (whole, false)]] {
+            assert_formats_as_alone(&argv, &formats);
+            assert_owned_formats_as_alone(&argv, &formats);
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 // A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
 // `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
 // that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,

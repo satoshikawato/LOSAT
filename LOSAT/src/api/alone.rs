@@ -2193,9 +2193,8 @@ impl<W: Write> Write for CountingWriter<W> {
     }
 
     /// The trait's `write_all`, whose first write, which mostly takes `buf` whole, is made here: a
-    /// report's write then costs no more than its write to the inner writer without the count (a
-    /// report of outfmt 0 is written in pieces of a few bytes). The count stays that of the bytes
-    /// that the inner writer accepted, also where a write fails.
+    /// write of a report's piece is then one call of the inner writer, not two loops over it. The
+    /// count stays that of the bytes that the inner writer accepted, also where a write fails.
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         if buf.is_empty() {
             return Ok(());

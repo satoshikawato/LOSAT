@@ -859,6 +859,9 @@ impl FormatRefusal {
     /// Whether every one of `refusals`, those of a call's formats, has failed alone (`refused`),
     /// at this point of the call or before: each format's run alone ended with its refusal there,
     /// so the call writes, reads and searches nothing more (line RG item X7-2h, review RV2H-1 A3).
+    /// In a line of psiblast's rounds the formats of the other lines (`OtherLine`) count too: the
+    /// line's call writes nothing more, and the rounds go on with the other lines
+    /// (`psi_round::LineMask::line_ended`).
     /// A call without formats (a library call of hits only) is not one; neither is the command
     /// line's, whose one format fails the call (`FailsCall`, never `Refused`). One pass, which
     /// stops at the first format that is still written.
@@ -1294,11 +1297,30 @@ pub trait FormatObserver {
 pub struct FormatProbe<'o> {
     observer: &'o mut dyn FormatObserver,
     format: usize,
+    /// The bytes of the row that `whole_row` writes, kept for the next.
+    row: Vec<u8>,
 }
 
 impl<'o> FormatProbe<'o> {
     pub fn new(observer: &'o mut dyn FormatObserver, format: usize) -> Self {
-        Self { observer, format }
+        Self {
+            observer,
+            format,
+            row: Vec::new(),
+        }
+    }
+
+    /// Writes the row that `make` makes as one write of `writer`: an observed format's writer is the
+    /// caller's (the library's, LOSAT Web's), with no buffer of NCBI's before it, whose insertions a
+    /// row's pieces are on the command line's stream (`report::ostream::ReportStream`).
+    pub(crate) fn whole_row<W: Write + ?Sized>(
+        &mut self,
+        writer: &mut W,
+        make: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.row.clear();
+        make(&mut self.row)?;
+        writer.write_all(&self.row)
     }
 
     pub fn begin(&mut self, hsp: HspIndex) {

@@ -3669,28 +3669,6 @@ pub struct NcbiOstream<'a> {
     /// A hold before the report stream (`before_report`), which takes the regions and flushes in
     /// order with its bytes.
     hold: Option<Box<dyn ReportWrite + 'a>>,
-    /// The formatted text of one write to a caller's writer (`write_fmt`), kept for the next.
-    text: Vec<u8>,
-}
-
-/// The stream itself, whose formatted text (`std::io::Write::write_fmt`) goes to it piece by
-/// piece, as the trait writes it (`NcbiOstream::write_fmt`).
-struct TextPieces<'s, 'a>(&'s mut NcbiOstream<'a>);
-
-impl std::io::Write for TextPieces<'_, '_> {
-    #[inline]
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        std::io::Write::write(self.0, buf)
-    }
-
-    #[inline]
-    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        std::io::Write::write_all(self.0, buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        std::io::Write::flush(self.0)
-    }
 }
 
 impl<'a> NcbiOstream<'a> {
@@ -3700,7 +3678,6 @@ impl<'a> NcbiOstream<'a> {
             report: None,
             direct: None,
             hold: None,
-            text: Vec::new(),
         }
     }
 
@@ -3721,7 +3698,6 @@ impl<'a> NcbiOstream<'a> {
             direct: report.clone(),
             report,
             hold: None,
-            text: Vec::new(),
         })
     }
 
@@ -3734,7 +3710,6 @@ impl<'a> NcbiOstream<'a> {
             direct: Some(report.clone()),
             report: Some(report),
             hold: None,
-            text: Vec::new(),
         }
     }
 
@@ -3750,7 +3725,6 @@ impl<'a> NcbiOstream<'a> {
             report: Some(report),
             direct: None,
             hold: Some(Box::new(hold)),
-            text: Vec::new(),
         }
     }
 
@@ -3764,7 +3738,6 @@ impl<'a> NcbiOstream<'a> {
             report: None,
             direct: None,
             hold: Some(Box::new(stream)),
-            text: Vec::new(),
         }
     }
 
@@ -3798,23 +3771,6 @@ impl std::io::Write for NcbiOstream<'_> {
             Some(report) => report.insert(buf),
             None => self.out.write_all(buf),
         }
-    }
-
-    /// A formatted text. On the command line's stream, and into a hold before one, each piece that
-    /// the formatting gives (a literal, a number's part, a fill character) is a write, as the
-    /// trait writes it: one insertion of NCBI's buffer each. A caller's writer has no buffer of
-    /// NCBI's: the text is one write of it, not one for every piece (a default tabular row's 12
-    /// numbers are up to 29, `outfmt6::DEFAULT_ROW_WRITES`).
-    fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
-        if self.direct.is_some() || self.hold.is_some() {
-            return std::io::Write::write_fmt(&mut TextPieces(self), args);
-        }
-        if let Some(text) = args.as_str() {
-            return self.out.write_all(text.as_bytes());
-        }
-        self.text.clear();
-        std::io::Write::write_fmt(&mut self.text, args)?;
-        self.out.write_all(&self.text)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

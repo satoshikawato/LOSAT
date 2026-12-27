@@ -2950,16 +2950,28 @@ fn run_queries(
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );
-                            mask.restore(outputs);
-                            if let Err(error) = result {
-                                return Err(round_call_error(
+                            // What NCBI writes before the error of a failed call: a line apart's
+                            // goes where its diagnostics do.
+                            let ended = result.map_err(|error| {
+                                let warnings = &batches.warnings[query];
+                                round_call_error(
                                     error,
                                     args,
                                     round,
-                                    &batches.warnings[query],
+                                    warnings,
                                     subject_source,
                                     outputs,
-                                )?);
+                                )
+                                .unwrap_or_else(|error| error)
+                            });
+                            mask.restore(outputs);
+                            if let Err(error) = ended {
+                                // The formats of this line have all failed alone, in this call: the
+                                // line ends; the other lines' formats go on.
+                                if LineMask::line_ended(outputs, &error) {
+                                    break;
+                                }
+                                return Err(error);
                             }
                             calls += 1;
                             if round > 1 || args.phi.is_none() {
@@ -3074,8 +3086,10 @@ fn run_queries(
                 // later round without them it saves the PSSM of the alignments before with round 1's
                 // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
                 // round searched). One round saves it after the batch (`batch_last`).
-                if branch.is_some() {
-                    // A line apart saves no PSSM: the run's files are its first line's.
+                if branch.is_some() || (!masked.is_empty() && LineMask::none_live(outputs, &masked))
+                {
+                    // A line apart saves no PSSM: the run's files are its first line's, whose run
+                    // ended before its last PSSM where its formats have all failed alone.
                 } else if plan.save_last && group_first && delta.is_some() {
                     if plan.num_iterations != 1 && first_round_alignments {
                         match (last_candidate, &pssm) {
@@ -3395,6 +3409,15 @@ impl<'o> LineMask<'o> {
     fn none_live(outputs: &ReportOutputs<'_>, masked: &[usize]) -> bool {
         (outputs.formats.iter().enumerate())
             .all(|(format, output)| masked.contains(&format) || output.refusal.refused())
+    }
+
+    /// Whether `error`, with which a call of the running line ended, ends that line only, after
+    /// `restore`: every format that the line writes has failed alone (`FormatsAllFailed`, to which
+    /// a masked format is one that writes nothing), and one of another line has not. The line
+    /// searches no more, as each of its formats' runs alone ended there.
+    fn line_ended(outputs: &ReportOutputs<'_>, error: &anyhow::Error) -> bool {
+        error.is::<crate::api::local_blast::FormatsAllFailed>()
+            && !super::formats_all_failed(&outputs.formats)
     }
 }
 

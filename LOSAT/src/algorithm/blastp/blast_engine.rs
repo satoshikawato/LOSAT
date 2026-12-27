@@ -3174,24 +3174,23 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 );
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
-                crate::report::outfmt6::write_hit_fields_bytes(
-                    writer,
+                crate::report::outfmt6::HitFields {
                     query_id,
                     // The default fields' subject is `saccver`.
-                    subject_id.accession_version,
-                    hsp.identity,
-                    hsp.num_ident,
-                    counts.length,
-                    hsp.mismatch,
-                    counts.gap_opens,
-                    hsp.q_start,
+                    subject_id: subject_id.accession_version,
+                    identity: hsp.identity,
+                    num_ident: hsp.num_ident,
+                    length: counts.length,
+                    mismatch: hsp.mismatch,
+                    gapopen: counts.gap_opens,
+                    q_start: hsp.q_start,
                     q_end,
-                    hsp.s_start,
+                    s_start: hsp.s_start,
                     s_end,
-                    hsp.e_value,
-                    hsp.bit_score,
-                    &config,
-                )?;
+                    e_value: hsp.e_value,
+                    bit_score: hsp.bit_score,
+                }
+                .write(writer, probe.as_deref_mut(), &config)?;
                 if let Some(probe) = probe.as_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);

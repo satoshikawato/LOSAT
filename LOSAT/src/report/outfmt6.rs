@@ -410,6 +410,66 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     writeln!(writer)
 }
 
+/// The values of a default tabular row (`write_hit_fields_bytes`).
+pub(crate) struct HitFields<'a> {
+    pub query_id: &'a [u8],
+    pub subject_id: &'a [u8],
+    pub identity: f64,
+    pub num_ident: usize,
+    pub length: usize,
+    pub mismatch: i64,
+    pub gapopen: usize,
+    pub q_start: usize,
+    pub q_end: usize,
+    pub s_start: usize,
+    pub s_end: usize,
+    pub e_value: f64,
+    pub bit_score: f64,
+}
+
+impl HitFields<'_> {
+    /// Writes the row: whole, as one write, where a `probe` marks it (`FormatProbe::whole_row`: up
+    /// to `DEFAULT_ROW_WRITES` writes of a caller's writer else), and piece by piece, each piece an
+    /// insertion of NCBI's, where none does (the command line's stream, the report pools' buffers).
+    #[inline(always)]
+    pub(crate) fn write<W: Write + ?Sized>(
+        &self,
+        writer: &mut W,
+        probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
+        config: &OutputConfig,
+    ) -> io::Result<()> {
+        match probe {
+            Some(probe) => probe.whole_row(writer, |row| self.write_pieces(row, config)),
+            None => self.write_pieces(writer, config),
+        }
+    }
+
+    #[inline(always)]
+    fn write_pieces<W: Write + ?Sized>(
+        &self,
+        writer: &mut W,
+        config: &OutputConfig,
+    ) -> io::Result<()> {
+        write_hit_fields_bytes(
+            writer,
+            self.query_id,
+            self.subject_id,
+            self.identity,
+            self.num_ident,
+            self.length,
+            self.mismatch,
+            self.gapopen,
+            self.q_start,
+            self.q_end,
+            self.s_start,
+            self.s_end,
+            self.e_value,
+            self.bit_score,
+            config,
+        )
+    }
+}
+
 /// The `# Query: ` line of the outfmt 7 header of a query with the title `query_title`
 /// (the bytes as they are; the ID of a local query is not shown).
 ///

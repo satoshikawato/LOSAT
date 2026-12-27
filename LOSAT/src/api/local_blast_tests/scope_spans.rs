@@ -530,6 +530,42 @@ fn a_tblastx_call_opens_its_database_once() {
     );
 }
 
+// The runs alone of the formats that a call's search cannot serve
+// (`ReportOutputs::search_formats_alone`) read the call's held database (line LIB-SESSION `Held`):
+// the call of `diverge.rs`'s K10, whose search fails for the run, so that each of its five formats
+// takes its run alone, opens the database once for its six searches. That test compares what each
+// format writes with its command line alone.
+#[test]
+fn the_runs_alone_of_a_calls_formats_read_its_one_opening() {
+    let test = "the_runs_alone_of_a_calls_formats_read_its_one_opening";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let argv = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/dbcounts/l0",
+        "-query",
+        "tests/db_search/taxfilter/q.fna",
+        "-task",
+        "blastn",
+        "-dbsize",
+        "100000",
+    ];
+    let formats = ["6 qseqid", "6", "7", "11", "0"].map(|outfmt| (outfmt, true));
+    let mut opened = 0;
+    let searched = searches(|| {
+        [opened, _] = openings(|| {
+            let called = super::support::search_owned(&argv, &formats, false, None, None);
+            assert_eq!(called.result, Ok(()));
+            let refused = called.refused.iter().map(Option::is_some);
+            assert!(refused.eq([false, false, false, true, false]));
+        });
+    });
+    assert_eq!((opened, searched), (1, 6));
+}
+
 /// The openings of the calls of `CALLS` of `program` against `db` (once and as a `-db` of two
 /// names) for the query file `query`'s two `lcl|dup2` (under `tests/db_search/q1c/`), the first
 /// as it is (one batch, one search) and as long as a batch of `program` (`GetQueryBatchSize`: two

@@ -2,7 +2,7 @@
 //! search of the same database object reads it as a fresh opening.
 //!
 //! A library call opens its database once and every search of the call (each format group,
-//! each archive's search alone, each batch of `api::run_batches`) reads that one object, as
+//! each format's run alone, each batch of `api::run_batches`) reads that one object, as
 //! NCBI's application opens one `CSeqDB` for its run and every query batch reads it.
 //!
 //! # Reuse proof

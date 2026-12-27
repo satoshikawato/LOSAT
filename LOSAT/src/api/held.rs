@@ -4,11 +4,12 @@
 //! A run (the command line's, or one library call: `api::run`, `api::run_collect`,
 //! `api::run_to_file`, `api::run_batches`) opens the database of `-db` once, at its first search,
 //! and each later search of the run reads that one object: the formats of another hit list
-//! (`api::run::search_groups`), an archive's search alone (`api::alone::rerun_archives`), a later
-//! format's search alone (`ReportOutputs::alone_stop_errors`), the formats searched apart
+//! (`api::run::search_groups`), an archive's search alone (`api::alone::rerun_archives`), the run
+//! alone of a format that the call's search cannot serve
+//! (`ReportOutputs::search_formats_alone`), the formats searched apart
 //! (`ReportOutputs::search_spans_apart`) and each query batch of `api::run_batches`. A run of
-//! LOSAT Web shares them in the same way over the searches of its format groups and its archive's
-//! search alone (`web_adapter::RunDatabases`). NCBI's application opens one `CSeqDB` and one
+//! LOSAT Web shares them in the same way over the searches of its format groups and its formats'
+//! runs alone (`web_adapter::RunDatabases`). NCBI's application opens one `CSeqDB` and one
 //! `CLocalDbAdapter` per run, which each query batch reads. The database of `-filtering_db` is not
 //! among them: each repeat search opens it and closes it again, as NCBI's
 //! (`blastn::blast_engine::repeat_search_hits`).

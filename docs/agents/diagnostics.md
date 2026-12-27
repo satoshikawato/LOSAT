@@ -8444,7 +8444,7 @@ Scheduling (each value computed by one thread with the original function; order 
   Exactness: a subject's computation depends on the subject and the chunk alone, not on the table's history, while
   no diagonal offset passes 2^30 (`x_subject_flow.rs` module comment, the bound the flow already requires).
 - BXLUTPOOL (graduated 2026-10-27, in the set from the pull request that added it, 2026-10-24; no variable; always
-  on; every word-size-3 table built in place, outside diagnostics mode, at every thread count; what the pool keeps is
+  on; every table of 2 or 3 letters built in place, outside diagnostics mode, at every thread count; what the pool keeps is
   `LOSAT_X_BXPOOLN1`'s, see its entry) (BLASTX, memory): the lookup tables
   are built with one set of neighbour lists shared by all threads (filled on first use as each thread's memo was,
   `tblastx/lookup/x_lut_direct.rs` `XSharedMemo`, the lists in `x_bx_pool.rs` `XSharedLists`), and on vectors kept between builds: a table's backbone, overflow

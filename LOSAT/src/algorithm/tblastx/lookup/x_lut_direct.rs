@@ -1,6 +1,6 @@
-//! The BLASTX protein lookup table filled in place, with the neighbour-word sets memoised per
-//! thread (LOSAT_X_BPLKPAHEAD: or kept by the blastp block search for its builds ahead,
-//! `XAaSpares`).
+//! The BLASTX protein lookup table filled in place, with the neighbour-word sets memoised: BLASTX's
+//! are shared by all threads (`x_bx_pool.rs` `XSharedLists`), the others' are per thread
+//! (LOSAT_X_BPLKPAHEAD: or kept by the blastp block search for its builds ahead, `XAaSpares`).
 //!
 //! NCBI builds the table in two steps: `s_AddNeighboringWords` appends, for every distinct
 //! query word in ascending backbone index, the word's query offsets to the chain of every
@@ -94,7 +94,9 @@ struct XSharedMemo {
     cells: usize,
 }
 
-// No NCBI counterpart: the shared neighbour lists of the last key built pooled.
+// No NCBI counterpart: the shared neighbour lists of the last key built pooled. One key: searches
+// side by side in one process with different matrices or thresholds replace each other's lists, and
+// a build then makes again those it needs (the lists in use live on in their `Arc`).
 static X_SHARED_MEMO: std::sync::Mutex<Option<std::sync::Arc<XSharedMemo>>> =
     std::sync::Mutex::new(None);
 
@@ -2349,6 +2351,10 @@ fn x_counted_sources(
     let (cells, starts, offsets) = (&mut temps.cells, &mut temps.starts, &mut temps.offsets);
     cells.clear();
     starts.clear();
+    // At most an entry a word and a cell, without the doubling of `push`.
+    let most = words.min(backbone_size);
+    cells.reserve_exact(most);
+    starts.reserve_exact(most + 1);
     let mut running = 0u32;
     for (idx, slot) in at.iter_mut().enumerate() {
         if *slot != 0 {

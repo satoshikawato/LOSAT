@@ -389,8 +389,8 @@ pub(crate) enum Lookup {
 }
 
 // No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_bx_pool.rs): the unit
-// of a dropped table ends with the table's vectors, which the pool keeps while another unit alive
-// can take them and frees otherwise (LOSAT_X_BXPOOLN1), where the table was built pooled (not in
+// of a dropped table ends with the table's vectors, which the pool keeps while another unit is
+// alive and frees otherwise (LOSAT_X_BXPOOLN1), where the table was built pooled (not in
 // diagnostics mode, whose reference builder makes the tables) and no panic unwinds (the unit ends
 // without them). A table not built pooled (the
 // table of 4-letter words, `x_pair_lut_wide.rs`) gives its mapped backbone and overflow to the

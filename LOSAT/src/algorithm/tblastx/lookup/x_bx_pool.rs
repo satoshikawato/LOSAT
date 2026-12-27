@@ -13,7 +13,7 @@
 //! zero-filled to the sizes of the new table as calloc gives them. The values written are those of
 //! `x_build_direct`; in diagnostics mode the reference builder runs, without the pool.
 //!
-//! What the pool keeps is worth its memory only while another unit can take it. A unit is counted
+//! What the pool keeps is worth its memory only while another unit is alive. A unit is counted
 //! from before its build until its table is dropped (`XBxUnit`, also when a panic unwinds), and one
 //! rule holds at every thread count: the kept sets of table vectors, and those of build temporaries,
 //! are at most the *other* units alive, and the sets over that are freed. A search on one thread has

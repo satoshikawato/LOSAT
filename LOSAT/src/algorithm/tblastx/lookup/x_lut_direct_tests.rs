@@ -1793,17 +1793,22 @@ fn shared_lists_keep_one_list_a_cell() {
         assert_eq!(make(7), &entries(7)[..]);
     }
     assert_eq!(made.load(std::sync::atomic::Ordering::Relaxed), 2);
+    // The addresses of the lists a thread is given: the same for every thread.
+    let given = || {
+        let list = |idx: usize| {
+            let list = make(idx);
+            assert_eq!(list, &entries(idx)[..]);
+            list.as_ptr() as usize
+        };
+        (0..39).map(list).collect::<Vec<_>>()
+    };
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                for idx in 0..39 {
-                    assert_eq!(make(idx), &entries(idx)[..]);
-                }
-            });
+        let threads = [(); 4].map(|()| scope.spawn(given));
+        for thread in threads {
+            assert_eq!(thread.join().unwrap(), given());
         }
     });
-    let at = |idx: usize| lists.get(idx).map(<[u16]>::as_ptr);
-    assert!((0..39).all(|idx| at(idx) == Some(make(idx).as_ptr())));
+    assert_eq!(given(), given());
     assert!(lists.get(39).is_none());
 }

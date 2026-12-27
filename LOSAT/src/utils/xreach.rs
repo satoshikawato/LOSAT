@@ -15,7 +15,7 @@
 //! where a side the expected file requires was not reached by any fixture.
 //!
 //! A decision point records nothing while its switch is off, and without the variable it costs
-//! one load of a cached flag. It sits where the choice is made (per search, batch, subject, unit
+//! one inline test of a byte (`STATE`). It sits where the choice is made (per search, batch, subject, unit
 //! or call), never inside a per-hit loop.
 
 use std::ffi::OsString;
@@ -34,6 +34,17 @@ const REF: u8 = 2;
 const SWITCHES: usize = STRICT_SET.len() + GRADUATED.len();
 
 static SIDES: [AtomicU8; SWITCHES] = [const { AtomicU8::new(0) }; SWITCHES];
+
+/// `STATE`: `LOSAT_X_REACH` names no directory.
+const OFF: u8 = 0;
+/// `STATE`: `LOSAT_X_REACH` names a directory.
+const ON: u8 = 1;
+/// `STATE`: `LOSAT_X_REACH` was not read yet.
+const UNREAD: u8 = 2;
+
+/// Whether this run records the sides, from the first `reading` on: what `mark` and `recording`
+/// test inline.
+static STATE: AtomicU8 = AtomicU8::new(UNREAD);
 
 /// No NCBI counterpart: the position of `name` in `STRICT_SET`, else `STRICT_SET.len()` plus its
 /// position in `GRADUATED`. Evaluated in a constant by `x_reach!`, so a name outside both lists
@@ -105,20 +116,40 @@ fn reach_directory(value: Option<OsString>) -> Result<Option<PathBuf>, OsString>
 /// tests that only choose a mark, so a run that records nothing pays one test there.
 #[inline]
 pub fn recording() -> bool {
-    directory().is_some()
+    STATE.load(Ordering::Relaxed) != OFF && reading()
+}
+
+/// No NCBI counterpart: `recording`, from the variable, kept in `STATE`. Out of line and cold: a
+/// run without the variable calls it until its first call has returned.
+#[cold]
+#[inline(never)]
+fn reading() -> bool {
+    let on = directory().is_some();
+    STATE.store(if on { ON } else { OFF }, Ordering::Relaxed);
+    on
 }
 
 /// No NCBI counterpart: records that the switch at `INDEX` took its own path (`own_path`) or
-/// the reference path. Called through `x_reach!`. Never inlined: a decision point keeps only the
-/// call, so the code around it compiles as it did without the mark. The index is a constant of
-/// the function, not an argument, so that its bounds check is made when it compiles: as an
-/// argument its check went only where the optimizer proved the range of every call's index,
+/// the reference path. Called through `x_reach!`. Inline, a decision point tests one byte; the
+/// marking is a cold call out of line, so that the code around the point compiles nearly as it did
+/// without the mark.
+#[doc(hidden)]
+#[inline(always)]
+pub fn mark<const INDEX: usize>(own_path: bool) {
+    if STATE.load(Ordering::Relaxed) != OFF {
+        mark_side::<INDEX>(own_path);
+    }
+}
+
+/// No NCBI counterpart: `mark` where the variable is set or was not read yet. The index is a
+/// constant of the function, not an argument, so that its bounds check is made when it compiles:
+/// as an argument its check went only where the optimizer proved the range of every call's index,
 /// which a change elsewhere in the program could undo (blastp's default path +6 instructions a
 /// call, +149,028 for 24,727 calls; line RG D1a-4, implA's callgrind).
-#[doc(hidden)]
+#[cold]
 #[inline(never)]
-pub fn mark<const INDEX: usize>(own_path: bool) {
-    if directory().is_some() {
+fn mark_side<const INDEX: usize>(own_path: bool) {
+    if reading() {
         SIDES[INDEX].fetch_or(if own_path { NEW } else { REF }, Ordering::Relaxed);
     }
 }

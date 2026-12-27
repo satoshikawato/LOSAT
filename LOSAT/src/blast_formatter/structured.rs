@@ -1298,6 +1298,7 @@ impl Document {
                     if let Some(at) = taken {
                         let entry = QueryEntry::new(subject_bioseqs[at], self.head.believe);
                         entries.push(entry.at_location(kept).kept());
+                        unshown.push(QueryEntry::new(bioseq, self.head.believe));
                         continue;
                     }
                     let (located, index) = match &mut obj1_entries {
@@ -1326,6 +1327,7 @@ impl Document {
                             .is_some_and(|loc| compare(loc, id) == Sic::Yes)
                     }) {
                         entries.push(located[at].kept());
+                        unshown.push(QueryEntry::new(bioseq, self.head.believe));
                         continue;
                     }
                 }

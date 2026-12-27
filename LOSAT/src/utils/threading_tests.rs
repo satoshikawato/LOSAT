@@ -44,6 +44,31 @@ fn caller_registration_is_cleared_after_panic() {
     assert_eq!(rayon::current_thread_index(), None);
 }
 
+// The log of the probe opens once, before a thread of the pool starts, and stays open: a thread
+// that starts while a search holds as many files as the process may open cannot open it.
+#[test]
+#[cfg(all(
+    feature = "blastx-worker-probe",
+    feature = "parallel",
+    target_os = "linux"
+))]
+fn the_log_of_the_probe_stays_open() {
+    // Without the variable the probe has no log.
+    let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
+        return;
+    };
+    with_search_pool(2, "test", |_| {
+        let log = std::fs::canonicalize(&log)?;
+        let open = std::fs::read_dir("/proc/self/fd")?
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|path| *path == log)
+            .count();
+        assert_eq!(open, 1, "{}", log.display());
+        Ok(())
+    })
+    .unwrap();
+}
+
 // The searches of a run share its pool: the same worker threads, no pool of their own; a
 // search of another size cannot start inside it, and after the run a search builds its pool.
 #[test]
@@ -246,6 +271,7 @@ fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
     {
         held.handle(Some(first.clone()))
             .run(|| {
+                search_pool_here(2);
                 rayon::broadcast(|context| {
                     if context.index() != 0 {
                         set_main_diag_failbit();
@@ -270,6 +296,40 @@ fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
         );
     }
     assert!(!second.failed());
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`, `MainDiag`).
+/// Calls of a held pool that do not search start no worker, and do not wait for one; the workers
+/// start at the first call that searches, on its stream, not on that of the call that built the
+/// pool. Red with a stream taken as the pool is built, or with a broadcast to waiting threads
+/// (which does not return).
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_held_pool_start_on_the_stream_of_the_call_that_searches() {
+    use crate::ncbi_exception::{main_diag_failbit, MainDiag};
+    let mut held = HeldPool::new(2, "test");
+    let first: std::sync::Arc<MainDiag> = Default::default();
+    first.fail();
+    for _ in 0..2 {
+        let read = held
+            .handle(Some(first.clone()))
+            .run(|| {
+                let run = run_pool().expect("the held pool");
+                // SAFETY: on the pool thread, inside its `with_run_pool`.
+                (main_diag_failbit(), unsafe { run.threads.all_run() })
+            })
+            .unwrap();
+        assert_eq!(read, (true, false), "the call's stream, no worker");
+    }
+    let second: std::sync::Arc<MainDiag> = Default::default();
+    let failed = held
+        .handle(Some(second))
+        .run(|| {
+            search_pool_here(2);
+            rayon::broadcast(|_| main_diag_failbit())
+        })
+        .unwrap();
+    assert_eq!(failed, [false, false], "the searching call's stream");
 }
 
 // No NCBI counterpart (scheduling only; `HeldPool`): the panic of a call's work comes back to its
@@ -332,7 +392,7 @@ fn a_pool_thread_without_its_pool_reads_each_calls_stream() {
     let sound: std::sync::Arc<MainDiag> = Default::default();
     let read = [&failed, &sound, &failed].map(|diag| {
         held.handle(Some(diag.clone()))
-            .run(|| (main_diag_failbit(), run_pool(too_many).is_some()))
+            .run(|| (main_diag_failbit(), run_pool().is_some()))
             .unwrap()
     });
     assert_eq!(read, [(true, false), (false, false), (true, false)]);

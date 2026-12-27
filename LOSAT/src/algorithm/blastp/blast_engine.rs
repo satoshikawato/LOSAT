@@ -5510,6 +5510,14 @@ fn open_search_database(
                 .rps_search
                 .as_deref()
                 .map_or_else(|| args.app.name(), |rps| rps.program());
+            // rpsblast's database (and deltablast's domain database, opened here too) is an RPS
+            // database; deltablast's `-db` has its domain database beside it.
+            let profiles = match resolved.rps_search.as_deref() {
+                Some(rps) if rps.domain_search => crate::seqdb::SearchProfiles::DomainDatabase,
+                Some(_) => crate::seqdb::SearchProfiles::Rps,
+                None if resolved.delta.is_some() => crate::seqdb::SearchProfiles::Domain,
+                None => crate::seqdb::SearchProfiles::None,
+            };
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-296
             // One opening per run (a library call: `held`), which every search of the run reads
@@ -5522,6 +5530,7 @@ fn open_search_database(
                 program,
                 list,
                 resolved.db_mask.as_ref(),
+                profiles,
                 &mut *outputs.diagnostics,
                 diagnostics_archive,
             )?
@@ -5850,12 +5859,6 @@ fn search_cli(
     let QueryRecords { records, end } = read_queries(&mut query_source);
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);
-    // The refusal of a PSSM file that LOSAT cannot write as NCBI does (one of the report
-    // streams, a named pipe) comes where the queries are read, after the prologs and before the
-    // first batch's request and reports: the names of `-save_each_pssm` count the queries
-    // (`check_psiblast_pssm_files`). (A query title with a byte that NCBI's stream replaces is
-    // written as NCBI writes it: `pssm::file_posts`.)
-    check_psiblast_pssm_files(&resolved, &records, &pssm_check_scope(&args))?;
     let reading = match end {
         QueryEnd::Input => QueryReading::End,
         QueryEnd::EofError => QueryReading::BlankLines,
@@ -5871,6 +5874,7 @@ fn search_cli(
         database.as_ref(),
         "",
         outputs,
+        &pssm_check_scope(&args),
     )
 }
 
@@ -5954,26 +5958,25 @@ pub fn run_local(
 /// psiblast `-in_pssm`: the search of the PSSM's query (the file read with the options,
 /// `check_options`), from where the entries would read their FASTA queries: the command line's
 /// (`search_cli`) and those of the records (`run_local_formats`, `search_database`, the library
-/// API's `Inputs::pssm`). A request whose PSSM file has members that the reader skipped, and the
-/// input PSSM's files that NCBI would write back in a way LOSAT does not (`-out_pssm`,
-/// `-out_ascii_pssm`, written in round 1, which a run stopped before its search never reaches),
-/// are refused here, once the database is opened (NCBI's error of a database it cannot open comes
-/// first) and before any output; so are LOSAT's limits on the PSSM's query annotations and archive
-/// members for the requested formats (`check_in_pssm_options`; unsupported `-outfmt` numbers are
-/// refused earlier by `PsiblastArgs::check_outfmt`) and the PSSM files of the rounds that LOSAT
-/// cannot write as NCBI does
-/// (`check_pssm_files`, checked as a FASTA query's).
+/// API's `Inputs::pssm`). LOSAT's refusals of the files and of the archive that NCBI writes for the
+/// PSSM come where NCBI writes them, after the formatter and the prologs, as those of a FASTA
+/// query's (`check_psiblast_pssm_files`, `check_in_pssm_options`, `search_after_formatter`): NCBI
+/// opens the database, makes its formatter (psiblast_app.cpp:482), writes its prolog (:506) and
+/// adds the query to its scope (:537) before it writes any of them (`DoIterations`, :548), and a
+/// run that ends there ends with NCBI's own error. (Unsupported `-outfmt` numbers are refused
+/// earlier, by `PsiblastArgs::check_outfmt`.)
 ///
-/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`); with
-/// `-parse_deflines` its ids join `scope`, the scope of the `-subject` records (`IdScope::
-/// add_record`: NCBI shows a subject with one of them as the query, which LOSAT refuses as for a
-/// FASTA query). Its messages are those of NCBI's object manager about the query's annotations
-/// (`PsiSearch::annot`), written after the prolog as a FASTA query's batch writes its reader's.
+/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`). Where NCBI
+/// adds it to its scope, with `-parse_deflines` its ids join `scope`, the scope of the `-subject`
+/// records: NCBI shows a subject with one of them as the query, which LOSAT refuses there
+/// (`PsiSearch::join_subject_scope`). Its messages are those of NCBI's object manager about the
+/// query's annotations (`PsiSearch::annot`), written after the prolog as a FASTA query's batch
+/// writes its reader's.
 /// The library's observer receives it (`FormatObserver::pssm_query`). One search, no query
 /// batches.
 #[allow(clippy::too_many_arguments)]
 fn search_pssm_query(
-    resolved: ResolvedBlastpArgs,
+    mut resolved: ResolvedBlastpArgs,
     psi: &std::sync::Arc<crate::algorithm::pssm_search::PsiSearch>,
     scope: Option<&crate::seqid::id_scope::IdScope>,
     subjects: &SubjectSet<'_>,
@@ -5982,110 +5985,68 @@ fn search_pssm_query(
     outputs: &mut ReportOutputs<'_>,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
 ) -> Result<()> {
-    let program = resolved.app.name();
-    // The PSSM files of round 1 (written back from the input PSSM, or the engine's), which a run
-    // that never reaches round 1 does not write (NCBI BLAST+ 2.17.0 leaves `-out_pssm` and
-    // `-out_ascii_pssm` alone when the object manager ends the run: line RG D3-1 fix 3 S1, fix 4;
-    // or when its stream throws in the search strategy's request: line WQA D48 probes u2.*).
-    // The query set-up's stop comes after round 1's files (`PssmQueryStop::after_round_files`),
-    // so their refusals apply to it too (`PsiSearch::writes_round_files`).
-    let searches = psi.searches(resolved.strategy.is_some(), database.is_some());
-    if psi.writes_round_files(resolved.strategy.is_some(), database.is_some()) {
-        if let Some(input) = resolved
-            .psi_rounds
-            .as_deref()
-            .and_then(|plan| plan.input.as_ref())
-        {
-            input.refuse_written_back()?;
-        }
-    }
-    let outfmts = outputs
-        .formats
-        .iter()
-        .map(|format| {
-            crate::blastinput::app::parse_formatting_string(format.outfmt)
-                .map(|choice| choice.number)
-        })
-        .collect::<Result<Vec<i32>>>()?;
-    // An XInclude format without a file name ends the run with NCBI's error where the formatter
-    // is made (below, psiblast_app.cpp:503), before the prolog and the search: LOSAT's refusals of
-    // the search's reports wait for it (`xinclude_error_comes`; NCBI 2.17.0, line RG F/d36 probe
-    // ps.pssm.o14: `Please provide a file name for outfmt 14.`).
-    if !xinclude_error_comes(xinclude) {
-        crate::algorithm::psiblast::in_pssm::check_in_pssm_options(
-            &resolved,
-            psi,
-            &mut outputs.formats,
-        )?;
-    }
-    // A call whose every format failed alone there (LOSAT Web's archive in a search of its own,
-    // docs/web/abi_v2.md §5 row 13) writes nothing more: it ends without searching, as the
-    // command line's run of that format alone ends at its refusal.
-    if !outputs.formats.is_empty()
-        && outputs
-            .formats
-            .iter()
-            .all(|format| format.refusal.refused())
-    {
-        return Ok(());
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-484 (the formatter's
     // `believe_query` is `-parse_deflines`, with `-in_pssm` too)
     // With `-parse_deflines` the reports believe the PSSM query's local Seq-id as they believe
     // a FASTA query's (NCBI BLAST+ 2.17.0: `Query= Query_1 <title>`, `qseqid` `Query_1`); its
-    // other ids they show without it (`PsiSearch::query_record`). The ids the reports show
-    // join the search's scope as a FASTA query's do: NCBI shows a subject or a database
-    // sequence with one of them as the PSSM's query (its title and letters), refused as for a
-    // FASTA query (`IdScope::add_record` of the `-subject` records that `-parse_deflines`
-    // reads; the database's, `query_batch::QueryScopes`).
-    let mut record = psi.query_record_in(resolved.parse_deflines, scope, program, searches)?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537 (cited at
-    // `PsiSearch::write_annot_posts`)
-    // The messages of NCBI's object manager about the query's annotations come after the
-    // prolog, where a FASTA query's batch has its reader's messages: they are the PSSM query's
-    // (`psiblast_stop_at_pssm_query` marks the stream they fail).
-    record.warnings = psi.annot.posts.text();
+    // other ids they show without it (`PsiSearch::query_record`).
+    let mut record = psi.query_record(resolved.parse_deflines);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
-    // With the archive as the first format (no prolog before them) each of these posts is saved
-    // as one message of its severity, as tblastn's (`PsiSearch::write_annot_posts`), where the
-    // diagnostics stream would save each of its lines as a warning: they are written here.
-    if let (Some(11), Some(handle)) = (outfmts.first(), resolved.archive.as_ref()) {
-        psi.annot
-            .posts
-            .write(&mut *outputs.diagnostics, Some(handle))?;
-        record.warnings.clear();
+    // The messages of NCBI's object manager about the query's annotations are the PSSM query's
+    // batch's (`psiblast_stop_at_pssm_query` marks the stream they fail). With the archive as the
+    // first format each of these posts is saved as one message of its severity, as tblastn's
+    // (`PsiSearch::write_annot_posts`), where the diagnostics stream would save each of its lines
+    // as a warning: they are written below.
+    let first = outputs
+        .formats
+        .first()
+        .map(|format| crate::blastinput::app::parse_formatting_string(format.outfmt))
+        .transpose()?;
+    let posts_archive = resolved
+        .archive
+        .clone()
+        .filter(|_| first.is_some_and(|choice| choice.number == 11));
+    if posts_archive.is_none() {
+        record.warnings = psi.annot.posts.text();
     }
     let records = vec![record];
-    // The PSSM files of `-in_pssm`'s rounds (item PS5b), checked as a FASTA query's are
-    // (`check_psiblast_pssm_files`), here before the formatter: not where NCBI's error of the
-    // format comes first (`xinclude_error_comes`).
-    if let Some(request) = resolved
-        .psi_rounds
-        .as_deref()
-        .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
-        .filter(|_| searches && !xinclude_error_comes(xinclude))
-    {
-        // The strategy's request before the PSSM file (`check_psiblast_pssm_files`).
-        crate::report::archive::strategy::check_report_stream(resolved.strategy.as_ref())?;
-        crate::algorithm::psiblast::pssm::check_pssm_files(
-            request,
-            records.len(),
-            resolved.app.ncbi_name(),
-        )?;
-    }
     if let Some(observer) = outputs.observer.as_deref_mut() {
         observer.pssm_query(&records[0]);
     }
-    search(
+    let subject_source = blastp_subject_source(subjects, database);
+    let formatter = make_formatter(&mut resolved, subjects, database, outputs, xinclude)?;
+    write_prolog(
+        &resolved,
+        subject_source,
+        subject_label,
+        database,
+        Some(&records),
+        outputs,
+    )?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537
+    // The query joins the scope: with the archive as the first format the object manager's messages
+    // (else they come with the batch's report, which a refused run does not reach), then LOSAT's
+    // refusal of a `-subject` record that the scope finds as the query (a database's sequences:
+    // `query_batch::QueryScopes`).
+    if let Some(handle) = &posts_archive {
+        psi.annot
+            .posts
+            .write(&mut *outputs.diagnostics, Some(handle))?;
+    }
+    if psi.searches(resolved.strategy.is_some(), database.is_some()) {
+        psi.join_subject_scope(&records[0], scope, resolved.app.name())?;
+    }
+    search_after_formatter(
         resolved,
+        formatter,
+        subject_source,
         &records,
         QueryReading::End,
         subjects,
         database,
         subject_label,
         outputs,
-        xinclude,
-        None,
+        &crate::algorithm::psiblast::pssm::PssmCheckScope::Call,
     )
 }
 
@@ -6097,27 +6058,54 @@ fn pssm_query(args: &BlastpArgs) -> bool {
         .is_some_and(|options| options.in_pssm.is_some() || options.in_msa.is_some())
 }
 
-/// Before the search of the FASTA queries `records`: the refusal of a PSSM file that LOSAT cannot
-/// write as NCBI does (one of the report streams, a named pipe) comes before the first query
-/// batch's request and reports, for the PSSM after the last round (`psi_pssm`) or those of the
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:340, 213-229, 248, 320 and
+// c++/src/app/blast/deltablast_app.cpp:293-297, 353 or 405
+/// Before the search of the first query batch: LOSAT's refusals of the PSSM files that it cannot
+/// write as NCBI does: the input PSSM of `-in_pssm` that NCBI would write back in a way LOSAT does
+/// not (`InPssmRounds::refuse_written_back`), and a name that is one of the report streams or a
+/// named pipe (`check_pssm_files`), of the PSSM after the last round (`psi_pssm`) or of those of the
 /// rounds (`PsiRoundPlan::file_request`). (A query title with a byte that NCBI's stream replaces is
-/// written as NCBI writes it, `pssm::file_posts`.) The command line's entry (`search_cli`) makes it
-/// where it has read the queries, after its formatter and its prologs (the names of
-/// `-save_each_pssm` count the queries), the records' entries (`run_local_formats`,
-/// `search_database`, through `search`) at the same point, after the formatter and the prologs,
-/// for records that the command line reads from a file that is not empty (no records: the file of
-/// `Query is Empty!`, before the queries are read). `scope` says which queries the check covers:
-/// the call's `records`, or the run's in the first of the library's query batches (none in the
-/// later ones). NCBI writes no PSSM file before `DoIterations`, after its formatter
-/// (psiblast_app.cpp:503 before :517): a run that ends at the formatter (`make_formatter`: the
-/// XInclude error of a format without a file name, the errors of the database's masks and names,
-/// the refusals there) ends there, so nothing is refused.
+/// written as NCBI writes it, `pssm::file_posts`.)
+///
+/// One place for every run (the command line's, the records' and a PSSM query's): NCBI writes no
+/// PSSM file before the request of its first batch (`SaveSearchStrategy`, whose own refusal
+/// `check_first_request_stream` makes just before), so a run that ends earlier ends with NCBI's
+/// error: at the formatter (`make_formatter`), at the prolog, at the read of its first batch, at
+/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search, or, asked only
+/// where a file is refused, `first_batch_fails_set_up`), or in deltablast's domain stage, before its
+/// call of this check (`psi_round::search_delta_batch`). A PSSM query's run writes its input PSSM's
+/// files before the query's set-up, so that a set-up that fails for the subjects comes after them
+/// (NCBI 2.17.0 probes `in.*` of line WQA-LOG D35-E1-INPSSM), and none where the object manager or
+/// the request ends it (`PsiSearch::writes_round_files`). `scope` says how many queries the names of
+/// `-save_each_pssm` count: the call's `records`, or the run's in the first of the library's query
+/// batches (none in the later ones, whose first batch made the check). `subjects` are the database,
+/// or the records of `-subject` as searched.
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
-    records: &[FastaRecord],
+    (records, searched_queries): (&[FastaRecord], &[FastaRecord]),
+    batches: &crate::blastinput::query_batch::QueryBatches,
+    subjects: (Option<&database::BlastpDatabase>, &[FastaRecord]),
     scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
+    // The first query of a FASTA run's first batch, `None` for a PSSM's.
+    let first_query = match resolved.psi_search.as_deref() {
+        Some(psi) if psi.writes_round_files(resolved.strategy.is_some(), subjects.0.is_some()) => {
+            None
+        }
+        Some(_) => return Ok(()),
+        None => match batches.starts.first() {
+            Some(&(_, first)) => Some(&searched_queries[first]),
+            None => return Ok(()),
+        },
+    };
+    if let Some(input) = resolved
+        .psi_rounds
+        .as_deref()
+        .and_then(|plan| plan.input.as_ref())
+    {
+        input.refuse_written_back()?;
+    }
     let queries = match scope {
         PssmCheckScope::Call => records.len(),
         PssmCheckScope::Run { queries } => *queries,
@@ -6129,26 +6117,54 @@ fn check_psiblast_pssm_files(
             .as_deref()
             .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
     }) {
-        // NCBI writes the strategy's request (`SaveSearchStrategy`, psiblast_app.cpp:340) before
-        // the PSSM file (`SavePssmToFile`, :385): LOSAT's refusal of the strategy file comes first.
-        crate::report::archive::strategy::check_report_stream(resolved.strategy.as_ref())?;
-        crate::algorithm::psiblast::pssm::check_pssm_files(
+        let checked = crate::algorithm::psiblast::pssm::check_pssm_files(
             request,
             queries,
             resolved.app.ncbi_name(),
-        )?;
+        );
+        if checked.is_err()
+            && first_query.is_some_and(|query| first_batch_fails_set_up(resolved, query, subjects))
+        {
+            return Ok(());
+        }
+        checked?;
     }
     Ok(())
 }
 
-/// Whether the run ends with NCBI's error of the XInclude format `xinclude` (13 or 14 without a file
-/// name, which `make_formatter` gives where NCBI makes its formatter, `xinclude_check`): LOSAT's
-/// refusals of what NCBI writes only after that point and that a PSSM query's search makes before
-/// it (`search_pssm_query`: `-in_pssm`'s PSSM files and options) wait for it. The command line
-/// hands over its choice whenever it writes to standard output, the records' entries their first
-/// format without a file (`xinclude_format`).
-fn xinclude_error_comes(xinclude: Option<&crate::blastinput::app::FormatChoice>) -> bool {
-    xinclude.is_some_and(|choice| crate::blastinput::app::xinclude_check(choice).is_err())
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229, 246-258, 320
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
+/// Whether NCBI writes no PSSM file in a FASTA run of psiblast or deltablast for what its first
+/// batch meets before its search, in the run's order: with `-phi_pattern` the error of the second
+/// `SetOptions` (`PhiRounds::later`, `psi_round::phi_second_set_options`), then as
+/// `split_steps::first_batch_setup` that of the pattern or of the first query `query` (as searched,
+/// `phi_hooks::first_batch`; a batch that is not searched ends with a report without hits), then
+/// the subjects' (`split_steps::subjects_fail_set_up`; NCBI 2.17.0 probes `ps.short`, `ps.al`,
+/// `dl.short` and `dl.al` of line WQA-LOG D35-E1-READERR: exit 3, no PSSM file). LOSAT's own
+/// refusal of a pattern is not such an end: that of the file comes first.
+#[cold]
+#[inline(never)]
+fn first_batch_fails_set_up(
+    resolved: &ResolvedBlastpArgs,
+    query: &FastaRecord,
+    (database, subject_records): (Option<&database::BlastpDatabase>, &[FastaRecord]),
+) -> bool {
+    if resolved.phi.is_some() {
+        let rounds = resolved.phi_rounds.as_deref();
+        if rounds.is_some_and(|rounds| rounds.later.is_err()) {
+            return true;
+        }
+        let frames = blastp_query_frames(resolved, std::slice::from_ref(query));
+        match phi_hooks::first_batch(resolved, &frames) {
+            Ok(phi_hooks::PhiBatchStart::Searched) => {}
+            // No batch searched, no alignments: NCBI writes no PSSM file.
+            Ok(phi_hooks::PhiBatchStart::Error(_) | phi_hooks::PhiBatchStart::NotSearched) => {
+                return true;
+            }
+            Err(_) => return false,
+        }
+    }
+    split_steps::subjects_fail_set_up(resolved, database, subject_records)
 }
 
 /// The queries that the call's checks of its PSSM files cover (`PsiblastArgs::pssm_check`).
@@ -6210,6 +6226,7 @@ fn run_local_formats(
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
     subject_taxonomy(&args, &mut resolved, args.taxdb_setting.as_ref(), outputs);
     let xinclude = xinclude_format(&args, outputs)?;
+    // The queries that the check of the run's PSSM files counts (`check_psiblast_pssm_files`).
     let scope = pssm_check_scope(&args);
     let args = resolved;
     if args.app == BlastpApp::Psiblast {
@@ -6231,10 +6248,6 @@ fn run_local_formats(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
-    // the command line checks those of a query file that is not empty (no records: `Query is
-    // Empty!`).
-    let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         args,
         query_records,
@@ -6244,7 +6257,7 @@ fn run_local_formats(
         subject_label,
         outputs,
         xinclude.as_ref(),
-        pssm_files,
+        &scope,
     )
 }
 
@@ -6462,11 +6475,8 @@ fn search_opened_database(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
-    // the command line checks those of a query file that is not empty (no records: `Query is
-    // Empty!`).
+    // The queries that the check of the run's PSSM files counts (`check_psiblast_pssm_files`).
     let scope = pssm_check_scope(args);
-    let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         resolved,
         query_records,
@@ -6476,7 +6486,7 @@ fn search_opened_database(
         "",
         outputs,
         xinclude.as_ref(),
-        pssm_files,
+        &scope,
     )
 }
 
@@ -7013,19 +7023,21 @@ fn psiblast_stop_at_invalid_query(
     // be opened stops the first batch when its query and `kbp_psi` are valid (the first read of the
     // preliminary search; volumes in the order NCBI reads them).
     // deltablast's first batch stops at its domain search before (`delta_hooks`) where its query's
-    // context is not valid. PHI-BLAST's first batch reads where the pattern and its table let it
-    // (`phi_hooks::first_batch`). A batch that fails before the read is the search's call to report
-    // (`split_steps::first_batch_setup`).
+    // context is not valid. PHI-BLAST's first batch reads where the second `SetOptions`
+    // (`PhiRounds::later`), the pattern and its table let it (`phi_hooks::first_batch`). A batch
+    // that fails before the read is the search's call to report (`split_steps::first_batch_setup`).
     let mut read_stop = match (&read_failure, contexts.first()) {
         (Some(failure), Some(context)) => {
             let precedes = failure.precedes_setup_checks();
             let searched = if args.phi.is_some() {
                 let batch = batches.searched_span(batches.starts[0].1);
                 let frames = blastp_query_frames(args, &searched_queries[batch]);
-                matches!(
-                    phi_hooks::first_batch(args, &frames),
-                    Ok(phi_hooks::PhiBatchStart::Searched)
-                )
+                let rounds = args.phi_rounds.as_deref();
+                rounds.is_none_or(|rounds| rounds.later.is_ok())
+                    && matches!(
+                        phi_hooks::first_batch(args, &frames),
+                        Ok(phi_hooks::PhiBatchStart::Searched)
+                    )
             } else if precedes {
                 (args.psi_search.is_none() && args.delta.is_none()) || context.is_valid
             } else {
@@ -7890,12 +7902,12 @@ fn blastp_query_scopes(
 }
 
 /// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
-/// `search_database`) and of a PSSM's query (`search_pssm_query`), read before, after NCBI's
-/// processing of the options and the reading of the subjects: `Query is Empty!` for records
-/// without a query, the formatter (`make_formatter`), the prologs (`write_prolog`), the check of
-/// the PSSM files of FASTA query records (`pssm_files`, `check_psiblast_pssm_files`), then the
-/// search (`search_after_formatter`): the command line's order, which makes its formatter and
-/// writes its prologs before it reads its queries (`search_cli`).
+/// `search_database`), read before, after NCBI's processing of the options and the reading of the
+/// subjects: `Query is Empty!` for records without a query, the formatter (`make_formatter`), the
+/// prologs (`write_prolog`), then the search (`search_after_formatter`; `pssm_scope`: the queries
+/// that its check of the PSSM files counts): the command line's order, which makes its formatter
+/// and writes its prologs before it reads its queries (`search_cli`), and a PSSM query's
+/// (`search_pssm_query`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: ResolvedBlastpArgs,
@@ -7906,7 +7918,7 @@ fn search(
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
-    pssm_files: Option<&crate::algorithm::psiblast::pssm::PssmCheckScope>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     let subject_source = blastp_subject_source(subjects, database);
     // NCBI reads the subjects before the queries (`run`); the records are those of NCBI's
@@ -7930,13 +7942,6 @@ fn search(
         Some(query_records),
         outputs,
     )?;
-    // The PSSM files of the records' FASTA queries are checked where the command line checks
-    // them, after the prologs and before the first query batch's request and reports
-    // (`check_psiblast_pssm_files`): one order of the refusals for the command line and the
-    // library.
-    if let Some(scope) = pssm_files {
-        check_psiblast_pssm_files(&args, query_records, scope)?;
-    }
     search_after_formatter(
         args,
         formatter,
@@ -7947,6 +7952,7 @@ fn search(
         database,
         subject_label,
         outputs,
+        pssm_scope,
     )
 }
 
@@ -8138,6 +8144,7 @@ fn search_after_formatter(
     database: Option<&database::BlastpDatabase>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     let Formatter { batch_size } = formatter;
     // The query range applies to every query record as NCBI's batch reader reads it
@@ -8249,6 +8256,17 @@ fn search_after_formatter(
     // LOSAT's refusal of a strategy file on a report stream comes where NCBI writes its first
     // request (`first_request_end`).
     check_first_request_stream(&args, &batches, subject_source, subject_label, outputs)?;
+    // Those of the PSSM files come after it, before the batch is searched; deltablast's after its
+    // domain stage, where its round 1 starts (`psi_round::search_delta_batch`).
+    if args.delta.is_none() {
+        check_psiblast_pssm_files(
+            &args,
+            (query_records, &searched_queries),
+            &batches,
+            (database, &subjects.records),
+            pssm_scope,
+        )?;
+    }
     // LOSAT's limits come where NCBI starts the search, after its checks: a run that stops at its
     // first batch (`batches.starts` empty: a reader's error, NCBI's check of a PSSM, the object
     // manager's stop as a PSSM's query joins the scope) never searches, and gives NCBI's error
@@ -8260,6 +8278,15 @@ fn search_after_formatter(
     if !batches.starts.is_empty() && args.delta.is_none() {
         validate_requested_blastp_support(&args)?;
         check_identity_compressed_lookup_of(&args)?;
+        // psiblast `-in_pssm`: the archive's report of the PSSM (`WriteArchive`,
+        // psiblast_app.cpp:275, after the round's search).
+        if let Some(psi) = args.psi_search.as_ref() {
+            crate::algorithm::psiblast::in_pssm::check_in_pssm_options(
+                &args,
+                psi,
+                &mut outputs.formats,
+            )?;
+        }
         // psiblast's XML2 and JSON reports against a database are held, and those of FASTA
         // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
         if args.app == BlastpApp::Psiblast {
@@ -8285,6 +8312,7 @@ fn search_after_formatter(
             subject_source,
             subject_label,
             outputs,
+            pssm_scope,
         );
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:294-295

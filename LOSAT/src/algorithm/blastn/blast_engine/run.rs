@@ -7871,23 +7871,13 @@ pub(crate) fn repeat_search_hits(
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
     // opens the database (`common::database::restrict_database`). A held database passed them
     // where it was opened (the counts are the alias files', the same at each opening); else the
-    // search takes the opening that passed (`HeldBlastn::hand_opening`).
+    // search takes the opening that passed (the one made before the threads started,
+    // `RepeatFilter::open_before_threads`, its error too, or one made here).
     if !held.holds_database() {
-        let database_name = crate::utils::os_bytes::os_str_bytes(filter.database());
-        let opened = crate::algorithm::common::database::open_search_database(
-            &database_name,
-            crate::seqdb::SeqType::Nucleotide,
-            filter.settings(),
-        );
-        let failed = match opened {
+        let failed = match filter.opening(&mut held) {
             Ok(database) => match database.check_alias_values() {
                 Ok(()) => {
-                    // The search asks for the name as its `-db` value is read
-                    // (`BlastnArgs::database_name`).
-                    held.hand_opening(
-                        crate::seqdb::db_argument_name_bytes(&database_name),
-                        Ok(database),
-                    );
+                    filter.hand_opening(&mut held, Ok(database));
                     None
                 }
                 Err(error) => Some(error),
@@ -8368,6 +8358,18 @@ fn search_after_formatter(
     } else {
         args.num_threads
     };
+    // The database of `-filtering_db` opens here, where the threads of the search are about to
+    // start, and the table holds its files and those of the search's own database, which are open
+    // together (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A
+    // run without a search (no prolog, below) opens none.
+    if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
+        filter.open_before_threads(match subjects {
+            Subjects::Database(database) => Some((&database.db, mask)),
+            Subjects::Records(_) => None,
+        });
+    }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
         Some(prolog) => run_in_pool(
             args,
@@ -10485,7 +10487,7 @@ fn run_in_pool(
     let parsed_shown = if args.hits_only {
         crate::algorithm::common::database::ParsedShown::default()
     } else {
-        database::parsed_shown(&output_formats)
+        database::parsed_shown(&output_formats, args.formatting.report_sort())
     };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).

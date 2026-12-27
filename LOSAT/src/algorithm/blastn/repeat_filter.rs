@@ -15,6 +15,7 @@
 use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 
+use crate::algorithm::common::database::OpenedDatabase;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::record::FastaRecord;
 use crate::report::PairwiseHit;
@@ -161,6 +162,70 @@ impl RepeatFilter {
         self.held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    // No NCBI counterpart: NCBI opens the database at each repeat search, the first in the set-up
+    // of the first query batch; that search drops what its opening writes and posts its error for
+    // each query (`blast_engine::repeat_search_hits`), so an opening made before and held for it
+    // changes no message.
+    /// Opens the database where the search whose queries it masks is about to start its threads
+    /// (`blast_engine::search_after_formatter`: after NCBI's check of the XInclude formats, so that
+    /// a search that ends there reads no file of it, line D35-E1), hands the opening, its error too,
+    /// to the first repeat search (`HeldDatabase::hand_opening`), and makes the room for the files
+    /// that the search opens whatever its hits while its threads run (`SeqDb::on_demand_files`):
+    /// the sum of the files of two databases, as this one stays open for the run's later repeat
+    /// searches while the search's scan opens its own database's.
+    /// - The search's own database `beside` (with the algorithm of its mask; `None` for a search of
+    ///   `-subject`): its files not open yet.
+    /// - This database: each volume's header file, which the check of the first headers where the
+    ///   repeat search makes its formatter reads (`BlastnDatabase::read_at_formatter`), and its
+    ///   sequence file, which the repeat search's scan reads (it applies no list; it looks up no
+    ///   Seq-id and no taxonomy name).
+    ///
+    /// A database that does not open keeps its error for the first repeat search and makes no room
+    /// of its own. Nothing where a repeat search of the run holds the database already (a later
+    /// search of a library call): the room was made before that search.
+    pub(crate) fn open_before_threads(
+        &self,
+        beside: Option<(&crate::seqdb::SeqDb, Option<crate::seqdb::MaskChoice<'_>>)>,
+    ) {
+        let mut held = self.held();
+        if held.holds_database() {
+            return;
+        }
+        let opened = self.opening(&mut held);
+        if cfg!(unix) {
+            let none = crate::seqdb::SearchProfiles::None;
+            let own = beside.map_or(0, |(database, mask)| database.on_demand_files(mask, none));
+            let repeats = opened
+                .as_ref()
+                .map_or(0, |database| database.on_demand_files(None, none));
+            crate::seqdb::file::reserve_descriptors(own.saturating_add(repeats));
+        }
+        self.hand_opening(&mut held, opened);
+    }
+
+    /// An opening of the database for the next repeat search: the one that waits for it in `held`
+    /// (`open_before_threads`), its error too, else a new one.
+    pub(crate) fn opening(&self, held: &mut super::blast_engine::HeldBlastn) -> OpenedDatabase {
+        held.take_opening().unwrap_or_else(|| {
+            crate::algorithm::common::database::open_search_database(
+                &crate::utils::os_bytes::os_str_bytes(&self.database),
+                crate::seqdb::SeqType::Nucleotide,
+                &self.settings,
+            )
+        })
+    }
+
+    /// Hands `opened` to the next repeat search in `held`, by the name that the search asks for,
+    /// as its `-db` value is read (`BlastnArgs::database_name`).
+    pub(crate) fn hand_opening(
+        &self,
+        held: &mut super::blast_engine::HeldBlastn,
+        opened: OpenedDatabase,
+    ) {
+        let name = crate::utils::os_bytes::os_str_bytes(&self.database);
+        held.hand_opening(crate::seqdb::db_argument_name_bytes(&name), opened);
     }
 
     /// The settings that look the database up.

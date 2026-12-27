@@ -129,6 +129,10 @@ pub fn validate_threads(requested: usize) -> Result<()> {
 // `main_loop` runs start_handler inside the worker loop; WorkerThread::drop clears its TLS
 // registration on return.
 // Unlike use_current_thread(), running that loop does not leak caller state.
+/// Runs `work`, one search of `requested` threads, on a pool of that many threads (the caller and
+/// `requested - 1` others), or on the caller alone for one thread. Inside a run
+/// (`with_run_pool`) the search first starts the threads of the run's pool, where they have not
+/// started yet, and with the run's thread count searches on that pool.
 pub fn with_search_pool<F, R>(requested: usize, program: &str, work: F) -> Result<R>
 where
     F: FnOnce(&SearchPool<'_>) -> Result<R> + Send,
@@ -136,100 +140,26 @@ where
 {
     validate_threads(requested)?;
     #[cfg(feature = "parallel")]
-    if requested > 1 {
-        // The run's pool was reported once, when the run built it.
-        if let Some(pool) = run_pool(requested) {
+    if let Some(run) = run_pool() {
+        // The threads of the run's pool start here, at the run's first search, after that
+        // search's preparation of its database (`restrict_database`), as those of a search's own
+        // pool start after it. A search of one thread starts them too: it runs on the run's slot
+        // zero, where the steps that ask the current pool for its threads find the run's.
+        // SAFETY: `run_pool` returns the run of this thread only while its `work` runs (`RunPool`).
+        unsafe { run.threads.start(program, run.size) }?;
+        if requested == run.size {
+            // The run's pool was reported once, when the run built it.
             return work(&SearchPool {
                 requested: &requested,
-                pool: Some(pool),
+                // SAFETY: as above; the search returns within the run's `work`.
+                pool: Some(unsafe { &*run.pool }),
                 x_ext: None,
             });
         }
-        ensure!(
-            rayon::current_thread_index().is_none(),
-            "cannot start a search from an already registered Rayon worker"
-        );
-        let pool_slot = std::cell::RefCell::new(None::<rayon::ThreadPool>);
-        let result_slot = std::cell::RefCell::new(None);
-        let mut work = Some(work);
-        let mut body = || {
-            let pool = pool_slot
-                .borrow_mut()
-                .take()
-                .expect("constructed search pool");
-            // Catch before Rayon's start_handler catch boundary, which otherwise
-            // aborts. Drop the pool even after an error/panic to release workers.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                ensure!(
-                    pool.current_num_threads() == requested,
-                    "search pool size mismatch"
-                );
-                #[cfg(test)]
-                POOLS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                report_pool(program, requested, pool.current_num_threads());
-                let search = SearchPool {
-                    requested: &requested,
-                    pool: Some(&pool),
-                    x_ext: None,
-                };
-                search.install(|| work.take().expect("one search per pool")(&search))
-            }));
-            *result_slot.borrow_mut() = Some(result);
-            drop(pool);
-        };
-        // SAFETY: only captured slot zero invokes this callback, synchronously
-        // on this caller below. body lives until its loop and all scoped children
-        // have returned; failed construction never starts slot zero.
-        let callback = unsafe { CallerCallback::new(&mut body) };
-        // The workers run for the caller's run: they post to its diagnostic stream
-        // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
-        let diag = crate::ncbi_exception::MainDiag::current();
-        std::thread::scope(|scope| -> Result<()> {
-            let mut caller = None;
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(requested)
-                .start_handler(move |index| {
-                    #[cfg(feature = "blastx-worker-probe")]
-                    probe_lifecycle("started", index);
-                    if index == 0 {
-                        // SAFETY: slot zero is run only by the owning caller.
-                        unsafe { callback.call() };
-                    } else {
-                        crate::ncbi_exception::MainDiag::adopt(diag.clone());
-                    }
-                })
-                .exit_handler(|_index| {
-                    #[cfg(feature = "blastx-worker-probe")]
-                    probe_lifecycle("exited", _index);
-                })
-                .spawn_handler(|thread| {
-                    #[cfg(feature = "blastx-worker-probe")]
-                    probe_lifecycle("spawn_attempt", thread.index());
-                    if thread.index() == 0 {
-                        caller = Some(thread);
-                    } else {
-                        std::thread::Builder::new().spawn_scoped(scope, || thread.run())?;
-                    }
-                    Ok(())
-                })
-                .build()
-                .with_context(|| {
-                    format!("failed to build {program} pool with {requested} threads; a thread count that the system cannot start is not supported by LOSAT")
-                })?;
-            *pool_slot.borrow_mut() = Some(pool);
-            caller.expect("caller owns pool slot zero").run();
-            Ok(())
-        })?;
-        #[cfg(feature = "blastx-worker-probe")]
-        for index in 0..requested {
-            probe_lifecycle("joined", index);
-        }
-        // The caller loop cleared its TLS and scope joined all children before
-        // returning or resuming the original user panic.
-        return match result_slot.into_inner().expect("caller completed search") {
-            Ok(result) => result,
-            Err(panic) => std::panic::resume_unwind(panic),
-        };
+    }
+    #[cfg(feature = "parallel")]
+    if requested > 1 {
+        return pooled(requested, program, Start::Now, |search, _| work(search));
     }
     report_pool(program, requested, 0);
     work(&SearchPool {
@@ -239,6 +169,279 @@ where
         x_ext: None,
     })
 }
+
+/// When the threads of a pool other than its caller (slot zero) start.
+#[cfg(feature = "parallel")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// When the pool is built, before its work (a search's own pool).
+    Now,
+    /// At the first search of its work (`with_search_pool`; a run's pool).
+    AtFirstSearch,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
+/// Builds a pool of `requested` threads whose slot zero is the caller and runs `work` there, with
+/// the start of the other threads (`ThreadStart`), which `start` says when to call. Rayon-core
+/// 1.13.0 builds the registry without waiting for its threads (registry.rs:239-327; only the
+/// global pool waits, lib.rs:279) and wakes only threads that sleep in it (sleep/mod.rs:242-272),
+/// so until they start, the pool's work runs on the caller: `join`, `scope` and parallel
+/// iterators take their jobs back there. A `broadcast` would wait for them: outside a search only
+/// `serve` makes one, once they all run (`ThreadStart::all_run`).
+#[cfg(feature = "parallel")]
+fn pooled<F, R>(requested: usize, program: &str, start: Start, work: F) -> Result<R>
+where
+    F: FnOnce(&SearchPool<'_>, ThreadStart) -> Result<R> + Send,
+    R: Send,
+{
+    ensure!(
+        rayon::current_thread_index().is_none(),
+        "cannot start a search from an already registered Rayon worker"
+    );
+    let pool_slot = std::cell::RefCell::new(None::<rayon::ThreadPool>);
+    let start_slot = std::cell::Cell::new(None::<ThreadStart>);
+    let result_slot = std::cell::RefCell::new(None);
+    let mut work = Some(work);
+    let mut body = || {
+        let pool = pool_slot
+            .borrow_mut()
+            .take()
+            .expect("constructed search pool");
+        let threads = start_slot.get().expect("the start of the pool's threads");
+        // Catch before Rayon's start_handler catch boundary, which otherwise
+        // aborts. Drop the pool even after an error/panic to release workers.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ensure!(
+                pool.current_num_threads() == requested,
+                "search pool size mismatch"
+            );
+            #[cfg(test)]
+            POOLS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            report_pool(program, requested, pool.current_num_threads());
+            let search = SearchPool {
+                requested: &requested,
+                pool: Some(&pool),
+                x_ext: None,
+            };
+            search.install(|| work.take().expect("one search per pool")(&search, threads))
+        }));
+        *result_slot.borrow_mut() = Some(result);
+        drop(pool);
+    };
+    // SAFETY: only captured slot zero invokes this callback, synchronously
+    // on this caller below. body lives until its loop and all scoped children
+    // have returned; failed construction never starts slot zero.
+    let callback = unsafe { CallerCallback::new(&mut body) };
+    std::thread::scope(|scope| -> Result<()> {
+        let mut caller = None;
+        let waiting = Waiting::default();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(requested)
+            .start_handler(move |index| {
+                #[cfg(feature = "blastx-worker-probe")]
+                probe_lifecycle("started", index);
+                if index == 0 {
+                    // SAFETY: slot zero is run only by the owning caller.
+                    unsafe { callback.call() };
+                }
+            })
+            .exit_handler(|_index| {
+                #[cfg(feature = "blastx-worker-probe")]
+                probe_lifecycle("exited", _index);
+            })
+            .spawn_handler(|thread| {
+                if thread.index() == 0 {
+                    #[cfg(feature = "blastx-worker-probe")]
+                    probe_lifecycle("spawn_attempt", 0);
+                    caller = Some(thread);
+                } else {
+                    waiting.threads.borrow_mut().push(thread);
+                }
+                Ok(())
+            })
+            .build()
+            .with_context(|| unbuilt(program, requested))?;
+        let start_threads = || start_waiting(scope, &waiting);
+        // SAFETY: `start_threads` and `waiting` live until this closure returns, after slot zero's loop, in
+        // which every use of `threads` is made (`with_run_pool` keeps it only while its `work`
+        // runs).
+        let threads = unsafe { ThreadStart::new(&start_threads, &waiting) };
+        if start == Start::Now {
+            // SAFETY: as above, on this thread.
+            if let Err(error) = unsafe { threads.start(program, requested) } {
+                // The pool's end ends the threads that started, which the scope then joins.
+                drop(pool);
+                return Err(error);
+            }
+        }
+        *pool_slot.borrow_mut() = Some(pool);
+        start_slot.set(Some(threads));
+        caller.expect("caller owns pool slot zero").run();
+        Ok(())
+    })?;
+    #[cfg(feature = "blastx-worker-probe")]
+    for index in 0..requested {
+        probe_lifecycle("joined", index);
+    }
+    // The caller loop cleared its TLS and scope joined all children before
+    // returning or resuming the original user panic.
+    match result_slot.into_inner().expect("caller completed search") {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// The error of a pool whose threads the system does not build or start.
+#[cfg(feature = "parallel")]
+fn unbuilt(program: &str, requested: usize) -> String {
+    format!("failed to build {program} pool with {requested} threads; a thread count that the system cannot start is not supported by LOSAT")
+}
+
+/// The threads of a pool other than its caller, until they start (`start_waiting`).
+#[cfg(feature = "parallel")]
+#[derive(Default)]
+struct Waiting {
+    threads: std::cell::RefCell<Vec<rayon::ThreadBuilder>>,
+    /// The error of the one that did not start.
+    unstarted: std::cell::RefCell<Option<(std::io::ErrorKind, String)>>,
+}
+
+/// Starts the threads of a pool that wait (`waiting`), in the scope that joins them, once: where
+/// one of them does not start, this and every later call fail with its error (`unstarted`), and
+/// those after it do not start. The workers run for the caller's run: each takes, as it starts,
+/// the diagnostic stream that the caller has now (`ncbi_exception::MainDiag`; a library call's
+/// own, or the command line's), which for a held pool need not be the one that the caller had when
+/// the pool was built (`HeldPool`).
+#[cfg(feature = "parallel")]
+fn start_waiting<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    waiting: &Waiting,
+) -> std::io::Result<()> {
+    if let Some((kind, text)) = &*waiting.unstarted.borrow() {
+        return Err(std::io::Error::new(*kind, text.clone()));
+    }
+    let threads = std::mem::take(&mut *waiting.threads.borrow_mut());
+    #[cfg(all(test, target_os = "linux"))]
+    if !threads.is_empty() {
+        note_thread_start();
+    }
+    for thread in threads {
+        #[cfg(feature = "blastx-worker-probe")]
+        probe_lifecycle("spawn_attempt", thread.index());
+        let diag = crate::ncbi_exception::MainDiag::current();
+        let started = std::thread::Builder::new().spawn_scoped(scope, move || {
+            crate::ncbi_exception::MainDiag::adopt(diag);
+            thread.run()
+        });
+        if let Err(error) = started {
+            *waiting.unstarted.borrow_mut() = Some((error.kind(), error.to_string()));
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// The error of a thread that did not start, shown as the system's (`Display` and `source`), as
+/// Rayon shows the error of a thread that its build does not start (`ThreadPoolBuildError`,
+/// rayon-core 1.13.0 lib.rs:769-779), so that the error reads as it did when the threads started
+/// with the pool.
+#[cfg(feature = "parallel")]
+#[derive(Debug)]
+struct Unstarted(std::io::Error);
+
+#[cfg(feature = "parallel")]
+impl std::fmt::Display for Unstarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+#[cfg(feature = "parallel")]
+impl std::error::Error for Unstarted {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// The start of a pool's threads other than its caller (`start_waiting` of `pooled`) and those
+/// that wait for it, with their lifetimes erased, as `CallerCallback` erases slot zero's.
+#[cfg(feature = "parallel")]
+#[derive(Clone, Copy)]
+struct ThreadStart {
+    data: *const (),
+    invoke: unsafe fn(*const ()) -> std::io::Result<()>,
+    waiting: *const Waiting,
+}
+
+// SAFETY: only the caller that runs the pool's slot zero calls it (`pooled`, and the searches of
+// a run through this thread's `RUN_POOL`); the closure that `SearchPool::install` needs to be
+// `Send` carries it only on that thread.
+#[cfg(feature = "parallel")]
+unsafe impl Send for ThreadStart {}
+// SAFETY: as for `Send`: no other thread calls it.
+#[cfg(feature = "parallel")]
+unsafe impl Sync for ThreadStart {}
+
+#[cfg(feature = "parallel")]
+impl ThreadStart {
+    // SAFETY: `start` and `waiting` must stay live while the value, or a copy of it, may be used.
+    unsafe fn new<F: Fn() -> std::io::Result<()>>(start: &F, waiting: &Waiting) -> Self {
+        unsafe fn invoke<F: Fn() -> std::io::Result<()>>(data: *const ()) -> std::io::Result<()> {
+            // SAFETY: new stored this exact F, kept live by its caller.
+            unsafe { (*data.cast::<F>())() }
+        }
+        Self {
+            data: std::ptr::from_ref(start).cast(),
+            invoke: invoke::<F>,
+            waiting: std::ptr::from_ref(waiting),
+        }
+    }
+
+    /// Whether all the pool's threads have started: none waits, and none failed to start.
+    // SAFETY: call it on the caller of the pool's slot zero, while the `waiting` given to `new`
+    // lives.
+    unsafe fn all_run(&self) -> bool {
+        let waiting = unsafe { &*self.waiting };
+        waiting.threads.borrow().is_empty() && waiting.unstarted.borrow().is_none()
+    }
+
+    /// Starts the pool's threads where they have not started (a pool of `program` with
+    /// `requested` threads, for the error).
+    // SAFETY: call it on the caller of the pool's slot zero, while the start given to `new` lives.
+    unsafe fn start(&self, program: &str, requested: usize) -> Result<()> {
+        unsafe { (self.invoke)(self.data) }.map_err(|error| {
+            anyhow::Error::new(Unstarted(error)).context(unbuilt(program, requested))
+        })
+    }
+}
+
+/// The size of the process's table of open files when the threads of a pool start
+/// (`start_waiting`), read where a test has set it to `Some(0)`: the test of a library call's room
+/// for its files (`api/run_files_tests.rs`), in a child process of its own.
+#[cfg(all(test, target_os = "linux", feature = "parallel"))]
+pub(crate) static TABLE_AT_THREAD_START: std::sync::Mutex<Option<usize>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(all(test, target_os = "linux", feature = "parallel"))]
+fn note_thread_start() {
+    let mut table = TABLE_AT_THREAD_START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *table == Some(0) {
+        *table = Some(crate::lib_child_support::table_size());
+    }
+}
+
+/// A value that only the thread that made it uses, carried where Rust asks for `Send`.
+struct Local<T>(T);
+// SAFETY: its users (`x_with_search_pool_local`, `pooled_local`) hand it to a function that calls
+// their `work` exactly once, synchronously, on the thread that called it: without a pool directly,
+// with a pool as slot zero, which is the caller's own thread running the Rayon worker loop
+// (`caller.run()` of `pooled`), from where `ThreadPool::install` runs its closure in place, or
+// inside a run (`with_run_pool`) on the run's pool from this same thread. The result is written to
+// and read from a slot on that same thread's stack. Neither value is ever touched by another
+// thread.
+unsafe impl<T> Send for Local<T> {}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-149,242-262
 // NCBI launches its search threads for each query chunk (lines 253-257) and joins them before
@@ -252,20 +455,27 @@ pub fn x_with_search_pool_local<F, R>(requested: usize, program: &str, work: F) 
 where
     F: FnOnce(&SearchPool<'_>) -> Result<R>,
 {
-    struct Local<T>(T);
-    // SAFETY: `with_search_pool` calls `work` exactly once, synchronously, on
-    // the thread that called it: without a pool directly, with a pool as slot
-    // zero, which is the caller's own thread running the Rayon worker loop
-    // (`caller.run()` above), from where `ThreadPool::install` runs its
-    // closure in place, or inside a run (`with_run_pool`) on the run's pool
-    // from this same thread. The result is written to and read from a slot on that
-    // same thread's stack. Neither value is ever touched by another thread.
-    unsafe impl<T> Send for Local<T> {}
     let work = Local(work);
     let result = with_search_pool(requested, program, move |pool| {
         // Use the wrapper as a whole so that the closure captures it, not its field.
         let work: Local<F> = work;
         Ok(Local((work.0)(pool)))
+    })?;
+    result.0
+}
+
+/// `pooled` for work that is not `Send` (`with_run_pool`'s), as `x_with_search_pool_local` is
+/// `with_search_pool`'s.
+#[cfg(feature = "parallel")]
+fn pooled_local<F, R>(requested: usize, program: &str, start: Start, work: F) -> Result<R>
+where
+    F: FnOnce(&SearchPool<'_>, ThreadStart) -> Result<R>,
+{
+    let work = Local(work);
+    let result = pooled(requested, program, start, move |pool, threads| {
+        // Use the wrapper as a whole so that the closure captures it, not its field.
+        let work: Local<F> = work;
+        Ok(Local((work.0)(pool, threads)))
     })?;
     result.0
 }
@@ -279,35 +489,47 @@ where
 /// Runs `work`, which may start several searches of `requested` threads, with one pool for all of
 /// them: inside `work`, `with_search_pool(requested, ..)` on this thread searches on this pool
 /// instead of building one. Each search is the same function on the same inputs, so only the
-/// threads that run its work change, as for the batches of `x_with_search_pool_local`. When the
-/// pool cannot be built (a thread count that `validate_threads` rejects, or threads that do not
-/// start), `work` runs without it, and its first search fails as it does without a run.
+/// threads that run its work change, as for the batches of `x_with_search_pool_local`. The pool's
+/// threads other than this one start at the run's first search (`with_search_pool` inside
+/// `work`), after that search's preparation of its database (`restrict_database`, whose last step
+/// makes room for the files that the search opens while its threads run), as the threads of a
+/// search's own pool start after it; until then `work` runs on this thread alone. Where the
+/// threads do not start, every search of the run fails with the error of a pool whose threads do
+/// not start. When the pool cannot be built (a thread count that `validate_threads` rejects, or a
+/// pool that Rayon does not build), `work` runs without it, and its first search fails as it does
+/// without a run.
 pub fn with_run_pool<F, R>(requested: usize, program: &str, work: F) -> R
 where
     F: FnOnce() -> R,
 {
     let mut work = Some(work);
     #[cfg(feature = "parallel")]
-    if requested > 1 {
-        let pooled = x_with_search_pool_local(requested, program, |search| {
-            let work = work.take().expect("one run per pool");
-            let Some(pool) = search.pool else {
-                return Ok(work());
-            };
-            struct Restore(Option<(usize, *const rayon::ThreadPool)>);
-            impl Drop for Restore {
-                fn drop(&mut self) {
-                    RUN_POOL.with(|slot| slot.set(self.0));
+    if requested > 1 && validate_threads(requested).is_ok() {
+        let ran = pooled_local(
+            requested,
+            program,
+            Start::AtFirstSearch,
+            |search, threads| {
+                let work = work.take().expect("one run per pool");
+                let pool = search.pool.expect("a run's pool");
+                struct Restore(Option<RunPool>);
+                impl Drop for Restore {
+                    fn drop(&mut self) {
+                        RUN_POOL.with(|slot| slot.set(self.0));
+                    }
                 }
-            }
-            let _restore =
-                Restore(RUN_POOL.with(|slot| {
-                    slot.replace(Some((requested, pool as *const rayon::ThreadPool)))
+                let _restore = Restore(RUN_POOL.with(|slot| {
+                    slot.replace(Some(RunPool {
+                        size: requested,
+                        pool: pool as *const rayon::ThreadPool,
+                        threads,
+                    }))
                 }));
-            Ok(work())
-        });
+                Ok(work())
+            },
+        );
         // `work` is left only when the pool was not built.
-        if let Ok(done) = pooled {
+        if let Ok(done) = ran {
             return done;
         }
     }
@@ -315,26 +537,33 @@ where
     work.take().expect("work not run")()
 }
 
+/// The pool of a `with_run_pool` running on this thread: its size, the pool, and the start of its
+/// threads.
+#[cfg(feature = "parallel")]
+#[derive(Clone, Copy)]
+struct RunPool {
+    size: usize,
+    pool: *const rayon::ThreadPool,
+    threads: ThreadStart,
+}
+
 #[cfg(feature = "parallel")]
 thread_local! {
-    /// The pool of the `with_run_pool` running on this thread, with its size.
-    static RUN_POOL: std::cell::Cell<Option<(usize, *const rayon::ThreadPool)>> =
-        const { std::cell::Cell::new(None) };
+    /// The pool of the `with_run_pool` running on this thread.
+    static RUN_POOL: std::cell::Cell<Option<RunPool>> = const { std::cell::Cell::new(None) };
 }
 
-/// The pool of the `with_run_pool` running on this thread, if it has `requested` threads.
+/// The pool of the `with_run_pool` running on this thread, if one runs.
+// SAFETY (of its use): `with_run_pool` sets the slot on this thread only while its `work` runs
+// inside the pool, which `pooled` owns until `work` has returned, and restores it before then. A
+// search that finds the pool here runs and returns within that `work`, and its `SearchPool` does
+// not outlive the search; the start of the threads lives as long as the pool.
 #[cfg(feature = "parallel")]
-fn run_pool<'a>(requested: usize) -> Option<&'a rayon::ThreadPool> {
-    let (size, pool) = RUN_POOL.with(std::cell::Cell::get)?;
-    // SAFETY: `with_run_pool` sets the slot on this thread only while its `work` runs inside
-    // the pool, which `with_search_pool` owns until `work` has returned, and restores it before
-    // then. A search that finds the pool here runs and returns within that `work`, and its
-    // `SearchPool` does not outlive the search.
-    (size == requested).then(|| unsafe { &*pool })
+fn run_pool() -> Option<RunPool> {
+    RUN_POOL.with(std::cell::Cell::get)
 }
 
-/// The test-only count of the pools that `with_search_pool`, the one function that builds a
-/// pool, has built in this process (a test reads it in a child process of its own).
+/// The test-only count of the pools that `pooled`, the one function that builds a pool, has built in this process (a test reads it in a child process of its own).
 #[cfg(all(test, feature = "parallel"))]
 pub(crate) static POOLS_BUILT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -351,8 +580,8 @@ pub(crate) static POOL_THREADS: [std::sync::atomic::AtomicUsize; 2] = [
 // run whose work they do, as `MainDiag::adopt` says.
 /// The threads of a held pool take `diag`, the diagnostic stream of the call that it serves next,
 /// after its first (`serve`): every thread of `pool`, the calling one (its slot zero) too; the
-/// calling thread alone where the pool could not be built. The workers of a new pool take the
-/// stream as they start (`with_search_pool`), so that no search waits for them.
+/// calling thread alone where there is no pool whose threads all run. The workers take the stream
+/// of the call that starts them as they start (`start_waiting`).
 #[cfg(feature = "parallel")]
 fn adopt_diag(
     pool: Option<&rayon::ThreadPool>,
@@ -464,8 +693,8 @@ struct PoolThread {
 #[cfg(feature = "parallel")]
 impl PoolThread {
     /// The pool thread, started: it waits for its first call, takes that call's diagnostic
-    /// stream, which the workers of the pool that it then builds take from it as they start
-    /// (`with_search_pool`), and serves the calls (`serve`) inside `with_run_pool`, until its pool
+    /// stream, builds the pool, whose workers start at the first search of its calls
+    /// (`with_run_pool`), and serves the calls (`serve`) inside `with_run_pool`, until its pool
     /// ends. `None` where the thread does not start.
     fn start(requested: usize, program: &'static str) -> Option<PoolThread> {
         let (jobs, calls) = std::sync::mpsc::channel::<HandedWork>();
@@ -478,7 +707,7 @@ impl PoolThread {
                     return;
                 };
                 adopt_diag(None, &first.diag);
-                with_run_pool(requested, program, || serve(first, &calls, requested));
+                with_run_pool(requested, program, || serve(first, &calls));
             })
             .ok()?;
         Some(PoolThread {
@@ -536,17 +765,25 @@ impl Drop for LiveThread {
     }
 }
 
-/// The pool thread's loop: the call `first`, whose diagnostic stream the pool's threads took as
-/// they started (`PoolThread::start`), then each of `calls`, one after the other, with the pool's
-/// threads on the call's stream, until the pool ends.
+/// The pool thread's loop: the call `first`, whose diagnostic stream this thread took
+/// (`PoolThread::start`), then each of `calls`, one after the other, with the pool's threads on the
+/// call's stream, until the pool ends. Until the pool's workers all run, only this thread takes a
+/// call's stream: a broadcast would wait for those that have not started. They start at the first
+/// call that searches, on its stream (`start_waiting`); where one did not start, every search of
+/// the later calls fails.
 #[cfg(feature = "parallel")]
-fn serve(first: HandedWork, calls: &std::sync::mpsc::Receiver<HandedWork>, requested: usize) {
+fn serve(first: HandedWork, calls: &std::sync::mpsc::Receiver<HandedWork>) {
     // SAFETY: each hand-off is received once and called once, here or below, before it is
     // dropped, right after its call (see `PoolHandle::run`).
     unsafe { first.call() };
     drop(first);
     for work in calls {
-        adopt_diag(run_pool(requested), &work.diag);
+        // SAFETY: this loop runs inside `with_run_pool`, on the thread of the pool's slot zero:
+        // the pool and the start of its threads live until it returns (`run_pool`).
+        let pool = run_pool()
+            .filter(|run| unsafe { run.threads.all_run() })
+            .map(|run| unsafe { &*run.pool });
+        adopt_diag(pool, &work.diag);
         // SAFETY: as `first`'s; `work` is dropped at the end of this iteration.
         unsafe { work.call() };
     }
@@ -761,24 +998,51 @@ fn probe_lifecycle(event: &str, index: usize) {
 pub(crate) fn probe_write(message: impl FnOnce() -> String) {
     use std::io::Write;
     static FAILED: std::sync::Once = std::sync::Once::new();
-    let Some(path) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
+    let Some(mut log) = probe_log() else {
         return;
     };
     if FAILED.is_completed() {
         return;
     }
-    let written = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut log| log.write_all(message().as_bytes()));
-    if let Err(error) = written {
-        FAILED.call_once(|| {
-            crate::report::ostream::diag_line!(
-                "LOSAT_BLASTX_WORKER_LOG: the worker log cannot be written ({error}); the run goes on without it"
-            );
-        });
+    if let Err(error) = log.write_all(message().as_bytes()) {
+        FAILED.call_once(|| probe_log_ends(&error));
     }
+}
+
+/// The log of the diagnostic probe, open from its first use (`probe_open`, else the first line) to
+/// the end of the process: a thread that starts while the search holds as many files as the
+/// process may open (its databases under `ulimit -n`) has its line written too. None without
+/// `LOSAT_BLASTX_WORKER_LOG`, and where the file does not open.
+#[cfg(feature = "blastx-worker-probe")]
+fn probe_log() -> Option<&'static std::fs::File> {
+    static LOG: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")?;
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        log.map_err(|error| probe_log_ends(&error)).ok()
+    })
+    .as_ref()
+}
+
+#[cfg(feature = "blastx-worker-probe")]
+fn probe_log_ends(error: &std::io::Error) {
+    crate::report::ostream::diag_line!(
+        "LOSAT_BLASTX_WORKER_LOG: the worker log cannot be written ({error}); the run goes on without it"
+    );
+}
+
+// No NCBI counterpart: the diagnostic probe's log, which only a build with the
+// `blastx-worker-probe` feature has.
+/// Opens the log of the diagnostic probe where the environment names one, before the run opens a
+/// file of its own (the command line's entry calls it first). Else a program that starts its pool
+/// after its database files are open (TBLASTN, TBLASTX) would open the log for the pool's first
+/// line where the run may hold as many files as the process may open, and the log would end there.
+#[cfg(feature = "blastx-worker-probe")]
+pub(crate) fn probe_open() {
+    probe_log();
 }
 
 // No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.

@@ -14,11 +14,9 @@
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
 //!   proof of its fields is `seqdb::held`'s, with what a later query batch of the run keeps);
 //! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
-//!   a new run would read again to the same answers, and the prefix of the posts. One search can
-//!   open the files more than once (the checks of [`TaxdbRun`] open them apart from its handle),
-//!   and the readers of parsed Seq-ids (`common::database`'s `LookupTexts::of` and
-//!   `HeaderReader::taxdb`) open them in each search, for the same answers; NCBI's process opens
-//!   them once. The records of the run's lookups and loads, and what `keeping_scope` sets, are
+//!   a new run would read again to the same answers, and the prefix of the posts. The files are open
+//!   once for the held database's searches and their readers (`SeqDb::taxdb`), as in NCBI's
+//!   process. The records of the run's lookups and loads, and what `keeping_scope` sets, are
 //!   made again as a fresh opening makes them. The texts of opening the files come again where the
 //!   search stands for a run of its own, as with a fresh opening. In a later query batch of the run
 //!   they do not: there the held database differs from a fresh opening on purpose, as the command
@@ -225,13 +223,20 @@ impl<D: SearchDatabase> HeldDatabase<D> {
     }
 
     /// Hands `opened`, an opening of the database `name` made before the search
-    /// (`-filtering_db`'s check of the alias files' counts, `blastn`'s `repeat_search_hits`), to
+    /// (`-filtering_db`'s, before the threads start, `RepeatFilter::open_before_threads`, or at
+    /// its check of the alias files' counts, `blastn`'s `repeat_search_hits`), its error too, to
     /// the next search of that name, which takes it as it takes the opening of the mixer's size
     /// ([`HeldDatabase::open`]).
     pub(crate) fn hand_opening(&mut self, name: &[u8], opened: OpenedDatabase) {
         self.hold_for(name);
         debug_assert!(!self.holds_database(), "a held database opened again");
         self.sized = Some(opened);
+    }
+
+    /// Takes back the opening handed to the next search ([`HeldDatabase::hand_opening`]), its
+    /// error too, where no search has taken it.
+    pub(crate) fn take_opening(&mut self) -> Option<OpenedDatabase> {
+        self.sized.take()
     }
 
     /// The database that the next search reads, where a search opened it and gave it back.

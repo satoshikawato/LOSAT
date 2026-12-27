@@ -16,17 +16,23 @@
 //!   database's files and the search's options (the `-db` name, its lists and masks, which a
 //!   held database's searches share: one `Search`), and never by a search; or read from the
 //!   files at first use and the same for every later read (`lookup_files`, `lookup_isams`,
-//!   `mask_algorithms`, `included_length`, the volumes' lazily opened files): `seqtype`,
+//!   `mask_algorithms`, `included_length`, `parsed_seqids`, `taxdb`, the volumes' lazily opened files): `seqtype`,
 //!   `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`, `counts`,
 //!   `stats_num_seqs`, `stats_total_length`, `printed_num_seqs`, `printed_total_length`,
 //!   `volume_set_length`, `included_length`, `alias_totals`, `all_bits_shape`, `list_applied`,
 //!   `alias_scanned`, `alias_range`, `oid_list_error`, `oid_list_fails_scan`, `listed_tree`,
 //!   `unlisted_oid_list_error`, `search_reads_meet_oid_list`, `alias_cerr`, `filter`,
 //!   `search_path`, `positive_list`, `list_taxids`, `list_gis`, `lookup_files`, `lookup_isams`,
-//!   `mask_algorithms`. The records of the `-db` names (`name_records`, `names_read`) too: each
-//!   name opened alone without the list, once for the call's one `-db` value and masks; a later
-//!   search's read of them gives the first read's lines and errors again without opening the
-//!   names (`SeqDb::read_name_records`), and a read that failed kept nothing.
+//!   `mask_algorithms`, `parsed_seqids` (the answer of the check of the Seq-ids; an error is not
+//!   kept), `taxdb` (the taxonomy database's files, whose texts of opening are not taken there: they
+//!   are each run's, `common::database::TaxdbRun`). The records of the `-db` names (`name_records`,
+//!   `names_read`) too: each name opened alone without the list, once for the call's one `-db` value
+//!   and masks; a later search's read of them gives the first read's lines and errors again
+//!   without opening the names (`SeqDb::read_name_records`), and a read that failed kept nothing.
+//!   `opened_names`, what the opening of a `-db` list read of each name, is taken by the first read
+//!   of those records (the room for the files counts from it before that, at the opening): where that
+//!   read failed, the next one resolves the names and reads their files again, as a fresh
+//!   opening's.
 //! - Search state ([`SearchState`]): written while a search runs, read by the same search
 //!   later (message-once flags of NCBI's run, the models of its caches, the lines of the
 //!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
@@ -103,6 +109,7 @@ impl SeqDb {
             printed_total_length: _,
             volume_set_length: _,
             included_length: _,
+            parsed_seqids: _,
             alias_totals: _,
             all_bits_shape: _,
             oid_list_set_up,
@@ -119,12 +126,14 @@ impl SeqDb {
             name_cerr,
             filter: _,
             search_path: _,
+            taxdb: _,
             reports_show_gis,
             positive_list: _,
             list_taxids: _,
             list_gis: _,
             name_records: _,
             names_read: _,
+            opened_names: _,
             lookup_files: _,
             lookup_isams: _,
             mask_algorithms: _,

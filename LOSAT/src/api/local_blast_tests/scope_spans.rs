@@ -9,9 +9,8 @@ use super::support::{
     search_called, search_called_on, search_refusing, search_refusing_posts, TempFasta,
 };
 use crate::api::local_blast::{FormatObserver, HspIndex};
+use crate::lib_child_support;
 use crate::report::blast_xml::XmlStats;
-
-use super::lib_child_support;
 
 /// The formats of LOSAT Web's call of an argv of `-outfmt 5` (the argv's own first, failing the
 /// call; the outfmt 0, 6 and 7 and the archive that LOSAT Web writes for every run failing alone),
@@ -1560,13 +1559,11 @@ fn the_batches_of_a_psiblast_call_open_its_database_once() {
     }
 }
 
-// How often a call opens the files of the taxonomy database on a database with parsed Seq-ids. The
-// first search's `TaxdbRun` opens them three times (`prefetch_texts`, `load_throws` and the handle
-// of its lookups), and the later batches read what it kept: none more on `tfp`. The readers of
-// parsed Seq-ids are each search's own and still open them: where another volume holds the same
-// record as a subject (`HeaderReader::copy_of`), each batch opens them once more
-// (`LookupTexts::of`). This pins what the code does, not NCBI's one opening per process
-// (`CTaxDBFileInfo`, a static): those openings write nothing, so no output shows them.
+// A call opens the files of the taxonomy database once, as NCBI's process does (`CTaxDBFileInfo`,
+// a static): its checks, its lookups and the readers of parsed Seq-ids (where another volume holds
+// the same record as a subject, `HeaderReader::copy_of`: `LookupTexts::of`) read the held
+// database's (`SeqDb::taxdb`), in every batch. Those openings write nothing, so no output shows
+// them. Red before: three openings in the first batch, and one more in each batch on the list.
 #[test]
 fn the_openings_of_the_taxonomy_database_on_parsed_seq_ids() {
     let test = "the_openings_of_the_taxonomy_database_on_parsed_seq_ids";
@@ -1577,22 +1574,18 @@ fn the_openings_of_the_taxonomy_database_on_parsed_seq_ids() {
     }
     use crate::api::{run_batches, validate, Inputs, Program};
     let search = validate(Program::Blastp, &[]).unwrap();
-    // (the database, its query file of one record, the openings of a batch, of each later batch)
+    // (the database, its query file of one record)
     let cases = [
         (
             "tests/db_search/taxfilter/tfp",
             "tests/db_search/taxfilter/q.faa",
-            3,
-            0,
         ),
         (
             "tests/db_search/hr2/pPt4 tests/db_search/hr2/zpApPt4",
             "tests/db_search/multidb/pq_2.faa",
-            4,
-            1,
         ),
     ];
-    for (db, query, first, later) in cases {
+    for (db, query) in cases {
         // The one record: a definition line of several ids holds more `>`.
         let query = queries_of(query, 1).pop().expect("a query");
         for batches in [1, 3] {
@@ -1601,8 +1594,7 @@ fn the_openings_of_the_taxonomy_database_on_parsed_seq_ids() {
                 let searched = run_batches(&search, Inputs::database(&queries, db)).unwrap();
                 assert_eq!(searched.map(Result::unwrap).count(), batches);
             });
-            let expected = first + later * (batches - 1);
-            assert_eq!(opened, expected, "{db}: {batches} batch(es)");
+            assert_eq!(opened, 1, "{db}: {batches} batch(es)");
         }
     }
 }
@@ -1633,13 +1625,8 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
             run_collect(&search, inputs, formats).unwrap();
         })
     };
-    let [xml, archive] = [count(&["5"]), count(&["11"])];
-    assert!(xml > 0 && archive > 0, "each format alone opens the files");
-    let both = count(&["5", "11"]);
-    assert!(
-        both < xml + archive,
-        "the call opens the files {both} times, its formats alone {xml} and {archive}"
-    );
+    let opened = [count(&["5"]), count(&["11"]), count(&["5", "11"])];
+    assert_eq!(opened, [1; 3], "outfmt 5, 11, both");
 }
 
 // A run of LOSAT Web searches its format groups one after another, each with its own parse of the

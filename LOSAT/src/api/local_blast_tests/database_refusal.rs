@@ -1343,8 +1343,10 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
 // which LOSAT refused; the two queries have the same letters, so the same rows. Where a field shows
 // the other record (`stitle`: `nine`; `sallseqid`) and beside outfmt 0, each format is its command
 // line's. `-parse_deflines` changes nothing: no query has an id of a sequence. A positive list
-// (`-taxids`) changes nothing either: NCBI's rows are the same (review RVR3FQ N2, `list18.py` of
-// `h/lead140/R3FQ/pr`).
+// (`-taxids`) changes no byte of NCBI's rows (review RVR3FQ N2, `pf.py` and `list18.py` of
+// `h/lead140/R3FQ/pr`), so its calls of two formats, of one walk, write those without it. A table
+// alone that is written batch by batch (BLASTN's, TBLASTX's `6` and `7`) is refused there: the
+// second batch's walk knows the other record, which `ShownHolders::shown` refuses under a list.
 #[test]
 fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
     let test = "a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5";
@@ -1396,6 +1398,36 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
                     written.push("6 qseqid sseqid stitle");
                 } else {
                     apart.push("6 qseqid sseqid stitle");
+                }
+                if !options.is_empty() {
+                    let plain = &argv[..argv.len() - options.len()];
+                    let same = |formats: &[&str]| {
+                        let formats: Vec<_> = formats.iter().map(|&x| (x, false)).collect();
+                        let [listed, plain] = [argv, plain].map(|argv| {
+                            let (call, sinks, _) = search_refusing(argv, &formats);
+                            assert_eq!(call, Ok(()), "{program}: {argv:?}: {formats:?}");
+                            sinks
+                        });
+                        for ((outfmt, _), (listed, plain)) in
+                            formats.iter().zip(listed.iter().zip(&plain))
+                        {
+                            assert!(!listed.is_empty());
+                            // The tables' bytes.
+                            assert!(*outfmt == "5" || listed == plain, "{program}: {formats:?}");
+                        }
+                    };
+                    for outfmt in written {
+                        for formats in [["5", outfmt], [outfmt, "5"], [outfmt, "7"]] {
+                            same(&formats);
+                        }
+                        if program == "tblastx" && !["6", "7"].contains(&outfmt) {
+                            same(&[outfmt]);
+                        }
+                    }
+                    for outfmt in apart {
+                        assert_each_beside_outfmt_5(argv, outfmt);
+                    }
+                    return;
                 }
                 for outfmt in written {
                     let (alone, bytes, _) = search_refusing(argv, &[(outfmt, false)]);

@@ -1700,6 +1700,40 @@ fn the_reads_of_a_sort_count_joined_hits_as_one() {
     }
 }
 
+/// Whether hits joined to the last line of the table change it (`joined_line_differs`), where the
+/// columns of the line are refused (a query of length 0 has no cover): the same refusal of both
+/// lines is no difference, a joined hit whose scores do not read ends the report elsewhere and is
+/// one. The columns of a query with letters read, and the total of two hits is another.
+#[test]
+fn refused_columns_of_a_joined_line_differ_from_a_line_that_ends_elsewhere() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let differs = |int_bits: bool, query_length: i64| {
+        let values = [
+            identity_align("s1", 9, (None, false)),
+            identity_align("s1", 9, (None, int_bits)),
+        ];
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let inputs = SortInputs {
+            aligns: &aligns,
+            s_idxs: &[0, 1],
+            failed: &SortFailures::default(),
+            sort: crate::report::hit_sort::ReportSort {
+                hits: Some(1),
+                hsps: None,
+            },
+            tblastx: false,
+        };
+        joined_line_differs(&[vec![0], vec![1]], (0, 1), inputs, query_length)
+    };
+    assert!(!differs(false, 0));
+    assert!(differs(true, 0));
+    assert!(differs(false, 10));
+}
+
 // Without the prefetch, a hit that NCBI's report never reads is not looked up, whatever its
 // Seq-aligns hold (review r9m H1): s2's scores do not read, but under `-sorthsps 1` the sort
 // compares none of its one HSP's values and the report reads s1 alone (`shown` 1). Where the sort

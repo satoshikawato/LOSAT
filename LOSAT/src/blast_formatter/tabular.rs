@@ -3249,25 +3249,29 @@ pub(super) struct DisplayFinds {
 }
 
 impl DisplayFinds {
-    /// The finds of an object whose queries are Bioseqs, after the loads of the prefetch where it
-    /// ran (`prefetched`: every Seq-align subject id), or `None` where each display id of
-    /// `subjects` is of one Bioseq of the request.
+    /// The finds of an object whose queries are Bioseqs, after the prefetch of the `answers` (of
+    /// every Seq-align subject id; where they are not known, no order of the reads is), or `None`
+    /// where each display id of `subjects` is of one Bioseq of the request.
     pub(super) fn of(
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &Subjects<'_>,
-        prefetched: bool,
+        answers: Answers,
     ) -> Option<Self> {
         let mut finds = DisplayFinds::default();
         let mut sources = subjects.sources.iter();
         if !sources.any(|source| Self::display_shared(scope, source)) {
             return None;
         }
-        if prefetched {
-            for (id, at) in &subjects.keys {
-                if let Some(source) = subjects.sources.get(*at) {
-                    finds.read(scope, id, source);
+        match answers {
+            Answers::NoneKept => {}
+            Answers::Every => {
+                for (id, at) in &subjects.keys {
+                    if let Some(source) = subjects.sources.get(*at) {
+                        finds.read(scope, id, source);
+                    }
                 }
             }
+            Answers::Unknown => finds.set_unordered(scope, subjects),
         }
         Some(finds)
     }
@@ -3294,10 +3298,13 @@ impl DisplayFinds {
     }
 
     /// The reads of the object come in an order that is not modelled (a sort, a count that cuts a
-    /// query's hits, psiblast): `described` then answers only what no order changes.
+    /// query's hits, psiblast; `Answers::Unknown`): `described` then answers only what no order
+    /// changes. The first call stays.
     pub(super) fn set_unordered(&mut self, scope: &ScopeBioseqs<'_, '_>, subjects: &Subjects<'_>) {
-        let object = subjects.sources.iter().map(|source| source.sequence(scope));
-        self.unordered = Some([self.loaded.clone(), object.collect()]);
+        if self.unordered.is_none() {
+            let object = subjects.sources.iter().map(|source| source.sequence(scope));
+            self.unordered = Some([self.loaded.clone(), object.collect()]);
+        }
     }
 
     /// The read of the Seq-align subject id `id`, which found `source`.
@@ -7283,6 +7290,7 @@ pub(super) fn prefetch_object<'db, 'r>(
             .flat_map(|set| iter_set(&alignments[set.clone()], false))
     };
     let flipped = |align: &ReadAlign<'_>| prefetch_flipped(align, formats);
+    let mut answers = Answers::Every;
     // Without a database the null handles throw before any load; with one every id is looked up
     // and loaded first (an id of `SubjectSource::NoBioseq` has no load), and the null handle of
     // such a subject throws after the loads.
@@ -7313,9 +7321,17 @@ pub(super) fn prefetch_object<'db, 'r>(
                     "a subject id that finds several -subject Bioseqs, next to one that names none",
                 ));
             }
+            if in_pieces || (!held && !asks_servers) {
+                answers = Answers::Unknown;
+            } else if asks_servers {
+                answers = Answers::NoneKept;
+            }
         }
         if !held {
-            return Ok(PrefetchRun::THREW);
+            return Ok(PrefetchRun {
+                answers,
+                ..PrefetchRun::THREW
+            });
         }
     }
     let finds_none = subjects.prefetch(inputs, scope, &ids)?;
@@ -7335,6 +7351,7 @@ pub(super) fn prefetch_object<'db, 'r>(
         return Ok(PrefetchRun {
             loaded: true,
             threw: true,
+            answers,
         });
     }
     if let Some(made) = made {
@@ -7343,6 +7360,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     Ok(PrefetchRun {
         loaded: true,
         threw: false,
+        answers,
     })
 }
 
@@ -7355,6 +7373,23 @@ pub(super) struct PrefetchRun {
     /// One of NCBI's exceptions ended it: NCBI posts its warning `Error pre-fetching sequence
     /// data` (`prefetch_warning_of`), after the texts of its loads.
     pub(super) threw: bool,
+    pub(super) answers: Answers,
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3368
+/// The answers of the prefetch's lookups that NCBI's scope keeps for the report
+/// (`DisplayFinds::of`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Answers {
+    /// None: it does not run, or throws before or in its lookups (an id for NCBI's servers, row
+    /// `d75_mh_0d3`).
+    #[default]
+    NoneKept,
+    /// That of every id.
+    Every,
+    /// Not modelled: of the pieces before the one that throws, or of a prefetch that throws after
+    /// its lookups.
+    Unknown,
 }
 
 impl PrefetchRun {
@@ -7362,6 +7397,7 @@ impl PrefetchRun {
     const THREW: Self = Self {
         loaded: false,
         threw: true,
+        answers: Answers::NoneKept,
     };
 }
 

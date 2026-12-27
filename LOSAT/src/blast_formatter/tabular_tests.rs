@@ -3219,7 +3219,8 @@ fn a_display_id_finds_the_first_added_of_the_loaded_bioseqs() {
                 keys: before.iter().map(|&at| (id(at), at)).collect(),
                 ..Subjects::default()
             };
-            let mut finds = DisplayFinds::of(&scope, &subjects, true).expect("shared ids");
+            let mut finds =
+                DisplayFinds::of(&scope, &subjects, Answers::Every).expect("shared ids");
             if unordered {
                 finds.set_unordered(&scope, &subjects);
             }
@@ -3361,7 +3362,7 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
         without_prefetch(bioseqs, false, |inputs, _| {
             // The prefetch of Seq-aligns of the subject ids `ids`, on the query's minus strand
             // where `flipped`: whether it threw (`None`: refused).
-            let threw = |ids: &[&str], flipped: bool, shown: Shown| {
+            let run = |ids: &[&str], flipped: bool, shown: Shown| {
                 let strand = if flipped { "minus" } else { "plus" };
                 let values: Vec<_> = ids
                     .iter()
@@ -3386,9 +3387,10 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
                 let sets = std::slice::from_ref(&whole);
                 assert!(prefetches(&mut scope, None, sets));
                 let mut subjects = Subjects::default();
-                prefetch_object(sets, &aligns, &mut subjects, inputs, &scope, None, shown)
-                    .ok()
-                    .map(|run| run.threw)
+                prefetch_object(sets, &aligns, &mut subjects, inputs, &scope, None, shown).ok()
+            };
+            let threw = |ids: &[&str], flipped: bool, shown: Shown| {
+                run(ids, flipped, shown).map(|run| run.threw)
             };
             let subject = Shown::Subject;
             assert_eq!(threw(&[one, shared], false, subject), Some(false));
@@ -3412,6 +3414,14 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
             many.push(servers);
             assert_eq!(threw(&many, false, subject), None);
             assert_eq!(threw(&many[2..], false, subject), Some(false));
+            // What the scope keeps for the display ids of the description table.
+            let answers = |ids: &[&str], flipped: bool| run(ids, flipped, subject).unwrap().answers;
+            assert_eq!(answers(&[one, two, nowhere], false), Answers::Every);
+            assert_eq!(answers(&[one, two, servers], false), Answers::NoneKept);
+            assert_eq!(answers(&[one, two, servers], true), Answers::NoneKept);
+            assert_eq!(answers(&[one, two, nowhere], true), Answers::Unknown);
+            many[200] = two;
+            assert_eq!(answers(&many, false), Answers::Unknown);
         });
     });
 }

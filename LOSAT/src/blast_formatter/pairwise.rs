@@ -28,7 +28,7 @@ use rustc_hash::FxHashSet;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
-    prefetches, row_keys, BioseqKey, BioseqRecords, Described, DisplayFinds, LetterCache,
+    prefetches, row_keys, Answers, BioseqKey, BioseqRecords, Described, DisplayFinds, LetterCache,
     LetterEnd, LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink,
     ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead,
     SEVERAL_QUERIES,
@@ -736,7 +736,7 @@ struct SourceShown {
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_sources`); `psi_task` whether every hit counts as
 /// shown (`refuse_shown_titles`); `num_alignments` the hits whose alignments the report shows
-/// (`refuse_mixed_hits`); `prefetched` whether the prefetch loaded them (`described_by_others`).
+/// (`refuse_mixed_hits`); `answers` what the prefetch left in the scope (`described_by_others`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
     subjects: &mut Subjects<'_>,
@@ -745,7 +745,7 @@ fn shown_sources(
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
     (psi_task, num_alignments): (bool, usize),
-    prefetched: bool,
+    answers: Answers,
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
@@ -761,7 +761,7 @@ fn shown_sources(
     let finds = if inputs.seq_loc_list {
         None
     } else {
-        DisplayFinds::of(scope, subjects, prefetched)
+        DisplayFinds::of(scope, subjects, answers)
     };
     let mut described = match finds {
         Some(finds) => {
@@ -1636,7 +1636,7 @@ pub(super) fn print_object(
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
                 table,
                 (psi_task, formatting.counts.num_alignments),
-                prefetched,
+                prefetch.answers,
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI

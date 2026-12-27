@@ -2520,7 +2520,7 @@ fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
                 }
             })
             .collect();
-        let finds = DisplayFinds::of(&scope, &subjects, false).expect("a shared id");
+        let finds = DisplayFinds::of(&scope, &subjects, Answers::NoneKept).expect("a shared id");
         let shape = (sorted, if cut { 1 } else { 250 });
         described_by_others(&plans, &subjects, &scope, finds, shape)
             .map(|others| {

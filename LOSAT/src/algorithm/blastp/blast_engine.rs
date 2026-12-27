@@ -14880,8 +14880,8 @@ fn prefetch_call<'a>(
     // fail alone once the prep leaves the call's outputs (below).
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
     // deltablast's walk of `-db` that makes the report a domain section's arrival made before this
-    // prefetch, which a failure of the call after it carries to that section
-    // (`ErrorAfterBatchReports::with_made_first_walk`).
+    // prefetch, which a failure of this prefetch after it, or the refusal of an unreportable
+    // subject below, carries to that section (`ErrorAfterBatchReports::with_made_first_walk`).
     let mut made_first_walk = None;
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,

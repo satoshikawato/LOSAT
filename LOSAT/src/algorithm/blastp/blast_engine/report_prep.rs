@@ -1345,7 +1345,7 @@ impl DomainRecords {
 /// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
 /// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
 /// goes to `made_first_walk` where the function fails after it made it (`WalkOnFailure`), and the
-/// returned prefetch gives it for a failure of the call after that
+/// returned prefetch gives it for the refusal of an unreportable subject after that
 /// (`ReportedPrefetch::made_first_walk`, `ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772

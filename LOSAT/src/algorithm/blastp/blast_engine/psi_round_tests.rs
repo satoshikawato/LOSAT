@@ -316,6 +316,7 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
         subject_placements: seq_range::Placements::default(),
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         xml2_carries: &carries,
         scope_next: None,
         record_hits: &record_hits,

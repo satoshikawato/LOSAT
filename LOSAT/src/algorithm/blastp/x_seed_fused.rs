@@ -1261,9 +1261,41 @@ where
             return [cells, hits, candidates, counts.splits];
         }
     };
+    let counts = x_scan_two_hit_diag(
+        mode,
+        branch_free,
+        lookup,
+        subject,
+        subject_length,
+        table,
+        test,
+        &mut candidate,
+    );
+    [counts.cells, counts.hits, counts.candidates, 0]
+}
+
+// No NCBI counterpart: LOSAT's choice of a loop; the loops give the reference's outcomes.
+/// The cell tests of [`XCellTest::Diag`] for [`x_scan_two_hit_with`]. Out of line: blastx runs them
+/// only for a diagnostic value or `LOSAT_X_BXCROSS=0`, and inlined they cost its default loop
+/// registers (one more instruction per subject).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn x_scan_two_hit_diag<K: XCell, F>(
+    mode: XDiagMode,
+    branch_free: bool,
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    candidate: &mut F,
+) -> XDiagCounts
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
     // A constant per instantiation, so that each scan loop has one call of the cell test and the
     // compiler inlines it, as in blastp's loop.
-    let counts = if branch_free {
+    if branch_free {
         x_scan_two_hit_in_with::<true, _, F>(
             mode,
             lookup,
@@ -1271,7 +1303,7 @@ where
             subject_length,
             table,
             test,
-            &mut candidate,
+            candidate,
         )
     } else {
         x_scan_two_hit_in_with::<false, _, F>(
@@ -1281,10 +1313,9 @@ where
             subject_length,
             table,
             test,
-            &mut candidate,
+            candidate,
         )
-    };
-    [counts.cells, counts.hits, counts.candidates, 0]
+    }
 }
 
 /// [`x_scan_two_hit`] with the cell test of `mode`; returns the counts of LOSAT_X_BPDIAG (zero for

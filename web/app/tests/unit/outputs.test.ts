@@ -2,14 +2,14 @@
 // no text and says why, as the Results do; an export that is not saved says why in the same place;
 // a read or an export that ends after a later choice, a later export or a reset changes nothing (WA2-BR-01).
 import { describe, expect, it } from 'vitest';
-import { CUSTOM_OUTPUT, type RunOutput } from 'losat/domain';
+import { CUSTOM_OUTPUT, recordKeys, type RunOutput } from 'losat/domain';
 import { RunCancelledError } from 'losat/ports';
 import type { FormatKnown, RunView } from '../../src/application/coordinator';
 import { OutputReader, OutputSaver, saveOutput, type OutputPort } from '../../src/application/outputs';
 import { RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 
 function run(number: number): RunView {
-  const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: [{ id: 'q', length: 4 }] };
+  const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: recordKeys([{ id: 'q', length: 4 }]) };
   return {
     snapshot: { runId: `r${number}`, number, program: 'blastn', argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: 1, queuedAt: 0 },
     status: 'completed',

@@ -6,6 +6,7 @@
 //! `import_cases.tsv`).
 
 use super::*;
+use crate::columns::captured;
 use crate::emit::STREAM_DIAGNOSTICS;
 use crate::files::{self, KIND_SEARCH_STRATEGY};
 use std::collections::BTreeMap;
@@ -588,7 +589,7 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
             }
         }
         assert!(crate::run::inputs_together(&argv), "{name}");
-        let (query, subject, response) = crate::store::register_inputs(&argv, b"", b"")
+        let (query, subject, response) = captured::register_inputs(&argv, b"", b"")
             .unwrap_or_else(|message| panic!("{name}: {message}"));
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();

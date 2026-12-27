@@ -152,8 +152,9 @@ const EDITED: [&str; 37] = [
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// database and `-subject` archives each followed by one whose message points to
 /// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line`, `bl2_0d_o1*_def_line`, `d63r3_*` and
-/// `d63r5_*` rows: read before any run has built that class, that object is refused).
-const BROKEN: [&str; 45] = [
+/// `d63r5_*` rows: read before any run has built that class, that object is refused; `pigl_dl_*`
+/// too).
+const BROKEN: [&str; 46] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -199,6 +200,7 @@ const BROKEN: [&str; 45] = [
     "blast_formatter/in/d63r5_d_past.asn",
     "blast_formatter/in/d63r5_d_pasts.asn",
     "blast_formatter/in/d63r5_d_ins.asn",
+    "blast_formatter/in/pig_bn2_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

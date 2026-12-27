@@ -1767,6 +1767,10 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     let mut db = SeqDb::open(idlist.join("gu_gil").to_str().unwrap(), SeqType::Protein).unwrap();
     db.fail_search_reads_with_oid_list();
     assert!(db.build_oid_list().is_err());
+    // The search's request of OIDs meets the failure: the list stays unbuilt
+    // (`SeqDb::set_up_search_oid_list`; line DBID dlz-alias-sl).
+    db.set_up_search_oid_list();
+    assert!(!db.search_built_oid_list());
     assert!(db.volumes()[0].open_sequence_file().is_err());
     let bytes = std::fs::read(idlist.join("u_gi.txt")).unwrap();
     let mut warns = Vec::new();
@@ -1930,6 +1934,14 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
             "{alias}"
         );
         assert!(search.take_cerr().is_empty(), "{alias}: once per build");
+        // Line DBID dlz-alias-sl: the start of a search's scan is its first request of OIDs,
+        // which builds the list (`SeqDb::start_search_scan`): a later failure's writer takes the
+        // lines (`take_cerr`) once.
+        let started = open(alias).unwrap();
+        assert!(started.take_cerr().is_empty(), "{alias}: not built yet");
+        started.start_search_scan().unwrap();
+        assert_eq!(started.take_cerr(), std::slice::from_ref(&line), "{alias}");
+        assert!(started.take_cerr().is_empty(), "{alias}: once per build");
     }
 }
 

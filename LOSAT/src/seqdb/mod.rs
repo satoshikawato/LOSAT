@@ -1831,8 +1831,9 @@ pub struct SeqDb {
     /// clears bits (`SeqDb::apply_filter`).
     all_bits_shape: alias::BitSetShape,
     /// NCBI's `m_OidListSetup`: whether its OID list was built, which a database opened
-    /// without a list does at its first use (`SeqDb::check_or_find_oid`).
-    oid_list_set_up: AtomicBool,
+    /// without a list does at its first use (`SeqDb::check_or_find_oid`). A read of a header
+    /// that fails builds it too, and marks its volume (`SeqDb::header_read_failed`).
+    oid_list_set_up: oid_list::OidListMark,
     /// Whether a list was applied (`SeqDb::restrict`): NCBI's `CSeqDB` then scans the totals.
     list_applied: bool,
     /// Whether the alias files make NCBI's `CSeqDB` scan the totals without a list (an
@@ -2610,17 +2611,56 @@ impl SeqDb {
     // and a formatter's report without hits none there).
     /// The lines (standard error) that NCBI's build of this database's OID list has written by now and
     /// that were not taken yet: where its constructor built the list or a reader built it
-    /// ([`SeqDb::build_oid_list`]).
+    /// ([`SeqDb::build_oid_list`]), a read of a sequence's header that the alias files filter
+    /// and that failed among them (`SeqDb::header_read_failed`: NCBI's `GetHdr` and `GetSeqIDs`
+    /// build the list before they filter the lines, so its lines come before the read's error).
     pub fn take_cerr(&self) -> Vec<Vec<u8>> {
-        let built = self
-            .oid_list_set_up
-            .load(std::sync::atomic::Ordering::Relaxed)
-            || self.oid_list_fails_scan;
-        if built {
+        if self.oid_list_set_up.is_built() || self.oid_list_fails_scan || self.header_read_failed()
+        {
             self.take_all_cerr()
         } else {
             Vec::new()
         }
+    }
+
+    /// Whether NCBI's search of this database built its OID list by now: its constructor, its
+    /// first request of OIDs ([`SeqDb::set_up_search_oid_list`]) or a read of a header that
+    /// failed; not a build that LOSAT's own lookups made ([`SeqDb::build_oid_list`]).
+    pub fn search_built_oid_list(&self) -> bool {
+        self.oid_list_set_up.is_searched() || self.oid_list_fails_scan || self.header_read_failed()
+    }
+
+    /// Whether a read of a header of a volume failed, and no failed RPS batch took it yet: NCBI
+    /// built the OID list before it (`Volume::failed_header_read`). Asked after the database's
+    /// own marks, which a run sets at its first use of the list.
+    pub(super) fn header_read_failed(&self) -> bool {
+        self.volumes.iter().any(Volume::header_read_failed)
+    }
+
+    /// The lines of a search that failed, before its error: every line not taken yet where NCBI's
+    /// search built the list before the failure ([`SeqDb::search_built_oid_list`]), none where it
+    /// failed before (a set-up error). `common::database::failed_search_posts` writes them.
+    pub fn take_failed_search_cerr(&self) -> Vec<Vec<u8>> {
+        if self.search_built_oid_list() {
+            self.take_all_cerr()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether a read of a header of this database failed since the last call: the RPS batch that
+    /// fails for it built the list of its own opening of the database there
+    /// (`common::database::failed_rps_read_posts`).
+    pub fn take_failed_header_read(&self) -> bool {
+        let mut failed = false;
+        for volume in &self.volumes {
+            failed |= volume.take_header_read_failed();
+        }
+        if failed {
+            // The list stays built for the database's other readers.
+            self.oid_list_set_up.search();
+        }
+        failed
     }
 
     /// [`SeqDb::take_cerr`] of a search's database, which builds its OID list at its first
@@ -3494,7 +3534,7 @@ impl SeqDb {
                 u64::from(num_oids),
                 alias::BitSetSpecial::None,
             ),
-            oid_list_set_up: AtomicBool::new(false),
+            oid_list_set_up: oid_list::OidListMark::default(),
             list_applied: false,
             alias_scanned: false,
             alias_range: (0, num_oids),
@@ -4461,16 +4501,57 @@ impl SeqDb {
     }
 
     /// The place of the ordinal id `ordinal`: the place of its OID ([`SeqDb::locate_oid`]),
-    /// named by `ordinal`.
+    /// named by `ordinal`; also of an ordinal id past the included ones that names a profile the
+    /// filter leaves out ([`SeqDb::outside_ordinal`], `find_outside`).
     fn find_volume(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
         if ordinal >= self.num_seqs {
-            return Err(SeqDbError::Range(format!(
-                "ordinal id {ordinal} is outside the database ({} sequences)",
-                self.num_seqs
-            )));
+            return self.find_outside(ordinal);
         }
+        self.find_included(ordinal)
+    }
+
+    /// The place of the included ordinal id `ordinal` (below `num_seqs`), named by it.
+    #[inline]
+    fn find_included(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
         let at = self.locate_oid(self.oid(ordinal).get())?;
         Ok(SeqLocation { id: ordinal, ..at })
+    }
+
+    /// `find_volume` of an ordinal id past the included ones, out of line (only RPS-BLAST's
+    /// reports read one, and the errors): the place of the OID that it names past them
+    /// (`OidFilter::outside_oid`, [`SeqDb::outside_ordinal`]), else the error of an ordinal id
+    /// outside the database.
+    #[cold]
+    #[inline(never)]
+    fn find_outside(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
+        match self
+            .filter
+            .as_deref()
+            .and_then(|filter| filter.outside_oid(ordinal))
+        {
+            Some(oid) => {
+                let at = self.locate_oid(oid)?;
+                Ok(SeqLocation { id: ordinal, ..at })
+            }
+            None => Err(SeqDbError::Range(format!(
+                "ordinal id {ordinal} is outside the database ({} sequences)",
+                self.num_seqs
+            ))),
+        }
+    }
+
+    /// The place of the ordinal id `ordinal` where a block starts ([`SeqDb::next_block`],
+    /// `x_next_blocks`, [`SeqDb::x_block_range`]): an included one only (below `num_seqs`), so
+    /// that the blocks hold the sequences the search reads and end at the last of them. An
+    /// ordinal id past the included ones that names a profile the filter leaves out
+    /// ([`SeqDb::outside_ordinal`], which [`SeqDb::find_volume`] finds for the reports' reads of
+    /// one sequence) starts none: its block would end where it starts, at its excluded OID
+    /// (`included_end`), and the loops that read blocks until there is none would never end.
+    fn find_block_start(&self, ordinal: u32) -> Option<SeqLocation> {
+        if ordinal >= self.num_seqs {
+            return None;
+        }
+        self.find_included(ordinal).ok()
     }
 
     /// The ordinal id of the OID `oid` (`SeqDb::locate_oid`), `None` where the alias files' ranges
@@ -4483,6 +4564,17 @@ impl SeqDb {
             None => (oid < self.num_oids()).then_some(oid),
             Some(filter) => filter.contains(oid).then(|| filter.rank(oid)),
         }
+    }
+
+    /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
+    /// files' ranges or a list leave out (`included_ordinal` gives none), where NCBI's lookup of
+    /// its Seq-align id throws on the id itself, so that NCBI's reports write it as they write an
+    /// included profile whose id throws (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
+    /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
+    /// volumes.
+    pub fn outside_ordinal(&self, oid: u32) -> Option<u32> {
+        self.filter.as_deref()?.outside_ordinal(oid)
     }
 
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
@@ -4526,7 +4618,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volumes[volume]
             .block_end(first, max_bytes)
             .unwrap_or(first + 1)
@@ -4579,11 +4671,11 @@ impl SeqDb {
         let mut window_volume = usize::MAX;
         let mut next_ordinal = first_ordinal;
         while blocks.len() < max {
-            let Ok(SeqLocation {
+            let Some(SeqLocation {
                 volume,
                 vol_oid: first,
                 ..
-            }) = self.find_volume(next_ordinal)
+            }) = self.find_block_start(next_ordinal)
             else {
                 break;
             };
@@ -4620,7 +4712,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volume_ranges[volume]
             .locals()
             .end

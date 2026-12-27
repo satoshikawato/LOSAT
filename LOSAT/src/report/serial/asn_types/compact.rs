@@ -104,7 +104,7 @@ impl<'v> Extend<(u16, &'v Value)> for CompactValues {
 }
 
 /// Writes the nodes of the values of `todo`, the last one first, and empties it.
-fn put_nodes<'v>(bytes: &mut Vec<u8>, todo: &mut Vec<(Option<u16>, &'v Value)>) {
+fn put_nodes(bytes: &mut Vec<u8>, todo: &mut Vec<(Option<u16>, &Value)>) {
     let mut recent: RecentIds<&Arc<ParsedSeqId>> = [None; 2];
     while let Some((position, value)) = todo.pop() {
         if let Some(position) = position {
@@ -657,6 +657,6 @@ fn put_int(bytes: &mut Vec<u8>, n: &i32) {
     put_signed(bytes, i64::from(*n));
 }
 
-fn put_string(bytes: &mut Vec<u8>, text: &Vec<u8>) {
-    put_bytes(bytes, text);
+fn put_string(bytes: &mut Vec<u8>, text: &impl AsRef<[u8]>) {
+    put_bytes(bytes, text.as_ref());
 }

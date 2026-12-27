@@ -121,10 +121,10 @@
 //! decisions are the one-thread ones either way.
 //!
 //! The memory it takes, beside the chains (`Searched`): a sequence with a hit hands over one record
-//! of about 150 bytes, 8 bytes for each of its chunks (a hard range is one) and 12 for each bucket
-//! that a chunk's hits touched (at most 512, 6 KiB per chunk), with the spare room of the two
-//! lists; nothing per hit. A chunk without a
-//! hit passes with any length and only moves the offset, so of the sequences without a hit only the
+//! of about 150 bytes, 8 bytes for each of its chunks (a hard range is one) and 4 for each bucket
+//! that a chunk's hits touched (at most 512, 2 KiB per chunk; 12 for a bucket with thousands of
+//! cells or a scan that stepped back, `BucketWords`), with the spare room of the two lists; nothing
+//! per hit. A chunk without a hit passes with any length and only moves the offset, so of the sequences without a hit only the
 //! chunks' lengths are kept, 4 bytes each, with the next record of the same worker's block or, after
 //! the last one, with the block (`Searched::before`, `end_of_block`). The blocks of a database count
 //! all of it within their bound (`x_waiting_bytes`).
@@ -448,16 +448,63 @@ impl Verify {
 }
 
 /// What a bucket's search without the history hands over: the cells it made and its reach.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BucketHistory {
     pub(super) bucket: u16,
     pub(super) made: u32,
     pub(super) reach: u32,
 }
 
-/// What chunks added to the search's counters: its ungapped extensions (one per insert in a
-/// one-hit search, module doc), its scans and its gapped extensions (LOSAT_TIMING's counts), and
-/// the initial hits it saved (`good_init_extends`, which sizes the next query batch).
+/// The `BucketHistory` of the buckets each chunk touched, chunk after chunk, in one word each while
+/// they wait for the hand-over: the bucket in the low `BUCKET_BITS`, the cells made in the next
+/// `MADE_BITS`, the reach in the rest. A bucket whose cells or reach need more has `WIDE` for its
+/// reach, and two words follow, its cells made and its reach.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BucketWords(Vec<u32>);
+
+const BUCKET_BITS: u32 = DIAGHASH_NUM_BUCKETS.trailing_zeros();
+const _: () = assert!(DIAGHASH_NUM_BUCKETS.is_power_of_two() && BUCKET_BITS + MADE_BITS < 32);
+const MADE_BITS: u32 = 11;
+/// The largest reach a word has room for.
+const WIDE: u32 = u32::MAX >> (BUCKET_BITS + MADE_BITS);
+
+impl BucketWords {
+    #[inline]
+    fn push(&mut self, b: BucketHistory) {
+        let word = |made: u32, reach: u32| {
+            u32::from(b.bucket) | (made << BUCKET_BITS) | (reach << (BUCKET_BITS + MADE_BITS))
+        };
+        if b.made >> MADE_BITS == 0 && b.reach < WIDE {
+            self.0.push(word(b.made, b.reach));
+        } else {
+            self.0.extend([word(0, WIDE), b.made, b.reach]);
+        }
+    }
+
+    /// The histories in the words from `start` to `end`, which are ends of pushes.
+    #[inline]
+    fn between(&self, start: usize, end: usize) -> impl Iterator<Item = BucketHistory> + '_ {
+        let mut words = self.0[start..end].iter().copied();
+        std::iter::from_fn(move || {
+            let word = words.next()?;
+            let bucket = (word % DIAGHASH_NUM_BUCKETS as u32) as u16;
+            let reach = word >> (BUCKET_BITS + MADE_BITS);
+            let (made, reach) = if reach == WIDE {
+                (words.next()?, words.next()?)
+            } else {
+                ((word >> BUCKET_BITS) & ((1 << MADE_BITS) - 1), reach)
+            };
+            Some(BucketHistory {
+                bucket,
+                made,
+                reach,
+            })
+        })
+    }
+}
+
+/// What chunks added to the search's counters: its ungapped extensions, its scans and its gapped
+/// extensions (LOSAT_TIMING's counts, noted where they are counted), and the initial hits it saved (`good_init_extends`, which sizes the next query batch).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ChunkCounts {
     pub(super) extended: u64,
@@ -476,8 +523,8 @@ impl std::ops::AddAssign for ChunkCounts {
 }
 
 /// The end of a chunk searched without the history: its length, which moves the one-thread offset
-/// (`ChainLengths::end_chunk`; a subject's length is a 4-byte integer), and where its buckets end
-/// in `Searched::buckets` (none for a chunk that no hit reaches).
+/// (`ChainLengths::end_chunk`; a subject's length is a 4-byte integer), and where its buckets'
+/// words end in `Searched::buckets` (none for a chunk that no hit reaches).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ChunkEnd {
     len: u32,
@@ -494,19 +541,18 @@ pub(super) struct Searched {
     /// The sequence's chunks, in the order of the search.
     chunks: Vec<ChunkEnd>,
     /// The buckets each chunk touched, chunk after chunk.
-    buckets: Vec<BucketHistory>,
+    buckets: BucketWords,
     /// What the sequence's chunks added to the search's counters.
     counts: ChunkCounts,
 }
 
 impl Searched {
     /// The buckets that the sequence's chunk `i` touched; none for a chunk it does not have.
-    fn buckets_of(&self, i: usize) -> &[BucketHistory] {
-        let end = |i: usize| self.chunks[i].buckets_end as usize;
-        if i >= self.chunks.len() {
-            return &[];
-        }
-        &self.buckets[if i == 0 { 0 } else { end(i - 1) }..end(i)]
+    fn buckets_of(&self, i: usize) -> impl Iterator<Item = BucketHistory> + '_ {
+        let end = |chunk: Option<&ChunkEnd>| chunk.map_or(0, |chunk| chunk.buckets_end as usize);
+        let start = end(i.checked_sub(1).and_then(|before| self.chunks.get(before)));
+        self.buckets
+            .between(start, end(self.chunks.get(i)).max(start))
     }
 
     /// The end of a chunk of `len` letters whose buckets were put at the end of `buckets`; its
@@ -515,9 +561,9 @@ impl Searched {
     fn end_chunk(&mut self, len: u32, counts: &mut ChunkCounts) {
         self.chunks.push(ChunkEnd {
             len,
-            buckets_end: self.buckets.len() as u32,
+            buckets_end: self.buckets.0.len() as u32,
         });
-        if self.buckets.is_empty() {
+        if self.buckets.0.is_empty() {
             // No hit so far: nothing but scans.
             debug_assert_eq!((counts.extended, counts.saved, counts.gapped), (0, 0, 0));
             self.counts.scans += std::mem::take(&mut counts.scans);
@@ -530,7 +576,7 @@ impl Searched {
     /// again, so their lengths alone wait for the next hand-over.
     #[inline]
     fn end_quiet_sequence(&mut self) {
-        debug_assert!(self.buckets.is_empty());
+        debug_assert!(self.buckets.0.is_empty());
         for chunk in &self.chunks {
             self.before.push(chunk.len);
         }
@@ -548,7 +594,7 @@ impl Searched {
         if self.is_empty() {
             return HandOver::Nothing;
         }
-        if let ([], [chunk], []) = (&self.before[..], &self.chunks[..], &self.buckets[..]) {
+        if let ([], [chunk], []) = (&self.before[..], &self.chunks[..], &self.buckets.0[..]) {
             let (len, scans) = (chunk.len, self.counts.scans as u32);
             self.chunks.clear();
             self.counts = ChunkCounts::default();
@@ -576,13 +622,13 @@ impl Searched {
             }
             HandOver::Searched(other) => {
                 debug_assert!(other.before.is_empty(), "a chunk's table keeps no sequence");
-                let base = self.buckets.len() as u32;
+                let base = self.buckets.0.len() as u32;
                 self.chunks
                     .extend(other.chunks.iter().map(|chunk| ChunkEnd {
                         buckets_end: base + chunk.buckets_end,
                         ..*chunk
                     }));
-                self.buckets.extend(other.buckets);
+                self.buckets.0.extend(other.buckets.0);
                 self.counts += other.counts;
             }
             HandOver::Nothing | HandOver::After(_) => {}
@@ -623,7 +669,7 @@ impl super::database::XWaitingBytes for HandOver {
             Self::Searched(found) => std::mem::size_of::<Searched>()
                 .saturating_add(found.before.x_waiting_bytes())
                 .saturating_add(found.chunks.x_waiting_bytes())
-                .saturating_add(found.buckets.x_waiting_bytes()),
+                .saturating_add(found.buckets.0.x_waiting_bytes()),
             Self::After(lengths) => std::mem::size_of::<ChainLengths>()
                 .saturating_add(std::mem::size_of_val(lengths.len.as_slice())),
         }
@@ -666,15 +712,15 @@ impl ChainLengths {
         lengths
     }
 
-    /// The check of a chunk searched without the history (module doc): `true` when every bucket's
-    /// reach is at most its length, with the lengths after it; `false` (lengths unchanged) when
-    /// not. The caller then ends the chunk (`end_chunk`) with its length.
-    fn take(&mut self, buckets: &[BucketHistory]) -> bool {
-        let passes = |b: &BucketHistory| b.reach <= self.len[b.bucket as usize];
-        if !buckets.iter().all(passes) {
+    /// The check of chunk `i` of `found`, searched without the history (module doc): `true` when
+    /// every bucket's reach is at most its length, with the lengths after it; `false` (lengths
+    /// unchanged) when not. The caller then ends the chunk (`end_chunk`) with its length.
+    fn take(&mut self, found: &Searched, i: usize) -> bool {
+        let passes = |b: BucketHistory| b.reach <= self.len[b.bucket as usize];
+        if !found.buckets_of(i).all(passes) {
             return false;
         }
-        for b in buckets {
+        for b in found.buckets_of(i) {
             let len = &mut self.len[b.bucket as usize];
             *len = (*len).max(b.made);
         }
@@ -766,7 +812,7 @@ impl OrdinalCheck {
             self.before.offset = self.lengths.offset;
         }
         for (i, chunk) in found.chunks.iter().enumerate() {
-            if !self.lengths.take(found.buckets_of(i)) {
+            if !self.lengths.take(&found, i) {
                 if i > 0 {
                     self.lengths.len.copy_from_slice(&self.before.len);
                     self.lengths.offset = self.before.offset;
@@ -1031,7 +1077,7 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("end_spec on a table that is not searched without the history");
-        spec.found.buckets.reserve(spec.touched.len());
+        spec.found.buckets.0.reserve(spec.touched.len());
         for bucket in spec.touched.drain(..) {
             let b = &mut spec.buckets[bucket as usize];
             b.close_run();
@@ -1068,7 +1114,7 @@ impl DiagHashTable {
         };
         if let Some(verify) = spec.verify.as_deref_mut() {
             // (The first search's record stands: `Verify::first`.)
-            spec.found.buckets.clear();
+            spec.found.buckets.0.clear();
             verify.counts += std::mem::take(&mut spec.counts);
             verify.end_chunk(subject_len);
         } else {
@@ -1091,22 +1137,27 @@ impl DiagHashTable {
             .map_or(HandOver::Nothing, |spec| spec.found.hand_over())
     }
 
-    /// `hand_over` of a database's sequence, `kept` when it has preliminary HSPs: `None` for one
-    /// with neither those nor a hit, whose chunks' lengths wait for the next hand-over (at the
+    /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
+    /// HSPs: `None` for one with neither those nor a hit, whose chunks' lengths wait for the next hand-over (at the
     /// latest `end_of_block`).
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
         if !kept && !known {
-            match self.spec.as_deref_mut() {
-                Some(spec) if spec.found.buckets.is_empty() => {
+            if let Some(spec) = self.spec.as_deref_mut() {
+                if spec.found.buckets.0.is_empty() {
                     spec.found.end_quiet_sequence();
                     return None;
                 }
-                None if self.handed_over.is_none() => return None,
-                _ => {}
             }
         }
         Some(self.hand_over(known))
+    }
+
+    /// Whether the table is a worker's (`begin_worker`), which hands its sequences over for the
+    /// check. Any other table that searches sequences in ordinal order has the history.
+    #[inline(always)]
+    pub(super) fn is_worker(&self) -> bool {
+        self.handed_over.is_some()
     }
 
     /// The end of a worker's block of sequences: the lengths of the chunks after its last hand-over
@@ -1163,6 +1214,16 @@ impl DiagHashTable {
     pub(super) fn note_scan(&mut self) {
         if let Some(spec) = self.spec.as_deref_mut() {
             spec.counts.scans += 1;
+        }
+    }
+
+    /// An ungapped extension (LOSAT_TIMING's count, whose block it is called from), on a table
+    /// searched without the history; nothing on any other table. (Not every insert follows one: a
+    /// seed that LOSAT_X_BNSEEDBOUND rejects is inserted without its extension.)
+    #[inline]
+    pub(super) fn note_extended(&mut self) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.counts.extended += 1;
         }
     }
 
@@ -1223,7 +1284,6 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
-        spec.counts.extended += 1;
         spec.word = 1 - window_size;
         let all_writable = spec.at_insert(bucket, s_off, level);
         if let Some(verify) = spec.verify.as_deref_mut() {

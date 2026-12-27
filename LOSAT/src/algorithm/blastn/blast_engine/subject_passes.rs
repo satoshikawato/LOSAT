@@ -60,8 +60,21 @@ impl DbSequence {
     /// gave its table; no chunks on another table with the history); nothing when it has neither
     /// an HSP nor a hit, as it then changes no hit list and only moves the table's offset
     /// (`DiagHashTable::hand_over_kept`).
-    #[inline]
+    /// (The table with the history is told first, by one test: a one-thread search pays no more.)
+    #[inline(always)]
     fn of(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
+        if !scratch.diag_hash.is_worker() {
+            return (!hits.is_empty()).then_some(Self {
+                hits,
+                chunks: diag_spec::HandOver::Nothing,
+            });
+        }
+        Self::of_worker(hits, scratch, known)
+    }
+
+    /// `of` on a worker's table.
+    #[inline(never)]
+    fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
         Some(Self { hits, chunks })
     }

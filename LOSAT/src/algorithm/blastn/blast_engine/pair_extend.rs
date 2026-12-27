@@ -769,6 +769,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 timing
                     .ungapped_calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
             }
             if track_scan_pause {
                 *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);

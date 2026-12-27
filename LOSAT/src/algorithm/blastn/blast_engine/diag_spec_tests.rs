@@ -11,6 +11,8 @@ struct Hit {
     s_off: i32,
     end: i32,
     masked: bool,
+    /// Rejected by LOSAT_X_BNSEEDBOUND: inserted, but its extension did not run (and counts none).
+    bounded: bool,
 }
 
 /// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
@@ -25,6 +27,9 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> bool {
         return false;
     }
     if !hit.masked {
+        if !hit.bounded {
+            h.note_extended();
+        }
         h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
     }
     true
@@ -36,6 +41,7 @@ fn hit(diag: i32, s_off: i32, end: i32) -> Hit {
         s_off,
         end,
         masked: false,
+        bounded: false,
     }
 }
 
@@ -198,7 +204,8 @@ fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
             let HandOver::Searched(searched) = &found else {
                 panic!("a table without the history hands over chunks");
             };
-            let [history] = searched.buckets_of(0) else {
+            let buckets: Vec<_> = searched.buckets_of(0).collect();
+            let [history] = buckets[..] else {
                 panic!("one bucket");
             };
             assert_eq!(history.bucket as usize, bucket_of(b));
@@ -278,6 +285,35 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
     assert_eq!(settled, [Again, Again, SecondScan, SecondScan, SecondScan]);
 }
 
+/// `BucketWords` gives back what was put in, in order, on both sides of the largest numbers that a
+/// word has room for; a history that fits takes one word.
+#[test]
+fn bucket_words_keep_every_history() {
+    let (made, reach) = (1 << MADE_BITS, WIDE);
+    let mut all = Vec::new();
+    let mut words = BucketWords::default();
+    for bucket in [0, 1, 300, DIAGHASH_NUM_BUCKETS as u16 - 1] {
+        for made in [0, 1, made - 1, made, u32::MAX] {
+            for reach in [0, 1, reach - 1, reach, reach + 1, u32::MAX] {
+                let history = BucketHistory {
+                    bucket,
+                    made,
+                    reach,
+                };
+                let before = words.0.len();
+                words.push(history);
+                let fits = made < 1 << MADE_BITS && reach < WIDE;
+                assert_eq!(words.0.len() - before, if fits { 1 } else { 3 });
+                let last: Vec<_> = words.between(before, words.0.len()).collect();
+                assert_eq!(last, [history]);
+                all.push(history);
+            }
+        }
+    }
+    let read: Vec<_> = words.between(0, words.0.len()).collect();
+    assert_eq!(read, all);
+}
+
 /// A second scan that meets other chunks than the first search handed over does not stand.
 #[test]
 fn second_scan_of_other_chunks_is_refused() {
@@ -348,6 +384,7 @@ fn chunk_hits(rng: &mut Rng, len: i32, mut steps_back: bool) -> Vec<Hit> {
             s_off,
             end: s_off + 28 + rng.below(40),
             masked: rng.below(10) == 0,
+            bounded: hits.len() % 5 == 0,
         });
     }
     hits
@@ -400,7 +437,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     assert!(!known);
                     assert_eq!(searched.chunks.len(), chunks.len(), "one end per chunk");
                     let made = chunks.iter().zip(&got).flat_map(|((_, hits), got)| {
-                        let kept = |(hit, kept): &(&Hit, &bool)| **kept && !hit.masked;
+                        let kept =
+                            |(hit, kept): &(&Hit, &bool)| **kept && !hit.masked && !hit.bounded;
                         hits.iter().zip(got).filter(kept)
                     });
                     let expected = ChunkCounts {
@@ -408,7 +446,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                         ..ChunkCounts::default()
                     };
                     assert_eq!(searched.counts, expected, "the worker's extensions");
-                    searched.buckets.iter().any(|b| b.reach == u32::MAX)
+                    (0..chunks.len()).any(|i| searched.buckets_of(i).any(|b| b.reach == u32::MAX))
                 }
                 HandOver::Nothing | HandOver::Quiet { .. } => panic!("a sequence has hits"),
             };

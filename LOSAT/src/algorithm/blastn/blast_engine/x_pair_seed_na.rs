@@ -478,6 +478,9 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
             } else if let Some(timing) = timing {
                 timing.ungapped_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
                 timing.ungapped_calls.fetch_add(1, Ordering::Relaxed);
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
             }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }

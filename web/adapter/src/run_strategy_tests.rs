@@ -1161,10 +1161,10 @@ fn the_other_search_reads_names_against_the_runs_files() {
         let (program, command, requested) = parse_run(&words).unwrap();
         search_groups(&outputs(program, &requested), &command)
     };
-    // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
-    // WUX-3 W1): with `-out_pssm` it keeps the uncut lists of its own search
-    // (`losat::web_adapter::search_groups`).
-    assert_eq!(groups.len(), 3, "three searches");
+    // Two searches of the formats (sizes 3 and 2). The archive (stream 13, line WUX's WUX-3 W1)
+    // joins the tabular formats' at rounds that write PSSM files too
+    // (`losat::web_adapter::search_groups`; it had a search of its own until 2026-12-26).
+    assert_eq!(groups.len(), 2, "two searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);
     result.unwrap();

@@ -1492,11 +1492,12 @@ pub(super) fn prefetch_reported_subjects(
         domain: Default::default(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
-        // The epilog makes the held report of the call's last query; a call whose run's calls
-        // continue its documents (`BlastpReports::xml2_carries`: psiblast's and deltablast's
-        // rounds, deltablast's domain sections) hands it on to the next call, or to the rounds'
-        // epilog (`psi_round::write_round_epilogs`).
-        epilog: reports.epilog && reports.xml2_carries.is_none(),
+        // The epilog makes the held report of the call's last query: the call's own (the last
+        // block's of the block search too). A call without one whose run's calls continue its
+        // documents (`BlastpReports::xml2_carries`: a block before the last; psiblast's and
+        // deltablast's rounds and deltablast's domain sections, whose calls have no epilog) hands
+        // it on to the next call, or to the rounds' epilog (`psi_round::write_round_epilogs`).
+        epilog: reports.epilog,
         // In the last batch's scope where NCBI's formatter keeps it there.
         epilog_in_scope: super::report_write::epilog_scope_kept(args, database.is_some()),
         later: reports.xml2_carries.is_some() || !reports.last_call,

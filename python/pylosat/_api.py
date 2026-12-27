@@ -600,19 +600,18 @@ class Search:
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
         path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
-        description table (`SubjectHits.row`); without it the search makes none. Where two
-        database sequences that follow each other in a query's hits have Seq-align ids that NCBI
-        BLAST+ takes for one sequence but are not copies of one record (the table shows them in
-        one row), or where `sorthits` 1 to 4 puts a sequence that NCBI's reports show as `Unknown`
-        (its lookup of the id finds another sequence) next to one whose id matches it, the search
-        that asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt` is. The GIL is
-        released. Without reports, Ctrl-C stops the search between two query batches; its
-        `KeyboardInterrupt` carries nothing. With reports the engine runs in one call, and Ctrl-C
-        takes effect when it returns. A failure raises `LosatError` with what the call wrote
-        before it: `diagnostics_bytes`, and with reports `reports`, the bytes of each requested
-        report up to the failure (a search that fails in a later query batch has written the
-        reports of the batches before, as the command line has; a format whose search did not
-        start has `b""`).
+        description table (`SubjectHits.row`); without it the search makes none. Where two database
+        sequences that follow each other in a query's hits have Seq-align ids that NCBI BLAST+
+        takes for one sequence but are not copies of one record (the table shows them in one row),
+        or where `sorthits` 1 to 4 puts a sequence that NCBI's reports show as `Unknown` (its
+        lookup of the id finds another sequence) next to one whose id matches it, the search that
+        asks raises the `SearchError` of `outfmt="0"`, whatever `outfmt` is. The GIL is released.
+        Without reports, Ctrl-C stops the search between two query batches; its `KeyboardInterrupt`
+        carries nothing. With reports the engine runs in one call, and Ctrl-C takes effect when it
+        returns. A failure raises `LosatError` with what the call wrote before it:
+        `diagnostics_bytes`, and with reports `reports`, the bytes of each requested report up to
+        the failure (a search that fails in a later query batch has written the reports of the
+        batches before, as the command line has; a format whose search did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
         reports, hsps, stats, rounds, diagnostics = _pylosat.run(

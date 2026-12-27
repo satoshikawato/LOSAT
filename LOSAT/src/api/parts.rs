@@ -312,7 +312,8 @@ impl Parts {
 /// table has a row of its own for the subject) that has a row, at its first record, in the order
 /// of the records. The query is the record's (`HspRecord::q_idx`, `records`; `ordinals` as
 /// there): in the PHI-BLAST round the one whose result holds the table, which is not the hit
-/// list's where a record without letters heads the batch (`SubjectScores::q_idx`).
+/// list's where a query searched without letters (an empty record, or an empty `-query_loc`
+/// interval) heads the batch (`SubjectScores::q_idx`).
 fn rows(
     scores: &[PartScores],
     hits: &[Arc<Vec<PairwiseHit>>],

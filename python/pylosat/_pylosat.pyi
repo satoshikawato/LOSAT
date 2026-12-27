@@ -189,7 +189,7 @@ class HspTable:
     def __new__(
         cls,
         bytes: bytes,
-        subject_rows: list[tuple[int, float, float, int, float, float]] | None = None,
+        subject_rows: list[tuple[int, float, float, int | None, float, float]] | None = None,
     ) -> HspTable: ...
     @property
     def columns(self) -> list[str]: ...
@@ -210,8 +210,8 @@ class TableRow:
     names them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E
     Value and Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value`
     and `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the
-    rounded value is above 100; `None` for a query of length 0, whose hits `psiblast`'s PHI-BLAST
-    round can name)."""
+    rounded value is above 100; `None` for a query of length 0, under which `psiblast`'s PHI-BLAST
+    round can report hits)."""
 
     def __new__(
         cls,

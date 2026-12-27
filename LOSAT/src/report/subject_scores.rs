@@ -60,7 +60,8 @@ pub struct TableRowText {
     pub max_score: String,
     /// Total Score, as the table writes a total bit score.
     pub total_score: String,
-    /// Query Cover: the whole number and `%`; `N/A` for a query of length 0.
+    /// Query Cover: the whole number and `%`; `N/A` for a query of length 0, as outfmt 6's `qcovs`
+    /// has it there without `-query_loc` (NCBI's table has no defined value).
     pub query_cover: String,
     /// E value, as the table writes an E-value.
     pub e_value: String,

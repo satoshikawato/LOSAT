@@ -194,7 +194,7 @@ pub struct SubjectRow {
 }
 
 /// What pickle keeps of a `SubjectRow`: `first` and the fields of the row.
-type PickledRow = (i64, f64, f64, i64, f64, f64);
+type PickledRow = (i64, f64, f64, Option<i64>, f64, f64);
 
 /// The HSPs of a search: one row per HSP, in the order of the final hit list.
 ///

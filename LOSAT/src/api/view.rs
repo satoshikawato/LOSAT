@@ -173,23 +173,23 @@ impl Outcome {
     /// The values of `subject`'s row in NCBI's description table of its query and round, where the
     /// call asks for them (`Inputs::subject_rows`): the table's columns Max Score, Total Score,
     /// Query Cover, E value and Per. Ident, as NCBI's Web table names them, which `-outfmt 0
-    /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max Ident"
-    /// (the identity as a whole number). `max_score`, `total_score`, `e_value` and
+    /// -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E Value" and "Max
+    /// Ident" (the identity as a whole number). `max_score`, `total_score`, `e_value` and
     /// `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the rounded
-    /// value is above 100; `None` for a query of length 0, below). They are those of the table that `-outfmt 0 -sorthits` of the search
-    /// writes, made by the search from the hit list of the subject's HSPs, whatever the formats and
-    /// `-num_descriptions` are. Of two HSPs of one bit score, the row shows the one that
-    /// `-sorthits` and `-sorthsps` of the argv put first in blastn, blastp, blastx, tblastn and
-    /// tblastx; psiblast applies neither (NCBI's psiblast sets no sort of its reports), and its
-    /// row shows the first of the two in the order of the hit list. Copies of one record that the
-    /// table shows in one row each have that row's values. With `-sorthits` 1 to 4, copies of one
-    /// record that only the sort brings next to each other keep a row each in LOSAT, where NCBI
-    /// joins them into one row, so the Total Score and Query Cover of such copies are not NCBI's
-    /// (`-db` with a record in two databases; the default order and `-sorthits 0` are equal).
-    /// Where two database sequences that follow each other in a query's hits have Seq-align ids
-    /// that NCBI BLAST+ takes for one sequence but are not copies of one record (the table shows
-    /// them in one row), the call is refused as outfmt 0 is (`Inputs::subject_rows`). psiblast's
-    /// table has no such columns: its values are those that
+    /// value is above 100; `None` for a query of length 0, below). They are those of the table
+    /// that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit list of
+    /// the subject's HSPs, whatever the formats and `-num_descriptions` are. Of two HSPs of one
+    /// bit score, the row shows the one that `-sorthits` and `-sorthsps` of the argv put first in
+    /// blastn, blastp, blastx, tblastn and tblastx; psiblast applies neither (NCBI's psiblast sets
+    /// no sort of its reports), and its row shows the first of the two in the order of the hit
+    /// list. Copies of one record that the table shows in one row each have that row's values.
+    /// With `-sorthits` 1 to 4, copies of one record that only the sort brings next to each other
+    /// keep a row each in LOSAT, where NCBI joins them into one row, so the Total Score and Query
+    /// Cover of such copies are not NCBI's (`-db` with a record in two databases; the default
+    /// order and `-sorthits 0` are equal). Where two database sequences that follow each other in
+    /// a query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not
+    /// copies of one record (the table shows them in one row), the call is refused as outfmt 0 is
+    /// (`Inputs::subject_rows`). psiblast's table has no such columns: its values are those that
     /// `blast_formatter -outfmt 0 -sorthits 0` writes for each round, and a subject of each round
     /// has that round's. The PHI-BLAST round of psiblast's search of a pattern
     /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
@@ -202,16 +202,17 @@ impl Outcome {
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
     /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record
     /// has, that of the first of them), not by the range of `-query_loc` as outfmt 6's `qcovs` and
-    /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter
-    /// record covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs`
-    /// adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there.
-    /// A query record without letters has no cover to divide: its `query_cover` is `None` and the
-    /// text `N/A`. Only the PHI-BLAST round has hits under such a record, where it comes before
-    /// the query searched (`HspRecord::q_idx`).
-    /// Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA
-    /// id (`-subject` records under `-parse_deflines`, such as `emb||X` and `gb||X`), each of them
-    /// has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the
-    /// rows of the first and `N/A` on those of the later ones.
+    /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter record
+    /// covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs` adds 0.5
+    /// below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there. A query
+    /// record without letters has no cover to divide: its `query_cover` is `None` and the text
+    /// `N/A`, as outfmt 6's `qcovs` has it there without `-query_loc` (NCBI's table divides by the
+    /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
+    /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table
+    /// shows in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject`
+    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`), each of them has the row's
+    /// cover, of the HSPs of all of them, where `qcovs` writes that cover on the rows of the first
+    /// and `N/A` on those of the later ones.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

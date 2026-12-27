@@ -20,7 +20,8 @@ use std::process::{Command, Stdio};
 
 use crate::library_examples::example_binary;
 use crate::ncbi_windows_paths::{
-    alias_list_path_on_windows, canonical, ncbi_paths_on_windows, search_path_on_platform,
+    alias_list_path_on_windows, canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
+    search_path_on_platform,
 };
 
 mod case_table_support;
@@ -798,6 +799,7 @@ fn expected_row(program: &str, name: &str) -> Streams {
         }
         _ => err,
     };
+    let err = mapped_file_paths_on_platform(err);
     let out = fs::read(file("out")).unwrap();
     (
         map_output_with_files(&out),

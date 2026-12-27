@@ -934,3 +934,136 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
         ("7", &[]),
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// A subject whose Seq-align id finds another database sequence's record in some query batches only
+// (line DBID hlb step 2e-1, rows `db.hlb.tn.o2.*`): `BATCH_SIZE=1` and `PRE_FETCH_SEQS_LIMIT=1`,
+// pq_12 on xnN vnN, where the batch of qp1 loads xnN's record by vnN's Seq-align id and the batch of
+// qp2 vnN's own. NCBI's formatter empties its scope after each query batch, so the tables of each
+// query write the record that its batch loaded: the default and a custom table (ids, titles and
+// length) write NCBI BLAST+ 2.17.0's bytes (the rows' frozen outputs), where LOSAT refused the run
+// before. A table that reads the subject's taxonomy is still refused by name: its taxids and names
+// are the rank's, not the batch's (`tblastn::database::refuse_scoped_records`).
+#[test]
+fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
+    let test = "tblastn_tables_write_each_query_batchs_record_of_a_subject";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let argv = [
+        "losat",
+        "tblastn",
+        "-query",
+        "tests/db_search/multidb/pq_12.faa",
+        "-db",
+        "tests/db_search/multidb/xnN tests/db_search/multidb/vnN",
+    ];
+    for (outfmt, row) in [
+        ("6", "db.hlb.tn.o2.q12.6"),
+        (
+            "6 qseqid sseqid sallseqid slen stitle pident",
+            "db.hlb.tn.o2.q12.c6",
+        ),
+    ] {
+        let (result, outputs, _) = super::support::search_refusing(&argv, &[(outfmt, false)]);
+        result.unwrap_or_else(|error| panic!("outfmt {outfmt}: {error}"));
+        let frozen = std::fs::read(format!("tests/fixtures/db_search/{row}.out")).expect(row);
+        assert_eq!(
+            String::from_utf8_lossy(&outputs[0]),
+            String::from_utf8_lossy(&frozen),
+            "outfmt {outfmt} (row {row})"
+        );
+    }
+    let refused = super::support::search_refusing(&argv, &[("6 qseqid sseqid staxids", false)])
+        .0
+        .expect_err("a table with the subject's taxids");
+    assert!(
+        refused.contains("for which the reports of some query batches only write the record"),
+        "{refused}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The library's records of the same split
+// (`tblastn_tables_write_each_query_batchs_record_of_a_subject`; line DBID hlb step 2e-1, review
+// rv2e1 N6): each HSP record gives the id and length that its row of the table writes, and each
+// hit the title, so a pair whose query's batch alone writes a holder's record for the subject
+// (qp1's pair with vnN) is one record, the holder's (`FormatObserver::found_subjects`,
+// `ShownSubjects::scoped_subjects`), not the holder's length with the id and title of the record
+// in the subject's place.
+#[test]
+fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
+    let test = "tblastn_library_records_of_a_query_batchs_holder_are_the_holders";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let query_name = "tests/db_search/multidb/pq_12.faa";
+    let database = "tests/db_search/multidb/xnN tests/db_search/multidb/vnN";
+    let outfmt = "6 qseqid saccver slen stitle";
+    let search = crate::api::validate(crate::api::Program::Tblastn, &[]).unwrap();
+    let query = std::fs::read(query_name).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    let outcome = crate::api::run_collect(
+        &search,
+        crate::api::Inputs::database(&records, database),
+        &[outfmt],
+    )
+    .unwrap();
+    let table = String::from_utf8(outcome.reports[0].bytes.clone()).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row[0] == "qp1" && row[3] == "xtitle holder with the letters of qp1"),
+        "the split writes the holder's record in qp1's batch: {table}"
+    );
+    // Each HSP record's query, subject id and length, as the rows write them (one row per HSP).
+    let mut written: Vec<(String, String, usize)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row[0].to_owned(),
+                row[1].to_owned(),
+                row[2].parse().unwrap(),
+            )
+        })
+        .collect();
+    let mut recorded: Vec<(String, String, usize)> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| {
+            (
+                hsp.query_id.to_string_lossy().into_owned(),
+                hsp.subject_id.to_string_lossy().into_owned(),
+                hsp.subject_length,
+            )
+        })
+        .collect();
+    written.sort();
+    recorded.sort();
+    assert_eq!(
+        recorded, written,
+        "the HSP records' ids and lengths: {table}"
+    );
+    // Each hit's title (`Hit::subject_title`: the title after its first word), as the rows'
+    // `stitle`.
+    let argv = ["losat", "tblastn", "-query", query_name, "-db", database];
+    let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
+    called.result.unwrap();
+    let mut titles: Vec<Option<String>> = called
+        .hit_records
+        .iter()
+        .map(|hit| hit.subject_title.clone())
+        .collect();
+    let mut stitles: Vec<Option<String>> = rows
+        .iter()
+        .map(|row| row[3].split_once(' ').map(|(_, rest)| rest.to_owned()))
+        .collect();
+    titles.sort();
+    stitles.sort();
+    assert_eq!(titles, stitles, "the hits' titles: {table}");
+}

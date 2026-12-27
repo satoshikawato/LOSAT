@@ -2957,6 +2957,85 @@ fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sec
     assert!(!rows_of(1, FoundRecords::default()));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
+// Line DBID hlb 2e-1 (review B1): the heading of each subject of a query reads the record that
+// this query's report writes for it (`FoundRecords::record_in`), so with `-html` the heading's
+// `blast_rank` counts every heading before it: a subject that has no Bioseq of its own (no
+// heading) and a holder's record in one query's batch counts there, and not in the other's.
+#[test]
+fn a_heading_counts_each_subject_before_it_by_its_own_querys_record() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, PdbSeqId, TextseqId};
+    let record = |id: ParsedSeqId| {
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let genbank = |accession: &[u8]| {
+        record(ParsedSeqId::Genbank(TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        }))
+    };
+    let unserved = record(ParsedSeqId::Pdb(PdbSeqId {
+        mol: b"1AB1".to_vec(),
+        chain: Some(321),
+        rel: None,
+        chain_id: None,
+    }));
+    assert!(unserved.empty_handle());
+    let holder = genbank(b"AB000009");
+    let parsed = [
+        Some(genbank(b"AB000001")),
+        Some(Arc::clone(&unserved)),
+        Some(genbank(b"AB000002")),
+    ];
+    let records = [((1, 1), Arc::clone(&holder))];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 4];
+    let ranks_of = |q_idx: u32, found: FoundRecords<'_>| {
+        let hits: Vec<PairwiseHit> = (0..3)
+            .map(|s_idx| {
+                PairwiseHit::from(Hit {
+                    q_idx,
+                    s_idx,
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let hits: Vec<_> = hits.iter().enumerate().collect();
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&hits, &titles, |_, _| false).unwrap();
+        // The subject's place holds its own record, and one past the records has none.
+        for (s_idx, own) in parsed.iter().enumerate() {
+            let read = found.record_in(&parsed, &group, s_idx as u32).unwrap();
+            let expected = match found.record(q_idx as usize, s_idx as u32) {
+                Some(_) => &holder,
+                None => own.as_ref().unwrap(),
+            };
+            assert!(std::ptr::eq(read, &**expected));
+        }
+        assert!(found.record_in(&parsed, &group, 3).is_none());
+        let starts = |s_idx| {
+            group_heading(&group, (&parsed, found), &[], true, true, false, s_idx)
+                .starts(true, false)
+        };
+        [0, 1, 2].map(|s_idx| group.heading(s_idx, |_, _| false, starts).rank)
+    };
+    assert_eq!(ranks_of(1, FoundRecords::new(&records)), [1, 2, 3]);
+    assert_eq!(ranks_of(0, FoundRecords::new(&records)), [1, 2, 2]);
+    assert_eq!(ranks_of(1, FoundRecords::default()), [1, 2, 2]);
+}
+
 #[test]
 fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
     // Archive-wide ancillary footer data lives boxed on the run-level report structs so search

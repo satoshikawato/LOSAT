@@ -2121,11 +2121,12 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
-    /// Only BLASTX's (with RPSTBLASTN's) and TBLASTN's walks load such a sequence for their
-    /// reports (X7-3 PR-D). BLASTP's walk leaves it out (`db_subject::CallReads::found`), as do
-    /// BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found
-    /// query's letters without a load (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
+    /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D);
+    /// TBLASTN's leaves it out, but its writers still read a throw of the call's record, not of
+    /// their batch's (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
+    /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's and TBLASTX's, and
+    /// psiblast's and deltablast's next or saved PSSM takes the found query's letters without a
+    /// load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
     /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows
     /// `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of PS-FQB, #2022: `pdbdual`'s dual record).
     pub(crate) fn reads_found_loads(&self) -> bool {
@@ -3355,14 +3356,17 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
     /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and
     /// deltablast's PSSM reads after a round's report (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX,
-    /// TBLASTN and RPSTBLASTN (X7-3 PR-D). Its load's texts of the taxonomy
+    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX and
+    /// RPSTBLASTN (X7-3 PR-D). TBLASTN's walk leaves it out too
+    /// (`tblastn::database::found_keys`), but its prefetch and the texts of its reports' reads
+    /// (`TblastnDatabase::batch_prefetch`) still read it. Its load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
-    /// query-anchored formats of BLASTX, RPSTBLASTN and TBLASTN, which read their walk's load
-    /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
-    /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX,
-    /// RPSTBLASTN and TBLASTN to their walks and removes this guard
+    /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load, and of
+    /// TBLASTN, which read the call's throws (`FoundWriters::reads_found_loads`; a generated-id
+    /// find keeps their refusal anyway, `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds
+    /// passes the finds of BLASTX and RPSTBLASTN to their walks and those of the three to their
+    /// prefetches, and removes this guard
     /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,
@@ -4220,11 +4224,11 @@ fn earlier_batch(
 
 /// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
 /// scope of the reporting query finds as a query, where the run `run` loads it
-/// (`SeenRun::loads_found`: the walks of BLASTX, TBLASTN and RPSTBLASTN, line RG item X7-3 PR-D),
-/// of which NCBI loads nothing: the taxonomy
-/// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
-/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
-/// does not load it or its load writes nothing.
+/// (`SeenRun::loads_found`: the walks of BLASTX and RPSTBLASTN and the prefetch of TBLASTN, line
+/// RG item X7-3 PR-D), of which NCBI loads nothing: the taxonomy database's texts of a load of a
+/// sequence with a taxid (`SeenRun::load_texts`), or the warning of a UTF8String header. The one
+/// rule of both kinds of finds in `check`: `None` where the run does not load it or its load
+/// writes nothing.
 fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
     if !run.loads_found {
         return None;

@@ -11333,11 +11333,11 @@ impl HitLoads {
     /// batch's prefetch after the reports; `holders` reads the database's lines of a holder that
     /// no report names ([`HolderLines`]).
     ///
-    /// The call's record alone (no scope's, `CallScopes`), for TBLASTN until line DBID hlb step 2e:
-    /// its checks read [`HitLoads::merged`], and its writer's query-anchored rows
-    /// (`report::pairwise`'s `TblastnSections::alignments`, `section_hsps` with these loads) read
-    /// [`HitLoads::anchored_row_in`] by report, which a call without scope records answers with
-    /// the call's row (as before line DBID hlb). [`HitLoads::of_noted`] keeps each scope's record.
+    /// With each scope's record (`CallScopes`), as [`HitLoads::of_noted`] without the walk's
+    /// `m_Ids`: TBLASTN's checks make a subject's record in each scope whose reports read it
+    /// ([`HitLoads::record_scopes`], line DBID hlb step 2e), and its writers read the rows and
+    /// lines of each report's scope ([`HitLoads::anchored_row_in`],
+    /// [`HitLoads::describes_thrown_in`]). A call whose reports are of one scope keeps none.
     pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,
@@ -11353,7 +11353,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            (false, false),
+            (false, true),
         )
         .0
     }
@@ -11459,9 +11459,9 @@ impl HitLoads {
     /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
     /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
     /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
-    /// alone, as `of_call`'s: the reports of a `RunLoads` walk are those of one batch (BLASTN's
-    /// and TBLASTX's `report_loads` give each the batch of their `LoadsBefore`), whose readers
-    /// read that one scope's record ([`HitLoads::merged`]).
+    /// alone, unlike `of_call`, which keeps each scope's: the reports of a `RunLoads` walk are
+    /// those of one batch (BLASTN's and TBLASTX's `report_loads` give each the batch of their
+    /// `LoadsBefore`), whose readers read that one scope's record ([`HitLoads::merged`]).
     fn after<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         ended: &std::cell::Cell<bool>,
         walk: &mut ScopeWalk,
@@ -11487,8 +11487,7 @@ impl HitLoads {
 
     /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
     /// `Some`, whose subjects are those whose own loads the scopes after the first record
-    /// (`CallScopes::watched`), else the call's record alone (a caller that reads only
-    /// [`HitLoads::merged`], `HitLoads::of_call`, or the one scope of a `RunLoads` walk,
+    /// (`CallScopes::watched`), else the call's record alone (the one scope of a `RunLoads` walk,
     /// `HitLoads::after`).
     fn after_in<'p>(
         ended: &std::cell::Cell<bool>,
@@ -13931,10 +13930,12 @@ impl HitLoads {
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
     /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
-    /// BLASTN's and TBLASTX's `RunLoads::loads`); TBLASTN's checks read them until line DBID hlb
-    /// step 2e, and its writer's query-anchored rows read the same call's rows by report
-    /// (`TblastnSections::alignments` -> [`HitLoads::anchored_row_in`]: `HitLoads::of_call` keeps
-    /// no scope's record).
+    /// BLASTN's and TBLASTX's `RunLoads::loads`), the throws of TBLASTN's reports, which LOSAT
+    /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
+    /// finds as a query, and a found one whose lookup throws is refused before the reports,
+    /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
+    /// the sequence: the open item hlb-throw-later of line DBID hlb), and the one answer that
+    /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,

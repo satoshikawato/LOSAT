@@ -4531,9 +4531,9 @@ fn section_hsps_of(
             // A `-subject` record shown in another record's hit, and in blast_formatter a
             // database sequence or a request's Bioseq shown in another's, is its own Bioseq for
             // NCBI's scope (`db_subject::rank_is_own_bioseq`): its own row, or that of the query
-            // that the scope finds for it, which can be the section's own (rows `wkfl3_dbself_1` and `wkfl3_subself_1`, NCBI BLAST+
-            // 2.17.0 rc 0, twice: a hit that names another sequence, then the query's by a
-            // matching id). Whether a subject is one is its
+            // that the scope finds for it, which can be the section's own (rows `wkfl3_dbself_1`
+            // and `wkfl3_subself_1`, NCBI BLAST+ 2.17.0 rc 0, twice: a hit that names another
+            // sequence, then the query's by a matching id). Whether a subject is one is its
             // own record's (`parsed`): a found query's record in a database subject's place
             // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
             // id gives, and a holder's is a database sequence's.

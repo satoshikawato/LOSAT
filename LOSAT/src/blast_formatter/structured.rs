@@ -1104,8 +1104,9 @@ impl Document {
                         // to it can find another Bioseq, or none, or one where that finds none:
                         // the hit is the first one's, the HSP its own id's, as in the pairwise
                         // report (`PlannedQuery::subject_of`; NCBI BLAST+ 2.17.0, line DBID s7wk
-                        // S1, rows `d75_sra1_5`, `d75_sra1r_5`).
-                        if prev_id != Some(sid) {
+                        // S1, rows `d75_sra1_5`, `d75_sra1r_5`). No id of a hit past the end of
+                        // the report (`left`) is looked up.
+                        if prev_id != Some(sid) && !left {
                             let first = match group.subject {
                                 HitSubject::Source(first) => Some(first),
                                 HitSubject::Unscoped(_) => None,

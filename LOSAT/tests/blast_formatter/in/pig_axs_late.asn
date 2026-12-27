@@ -182,9 +182,9 @@ KIPYELHWCNMFPYQRSMSEQHLWKVIDGTRYAPLEKQSDNVR"
           ids {
             local str "Query_1",
             general {
- db "PIG",
- tag str "abc"
- }
+              db "PIG",
+              tag str "abc"
+            }
           },
           starts {
             35,
@@ -242,9 +242,9 @@ KIPYELHWCNMFPYQRSMSEQHLWKVIDGTRYAPLEKQSDNVR"
           ids {
             local str "Query_1",
             genbank {
- accession "AAB00011",
- version 1
- }
+              accession "AAB00011",
+              version 1
+            }
           },
           starts {
             63,

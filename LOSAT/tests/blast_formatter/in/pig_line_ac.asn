@@ -144,9 +144,9 @@ Blast4-archive ::= {
           ids {
             local str "Query_1",
             genbank {
- accession "AAB00011",
- version 1
- }
+              accession "AAB00011",
+              version 1
+            }
           },
           starts {
             0,

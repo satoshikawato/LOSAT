@@ -386,9 +386,9 @@ EKQSDNVR"
           ids {
             local str "Query_2",
             general {
- db "PIG",
- tag str "abc"
- }
+              db "PIG",
+              tag str "abc"
+            }
           },
           starts {
             28,

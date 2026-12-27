@@ -9,8 +9,8 @@ Blast4-archive ::= {
           seq {
             id {
               genbank {
-              accession "AAB00011"
-            }
+                accession "AAB00011"
+              }
             },
             descr {
               user {

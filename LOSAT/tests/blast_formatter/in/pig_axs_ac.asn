@@ -242,9 +242,9 @@ KIPYELHWCNMFPYQRSMSEQHLWKVIDGTRYAPLEKQSDNVR"
           ids {
             local str "Query_1",
             general {
- db "PIG",
- tag str "abc"
- }
+              db "PIG",
+              tag str "abc"
+            }
           },
           starts {
             63,

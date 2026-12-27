@@ -289,9 +289,9 @@ fn x_free_pooled<T>(mut vector: Vec<T>) {
 // `X_POOL_MAPPED_FROM` bytes is mapped (`x_pool_room`, then given its room), and glibc resizes a
 // mapped allocation with `mremap`, both ways: the pages past a shrunk vector go back to the system;
 // other allocators resize it with `realloc`. A smaller vector (the 112 KiB vectors of a build on
-// one thread) stays where the allocator puts it. At 64 threads, 800 cDNAs x 50 yeast proteins `-subject` kept eight tables' overflow
-// vectors of 2.1-4.2 MiB of pages (22.8 MiB) for tables of 1.82 MiB on average (the run's 184
-// tables, median 1.74 MiB).
+// one thread) stays where the allocator puts it. At 64 threads, 800 cDNAs x 50 yeast proteins
+// `-subject` kept eight tables' overflow vectors of 2.1-4.2 MiB of pages (22.8 MiB) for tables of
+// 1.82 MiB on average (the run's 184 tables, median 1.74 MiB).
 fn x_fit<T>(vector: &mut Vec<T>, n: usize, slack: bool) {
     let want = if slack { n + n / 4 } else { n };
     if vector.capacity() < n {

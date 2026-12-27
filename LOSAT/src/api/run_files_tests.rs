@@ -119,9 +119,9 @@ fn a_call_with_threads_makes_the_room_for_its_files_before_they_start() {
 // blastn's `-filtering_db` repeat database was prepared at each query batch's repeat search, in the
 // pool of the search, threads and all (#2162, review 6, B1: one of the three preparations made
 // while a pool runs): its room grew the table of open files while the threads ran. It opens before
-// they start now, and the table holds the larger of its room and that of `-db`: one copy against
-// `-db` (its room of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the
-// repeat database (their room of 44, beside the 23 index files, past it).
+// they start now, and the table holds its room and that of `-db`: one copy against `-db` (its room
+// of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the repeat database
+// (their room of 44, beside the 23 index files, past it).
 #[test]
 fn a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start() {
     let test = "a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start";

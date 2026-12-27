@@ -1430,7 +1430,10 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
 // once, at the opening that the batches of a call read (`seqdb::held`), and each batch searches it
 // restricted: the records, the statistics and the diagnostics (the list's warnings, once) are those
 // of one search. `tfn` has two volumes, and each TBLASTN query has records in both. The
-// `-db_soft_mask` changes no record here; every other option does (`acts`).
+// `-db_soft_mask` changes no record here but the case of the subject's row, which shows the masked
+// letters in lower case as outfmt 0 does; every other option changes the letters or numbers
+// (`acts`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
 #[test]
 fn the_batches_of_a_call_read_one_restricted_database() {
     let test = "the_batches_of_a_call_read_one_restricted_database";
@@ -1535,7 +1538,37 @@ fn the_batches_of_a_call_read_one_restricted_database() {
         assert!(!call.hsps.is_empty(), "{context}: records");
         let whole = validate(program, others).unwrap();
         let whole = run_collect(&whole, Inputs::database(queries, db), &["6"]).unwrap();
-        assert_eq!(call.hsps != whole.hsps, acts, "{context}: the restriction");
+        // The records with the subject's row in upper case: a mask's lower case is display only.
+        let [restricted, unrestricted] = [&call.hsps, &whole.hsps].map(|hsps| {
+            let mut hsps = hsps.clone();
+            for row in hsps
+                .iter_mut()
+                .filter_map(|hsp| hsp.subject_aligned.as_mut())
+            {
+                row.make_ascii_uppercase();
+            }
+            hsps
+        });
+        assert_eq!(
+            restricted != unrestricted,
+            acts,
+            "{context}: the restriction"
+        );
+        if restriction[0] == "-db_soft_mask" {
+            // s5's masks 100-200 and 200-300; the records start at its letter 101 (1-based).
+            for hsp in &call.hsps {
+                let row = hsp.subject_aligned.as_deref().expect("a subject row");
+                let (masked, rest) = row.as_bytes().split_at(200);
+                assert!(
+                    masked.iter().all(u8::is_ascii_lowercase),
+                    "{context}: the masked letters"
+                );
+                assert!(
+                    !rest.iter().any(u8::is_ascii_lowercase),
+                    "{context}: the other letters"
+                );
+            }
+        }
         if restriction[0] == "-seqidlist" {
             assert!(!call.diagnostics.is_empty(), "{context}: the warnings");
         }

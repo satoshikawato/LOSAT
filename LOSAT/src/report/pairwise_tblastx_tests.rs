@@ -536,7 +536,7 @@ fn html_description_rows_are_ncbis() {
                 &report,
                 crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
             )),
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().merged(),
             None,
         )
         .unwrap();
@@ -600,7 +600,7 @@ fn description_table_shows_the_linked_set_column() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().merged(),
         None,
     )
     .unwrap();
@@ -673,7 +673,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().merged(),
         None,
     )
     .unwrap();
@@ -728,7 +728,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().merged(),
         None,
     )
     .unwrap();
@@ -778,7 +778,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().merged(),
         None,
     )
     .unwrap();
@@ -833,7 +833,7 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().merged(),
             None,
         )
         .map(|()| out)
@@ -899,7 +899,7 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().merged(),
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())
@@ -1032,7 +1032,7 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().merged(),
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())
@@ -1456,7 +1456,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().merged(),
         None,
     )
     .unwrap();
@@ -1573,7 +1573,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         None,
-        &loads,
+        loads.merged(),
         None,
     )
     .unwrap();
@@ -1616,7 +1616,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         Some((&report, AfterThrow::SkipsAlignment { html: true })),
-        &loads,
+        loads.merged(),
         None,
     )
     .unwrap_err();

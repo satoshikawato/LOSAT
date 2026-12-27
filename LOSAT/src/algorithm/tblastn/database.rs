@@ -363,25 +363,27 @@ impl TblastnDatabase {
     /// (`shared::RowLookups::open_after_prefetch`): the rows of a subject that the reports load
     /// (`HitLoads::loaded`; a row whose load throws looks nothing up). With `ends_on_throw`
     /// (`AfterThrow::EndsReport` or `EndsRun`), a query's subjects stop at the first whose load
-    /// throws: its report loads nothing after it (`shared::one_by_one_query_reads`).
+    /// throws: its report loads nothing after it (`shared::one_by_one_query_reads`). The hit lists
+    /// are those of the call's queries from `first`: a subject that the scope of its report's batch
+    /// finds as a query neither throws there nor is loaded.
     pub(super) fn open_for_rows(
         &self,
         reported: &ReportedSubjects,
-        hitlists: &[KappaResultHitList],
+        (first, hitlists): (usize, &[KappaResultHitList]),
         rows: shared::RowLookups,
         ends_on_throw: bool,
     ) -> Result<()> {
         let mut subjects = Vec::new();
-        for hitlist in hitlists {
+        for (query, hitlist) in (first..).zip(hitlists) {
             for list in hitlist.lists() {
                 if list.hsps.hsps.is_empty() {
                     continue;
                 }
                 let rank = list.oid as usize;
-                if ends_on_throw && reported.loads.stops_report(rank) {
+                if ends_on_throw && reported.loads.stops_report_in(query, rank) {
                     break;
                 }
-                if reported.loads.loaded(rank) {
+                if reported.loads.loaded_in(query..query + 1, rank) {
                     subjects.push((reported.ordinals[rank], reported.parsed_subject(rank)));
                 }
             }
@@ -396,21 +398,25 @@ impl TblastnDatabase {
     /// query's report fetches them (`PRE_FETCH_SEQS_LIMIT`), those with an HSP whose row reads
     /// them (`rows`, by the engine's identities). Empty, and nothing read, without `taxdb.bti` on
     /// the search path. A taxonomy database that LOSAT cannot read as NCBI does, and a header
-    /// whose taxid does not decode, are refused.
+    /// whose taxid does not decode, are refused. The hit lists are those of the call's queries from
+    /// `first`: a subject that the scope finds as a query there is not read.
     pub(super) fn prefetch_messages(
         &self,
         reported: &ReportedSubjects,
-        hitlists: &[KappaResultHitList],
+        (first, hitlists): (usize, &[KappaResultHitList]),
         rows: SubjectFetch,
     ) -> Result<Vec<u8>> {
-        let subjects = hitlists
-            .iter()
-            .flat_map(KappaResultHitList::lists)
-            .filter(|list| reads_subject(list, rows))
+        let subjects = (first..)
+            .zip(hitlists)
+            .flat_map(|(query, hitlist)| hitlist.lists().iter().map(move |list| (query, list)))
+            .filter(|(_, list)| reads_subject(list, rows))
             // Not a subject that no report reaches after one whose load throws
-            // (`HitLoads::reached`).
-            .filter(|list| reported.loads.reached(list.oid as usize))
-            .map(|list| {
+            // (`HitLoads::reached`), nor one that the scope finds as a query (`HitLoads::found`).
+            .filter(|&(query, list)| {
+                let rank = list.oid as usize;
+                reported.loads.reached(rank) && !reported.loads.found(query, rank)
+            })
+            .map(|(_, list)| {
                 let rank = list.oid as usize;
                 (reported.ordinals[rank], reported.parsed_subject(rank))
             });
@@ -421,19 +427,21 @@ impl TblastnDatabase {
     /// first read of each subject that writes one, with its rank, where a query's report reads
     /// its subjects one by one: in the order of the hit lists, or, for the pairwise report
     /// (`pairwise`: how it reads them), those that it shows in the order that it reads them
-    /// (`pairwise_read_order`, `PairwiseReads::subjects`).
+    /// (`pairwise_read_order`, `PairwiseReads::subjects`). The report is that of the call's query
+    /// `query`, whose hit list is `hitlist`: a subject that its batch's scope finds as a query
+    /// writes no text and looks no taxid up (`HitLoads::found`).
     pub(super) fn subject_read_texts(
         &self,
         reported: &ReportedSubjects,
-        hitlists: &[KappaResultHitList],
+        (query, hitlist): (usize, &KappaResultHitList),
         rows: SubjectFetch,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
         (joins_copies, ends_on_throw): (bool, bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
-        let lists = hitlists
+        let lists = hitlist
+            .lists()
             .iter()
-            .flat_map(KappaResultHitList::lists)
             .filter(|list| reads_subject(list, rows));
         let ranks: Vec<usize> = match pairwise {
             Some(reading) => pairwise_read_order(
@@ -449,7 +457,8 @@ impl TblastnDatabase {
             None => shared::one_by_one_query_reads(
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
-                reported.loads.merged(),
+                // In the scope of the query's batch.
+                reported.loads.in_report(query),
                 joins_copies,
                 ends_on_throw,
             ),
@@ -461,14 +470,13 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        // A subject that the scope finds as a query is read as the others: the reports write the
-        // found query only where that read writes no text (`SeenRun::loads_found` of
-        // `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
             subjects,
-            (row_lookups, &shared::nothing_found),
+            (row_lookups, &|rank| {
+                reported.loads.found(query, rank as usize)
+            }),
             PROGRAM,
         )
     }

@@ -2006,7 +2006,7 @@ pub(crate) const SAM_EFFECT: &str = "takes that query's length (and with SQ its 
 pub(crate) const SUBJECT_ARCHIVE_EFFECT: &str =
     "writes that query's Bioseq in its place in the BLAST archive (outfmt 11)";
 
-/// What NCBI does with it where the run loads it (`SeenRun::loads_found`) and its loads of a
+/// What NCBI does with it in a run of `SeenRun::loads_found` whose loads of a
 /// sequence with a taxid write texts of the taxonomy database
 /// (`common::database::TaxdbRun::loads_write_texts`).
 pub(crate) const LOAD_EFFECT: &str =
@@ -2111,30 +2111,6 @@ impl FoundWriters<'_> {
             FoundWriter::Xml | FoundWriter::Structured => WrittenFinds::Refused,
             _ => self.finds,
         }
-    }
-
-    /// Whether a writer of the call reads the load of a reported sequence that the scope finds as
-    /// a query, where the run's walk loads it (`SeenRun::loads_found`): the pairwise report and
-    /// the query-anchored formats, which read the reported sequences one by one where the batch's
-    /// prefetch fails (`db_subject::HitLoads::pairwise_report`) and end the program where that
-    /// load throws (`ParsedSubject::lookup_throws`), where NCBI loads nothing of such a sequence
-    /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
-    /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
-    /// 18) read no such load and write the same bytes with the guard of `check` as without it.
-    /// Only BLASTX's (with RPSTBLASTN's) and TBLASTN's walks load such a sequence for their
-    /// reports (X7-3 PR-D). BLASTP's walk leaves it out (`db_subject::CallReads::found`), as do
-    /// BLASTN's and TBLASTX's, and psiblast's and deltablast's next or saved PSSM takes the found
-    /// query's letters without a load (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
-    /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows
-    /// `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of PS-FQB, #2022: `pdbdual`'s dual record).
-    pub(crate) fn reads_found_loads(&self) -> bool {
-        use crate::blastinput::app::Program;
-        matches!(self.program, Program::Blastx | Program::Tblastn)
-            && self
-                .writers
-                .iter()
-                .any(|writer| matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored))
     }
 
     /// Whether the call's pairwise report (outfmt 0) and query-anchored formats (outfmt 1 to 4)
@@ -3312,8 +3288,8 @@ pub(crate) fn found_index(
 /// the queries are proteins (`protein`), the run's reports (`writers`: also, for a sequence whose
 /// display id alone the scope finds, whether a description line writes that query's title,
 /// `FoundWriters::describes_found`, line RG item X7-3), whether its taxonomy
-/// database is found (`taxdb`), whether the run loads a reported sequence that its scope finds as
-/// a query (`loads_found`), whether a load of a sequence with a taxid writes the taxonomy
+/// database is found (`taxdb`), whether the run keeps LOSAT's refusal of a found sequence whose
+/// load would write a text (`loads_found`), whether a load of a sequence with a taxid writes the taxonomy
 /// database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
 /// ordinal, ranges)`, how the query record that the scope finds by the generated id of the
 /// sequence `subject` (ordinal id `ordinal`) compares with it over the HSPs' subject ranges
@@ -3343,19 +3319,15 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// scope's part of the writers (`FoundWriters::split`) asks its own.
     pub shown: std::cell::OnceCell<bool>,
     pub taxdb: bool,
-    /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
-    /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
-    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and
-    /// deltablast's PSSM reads after a round's report (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX,
-    /// TBLASTN and RPSTBLASTN (X7-3 PR-D). Its load's texts of the taxonomy
-    /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
-    /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
-    /// query-anchored formats of BLASTX, RPSTBLASTN and TBLASTN, which read their walk's load
-    /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
-    /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX,
-    /// RPSTBLASTN and TBLASTN to their walks and removes this guard
-    /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
+    /// Whether the run keeps LOSAT's refusal of a reported sequence that its scope finds as a query
+    /// where a load of that sequence would write a text of the taxonomy database (`load_texts`)
+    /// or the warning of a UTF8String header ([`found_load_effect`]): BLASTX's, TBLASTN's and
+    /// RPSTBLASTN's, whose reports of such a sequence no test compares with NCBI's. NCBI loads
+    /// nothing of a sequence that its scope finds as a query, nor does any program's walk of the
+    /// loads (`db_subject::CallReads::found`), nor psiblast's and deltablast's PSSM reads after a
+    /// round's report (line RG-XT item X7-2d,
+    /// `blastp::blast_engine::database::PssmReads::after_reads`), so that a found sequence whose
+    /// lookup throws (`ParsedSubject::lookup_throws`) throws in no report.
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
@@ -3609,10 +3581,9 @@ pub(crate) fn span_skipped<'r, R>(
 ///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence (and
 ///   psiblast's and deltablast's next or saved PSSM its letters,
 ///   `blastp::blast_engine::psi_round::SubjectKeys::letters`). LOSAT keeps its refusal where
-///   the run loads the sequence and its load writes a text ([`found_load_effect`], as for a
-///   generated id: NCBI loads nothing of a sequence that its scope finds as a query) or throws in
-///   a report that reads it (`ParsedSubject::lookup_throws`, `FoundWriters::reads_found_loads`:
-///   BLASTX's, RPSTBLASTN's and TBLASTN's walks), where the id matches a query
+///   a load of the sequence would write a text ([`found_load_effect`], as for a
+///   generated id: NCBI loads nothing of a sequence that its scope finds as a query), where the id
+///   matches a query
 ///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
 ///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
 ///   of the scope that the caller has,
@@ -3626,8 +3597,8 @@ pub(crate) fn span_skipped<'r, R>(
 ///   where a report writes the title of the found query's whole Bioseq, which LOSAT does not make
 ///   ([`note_generated_titled`]), and where a report differs for it
 ///   (`FoundWriters::generated_effect`, with whether the
-///   found query spells the id so, `GeneratedQueries::spells`), and where the run loads the
-///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
+///   found query spells the id so, `GeneratedQueries::spells`), and in a run of
+///   `SeenRun::loads_found` (NCBI loads nothing of the sequence) where it has a taxid and the
 ///   run's loads write the taxonomy database's texts (`SeenRun::load_texts`; probe
 ///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
 ///   header ([`found_load_effect`]); else nothing (every report is NCBI's bytes; psiblast's and
@@ -3886,11 +3857,7 @@ pub(crate) fn check(
     let later_span = later_own_id.then(|| span.clone());
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
-    let throws_in_read = run.loads_found
-        && run.writers.is_some_and(FoundWriters::reads_found_loads)
-        && subject.lookup_throws().is_some();
-    let notes =
-        run.shows() && found_load_effect(run, subject).is_none() && !throws_in_read && !kept;
+    let notes = run.shows() && found_load_effect(run, subject).is_none() && !kept;
     let noted = notes.then(|| {
         // The scope in which the query's own Seq-id finds an earlier record (`own_id_holder`):
         // the find's, not the queries held at the sequence's first lookup (`several_span`).
@@ -3943,8 +3910,8 @@ pub(crate) fn check(
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
-    // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence that
-    // the run loads, several queries whose first added NCBI's walk does not determine, a find of
+    // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence whose
+    // load would write a text, several queries whose first added NCBI's walk does not determine, a find of
     // several queries that `several_kept_refused` keeps) stays refused (lead answer L18). Of an
     // earlier batch's query, beside outfmt 5, its words are those of `earlier_batch_refusal`: a
     // report whose scope holds one batch shows the sequence itself, whatever NCBI's weak rule
@@ -4211,12 +4178,12 @@ fn earlier_batch(
 }
 
 /// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
-/// scope of the reporting query finds as a query, where the run `run` loads it
-/// (`SeenRun::loads_found`: the walks of BLASTX, TBLASTN and RPSTBLASTN, line RG item X7-3 PR-D),
-/// of which NCBI loads nothing: the taxonomy
+/// scope of the reporting query finds as a query, in a run `run` that keeps that refusal
+/// (`SeenRun::loads_found`: BLASTX's, TBLASTN's and RPSTBLASTN's), of which NCBI loads nothing:
+/// the taxonomy
 /// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
-/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
-/// does not load it or its load writes nothing.
+/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` in another run
+/// or where a load of the sequence writes nothing.
 fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
     if !run.loads_found {
         return None;

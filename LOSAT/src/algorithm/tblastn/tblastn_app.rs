@@ -3598,10 +3598,11 @@ fn search(
                     pairwise_reading(&resolved, &outputs.formats),
                     taxdb_found,
                 );
-                let rows_open = |hitlists: &[super::stage_d_results::KappaResultHitList],
-                                 stop_on_throw| {
-                    database.open_for_rows(reported, hitlists, row_lookups, stop_on_throw)
-                };
+                let rows_open =
+                    |hitlists: (usize, &[super::stage_d_results::KappaResultHitList]),
+                     stop_on_throw| {
+                        database.open_for_rows(reported, hitlists, row_lookups, stop_on_throw)
+                    };
                 // The batch whose loads the loop makes: its refusal where NCBI crashes ends the
                 // run there, after the reports of the batches before (`shared::batch_loads_error`,
                 // `load_stop`).
@@ -3700,7 +3701,7 @@ fn search(
                                 // The rows of a batch whose reports load one by one open it with each
                                 // query's reads (below).
                                 if !one_by_one && reports {
-                                    rows_open(hitlists, false)?;
+                                    rows_open((span.start, hitlists), false)?;
                                 }
                                 // After the reader's messages of the batch, in its first query
                                 // (`query_warnings::query_posts`).
@@ -3736,7 +3737,7 @@ fn search(
                                             query,
                                             database.subject_read_texts(
                                                 reported,
-                                                shown,
+                                                (query, hitlist),
                                                 rows,
                                                 row_lookups,
                                                 pairwise,
@@ -3744,12 +3745,15 @@ fn search(
                                             )?,
                                         );
                                     } else {
-                                        let messages =
-                                            database.prefetch_messages(reported, shown, rows)?;
+                                        let messages = database.prefetch_messages(
+                                            reported,
+                                            (query, shown),
+                                            rows,
+                                        )?;
                                         query_warning_lines[query].extend(messages);
                                     }
                                 }
-                                rows_open(shown, ends_on_throw)?;
+                                rows_open((query, shown), ends_on_throw)?;
                             }
                         }
                         // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275

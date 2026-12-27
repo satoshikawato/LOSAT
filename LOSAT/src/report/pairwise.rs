@@ -2275,10 +2275,9 @@ impl<'a> DatabaseHeading<'a> {
 /// subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject `s_idx`'s
 /// load where it throws (`ScopeLoads::thrown`), and whether its Seq-align id is local
 /// (`ParsedSubject::alignment_id_is_local`). `loads` is the call's record (`HitLoads::merged`),
-/// each report's answer in a call of one query batch (BLASTN's, TBLASTX's and BLASTX's) and in
-/// TBLASTN's, whose reports that read loads refuse a found subject whose lookup throws
-/// (`FoundWriters::reads_found_loads`); in `group_thrown_load`, the call's record asked first and
-/// then the query's report's (`HitLoads::in_report`).
+/// each report's answer in a call of one query batch (BLASTN's, TBLASTX's and BLASTX's); in
+/// `group_thrown_load`, the call's record asked first and then the query's report's
+/// (`HitLoads::in_report`).
 fn thrown_load<'l>(
     loads: crate::report::db_subject::ScopeLoads<'l>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -2289,7 +2288,7 @@ fn thrown_load<'l>(
 }
 
 /// `thrown_load` in the report of the query of `group` (`HitLoads::thrown_in`), for the writers
-/// whose call is of every batch (BLASTP's, psiblast's and deltablast's). A report's throw is a
+/// whose call is of every batch (BLASTP's, psiblast's, deltablast's and TBLASTN's). A report's throw is a
 /// throw of the call (`HitLoads::thrown_in` asks the call's answer first), which is asked here
 /// (`thrown_load` of `HitLoads::merged`: its Seq-align id's answer is read only for a subject that
 /// throws, and LOSAT/tests/owner_sites.tsv counts no second call of `thrown` here) before the
@@ -7335,7 +7334,10 @@ fn write_blastn_description_table<W: Write>(
         &super::html_ids::HtmlReport,
         crate::report::db_subject::AfterThrow,
     )>,
-    loads: &crate::report::db_subject::HitLoads,
+    // What the report does at each subject's load: the query's report's (`HitLoads::in_report`;
+    // TBLASTN's, whose call is of several query batches), or the call's record
+    // (`HitLoads::merged`; BLASTN's and TBLASTX's, whose calls are of one).
+    loads: crate::report::db_subject::ScopeLoads<'_>,
     // Where the rows' ranges throw (`write_description_table`; TBLASTN's, `described_row_range`).
     rows_throw: Option<EmptyRowsStop>,
 ) -> io::Result<()> {
@@ -7352,7 +7354,7 @@ fn write_blastn_description_table<W: Write>(
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
-            // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
+            // `ScopeLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
@@ -7365,14 +7367,11 @@ fn write_blastn_description_table<W: Write>(
             )
         },
         place,
-        // The call's record (`HitLoads::merged`): BLASTN's and TBLASTX's calls are of one query
-        // batch; TBLASTN refuses a found subject whose lookup throws before its reports (open case
-        // and owner: `common::database::BatchPrefetch::prefetch_fails_among`).
         html.map(|(report, after)| HtmlRows {
             report,
             after,
             parsed,
-            loads: loads.merged(),
+            loads,
         }),
         rows_throw,
     )
@@ -7825,7 +7824,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            self.loads.merged(),
             None,
         )?;
         writeln!(writer)
@@ -8655,7 +8654,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            self.loads.merged(),
             None,
         )?;
         writeln!(writer)
@@ -9072,7 +9071,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            self.loads.in_report(q_idx),
             rows_throw,
         )?;
         writeln!(writer)
@@ -9164,15 +9163,14 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         Ok(())
     }
 
-    // The call's record (`HitLoads::merged`): TBLASTN refuses a found subject whose lookup throws
-    // before its reports (`FoundWriters::reads_found_loads`), so no report reads such a throw
-    // (open case and owner: `common::database::BatchPrefetch::prefetch_fails_among`).
+    // The call is of every query batch: a subject's load throws in the reports whose batch's
+    // scope does not find it as a query.
     fn thrown(
         &self,
-        _group: &super::x_pairwise_par::QueryGroup<'_>,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads.merged(), self.parsed_subjects, s_idx)
+        group_thrown_load(self.loads, group, self.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -9664,7 +9662,7 @@ impl BlastxSections<'_> {
     /// never read for it). The line
     /// of NCBI's `catch` (`HitLoads::describes_thrown`) is that of a subject whose own Bioseq the
     /// line reads (described by a query's title, `ParsedSubject::described_by_other`) only: NCBI
-    /// loads nothing of a sequence its scope finds as a query, which BLASTX's walk loads.
+    /// loads nothing of a sequence its scope finds as a query, nor does the walk.
     fn labels_of(
         &self,
         q_idx: usize,

@@ -3530,8 +3530,8 @@ fn parsed_queries(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
 // Review 1 of line RG item X7-2a-2, N1: `SeenRun::loads_found` is false where the run's walks load
 // nothing of a sequence that the scope finds as a query (BLASTP, BLASTN, TBLASTX: step 0), so
 // `check` notes such a sequence whose load would post the warning of a UTF8String header, and one
-// found by a generated id whose load would write the taxonomy database's texts; where the run loads
-// it (`true`: psiblast's PSSM reads, BLASTX, TBLASTN) each keeps its refusal.
+// found by a generated id whose load would write the taxonomy database's texts; where the run keeps
+// the refusal of such a load (`true`: BLASTX, TBLASTN, RPSTBLASTN) each keeps it.
 #[test]
 fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
     use crate::blastinput::app::Program;
@@ -3615,17 +3615,13 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
     }
 }
 
-// Line RG-KB probe pr70thr (2026-12-23), decision KB-78-70THR: BLASTX's and TBLASTN's walks load
-// a found sequence (`SeenRun::loads_found`), and their pairwise report and query-anchored formats,
-// which read that load (`FoundWriters::reads_found_loads`), threw where the lookup of its id
-// throws (`gnl|PIG|x001`, rc 255) where NCBI BLAST+ 2.17.0 loads nothing of it (rc 0): `check`
-// keeps LOSAT's refusal there (rc 1, rows `db.x73.{bx,tbn}.thr.f<0-4>.reject`). The Seq-annots
-// still note the find, as does a run that loads nothing (BLASTP, BLASTN) or loads it only for
-// psiblast's and deltablast's next PSSM, which no report reads, and a found sequence
-// whose lookup does not throw is noted in the pairwise report (line RG item X7-3 PR-D). A
-// generated-id find keeps the pairwise report's refusal anyway (`PAIRWISE_EFFECT`).
+// NCBI BLAST+ 2.17.0 loads nothing of a sequence that its scope finds as a query, nor do the walks
+// of LOSAT's reports, so a found sequence is noted for every report of every program also where the
+// lookup of its id throws (`gnl|PIG|x001`; rows `db.x73.{bx,tbn}.thr.f<0-4>` and
+// `db.fqb.*.it2.0`): BLASTX's and TBLASTN's pairwise report and query-anchored formats had been
+// refused there. A generated-id find keeps the pairwise report's refusal (`PAIRWISE_EFFECT`).
 #[test]
-fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its_load() {
+fn a_found_sequence_whose_lookup_throws_is_noted_for_every_report() {
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::{
         index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
@@ -3664,13 +3660,13 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
     let plain = db_record(&[("gnl|PIG|x001", "record", None)]);
     assert!(plain.lookup_throws().is_none());
     let cases = [
-        (FoundWriter::Pairwise, &thrown, true, false),
-        (FoundWriter::Anchored, &thrown, true, false),
-        (FoundWriter::Annots, &thrown, true, true),
-        (FoundWriter::Pairwise, &thrown, false, true),
-        (FoundWriter::Pairwise, &plain, true, true),
+        (FoundWriter::Pairwise, &thrown, true),
+        (FoundWriter::Anchored, &thrown, true),
+        (FoundWriter::Annots, &thrown, true),
+        (FoundWriter::Pairwise, &thrown, false),
+        (FoundWriter::Pairwise, &plain, true),
     ];
-    for (writer, subject, loads_found, noted) in cases {
+    for (writer, subject, loads_found) in cases {
         let writers = writers(writer);
         let run = SeenRun {
             can_show: true,
@@ -3699,24 +3695,12 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
             "BLASTX",
         )
         .map_err(|refusal| refusal.to_string());
-        let case = format!("{writer:?} loads_found={loads_found} noted={noted}");
-        match noted {
-            true => assert_eq!(checked, Ok(()), "{case}"),
-            false => assert!(
-                checked
-                    .as_ref()
-                    .unwrap_err()
-                    .contains("has the Seq-id of a query read with -parse_deflines"),
-                "{case}: {checked:?}"
-            ),
-        }
-        assert_eq!(seen.finds_in(0..1, 1), noted, "{case}");
+        let case = format!("{writer:?} loads_found={loads_found}");
+        assert_eq!(checked, Ok(()), "{case}");
+        assert!(seen.finds_in(0..1, 1), "{case}");
     }
-    // psiblast's and deltablast's reports read no load of a found sequence (BLASTP's walk leaves
-    // the sequence out, and their next or saved PSSM takes the found query's letters): their
-    // pairwise report and query-anchored formats note a find whose lookup throws, as NCBI writes
-    // them, whatever the run loads (rows `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of #2022,
-    // which the guard refused in the merge of dev into #2070).
+    // psiblast's and deltablast's too, whose next or saved PSSM takes the found query's letters
+    // (rows `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0`).
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         for writer in [FoundWriter::Pairwise, FoundWriter::Anchored] {
             let writers = FoundWriters {
@@ -3727,7 +3711,6 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
                 alone: false,
                 split: false,
             };
-            assert!(!writers.reads_found_loads(), "{search_reads:?} {writer:?}");
             let run = SeenRun {
                 can_show: true,
                 known: 0..usize::MAX,

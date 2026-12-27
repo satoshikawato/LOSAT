@@ -515,15 +515,15 @@ pub(crate) fn default_failure(
 }
 
 impl<'a> TabularSubjects<'a> {
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
+    /// How the end of the run at a row of subject `s_idx` in the report of the call's query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
     /// record's title
     /// (`report::tabular::failed_record_title`), or the database sequence and the load that throws
     /// or its definition line without a Seq-id (`report::tabular::failed_database_subject`).
     #[cold]
     pub(crate) fn stopped_subject(
         &self,
-        s_idx: usize,
+        (q_idx, s_idx): (usize, usize),
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
         match *self {
@@ -538,7 +538,7 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(q_idx, s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
@@ -743,6 +743,8 @@ impl<'a> TabularSubjects<'a> {
                 loads,
                 seen: _,
             } => {
+                // The call's answer is the report's here: a subject that the scope of the report's
+                // batch finds as a query has that query's values (`values_seen`).
                 if let (Some(exception), Some(subject)) = (
                     loads.thrown(s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),

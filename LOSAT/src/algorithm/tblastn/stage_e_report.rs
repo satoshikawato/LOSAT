@@ -1450,8 +1450,9 @@ fn write_tabular(
                 .context("TBLASTN subject OID out of range")?;
             // The subject's load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads`): each row is written as the catch leaves it
-            // (`TabularRows::write_thrown_default`).
-            let thrown = loads.thrown(oid).is_some();
+            // (`TabularRows::write_thrown_default`), but where the query's batch finds the subject
+            // as a query (`HitLoads::thrown_in`).
+            let thrown = loads.thrown_in(q_idx, oid).is_some();
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
             let failure =
                 crate::algorithm::common::tabular::default_failure(subject_ids, thrown, oid);
@@ -1481,7 +1482,7 @@ fn write_tabular(
                         writer,
                         &written,
                         stop,
-                        stopped_subject(shown, subject_records, stop.subject),
+                        stopped_subject((shown, q_idx), subject_records, stop.subject),
                         "TBLASTN",
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
@@ -1610,14 +1611,14 @@ fn write_tabular(
     Ok(())
 }
 
-/// How the end of the run at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// How the end of the run at a row of subject `s_idx` in the report of the call's query `q_idx`
+/// where NCBI has no result (`report::tabular::RowStop`, the default fields' rows) names it
 /// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
 /// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
 fn stopped_subject(
-    shown: &ShownSubjects<'_>,
+    (shown, q_idx): (&ShownSubjects<'_>, usize),
     subject_records: &[FastaRecord],
     s_idx: usize,
 ) -> crate::report::tabular::StoppedSubject {
@@ -1625,7 +1626,7 @@ fn stopped_subject(
         ShownSubjects::Database { reported, oids, .. } => {
             crate::report::tabular::StoppedSubject::database(
                 oids.oid(reported.ordinals[s_idx]),
-                reported.loads.thrown(s_idx),
+                reported.loads.thrown_in(q_idx, s_idx),
                 reported.parsed.get(s_idx).and_then(Option::as_deref),
                 false,
             )

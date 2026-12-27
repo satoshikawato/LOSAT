@@ -609,7 +609,7 @@ pub(crate) struct BatchTitles {
 
 impl BatchTitles {
     /// The reported sequences with parsed Seq-ids, whose lookups decide whether the batch's
-    /// prefetch fails (`shared::BatchPrefetch::prefetch_fails_among`, asked by
+    /// prefetch fails (`shared::BatchPrefetch::prefetch_fails_in`, asked by
     /// `native::BatchPrefetch::report_read`).
     pub(crate) fn parsed_subjects(&self) -> impl Iterator<Item = (usize, &ParsedSubject)> {
         self.parsed
@@ -1599,20 +1599,21 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
-                // A subject that the scope finds as a query is read as the others: the reports
-                // write the found query only where that read writes no text (`SeenRun::loads_found`
-                // of `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
+                let ordinal = batch.query_ordinal + index;
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
                     subjects,
-                    (row_lookups, &shared::nothing_found),
+                    // One that the batch's scope finds as a query writes no text and looks no
+                    // taxid up.
+                    (row_lookups, &|rank| {
+                        self.loads.found_in(ordinal..ordinal + 1, rank as usize)
+                    }),
                     database.program,
                 )?;
                 if reads.is_empty() {
                     continue;
                 }
-                let ordinal = batch.query_ordinal + index;
                 if places {
                     self.query_reads.insert(ordinal, reads);
                 } else {

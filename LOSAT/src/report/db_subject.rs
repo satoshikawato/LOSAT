@@ -13132,7 +13132,7 @@ impl HitLoads {
     /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
     /// call's reports are of one batch's scope (the scope finds the subject in every report of it
     /// that shows it, or in none: the walk records no throw for a found subject). The writers of a
-    /// call over several batches (BLASTP's, psiblast's and deltablast's) read `thrown_in`.
+    /// call over several batches (BLASTP's, psiblast's, deltablast's and TBLASTN's) read `thrown_in`.
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         // `throws` first: a run without a load that throws asks no map.
         let exception = self.throws.get(&key)?;
@@ -13150,7 +13150,7 @@ impl HitLoads {
     /// the call's answer is none: that is asked first, and the finds are searched only for a throw
     /// (line DBID dlz-thr-f0 fix 3: a check of a subject that throws in no report, as every check
     /// of a run where none throws, does what the call's answer alone does; the writers of BLASTP's
-    /// pairwise reports ask the call's answer before they read a group's query,
+    /// and TBLASTN's pairwise reports ask the call's answer before they read a group's query,
     /// `report::pairwise::group_thrown_load`).
     pub fn thrown_in(
         &self,
@@ -13752,8 +13752,9 @@ impl HitLoads {
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
     /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
-    /// BLASTN's and TBLASTX's `RunLoads::loads`); TBLASTN's checks read them until line DBID hlb
-    /// step 2e, and its writer's query-anchored rows read the same call's rows by report
+    /// BLASTN's and TBLASTX's `RunLoads::loads`); TBLASTN's checks of a subject's record read them
+    /// until line DBID hlb step 2e (its reports' throws are each report's,
+    /// [`HitLoads::thrown_in`]), and its writer's query-anchored rows read the same call's rows by report
     /// (`TblastnSections::alignments` -> [`HitLoads::anchored_row_in`]: `HitLoads::of_call` keeps
     /// no scope's record).
     pub fn merged(&self) -> ScopeLoads<'_> {
@@ -13843,6 +13844,14 @@ impl<'l> ScopeLoads<'l> {
         match self.report {
             Some(report) => self.loads.thrown_in(report, key),
             None => self.loads.thrown(key),
+        }
+    }
+
+    /// [`HitLoads::describes_thrown`] (or [`HitLoads::describes_thrown_in`]).
+    pub fn describes_thrown(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.describes_thrown_in(report, key),
+            None => self.loads.describes_thrown(key),
         }
     }
 

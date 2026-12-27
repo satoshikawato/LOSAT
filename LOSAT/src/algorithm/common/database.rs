@@ -3908,7 +3908,7 @@ impl BatchPrefetch {
     /// `FoundFrom::in_batch`, as [`PrefetchQueries::finding`] asks them): NCBI's scope gives the
     /// query's Bioseq for such an id before its data loader is asked, so the lookup neither throws
     /// nor fails the prefetch. The one answer of the batch's failure for its loads (the `fails` of
-    /// [`BatchPrefetch::of`] of BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX:
+    /// [`BatchPrefetch::of`] of every program:
     /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), which leaves out the
     /// subjects that its warning's selection leaves out as found ([`BatchPrefetch::warns_among`],
     /// `hidden_by_query` never holding for a lookup that throws on the id): line DBID
@@ -3933,28 +3933,8 @@ impl BatchPrefetch {
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of BLASTX,
-    /// TBLASTN and RPSTBLASTN, which pass no finds (`PrefetchQueries::found`): a found subject
-    /// whose lookup throws is refused before a report that would read its load
-    /// (`FoundWriters::reads_found_loads`, X7-3 PR-D).
-    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): where the reports do not
-    /// read them (outfmt 18, and tables of fields that read no letters, with the prefetch on),
-    /// NCBI's scope finds the query, so its prefetch
-    /// neither throws nor warns, where these programs write `Error pre-fetching sequence data`;
-    /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
-    /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
-    /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while every
-    /// TBLASTN report that would read a found subject's throw is refused (its call spans the
-    /// query batches): `report::pairwise`'s
-    /// `TblastnSections::thrown` and `write_blastn_description_table` (with BLASTN's and
-    /// TBLASTX's), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
-    /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
-    /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
-    /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is line RG-KB's item x73-finds, the
-    /// pull request after X7-3 PR-D (#2070): it passes the finds here, to `CallReads::found` and
-    /// to [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
-    /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
-    /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
+    /// [`BatchPrefetch::may_warn_among`], and the answer of subjects that the selection of the
+    /// prefetch ([`prefetch_selection`]) has left of them ([`BatchPrefetch::warns_among`]).
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {
@@ -10312,8 +10292,8 @@ impl TaxdbRun {
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
     /// prefetch ([`batch_prefetch`]) and its reports' loads follow (and psiblast's and
-    /// deltablast's PSSM reads, line RG-XT item X7-2d); a run whose loads still load it
-    /// (`report::query_bioseq::SeenRun::loads_found`: BLASTX, TBLASTN, RPSTBLASTN) keeps LOSAT's
+    /// deltablast's PSSM reads, line RG-XT item X7-2d); BLASTX, TBLASTN and RPSTBLASTN
+    /// (`report::query_bioseq::SeenRun::loads_found`) keep LOSAT's
     /// refusal of it (`report::query_bioseq::check`: of a
     /// generated id, its `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as
     /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
@@ -11727,10 +11707,8 @@ pub(crate) fn prefetch_messages<'s>(
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 
-/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text (BLASTX's,
-/// RPSTBLASTN's and TBLASTN's, whose reports write a found query only where its read writes none,
-/// `query_bioseq::check`, `SeenRun::loads_found`: a found subject is read as the others, line RG
-/// item X7-3), or the caller drops them itself ([`prefetch_messages`]' callers).
+/// The `found` of [`subject_read_texts`] where the caller drops the subjects that the scope finds as
+/// a query itself ([`prefetch_messages`]' callers), or has none.
 pub(crate) fn nothing_found(_: u32) -> bool {
     false
 }

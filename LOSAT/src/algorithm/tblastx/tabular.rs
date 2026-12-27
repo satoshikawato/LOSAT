@@ -563,7 +563,7 @@ pub(super) fn write_tblastx_tabular(
                         writer,
                         &buf,
                         stop,
-                        subjects.stopped_subject(stop.subject, stop.lineless),
+                        subjects.stopped_subject((q_idx, stop.subject), stop.lineless),
                         program,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

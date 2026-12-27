@@ -357,7 +357,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
         )
         .unwrap();
-        let messages = database.prefetch_messages(&reported, &hitlists, SubjectFetch::Every);
+        let messages = database.prefetch_messages(&reported, (0, &hitlists), SubjectFetch::Every);
         String::from_utf8(messages.unwrap()).unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);

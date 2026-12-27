@@ -761,7 +761,9 @@ impl<'t, 'a> TabularLines<'t, 'a> {
                     kept.as_ref(),
                     &row,
                 ) {
-                    let stopped = tab.subjects.stopped_subject(stop.subject, stop.lineless);
+                    let stopped = tab
+                        .subjects
+                        .stopped_subject((q_idx, stop.subject), stop.lineless);
                     return Err(sink.row_stop_end(&self.buf, stop, stopped, tab.app.name()));
                 }
                 sink.row(&self.buf)?;

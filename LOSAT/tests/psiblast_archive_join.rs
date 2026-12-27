@@ -6,10 +6,10 @@
 //! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no
 //! `-phi_pattern`, not `-subject` with a PSSM query, not one round that saves its PSSM; after a
 //! pairwise first format too, with the formatting options whose handler warnings differ by format,
-//! as the archive saves those of `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
-//! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::alone`,
-//! `blast_engine::archive_reads`; `ROUNDS`).
+//! as the archive saves those of `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the
+//! rule does not hold, the archive has a search of its own. After the first round the joined
+//! archive stops where its own run may differ from the shared search, and runs alone from there
+//! (`api::alone`, `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
 //! holds, `LOSAT_X_REACH` records its side), and every part of the call's outcome (the reports,
@@ -252,6 +252,54 @@ const HELD_PRF: Rounds = Rounds {
     ..HELD_ID
 };
 
+/// Two databases of which each holds an id of the other's sequences (`gb|SSS00001.1|`), and three
+/// queries (`tests/db_search/psiblast_line_apart`): the prefetch of the first format reads the
+/// first query's subject, over the inclusion threshold, that holds the id which the second query's
+/// next PSSM reads; the archive's own run prefetches nothing and reads that id's own sequence.
+const APART: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/w0 tests/db_search/psiblast_line_apart/w1"),
+    query: &["tests/db_search/psiblast_line_apart/w_q.faa"],
+    options: &["-num_iterations", "2", "-inclusion_ethresh", "1e-60"],
+    reach: (true, true),
+    own_shares: true,
+    ..SHARED
+};
+
+/// `APART` with ids shared both ways and three rounds.
+const APART_IT3: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/x0 tests/db_search/psiblast_line_apart/x1"),
+    query: &["tests/db_search/psiblast_line_apart/x_q.faa"],
+    options: &["-num_iterations", "3", "-inclusion_ethresh", "1e-60"],
+    ..APART
+};
+
+/// `APART` with a query whose title holds the byte 0xE9, which the ASN.1 file of each round's PSSM
+/// posts (`Bad char [0xE9]`).
+const APART_POSTS: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/v0 tests/db_search/psiblast_line_apart/v1"),
+    query: &["tests/db_search/psiblast_line_apart/v_q.faa"],
+    pssm_files: &["-out_pssm"],
+    ..APART
+};
+
+/// A query found as a subject's Bioseq (`-parse_deflines`, `lcl|kcs1`), whose letters end before
+/// the Seq-align's subject range: the PSSM's read of them fails with a message, in the archive's
+/// own run too.
+const FOUND_QUERY: Rounds = Rounds {
+    database: Some("tests/db_search/psiblast_line_apart/kcm"),
+    query: &["tests/db_search/x7d/qs1.faa"],
+    options: &[
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+        "-num_iterations",
+        "2",
+    ],
+    own_shares: true,
+    pssm_files: &["-out_pssm"],
+    ..SHARED
+};
+
 /// The cases of the rounds after the first: the archive's own run differs from the shared search
 /// at round 1's boundary (`f1_*`, `WEAK`); `-subject` searches, whose archive fails in round 2 (no
 /// read to check) or is whole where round 1 finds nothing; a search that fails after the archive
@@ -261,7 +309,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 63] = [
+const ROUNDS: [Rounds; 74] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -788,6 +836,85 @@ const ROUNDS: [Rounds; 63] = [
         own_shares: true,
         pssm_files: &["-out_pssm", "-out_ascii_pssm"],
         ..WEAK
+    },
+    // The archive's own run makes a next PSSM of other reads than the first format's, so its later
+    // rounds would be apart (`APART`): it stops at that boundary, before the first format's PSSM
+    // messages and files, whose posts are not its own, and runs alone. Where it went on it took
+    // them, and a later stop then cut it at the wrong byte.
+    Rounds {
+        name: "apart_6_11",
+        formats: &["6", "11"],
+        ..APART
+    },
+    Rounds {
+        name: "files_apart_6_11",
+        formats: &["6", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        ..APART
+    },
+    Rounds {
+        name: "files_apart_18_11",
+        formats: &["18", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        ..APART
+    },
+    Rounds {
+        name: "apart_it3_6_11",
+        formats: &["6", "11"],
+        ..APART_IT3
+    },
+    Rounds {
+        name: "apart_it3_18_11",
+        formats: &["18", "11"],
+        ..APART_IT3
+    },
+    Rounds {
+        name: "files_apart_posts_18_11_it3",
+        options: &["-num_iterations", "3", "-inclusion_ethresh", "1e-60"],
+        formats: &["18", "11"],
+        ..APART_POSTS
+    },
+    Rounds {
+        name: "files_apart_posts_18_11_last",
+        options: &[
+            "-num_iterations",
+            "2",
+            "-inclusion_ethresh",
+            "1e-60",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["18", "11"],
+        ..APART_POSTS
+    },
+    // One round that saves its PSSM, made of the organism report's reads: the archive runs alone
+    // (`ArchiveShare::Alone`).
+    Rounds {
+        name: "files_one_round_18_11_last",
+        options: &[
+            "-num_iterations",
+            "1",
+            "-inclusion_ethresh",
+            "1e-60",
+            "-save_pssm_after_last_round",
+        ],
+        formats: &["18", "11"],
+        pssm_files: &["-out_ascii_pssm"],
+        ..APART
+    },
+    Rounds {
+        name: "files_found_query_6_11",
+        formats: &["6", "11"],
+        ..FOUND_QUERY
+    },
+    Rounds {
+        name: "files_found_query_0_11",
+        formats: &["0", "11"],
+        ..FOUND_QUERY
+    },
+    Rounds {
+        name: "files_found_query_18_11",
+        formats: &["18", "11"],
+        ..FOUND_QUERY
     },
     // The archive's run alone again after the shared search has none of the call's other
     // formats: with them, its PSSM reads would walk the subjects out of their order and refuse

@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -3943,11 +3943,15 @@ fn check_answer_reports(
     // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
     // reports write one, and which hits by what NCBI's run writes (`HitLoads::joining_hits`).
     // psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
-    if format_plans.iter().any(|outfmt| match outfmt {
-        BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-        BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-        _ => false,
-    }) {
+    let joined = JoinedHits::of(
+        (format_plans.iter()).any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
+        format_plans.iter().any(|outfmt| match outfmt {
+            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+            _ => false,
+        }),
+    );
+    if joined.any() {
         let sorts = (format_plans.iter())
             .filter_map(|&plan| pairwise_reading(args, plan))
             .reduce(crate::report::pairwise::PairwiseReading::with_later)
@@ -3958,7 +3962,7 @@ fn check_answer_reports(
             };
             titles.check_joined_hits(
                 (query, hit_list),
-                sorts,
+                (joined, sorts),
                 || {
                     pairwise_hits(
                         std::slice::from_ref(&reported_lists[query]),

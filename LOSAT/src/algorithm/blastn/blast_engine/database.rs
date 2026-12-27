@@ -2196,13 +2196,15 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
-        joined: pairwise
-            || output_formats.iter().any(|format| {
+        joined: shared::JoinedHits::of(
+            pairwise,
+            output_formats.iter().any(|format| {
                 format.is_structured_xml()
                     || format
                         .tabular_spec()
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
+        ),
         sam: output_formats
             .iter()
             .any(|format| matches!(format, BlastnOutputFormat::Sam(_))),
@@ -3119,7 +3121,7 @@ pub(super) fn reported_subjects(
         }
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
-    if shown.joined && !parsed.is_empty() {
+    if shown.joined.any() && !parsed.is_empty() {
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -3136,7 +3138,7 @@ pub(super) fn reported_subjects(
             };
             shared::check_joined_hits(
                 first_query + query,
-                (&loads, query),
+                (&loads, query, shown.joined),
                 subjects,
                 (pairwise.map_or([None; 2], |reading| reading.sorts()), false),
                 || {

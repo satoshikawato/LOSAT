@@ -898,7 +898,7 @@ impl ReportedSubjects {
         pairwise: bool,
         structured: bool,
         taxids: bool,
-        joined: bool,
+        joined: shared::JoinedHits,
         taxonomy: bool,
         words: crate::report::tabular::PrintedIds,
         prefetched: bool,
@@ -1068,7 +1068,7 @@ impl ReportedSubjects {
         };
         // The hits that the reports join: in the search's order of all reported lists, in the
         // sort's of those that the formatter's cut keeps (`BatchResults::cut_lists`).
-        if reports && joined && !parsed.is_empty() {
+        if reports && joined.any() && !parsed.is_empty() {
             // The number of the query's report in `loads`, which counts the queries of all the
             // batches (`report_lists`).
             let mut report = 0..;
@@ -1076,7 +1076,7 @@ impl ReportedSubjects {
                 for ((qidx, lists), report) in batch.queries.iter().enumerate().zip(&mut report) {
                     shared::check_joined_hits(
                         batch.query_ordinal + qidx,
-                        (&loads, report),
+                        (&loads, report, joined),
                         || {
                             lists
                                 .iter()

@@ -1342,10 +1342,12 @@ pub(crate) fn parsed_shown(
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
-        joined: pairwise
-            || formats
+        joined: shared::JoinedHits::of(
+            pairwise,
+            formats
                 .iter()
                 .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
+        ),
         sam: formats
             .iter()
             .any(|format| matches!(format, super::report::TblastxOutputFormat::Sam(_))),
@@ -1731,7 +1733,7 @@ pub(crate) fn reported_subjects(
             source: Default::default(),
         });
     }
-    if shown.joined && !parsed.is_empty() {
+    if shown.joined.any() && !parsed.is_empty() {
         // The subjects of each query's hit list in its order: the HSPs of a subject follow
         // each other in report order.
         let mut start = 0;
@@ -1753,7 +1755,7 @@ pub(crate) fn reported_subjects(
             };
             shared::check_joined_hits(
                 q_idx as usize,
-                (&loads, q_idx as usize),
+                (&loads, q_idx as usize, shown.joined),
                 || ranks.iter().map(|&rank| subject(rank)),
                 (pairwise.map_or([None; 2], |reading| reading.sorts()), true),
                 || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),

@@ -10392,7 +10392,8 @@ struct CallScopes {
     split: bool,
     /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
     /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
-    /// distinct, `HitLoads::note_scope_reads`).
+    /// distinct, `HitLoads::note_scope_reads`) or collects its keys in a set
+    /// (`HitLoads::next_scope`).
     entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
     /// The first report and number of the scopes, in order: of a scope that takes its first entry
     /// unnoted (`CallScopes::entry`), and of each scope that the walk enters after a noted one, or
@@ -13138,6 +13139,12 @@ impl HitLoads {
     /// reach is not prefetched either (NCBI's application ends before it, `CATCH_ALL`).
     pub fn reaches(&self, report: usize) -> bool {
         self.reached.is_none_or(|reached| report < reached)
+    }
+
+    /// Whether the call holds its reports ([`CallReads::held`]): the walk joins their `Hit`s by
+    /// the subjects' own records (`held_hits`).
+    pub fn holds_reports(&self) -> bool {
+        self.scoped.by_making
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at

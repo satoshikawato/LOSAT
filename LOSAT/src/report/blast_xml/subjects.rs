@@ -695,19 +695,19 @@ impl XmlSubjects<'_> {
         }
     }
 
-    /// Whether the HSPs of subject `s_idx`, which follows subject `previous` in a hit list, are
-    /// shown in `previous`'s `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
+    /// Whether the HSPs of subject `s_idx`, which follows the `Hit` of subject `first` in a hit
+    /// list, are shown in that `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
     /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
     /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
     /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
     /// letters and the hit the names and length of the first record (probes of line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by
     /// one, `db_subject::refuse_weak_records`).
-    pub fn joins(&self, previous: usize, s_idx: usize) -> bool {
+    pub fn joins(&self, first: usize, s_idx: usize) -> bool {
         match self {
             XmlSubjects::Records { records, .. } => {
                 match (
-                    records.get(previous).and_then(FastaRecord::believed),
+                    records.get(first).and_then(FastaRecord::believed),
                     records.get(s_idx).and_then(FastaRecord::believed),
                 ) {
                     (Some(earlier), Some(later)) => {
@@ -717,7 +717,7 @@ impl XmlSubjects<'_> {
                 }
             }
             XmlSubjects::Database { parsed, .. } => {
-                crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                crate::report::db_subject::rank_joins_in_hit(parsed, first, s_idx)
             }
         }
     }
@@ -727,27 +727,33 @@ impl XmlSubjects<'_> {
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
 /// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
-/// whose hits it shows (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
-/// `Hit`, as an id matches itself). `subject_of` gives the subject of a list, `None` for a list
-/// without HSPs, which shows nothing (it can lie inside a range).
+/// whose hits it shows (`joins(first, subject)`, `XmlSubjects::joins`; a list of the first subject
+/// goes on its `Hit`, as an id matches itself). NCBI compares each Seq-align's id with that of the
+/// `Hit`'s first one (`current_id`), not with the one before it, as outfmt 0 to 4 do: ids that
+/// match one id need not match each other (`gb|X|` matches `gb|X.1|` and `gb|X.2|`). `subject_of`
+/// gives the subject of a list, `None` for a list without HSPs, which shows nothing (it can lie
+/// inside a range).
 pub fn hit_ranges<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
     joins: impl Fn(usize, usize) -> bool,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut previous: Option<usize> = None;
+    // The first subject of the last range.
+    let mut first: Option<usize> = None;
     for (index, list) in lists.iter().enumerate() {
         let Some(s_idx) = subject_of(list) else {
             continue;
         };
-        match (ranges.last_mut(), previous) {
-            (Some(range), Some(previous)) if previous == s_idx || joins(previous, s_idx) => {
+        match (ranges.last_mut(), first) {
+            (Some(range), Some(first)) if first == s_idx || joins(first, s_idx) => {
                 range.end = index + 1
             }
-            _ => ranges.push(index..index + 1),
+            _ => {
+                ranges.push(index..index + 1);
+                first = Some(s_idx);
+            }
         }
-        previous = Some(s_idx);
     }
     ranges
 }

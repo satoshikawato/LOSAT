@@ -738,7 +738,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     refuse_joined_hits(
         0,
         hits(),
-        every,
+        (every, true),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -767,7 +767,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     let error = refuse_joined_hits(
         1,
         pair.clone(),
-        every,
+        (every, false),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -852,7 +852,7 @@ fn loads_refusal(
     let asked = std::cell::Cell::new(false);
     let result = check_joined_hits(
         1,
-        (loads, 1),
+        (loads, 1, JoinedHits::ByPrevious),
         || subjects.iter().copied().map(Some),
         (sorts, false),
         || {
@@ -894,6 +894,38 @@ fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
         result.unwrap();
         assert!(!asked, "{sort:?}");
     }
+}
+
+// psort_hs: gb|JHT00001| finds gb|JHT00001.1|, a copy for the report; gb|JHT00001.2| matches the
+// first, not the one before it. Formats that compare with the hit's first are refused, outfmt 0 is
+// not; the other order shows gb|JHT00001.2| in a hit of its own in both.
+#[test]
+fn a_subject_that_matches_the_first_of_its_hit_alone_is_refused_for_the_formats_that_ask_it() {
+    let bare = genbank_subject("JHT00001", None);
+    let first = genbank_subject("JHT00001", Some(1));
+    let held = crate::report::db_subject::ParsedSubject::shown_by(&first, 0, &bare).unwrap();
+    let second = genbank_subject("JHT00001", Some(2));
+    let refused = |subjects: [(u32, &crate::report::db_subject::ParsedSubject); 3], by_first| {
+        refuse_joined_hits(
+            0,
+            subjects.map(Some),
+            (usize::MAX, by_first),
+            crate::seqdb::OidMap::unrestricted(),
+            "BLASTP",
+        )
+        .map_err(|error| error.to_string())
+    };
+    let hits = [(1, &held), (0, &first), (2, &second)];
+    assert_eq!(refused(hits, false), Ok(true));
+    let error = refused(hits, true).unwrap_err();
+    assert!(
+        error.contains("database sequences 1 and 2 are in the hits of query 1"),
+        "{error}"
+    );
+    assert_eq!(
+        refused([(2, &second), (0, &first), (1, &held)], true),
+        Ok(true)
+    );
 }
 
 /// The subject `gb|<accession>|` with the version `version`.

@@ -1525,12 +1525,14 @@ fn parsed_shown(
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
-        joined: pairwise
-            || formats.iter().any(|format| {
+        joined: shared::JoinedHits::of(
+            pairwise,
+            formats.iter().any(|format| {
                 super::stage_e_report::is_structured_xml(format.outfmt)
                     || super::tabular::tabular_spec(format.outfmt)
                         .is_some_and(|spec| spec.needs().joins_subjects())
             }),
+        ),
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -2000,7 +2002,7 @@ pub(super) fn reported_subjects(
     } else {
         Vec::new()
     };
-    if shown.joined && !parsed.is_empty() {
+    if shown.joined.any() && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
             let lists = || {
                 hitlist
@@ -2016,7 +2018,7 @@ pub(super) fn reported_subjects(
             };
             shared::check_joined_hits(
                 query,
-                (&loads, query),
+                (&loads, query, shown.joined),
                 subjects,
                 (
                     reading

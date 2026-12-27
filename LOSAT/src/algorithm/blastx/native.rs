@@ -1169,7 +1169,7 @@ pub(super) struct ReportedAsks {
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,
-    joined: bool,
+    joined: crate::algorithm::common::database::JoinedHits,
     taxonomy: bool,
     words: crate::report::tabular::PrintedIds,
     /// Whether the batches' prefetch reads the subjects where it is on: a subject whose lookup
@@ -1216,10 +1216,13 @@ impl ReportedAsks {
             pairwise: options.pairwise_reading(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
-            joined: matches!(options.outfmt, 0..=5 | 13..=16)
-                || options
-                    .tabular
-                    .is_some_and(|spec| spec.needs().joins_subjects()),
+            joined: crate::algorithm::common::database::JoinedHits::of(
+                matches!(options.outfmt, 0..=4),
+                matches!(options.outfmt, 5 | 13..=16)
+                    || options
+                        .tabular
+                        .is_some_and(|spec| spec.needs().joins_subjects()),
+            ),
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             words: if tabular {
@@ -1338,7 +1341,7 @@ impl ReportedAsks {
             },
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
-            joined: self.joined || other.joined,
+            joined: self.joined.max(other.joined),
             taxonomy: self.taxonomy || other.taxonomy,
             words: self.words.or(other.words),
             prefetched: self.prefetched || other.prefetched,

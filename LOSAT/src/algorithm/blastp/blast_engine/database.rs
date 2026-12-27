@@ -6195,7 +6195,8 @@ impl ListedTitles<'_> {
 
     /// The parsed subject of rank `rank` as the reports of query `query` write it, the record by
     /// which the writer joins following hits (`QuerySections::joins`): the record of its holder
-    /// or domain sequence that those reports write (`shown`: the record of the query's batch in
+    /// or domain sequence that those reports write (`shown`: the record of the scope that
+    /// makes the query's report, that of its batch but for a held report, in
     /// `ShownRecords::scoped`, by the scopes' queries of `loads`, `HitLoads::scope_reports`, else
     /// the call's in `ShownRecords::call`; both ascending by rank, as `check_parsed_reports`
     /// keeps them), else its own (`None` for a subject without parsed Seq-ids). So two sequences
@@ -6208,6 +6209,9 @@ impl ListedTitles<'_> {
         query: usize,
         rank: usize,
     ) -> Option<&'s ParsedSubject> {
+        if loads.holds_reports() {
+            return self.parsed_subject(rank);
+        }
         let scoped = &shown.scoped[shown.scoped.partition_point(|&(held, ..)| held < rank)..];
         let batch_record =
             scoped
@@ -6254,10 +6258,17 @@ impl ListedTitles<'_> {
     /// of the rows, with its values `scores`). Each subject is asked with the record that the writer
     /// joins by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and
     /// the loads of its reports, which count them by query and tell what the run writes of them).
+    /// In a call that holds its reports (`HitLoads::holds_reports`), each is asked with its own
+    /// record: the walk of the held reports joins their `Hit`s by it (`db_subject::held_hits`), so
+    /// a sequence written as the record before it is refused there.
+    /// `joined`: how the call's formats join hits (`shared::JoinedHits`).
     pub(super) fn check_joined_hits<I, T>(
         &self,
         (query, hit_list): (usize, &BlastpHitList),
-        sorts: [Option<crate::report::pairwise::JoiningSort>; 2],
+        (joined, sorts): (
+            shared::JoinedHits,
+            [Option<crate::report::pairwise::JoiningSort>; 2],
+        ),
         hsps: impl Fn() -> I,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         shown: (&ShownRecords, &HitLoads),
@@ -6270,7 +6281,7 @@ impl ListedTitles<'_> {
         }
         shared::check_joined_hits(
             query,
-            (shown.1, query),
+            (shown.1, query, joined),
             || self.written_subjects(shown, query, hit_list),
             (sorts, false),
             || Ok(hsps()),

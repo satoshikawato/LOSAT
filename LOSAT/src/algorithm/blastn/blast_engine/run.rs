@@ -3956,17 +3956,26 @@ impl<T> XQuerySlots<T> {
                 *count += 1;
             }
         }
-        for hit in hits {
-            let query = query_of(&hit);
+        // The hits that follow one another with one query move together: one look at the query's
+        // slot and one reservation test per such run, and each hit is copied once, into its list.
+        let mut hits = hits.into_iter();
+        while let Some(query) = hits.as_slice().first().map(&query_of) {
+            let len = hits
+                .as_slice()
+                .iter()
+                .take_while(|hit| query_of(hit) == query)
+                .count();
+            let run = hits.by_ref().take(len);
             if let Some(slot) = slots.get_mut(query as usize) {
-                // Full only at the query's first hit (the slot has no buffer then, and one of
-                // the query's count after it): the test is the one `push` makes, so that a
-                // query's later hits cost no more here than in `update_per_query`.
+                // Full only at the query's first run (the slot has no buffer then, and one of the
+                // query's count after it).
                 if slot.len() == slot.capacity() {
                     *slot = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
                     touched.push(query);
                 }
-                slot.push(hit);
+                slot.extend(run);
+            } else {
+                run.for_each(drop);
             }
         }
         for &query in touched.iter() {

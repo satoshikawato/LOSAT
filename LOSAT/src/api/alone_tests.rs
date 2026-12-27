@@ -673,6 +673,24 @@ fn a_diverged_archive_ends_in_its_run_alone_where_the_call_fails_before_it() {
     assert_eq!(refused.refused, [None, Some("format 1 alone".to_owned())]);
 }
 
+// A walk of the reports before them whose errors are no one's (`FormatRefusal::of_walk`: BLASTP's
+// walk that settles which query a later batch's query is read as) leaves the call as it is: an
+// error ends the walk, the call's first format does not end in its run alone for it (which would
+// leave the call's strategy file to that run), and a format that writes no more stays so.
+#[test]
+fn an_error_of_a_walk_before_the_reports_marks_nothing_of_the_call() {
+    let call = Arc::new(CallDiverging::default());
+    let mut first = FormatRefusal::Diverges(Diverging::new(&call, 0, true));
+    let mut walk = first.of_walk();
+    let refused = walk.check(Err(anyhow::anyhow!("a query of a later batch")));
+    assert_eq!(refused.unwrap_err().to_string(), "a query of a later batch");
+    assert!(!call.strategy.first_ends_alone() && !first.refused());
+    // The report's own check diverges it.
+    let checked = first.check(Err(anyhow::anyhow!("a query of a later batch")));
+    assert!(!checked.unwrap() && call.strategy.first_ends_alone());
+    assert!(first.of_walk().refused());
+}
+
 // A search of a library call of several searches (`api::run`'s searches of its groups, whose
 // formats fail the call at their places in it, `FormatRefusal::FailsCallAt` of `SpanCalls`, since
 // #2221) diverges as a call of one search: a format whose check meets an error of the call's model

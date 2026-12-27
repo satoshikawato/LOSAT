@@ -779,6 +779,18 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Refused(_))
     }
 
+    /// The format's refusal in a walk of the reports that comes before them and whose errors are
+    /// no one's (`blast_engine::kept_finds`, whose batches may be read again without them): an
+    /// error ends the walk, and none of the call's marks notes it (`Diverging::diverge`, which
+    /// leaves the call's strategy file to the first format's run alone; `CallPlace::note`). A
+    /// format that writes no more (`refused`) stays so.
+    pub(crate) fn of_walk(&self) -> Self {
+        match self.refused() {
+            true => FormatRefusal::OtherLine,
+            false => FormatRefusal::FailsCall,
+        }
+    }
+
     /// Whether an error diverged the format in a call's shared search (`Diverged`).
     pub(crate) fn diverged(&self) -> bool {
         matches!(self, FormatRefusal::Diverged(_))

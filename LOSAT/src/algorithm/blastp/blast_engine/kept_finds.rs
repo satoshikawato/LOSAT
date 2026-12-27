@@ -337,14 +337,17 @@ impl Settling<'_> {
         let mut titles = held.listed(listed, self.database);
         let seen = titles.seen_state();
         let (mut hit_lists, takers) = lent_lists(&mut call.hit_lists, homes);
-        let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
-        // A refusal is the run's own check's, which meets it again.
+        // A refusal is the run's own check's, which meets it again where the batches as they are
+        // then read still have it: none of a walk marks the call (`FormatRefusal::of_walk`).
+        let mut refusals: Vec<FormatRefusal> = (outputs.formats.iter())
+            .map(|format| format.refusal.of_walk())
+            .collect();
         let _ = resolve_seen_queries(
             (Some(&mut titles), Some(self.database)),
             &hit_lists,
             queries,
             self.args,
-            (&call.requested_formats, &mut refusals),
+            (&call.requested_formats, &mut refusals[..]),
             (batch_scopes, limit),
             (true, self.database.loads_write_texts()),
         );

@@ -3956,8 +3956,9 @@ impl<T> XQuerySlots<T> {
                 *count += 1;
             }
         }
-        // The hits that follow one another with one query move together: one look at the query's
-        // slot and one reservation test per such run, and each hit is copied once, into its list.
+        // The hits that follow one another with one query move together: the query's slot and its
+        // reservation are looked at once per such run, not once per hit, and each hit is copied
+        // once, into its list.
         let mut hits = hits.into_iter();
         while let Some(query) = hits.as_slice().first().map(&query_of) {
             let len = hits
@@ -3978,6 +3979,8 @@ impl<T> XQuerySlots<T> {
                 run.for_each(drop);
             }
         }
+        // The subject's emptied list is freed before the lists go to the hit lists.
+        drop(hits);
         for &query in touched.iter() {
             each(query as usize, std::mem::take(&mut slots[query as usize]));
         }

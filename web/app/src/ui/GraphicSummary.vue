@@ -18,7 +18,7 @@ import { headingTitle } from '../domain/outfmt0';
 import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
 import { querySpan } from '../domain/result-index';
-import { runInputRecords } from '../domain/run';
+import { runInputRecord } from '../domain/run';
 import { formatCount } from './format';
 import { usePreferredPlace } from './keep-in-place';
 
@@ -73,7 +73,7 @@ const popoverAt = ref({ left: 0, top: 0 });
 const loaded = computed(() => props.state.loaded);
 const subjects = computed(() => props.state.subjects);
 const query = computed(() => props.state.queries.find((q) => q.qIdx === props.state.qIdx));
-const record = computed(() => (loaded.value === undefined ? undefined : runInputRecords(loaded.value.run, 'query')[props.state.qIdx ?? -1]));
+const record = computed(() => (loaded.value === undefined ? undefined : runInputRecord(loaded.value.run, 'query', props.state.qIdx ?? -1)));
 /** The query positions of the bar: the query's length, or its HSPs' where it has no letters (`querySpan`). */
 const queryLength = computed(() => querySpan(loaded.value?.index, props.state.qIdx, props.state.round, record.value?.length ?? query.value?.length ?? 1));
 const drawnSubjects = computed(() => (showAll.value ? subjects.value : subjects.value.slice(0, FIRST_SUBJECTS)));

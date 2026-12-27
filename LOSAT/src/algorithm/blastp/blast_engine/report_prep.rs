@@ -3949,8 +3949,8 @@ fn check_answer_reports(
     )?;
     // The hits that the reports join, in the search's order and in the pairwise report's (the
     // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
-    // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
-    // reports write one (its own where the call holds its reports), and which hits by what NCBI's
+    // that the writer joins by (`ListedTitles::written_subject`): its holder's where every report
+    // of the answer writes it (its own where the call holds its reports), and which hits by what NCBI's
     // run writes (`HitLoads::joining_hits`). psiblast hands no sort to its formatter
     // (`ResolvedBlastpArgs::sort`).
     let joined = JoinedHits {

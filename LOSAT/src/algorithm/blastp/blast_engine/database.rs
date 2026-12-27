@@ -6206,34 +6206,21 @@ impl ListedTitles<'_> {
     /// The parsed subject of rank `rank` by which the reports of query `query` join following hits
     /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
     /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
-    /// its holder or domain sequence that those reports write (`shown`: the record of the query's
-    /// batch in `ShownRecords::scoped`, by the scopes' queries of `loads`, `HitLoads::scope_reports`, else
-    /// the call's in `ShownRecords::call`; both ascending by rank, as `check_parsed_reports`
-    /// keeps them), else its own (`None` for a subject without parsed Seq-ids). So two sequences
-    /// whose holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are
-    /// the copies that the writer shows in one hit. The one reading of the checks of the joined hits
-    /// (`check_joined_hits`).
+    /// its holder or domain sequence that every batch's reports write (`shown`:
+    /// `ShownRecords::call`, ascending by rank, as `check_parsed_reports` keeps them, which
+    /// `show_holders` puts in the subject's place), else its own (`None` for a subject without
+    /// parsed Seq-ids). So two sequences whose holder is one record (NCBI's lookup of the second's
+    /// Seq-align id gives the first) are the copies that the writer shows in one hit. A holder's
+    /// record that only some batches write (`ShownRecords::scoped`) joins no hits: the writers join
+    /// by the subjects' places, where the subject's own record stays. The one reading of the checks
+    /// of the joined hits (`check_joined_hits`).
     pub(super) fn written_subject<'s>(
         &'s self,
         (shown, loads): (&'s ShownRecords, &HitLoads),
-        query: usize,
         rank: usize,
     ) -> Option<&'s ParsedSubject> {
         if loads.holds_reports() {
             return self.parsed_subject(rank);
-        }
-        let scoped = &shown.scoped[shown.scoped.partition_point(|&(held, ..)| held < rank)..];
-        let batch_record =
-            scoped
-                .iter()
-                .take_while(|&&(held, ..)| held == rank)
-                .find(|(_, scopes, _)| {
-                    scopes
-                        .iter()
-                        .any(|&scope| loads.scope_reports(scope).contains(&query))
-                });
-        if let Some((.., bioseq)) = batch_record {
-            return Some(bioseq.record.as_ref());
         }
         match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
             Ok(index) => Some(shown.call[index].1.record.as_ref()),
@@ -6241,12 +6228,11 @@ impl ListedTitles<'_> {
         }
     }
 
-    /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`,
-    /// the hits of query `query`, in its order (a list without HSPs is no hit).
+    /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`, in
+    /// its order (a list without HSPs is no hit).
     fn written_subjects<'s>(
         &'s self,
         shown: (&'s ShownRecords, &'s HitLoads),
-        query: usize,
         hit_list: &'s BlastpHitList,
     ) -> impl Iterator<Item = Option<(u32, &'s ParsedSubject)>> + 's {
         hit_list
@@ -6256,7 +6242,7 @@ impl ListedTitles<'_> {
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
             .map(move |hsp_list| {
                 let rank = hsp_list.oid as usize;
-                self.written_subject(shown, query, rank)
+                self.written_subject(shown, rank)
                     .map(|subject| (self.listed.ordinals[rank], subject))
             })
     }
@@ -6267,7 +6253,7 @@ impl ListedTitles<'_> {
     /// `hsps` makes the HSPs that the report shows (each with the rank of its subject, in the order
     /// of the rows, with its values `scores`). Each subject is asked with the record that the writer
     /// joins by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and
-    /// the loads of its reports, which count them by query and tell what the run writes of them).
+    /// the loads of its reports, which tell what the run writes of them).
     /// In a call that holds its reports (`HitLoads::holds_reports`), each is asked with its own
     /// record: the walk of the held reports joins their `Hit`s by it (`db_subject::held_hits`), so
     /// a sequence written as the record before it is refused there.
@@ -6292,13 +6278,13 @@ impl ListedTitles<'_> {
         shared::check_joined_hits(
             query,
             (shown.1, query, joined),
-            || self.written_subjects(shown, query, hit_list),
+            || self.written_subjects(shown, hit_list),
             (sorts, false),
             || Ok(hsps()),
             scores,
             |rank| {
                 let rank = rank as usize;
-                self.written_subject(shown, query, rank)
+                self.written_subject(shown, rank)
                     .map(|subject| (self.listed.ordinals[rank], subject))
             },
             (self.oids, self.program),

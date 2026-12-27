@@ -634,8 +634,8 @@ fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -
 }
 
 /// The keys of a sequence with parsed Seq-ids that NCBI loads (`BlobKeys::of_deflines`): all exact
-/// handles of all definition lines flattened into one slice, plus flat per-line scope and weak
-/// keys for a holder loaded by `LoaderIds`, and the line of its own Seq-align id (`target`, the
+/// handles of all definition lines flattened into one slice, plus flat per-line ids ([`HeldId`])
+/// for a holder loaded by `LoaderIds`, and the line of its own Seq-align id (`target`, the
 /// line by which a load by that id makes its Bioseq). A sequence that NCBI's places give for a
 /// subject that is not the subject or the sequence that the subject's lookup gives (a copy of its
 /// record) is another sequence, also a copy of the record, which LOSAT refuses where a format
@@ -649,10 +649,9 @@ pub struct BlobKeys {
     /// Line index for each entry in `handles`; empty when every line `0..handles.len()` holds
     /// exactly one handle (the common case, where handle `i` belongs to line `i`).
     handle_lines: Box<[u32]>,
-    /// The ends of each line's keys (two per line: of its scope keys, then of its kind keys, as
-    /// offsets into this slice), then each line's `defline_set::scope_keys` followed by its
-    /// `id_scope::kind_keys`: one box for both kinds of keys of every line (a walk builds one
-    /// `BlobKeys` for each load of a sequence that `LoaderIds` holds).
+    /// The end of each line's ids (as an offset into this slice), then each line's ids as
+    /// [`HeldId::add`] writes them: one box for every line (a walk builds one `BlobKeys` for each
+    /// load of a sequence that `LoaderIds` holds).
     keys: Box<[u64]>,
     /// The number of definition lines.
     lines: usize,
@@ -666,22 +665,17 @@ impl BlobKeys {
         let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
-        // One scope key and at most two kind keys for standard ids (`kind_keys`: an accession's
-        // kind and one name key; an ASN.1 id with a custom release can add one more), after the
-        // two ends of each line.
-        let mut keys = Vec::with_capacity(2 * lines + 3 * ids);
-        keys.resize(2 * lines, 0);
+        // One head, one scope key and at most two kind keys for standard ids (`kind_keys`: an
+        // accession's kind and one name key; an ASN.1 id with a custom release can add one more),
+        // after the end of each line.
+        let mut keys = Vec::with_capacity(lines + 4 * ids);
+        keys.resize(lines, 0);
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
             for id in &defline.ids {
-                handles.extend(handle_key(id));
-                crate::seqid::defline_set::scope_keys(id, &mut keys);
+                HeldId::add(id, &mut handles, &mut keys);
             }
-            keys[2 * line_idx] = keys.len() as u64;
-            for id in &defline.ids {
-                crate::seqid::id_scope::kind_keys(id, &mut keys);
-            }
-            keys[2 * line_idx + 1] = keys.len() as u64;
+            keys[line_idx] = keys.len() as u64;
             let added_h = handles.len() - start_h;
             if one_to_one && added_h != 1 {
                 one_to_one = false;
@@ -706,20 +700,16 @@ impl BlobKeys {
         }
     }
 
-    /// The keys of definition line `line` of one kind (`which`; 0: its scope keys, from the end
-    /// of the line before or, for the first line, of the ends; 1: its kind keys, from the end of
-    /// its scope keys).
-    fn line_keys(&self, line: usize, which: usize) -> &[u64] {
+    /// The ids of definition line `line` ([`HeldId::add`]), from the end of the line before or, for
+    /// the first line, of the ends.
+    fn line_ids(&self, line: usize) -> &[u64] {
         if line >= self.lines {
             return &[];
         }
-        let start = match which {
-            0 => line
-                .checked_sub(1)
-                .map_or(2 * self.lines, |prev| self.keys[2 * prev + 1] as usize),
-            _ => self.keys[2 * line] as usize,
-        };
-        &self.keys[start..self.keys[2 * line + which] as usize]
+        let start = line
+            .checked_sub(1)
+            .map_or(self.lines, |prev| self.keys[prev] as usize);
+        &self.keys[start..self.keys[line] as usize]
     }
 
     /// All exact handles across every definition line, in order.
@@ -748,15 +738,63 @@ impl BlobKeys {
         let end = self.handle_lines.partition_point(|&l| l <= target);
         &self.handles[start..end]
     }
+}
 
-    /// `defline_set::scope_keys` of definition line `line`.
-    fn line_scope(&self, line: usize) -> &[u64] {
-        self.line_keys(line, 0)
+/// One Seq-id of the definition line by which a sequence was loaded, as [`ScopePlaces`] and
+/// [`BlobKeys`] keep it for NCBI's scope's index: its handle (among the line's handles, `None`
+/// where it has none, [`handle_key`]), its handle's tree and version, by which the scope takes one
+/// matching id over another (`relation::better_version`), and the keys by which another id finds
+/// it: `defline_set::scope_keys`, then `id_scope::kind_keys` (hashes that no key of the other
+/// kind equals, `relation::ScopeIndex`).
+struct HeldId<'k> {
+    handle: Option<HandleKey>,
+    rank: (u8, Option<i32>),
+    keys: &'k [u64],
+}
+
+impl<'k> HeldId<'k> {
+    /// The bits of an id's head after its version (32 bits): whether it has a version, whether it
+    /// has a handle, its tree (8 bits) and the number of its keys.
+    const VERSIONED: u64 = 1 << 32;
+    const HANDLE: u64 = 1 << 33;
+    const TREE: u32 = 34;
+    const COUNT: u32 = 42;
+
+    /// Adds `id` to a line: its handle, where it has one, to the line's `handles`, its head and its
+    /// keys to the line's `ids`.
+    fn add(id: &ParsedSeqId, handles: &mut Vec<HandleKey>, ids: &mut Vec<u64>) {
+        let handle = handle_key(id);
+        handles.extend(handle);
+        let head = ids.len();
+        ids.push(0);
+        crate::seqid::defline_set::scope_keys(id, ids);
+        crate::seqid::id_scope::kind_keys(id, ids);
+        let (tree, version) = crate::seqid::relation::handle_rank(id);
+        ids[head] = version.map_or(0, |version| Self::VERSIONED | u64::from(version as u32))
+            | handle.map_or(0, |_| Self::HANDLE)
+            | (u64::from(tree) << Self::TREE)
+            | (((ids.len() - head - 1) as u64) << Self::COUNT);
     }
 
-    /// `id_scope::kind_keys` of definition line `line`.
-    fn line_kinds(&self, line: usize) -> &[u64] {
-        self.line_keys(line, 1)
+    /// The ids of a line whose handles are `handles`, from what [`HeldId::add`] wrote.
+    fn of_line(
+        handles: &'k [HandleKey],
+        mut ids: &'k [u64],
+    ) -> impl Iterator<Item = HeldId<'k>> + 'k {
+        let mut handles = handles.iter().copied();
+        std::iter::from_fn(move || {
+            let (&head, rest) = ids.split_first()?;
+            let (keys, rest) = rest.split_at((head >> Self::COUNT) as usize);
+            ids = rest;
+            Some(HeldId {
+                handle: (head & Self::HANDLE != 0).then(|| handles.next()).flatten(),
+                rank: (
+                    (head >> Self::TREE) as u8,
+                    (head & Self::VERSIONED != 0).then_some(head as u32 as i32),
+                ),
+                keys,
+            })
+        })
     }
 }
 
@@ -1479,45 +1517,82 @@ pub struct HeldLoad {
 #[derive(Debug, Default)]
 struct ScopeIndex {
     exact: rustc_hash::FxHashMap<HandleKey, Vec<u32>>,
-    taken: rustc_hash::FxHashMap<u64, Vec<u32>>,
-    kinds: rustc_hash::FxHashMap<u64, Vec<u32>>,
+    /// By each key of the ids ([`HeldId`]).
+    keys: rustc_hash::FxHashMap<u64, Vec<u32>>,
 }
 
 impl ScopeIndex {
-    /// Indexes load `at` with its line's `handles`, `scope`, and `kinds`.
-    fn add_load(&mut self, at: u32, handles: &[HandleKey], scope: &[u64], kinds: &[u64]) {
+    /// Indexes load `at` with its line's `handles` and `ids`.
+    fn add_load(&mut self, at: u32, handles: &[HandleKey], ids: &[u64]) {
         for &handle in handles {
             self.exact.entry(handle).or_default().push(at);
         }
-        for &key in scope {
-            self.taken.entry(key).or_default().push(at);
-        }
-        for &key in kinds {
-            self.kinds.entry(key).or_default().push(at);
+        for &key in HeldId::of_line(handles, ids).flat_map(|id| id.keys) {
+            self.keys.entry(key).or_default().push(at);
         }
     }
 
     /// Builds the inverted index from `places`'s flat arenas in one linear pass.
     fn build(places: &ScopePlaces) -> Self {
         let mut index = ScopeIndex::default();
-        let mut h_start = 0usize;
-        let mut s_start = 0usize;
-        let mut k_start = 0usize;
-        for at in 0..places.loads.len() {
-            let h_end = places.handle_ends[at] as usize;
-            let s_end = places.scope_ends[at] as usize;
-            let k_end = places.kinds_ends[at] as usize;
-            index.add_load(
-                at as u32,
-                &places.line_handles[h_start..h_end],
-                &places.line_scope[s_start..s_end],
-                &places.line_kinds[k_start..k_end],
-            );
-            h_start = h_end;
-            s_start = s_end;
-            k_start = k_end;
+        for at in 0..places.loads.len() as u32 {
+            let (handles, ids) = places.line_of(at);
+            index.add_load(at, handles, ids);
         }
         index
+    }
+}
+
+/// One id by which a scope finds sequences that it loaded ([`ScopePlaces::matches`]): its handle,
+/// its handle's tree and version, and what the loads that hold it give ([`ScopePlaces::first_of`]).
+struct IdMatch {
+    handle: Option<HandleKey>,
+    rank: (u8, Option<i32>),
+    resolved: Resolved,
+    definite: bool,
+}
+
+impl IdMatch {
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880 (`x_GetSeqMatch`)
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311 (`x_IsBetter`)
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1564-1572
+    /// What the scope gives of the ids `ids` that match one Seq-align id, and whether it surely
+    /// holds one of them (not only a failed prefetch's load): the scope walks the matching ids in
+    /// their handles' order and keeps the one it has where that is better than the next
+    /// (`relation::better_version`), so of ids of one tree it gives one of the highest version, an
+    /// id with a version before one without. Among ids of which none is better, and among those of
+    /// two trees, that order decides, which LOSAT does not know: `Unknown` where they give other
+    /// sequences. An id that only a failed prefetch may have loaded puts no other id aside.
+    fn best(mut ids: Vec<IdMatch>) -> Option<(Resolved, bool)> {
+        if ids.len() > 1 && ids.iter().all(|id| id.rank.0 == ids[0].rank.0) {
+            let sure = (ids.iter().filter(|id| id.definite))
+                .map(|id| id.rank)
+                .max();
+            ids.retain(|id| {
+                sure.is_none_or(|sure| !crate::seqid::relation::better_version(sure, id.rank))
+            });
+        }
+        let first = ids.first()?.resolved;
+        let definite = ids.iter().any(|id| id.definite);
+        let sequence = |resolved: Resolved| match resolved {
+            Resolved::Blob(sequence, ..) => Some(sequence),
+            Resolved::Unknown(..) | Resolved::Throws | Resolved::Nothing => None,
+        };
+        let resolved = match first {
+            _ if ids.len() == 1 => first,
+            Resolved::Blob(holder, by, _)
+                if ids.iter().all(|id| sequence(id.resolved) == Some(holder)) =>
+            {
+                let line = one_line(ids.iter().map(|id| match id.resolved {
+                    Resolved::Blob(_, _, line) => line,
+                    _ => NO_LINE,
+                }));
+                Resolved::Blob(holder, by, line)
+            }
+            Resolved::Blob(holder, ..) => Resolved::Unknown(Some(holder), ShownBy::Order, None),
+            _ => first,
+        };
+        Some((resolved, definite))
     }
 }
 
@@ -1557,10 +1632,9 @@ struct ScopePlaces {
     /// Flat arenas of the ONE loaded definition line per entry in `loads`.
     line_handles: Vec<HandleKey>,
     handle_ends: Vec<u32>,
-    line_scope: Vec<u64>,
-    scope_ends: Vec<u32>,
-    line_kinds: Vec<u64>,
-    kinds_ends: Vec<u32>,
+    /// The ids of each line ([`HeldId::add`]).
+    line_ids: Vec<u64>,
+    id_ends: Vec<u32>,
     /// Inverted index over `loads`, built only on the first `holders()` query.
     index: std::sync::OnceLock<ScopeIndex>,
     /// The ranges of loads from a failed prefetch ([`ScopeWalk::failed_prefetch`]), whose
@@ -1576,10 +1650,8 @@ impl Clone for ScopePlaces {
             lines: self.lines.clone(),
             line_handles: self.line_handles.clone(),
             handle_ends: self.handle_ends.clone(),
-            line_scope: self.line_scope.clone(),
-            scope_ends: self.scope_ends.clone(),
-            line_kinds: self.line_kinds.clone(),
-            kinds_ends: self.kinds_ends.clone(),
+            line_ids: self.line_ids.clone(),
+            id_ends: self.id_ends.clone(),
             index: std::sync::OnceLock::new(),
             maybe: self.maybe.clone(),
         }
@@ -1591,27 +1663,10 @@ impl ScopePlaces {
     /// `ids` (zero temporary heap allocations).
     fn add_ids(&mut self, sequence: DbSequence, line: usize, ids: &[ParsedSeqId]) {
         let at = u32::try_from(self.loads.len()).unwrap_or(u32::MAX);
-        let h_start = self.line_handles.len();
-        let s_start = self.line_scope.len();
-        let k_start = self.line_kinds.len();
         for id in ids {
-            self.line_handles.extend(handle_key(id));
-            crate::seqid::defline_set::scope_keys(id, &mut self.line_scope);
-            crate::seqid::id_scope::kind_keys(id, &mut self.line_kinds);
+            HeldId::add(id, &mut self.line_handles, &mut self.line_ids);
         }
-        self.handle_ends.push(self.line_handles.len() as u32);
-        self.scope_ends.push(self.line_scope.len() as u32);
-        self.kinds_ends.push(self.line_kinds.len() as u32);
-        self.note_line(line);
-        self.loads.push(sequence);
-        if let Some(index) = self.index.get_mut() {
-            index.add_load(
-                at,
-                &self.line_handles[h_start..],
-                &self.line_scope[s_start..],
-                &self.line_kinds[k_start..],
-            );
-        }
+        self.add_line(at, sequence, line);
     }
 
     /// Adds a load of `keys` by the line `line`.
@@ -1620,20 +1675,36 @@ impl ScopePlaces {
             return;
         };
         let at = u32::try_from(self.loads.len()).unwrap_or(u32::MAX);
-        let handles = keys.line_handles(line);
-        let scope = keys.line_scope(line);
-        let kinds = keys.line_kinds(line);
-        self.line_handles.extend_from_slice(handles);
-        self.line_scope.extend_from_slice(scope);
-        self.line_kinds.extend_from_slice(kinds);
+        self.line_handles.extend_from_slice(keys.line_handles(line));
+        self.line_ids.extend_from_slice(keys.line_ids(line));
+        self.add_line(at, sequence, line);
+    }
+
+    /// Ends the load `at` of `sequence` by its line `line`, whose handles and ids are the last of
+    /// the arenas.
+    fn add_line(&mut self, at: u32, sequence: DbSequence, line: usize) {
         self.handle_ends.push(self.line_handles.len() as u32);
-        self.scope_ends.push(self.line_scope.len() as u32);
-        self.kinds_ends.push(self.line_kinds.len() as u32);
+        self.id_ends.push(self.line_ids.len() as u32);
         self.note_line(line);
         self.loads.push(sequence);
-        if let Some(index) = self.index.get_mut() {
-            index.add_load(at, handles, scope, kinds);
+        if let Some(mut index) = self.index.take() {
+            let (handles, ids) = self.line_of(at);
+            index.add_load(at, handles, ids);
+            self.index = index.into();
         }
+    }
+
+    /// The handles and the ids of the line of the load `at`.
+    fn line_of(&self, at: u32) -> (&[HandleKey], &[u64]) {
+        let at = at as usize;
+        let range = |ends: &[u32]| {
+            let start = at.checked_sub(1).map_or(0, |before| ends[before] as usize);
+            start..ends[at] as usize
+        };
+        (
+            &self.line_handles[range(&self.handle_ends)],
+            &self.line_ids[range(&self.id_ends)],
+        )
     }
 
     /// The loads whose line holds the id of `keys` exactly (`exact`), else by an id that the scope
@@ -1650,12 +1721,12 @@ impl ScopePlaces {
             }
         } else {
             for key in &keys.scope {
-                if let Some(at) = index.taken.get(key) {
+                if let Some(at) = index.keys.get(key) {
                     found.extend(at.iter().map(|&at| (at, ShownBy::Holder)));
                 }
             }
             for key in &keys.weak {
-                if let Some(at) = index.kinds.get(key) {
+                if let Some(at) = index.keys.get(key) {
                     found.extend(at.iter().map(|&at| (at, ShownBy::Weak)));
                 }
             }
@@ -1670,29 +1741,77 @@ impl ScopePlaces {
         self.maybe.iter().any(|range| range.contains(&at))
     }
 
-    /// The first of the loads `found` (of [`ScopePlaces::holders`]) as the scope's index gives it,
-    /// and whether a load in `found` is definite (not only from a failed prefetch, `maybe`):
-    /// `Unknown` where another sequence's load could come first (among `maybe` loads before the
-    /// first definite load, or against that definite load).
-    fn first_of(&self, found: &[(u32, ShownBy)]) -> Option<(Resolved, bool)> {
-        let first_definite = found.iter().position(|&(at, _)| !self.is_maybe(at));
-        let (candidates, definite) = match first_definite {
-            Some(index) => (&found[..=index], true),
-            None => (found, false),
-        };
-        let &(first, by) = candidates.first()?;
-        let sequence = self.sequence(first);
-        if candidates
-            .iter()
-            .any(|&(at, _)| self.sequence(at) != sequence)
-        {
-            return Some((
-                Resolved::Unknown(Some(sequence), ShownBy::Order, None),
-                definite,
-            ));
+    /// The ids of the loads that the id of `keys` finds, exactly (`exact`) or as
+    /// [`ScopePlaces::holders`] tells (then without that id itself, which the scope asks first),
+    /// each once, with what the scope gives for it, in the order of their first loads.
+    /// `recorded`: of a recorded scope, its first `recorded` loads, whose order LOSAT does not know.
+    fn matches(&self, keys: &IdKeys, exact: bool, recorded: Option<u32>) -> Vec<IdMatch> {
+        let mut found = self.holders(keys, exact);
+        found.retain(|&(at, _)| recorded.is_none_or(|loads| at < loads));
+        let mut held: Vec<(Option<HandleKey>, (u32, ShownBy), (u8, Option<i32>))> = Vec::new();
+        for (at, _) in found {
+            let (handles, ids) = self.line_of(at);
+            held.extend(HeldId::of_line(handles, ids).filter_map(|id| {
+                let holds = |sought: &[u64]| id.keys.iter().any(|key| sought.contains(key));
+                let itself = id.handle.is_some() && id.handle == keys.handle;
+                let by = match exact {
+                    true => itself.then_some(ShownBy::Holder),
+                    false if itself => None,
+                    false if holds(&keys.scope) => Some(ShownBy::Holder),
+                    false => holds(&keys.weak).then_some(ShownBy::Weak),
+                };
+                Some((id.handle, (at, by?), id.rank))
+            }));
         }
-        let line = one_line(candidates.iter().map(|&(at, _)| self.line(at)));
-        Some((Resolved::Blob(sequence, by, line), definite))
+        held.sort_unstable();
+        let mut ids: Vec<(u32, IdMatch)> = held
+            .chunk_by(|a, b| a.0.is_some() && a.0 == b.0)
+            .map(|loads| {
+                let (handle, (first, _), rank) = loads[0];
+                let loads = loads.iter().map(|&(_, load, _)| load);
+                let (resolved, definite) = self.first_of(loads, recorded.is_none());
+                let id = IdMatch {
+                    handle,
+                    rank,
+                    resolved,
+                    definite,
+                };
+                (first, id)
+            })
+            .collect();
+        ids.sort_by_key(|&(first, _)| first);
+        ids.into_iter().map(|(_, id)| id).collect()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:884-945 (`x_FindBestTSE`,
+    // `x_IsBetter`)
+    /// The first of the loads `found` that hold one id (at least one, in their order) as the
+    /// scope's index gives it, and whether a load in `found` is definite (not only from a failed
+    /// prefetch, `maybe`): `Unknown` where another sequence's load could come first (among `maybe`
+    /// loads before the first definite load, or against that definite load; any of them where the
+    /// loads are not in their order, `ordered` false).
+    fn first_of(
+        &self,
+        found: impl Iterator<Item = (u32, ShownBy)> + Clone,
+        ordered: bool,
+    ) -> (Resolved, bool) {
+        let sure = found.clone().position(|(at, _)| !self.is_maybe(at));
+        let read = match sure {
+            Some(sure) if ordered => sure + 1,
+            _ => usize::MAX,
+        };
+        let candidates = found.take(read).map(|(at, by)| (self.sequence(at), by, at));
+        let mut others = candidates.clone();
+        let Some((sequence, by, _)) = others.next() else {
+            return (Resolved::Nothing, false);
+        };
+        let resolved = if others.any(|(other, ..)| other != sequence) {
+            Resolved::Unknown(Some(sequence), ShownBy::Order, None)
+        } else {
+            let line = one_line(candidates.map(|(.., at)| self.line(at)));
+            Resolved::Blob(sequence, by, line)
+        };
+        (resolved, sure.is_some())
     }
 
     /// The sequence of the load `at`.
@@ -1963,28 +2082,6 @@ impl RecordedBatchScope {
                 Resolved::Blob(first, ShownBy::Holder, line)
             } else {
                 Resolved::Unknown(None, ShownBy::Order, None)
-            },
-        )
-    }
-
-    /// Step 2 (`m_TSE_BySeqId`) among the first `loads` loads of this recorded scope.
-    fn scope_match(&self, keys: &IdKeys, exact: bool, loads: u32) -> Option<Resolved> {
-        if loads == 0 {
-            return None;
-        }
-        let mut found: Vec<(u32, ShownBy)> = self.places.holders(keys, exact);
-        found.retain(|&(at, _)| at < loads);
-        let &(first, by) = found.first()?;
-        let sequence = self.places.sequence(first);
-        Some(
-            if found
-                .iter()
-                .all(|&(at, _)| self.places.sequence(at) == sequence)
-            {
-                let line = one_line(found.iter().map(|&(at, _)| self.places.line(at)));
-                Resolved::Blob(sequence, by, line)
-            } else {
-                Resolved::Unknown(Some(sequence), ShownBy::Order, None)
             },
         )
     }
@@ -3325,10 +3422,11 @@ impl ScopeWalk {
     }
 
     /// Step 2: the scope's index, for the Seq-align id of `keys`: the exact handle first, then
-    /// the ids that it takes for it or matches weakly; of each, the sequence loaded first (the
-    /// record's before the walk's; among the record's, which LOSAT holds as sets, one where they
-    /// are the same sequence, else `Unknown`), and whether a matching load is definite (not only
-    /// from a failed prefetch, where a miss can fall through to a weak match or the loader).
+    /// the best of the ids that it takes for it or matches weakly ([`IdMatch::best`]); of one id,
+    /// the sequence loaded first (the record's before the walk's; among the record's, which LOSAT
+    /// holds as sets, one where they are the same sequence, else `Unknown`), and whether a matching
+    /// load is definite (not only from a failed prefetch, where a miss can fall through to a weak
+    /// match or the loader).
     fn scope_match(&self, keys: &IdKeys) -> Option<(Resolved, bool)> {
         let exact = self.scope_match_pass(keys, true);
         if let Some((resolved, true)) = exact {
@@ -3366,30 +3464,35 @@ impl ScopeWalk {
     /// One pass of [`ScopeWalk::scope_match`] (`exact` or weak/taken), returning whether a
     /// matching load is definite.
     fn scope_match_pass(&self, keys: &IdKeys, exact: bool) -> Option<(Resolved, bool)> {
-        let recorded = if self.keeps_scope {
-            let all_loads = self.before.all_loads;
-            (all_loads > 0).then(|| {
-                self.before.read(|record| {
-                    record
-                        .all_scope
-                        .as_ref()
-                        .and_then(|scope| scope.scope_match(keys, exact, all_loads))
+        let of_scope = |scope: &RecordedBatchScope, loads: u32| match loads {
+            0 => Vec::new(),
+            _ => scope.places.matches(keys, exact, Some(loads)),
+        };
+        let mut ids = if self.keeps_scope {
+            let loads = self.before.all_loads;
+            (loads > 0)
+                .then(|| {
+                    self.before
+                        .read(|record| Some(of_scope(record.all_scope.as_ref()?, loads)))
                 })
-            })
+                .flatten()
         } else if self.in_record {
-            self.before
-                .batch_scope
-                .as_ref()
+            (self.before.batch_scope.as_ref())
                 .filter(|(scope, _)| self.batch.is_none_or(|b| b == scope.batch))
-                .map(|(scope, loads)| scope.scope_match(keys, exact, *loads))
+                .map(|(scope, loads)| of_scope(scope, *loads))
         } else {
             None
         }
-        .flatten();
-        if let Some(found) = recorded {
-            return Some((found, true));
+        .unwrap_or_default();
+        // The record's loads of an id come before the walk's.
+        let recorded = ids.len();
+        for id in self.scope.matches(keys, exact, None) {
+            let before = |other: &IdMatch| id.handle.is_some() && other.handle == id.handle;
+            if !ids[..recorded].iter().any(before) {
+                ids.push(id);
+            }
         }
-        self.scope.first_of(&self.scope.holders(keys, exact))
+        IdMatch::best(ids)
     }
 
     /// Loads `subject`'s own blob (as `sequence`) by `line` and `requested`: registers its handles

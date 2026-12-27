@@ -565,14 +565,22 @@ fn only_name_match<'a>(
 /// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
 /// a version where `other` has none or a lower one. Ids of no text tree have no version.
 pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-    use super::mask_handle::handle_tree;
-    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
-        return false;
-    };
-    handle_tree(better) == handle_tree(other)
-        && text
-            .version
-            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+    better_version(handle_rank(better), handle_rank(other))
+}
+
+/// What [`better_version`] asks of the handle of `id`: its tree (`mask_handle::handle_tree`) and
+/// its version (`None` without one, as every id of no text tree is).
+pub(crate) fn handle_rank(id: &ParsedSeqId) -> (u8, Option<i32>) {
+    let version = id.textseq().and_then(|text| text.version);
+    (super::mask_handle::handle_tree(id), version)
+}
+
+/// [`better_handle`] by the [`handle_rank`]s of the two ids.
+pub(crate) fn better_version(
+    (tree, version): (u8, Option<i32>),
+    (other_tree, other): (u8, Option<i32>),
+) -> bool {
+    tree == other_tree && version > other
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882

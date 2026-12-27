@@ -6044,7 +6044,8 @@ where
 ///   `blast_xml::hit_ranges`), in every hit: a subject that matches the first is refused also where
 ///   others of the hit stand between them, and one that matches the one before it alone is not.
 ///
-/// Returns whether any two subjects of the read pairs have matching ids (then copies of one record).
+/// Returns whether any two neighbours of the first `hits` hits have matching ids (copies of one
+/// record where `by_previous`, which refuses the others; `by_first` alone does not ask them).
 fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
@@ -6077,13 +6078,15 @@ fn refuse_joined_hits<'a>(
         let apart = joined_apart(before, subject).or_else(|| joined_apart(shown_by, subject));
         if let Some((before, ordinal)) = apart {
             let follows = previous.is_some_and(|(previous, _)| previous == before);
-            let place = if follows {
-                format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports", query + 1)
-            } else {
-                format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports", query + 1)
+            // Only the formats of `by_first` join a subject that matches the hit's first alone, and
+            // only those of `by_previous` one that matches its neighbour alone.
+            let place = match (follows, in_hit) {
+                (true, true) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one)", query + 1),
+                (true, false) => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit)", query + 1),
+                (false, _) => format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one)", query + 1),
             };
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} {place} show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
+                "database sequences {} and {} {place} but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
                 oids.oid(ordinal),
             ))));

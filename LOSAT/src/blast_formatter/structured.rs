@@ -1570,13 +1570,14 @@ impl Document {
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         let mut held_groups = Vec::with_capacity(held_sets.len());
         let query_binds = is_xml2.then_some(&query_scope);
-        for (set, &located) in held_sets.iter().zip(&held_values.located) {
+        for (at, (set, &located)) in held_sets.iter().zip(&held_values.located).enumerate() {
             let place = GroupPlace {
                 scope: &scope,
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
                 located,
+                numbers: numbered.then(|| held_rows.report_rows(at)),
             };
             held_groups.push(group_set(
                 set,
@@ -1603,6 +1604,7 @@ impl Document {
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
                 located: inputs.seq_loc_list,
+                numbers: numbered.then(|| rows.report_rows(q)),
             };
             query_groups.push(group_set(
                 set,
@@ -3069,14 +3071,17 @@ fn indexed_groups(
 }
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
-/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), and whether the
-/// set's query is a location (`located`).
+/// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), whether the
+/// set's query is a location (`located`), and the numbers in the object's table of the two
+/// Seq-ids of each row of the set (`numbers`, [`AlignRows::report_rows`]; `None` where the
+/// object's rows are not numbered: each lookup finds its Seq-id).
 struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'db>,
     scope_inputs: &'p ScopeInputs<'db>,
     query_scope: Option<&'p QueryScope<'s, 'k>>,
     located: bool,
+    numbers: Option<&'p [[u32; 2]]>,
 }
 
 /// What the lookup of a Seq-align's subject id finds (`group_set`): the subject (index), `None`
@@ -3147,6 +3152,7 @@ fn group_set<'a, 'r, 'db>(
         scope_inputs,
         query_scope,
         located,
+        numbers,
     } = *place;
     let GroupState {
         lookups,
@@ -3155,8 +3161,8 @@ fn group_set<'a, 'r, 'db>(
         subject_ids,
     } = state;
     let formats = inputs.formats();
-    let unheld = |id: &ParsedSeqId| -> Result<bool> {
-        Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+    let unheld = |id: &ParsedSeqId, number: Option<u32>| -> Result<bool> {
+        Ok(inputs.database.is_none() && scope.holds_none(id, number, formats)?)
     };
     let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
         matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
@@ -3164,10 +3170,13 @@ fn group_set<'a, 'r, 'db>(
     // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the `-subject`
     // Bioseqs (`ScopeBioseqs::subject_conflict`), or two objects' query data sources that hold
     // it, unbound (`ScopeBindings`), gets no Bioseq, as one that nothing holds.
-    let find = |subjects: &mut Subjects<'db>, sid: &ParsedSeqId| -> Result<SubjectFound> {
-        let conflict = scope.subject_conflict(sid);
-        let query_conflict = scope.query_conflict(sid);
-        let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid)? {
+    let find = |subjects: &mut Subjects<'db>,
+                sid: &ParsedSeqId,
+                number: Option<u32>|
+     -> Result<SubjectFound> {
+        let conflict = scope.subject_conflict(sid, number);
+        let query_conflict = scope.query_conflict(sid, number);
+        let source = if conflict.is_some() || query_conflict.is_some() || unheld(sid, number)? {
             None
         } else {
             Some(subjects.index_of(inputs, scope, sid)?)
@@ -3180,6 +3189,10 @@ fn group_set<'a, 'r, 'db>(
     };
     let query_scope = query_scope.filter(|scope| scope.asks());
     let all = read_set(set, ungapped);
+    debug_assert!(
+        numbers.is_none_or(|rows| rows.len() == all.len()),
+        "the numbered rows are the report's"
+    );
     subject_ids.clear();
     let kept = prune_seqalign_len(&all, hitlist, |id, new_subject| {
         subject_ids.push((id, new_subject));
@@ -3191,12 +3204,14 @@ fn group_set<'a, 'r, 'db>(
     // query id before with whether its lookup conflicts: equal ids find the same.
     let mut found_before: Option<(&ParsedSeqId, Option<usize>)> = None;
     let mut query_before: Option<(&ParsedSeqId, bool)> = None;
-    for (&align, &(sid, new_subject)) in all[..kept].iter().zip(subject_ids.iter()) {
+    let rows = all[..kept].iter().zip(subject_ids.iter());
+    for (at, (&align, &(sid, new_subject))) in rows.enumerate() {
+        let [query_number, subject_number] = numbers.map_or([None; 2], |rows| rows[at].map(Some));
         let Some(sid) = sid else {
             return Err(refused("a discontinuous (disc) Seq-align"));
         };
         let query_id = align.seq_id(0).map_err(stop_error)?;
-        let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
+        let row = scope.row_query(query_id, query_number, lookups, scope_inputs, subjects)?;
         let query_conflicted = match (query_scope, query_before) {
             (None, _) => false,
             (Some(_), Some((id, conflicted))) if id == query_id => conflicted,
@@ -3233,7 +3248,7 @@ fn group_set<'a, 'r, 'db>(
                     match found_before {
                         Some((id, source)) if id == sid => source,
                         _ => {
-                            let source = find(subjects, sid)?
+                            let source = find(subjects, sid, subject_number)?
                                 .source
                                 .filter(|&source| !no_bioseq(subjects, source));
                             found_before = Some((sid, source));
@@ -3256,7 +3271,7 @@ fn group_set<'a, 'r, 'db>(
                 source,
                 conflict,
                 query_conflict,
-            } = find(subjects, sid)?;
+            } = find(subjects, sid, subject_number)?;
             if let Some(source) = source {
                 // The hit's report reads its subject's Bioseq (where NCBI makes the hit: a held
                 // report's at its flush).
@@ -4703,13 +4718,14 @@ fn made_at_error<'q>(
     let mut unscoped = Unscoped::default();
     let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
     let mut groups = Vec::with_capacity(sets.len());
-    for (set, &located) in sets.iter().zip(&values.located) {
+    for (at, (set, &located)) in sets.iter().zip(&values.located).enumerate() {
         let place = GroupPlace {
             scope: &scope,
             inputs: &inputs,
             scope_inputs: &scope_inputs,
             query_scope: Some(&query_scope),
             located,
+            numbers: Some(held_rows.report_rows(at)),
         };
         groups.push(group_set(
             set,

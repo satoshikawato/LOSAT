@@ -247,7 +247,8 @@ pub(super) fn print_object(
                     // location's block's (the split of the results); for a query Bioseq's result
                     // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
                     // RG-F3 item L2Q: `@SQ` and the records are that one's).
-                    let row = scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
+                    let row =
+                        scope.row_query(id, None, &mut lookups, &scope_inputs, &mut subjects)?;
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));

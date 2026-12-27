@@ -1298,13 +1298,14 @@ pub(super) fn print_object(
             // server for (local, or of the database SRA) only as itself, which finds the block's
             // own query; another id that no place holds goes to NCBI's servers, which
             // `row_query` refuses. So a row's query is a sequence that the scope gives.
-            let row = match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
-                Ok(row) => row,
-                Err(error) => {
-                    catch_up_tables!(runs.len().saturating_sub(1));
-                    return Err(error);
-                }
-            };
+            let row =
+                match scope.row_query(query_id, None, &mut lookups, &scope_inputs, &mut subjects) {
+                    Ok(row) => row,
+                    Err(error) => {
+                        catch_up_tables!(runs.len().saturating_sub(1));
+                        return Err(error);
+                    }
+                };
             if !lookups.entry(&queries, row).found() {
                 return Err(anyhow::anyhow!(
                     "LOSAT internal error in blast_formatter: a Seq-align's query id names a \

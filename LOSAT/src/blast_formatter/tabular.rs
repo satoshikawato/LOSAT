@@ -2139,7 +2139,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let kept = (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(entry));
         subject_side(self.with_blockers(|blockers| {
             if kept {
-                self.locations_holding(id, blockers)
+                self.locations_holding(entry, id, blockers)
             } else {
                 self.queries_holding_keys(entry, id, blockers)
             }
@@ -2158,13 +2158,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         match self.query_bioseqs_holding(entry, id, blockers) {
-            None => self.locations_holding(id, blockers),
+            None => self.locations_holding(entry, id, blockers),
             found => Ok(found),
         }
     }
 
-    /// The query location or locations whose Bioseq NCBI's scope finds for `id` (with
-    /// the handles' unpacked accessions `blockers`); none without a query location.
+    /// The query location or locations whose Bioseq NCBI's scope finds for `id`, whose entry is
+    /// `entry` (with the handles' unpacked accessions `blockers`); none without a query location.
     /// NCBI's query data source holds no Bioseq of a query location (`x_ExtractQueries` adds
     /// none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's where a
     /// location names it (`query_of`), else none of the queries'. Of `-subject` Bioseqs the
@@ -2178,13 +2178,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (`queries_holding_own`).
     fn locations_holding(
         &self,
+        entry: &IdEntry,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         if self.query_of.is_empty() {
             return Ok(None);
         }
-        let found = self.subjects_holding_with(&self.id_entry(id), id, blockers);
+        let found = self.subjects_holding_with(entry, id, blockers);
         let Some(found) = found.or_else(SubjectMiss::taken)? else {
             return Ok(None);
         };
@@ -2238,9 +2239,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The query that a row's query id `id` takes for each of the query Bioseqs of which NCBI
     /// picks one by memory addresses, where a query's readers show the same of each
-    /// ([`QueryPick::ByAddress`]); `None` for several of object 1's, which answer first.
-    fn alike_query(&self, id: &ParsedSeqId) -> Option<usize> {
-        let entry = self.id_entry(id);
+    /// ([`QueryPick::ByAddress`]); `None` for several of object 1's, which answer first. `entry`
+    /// is the entry of `id`.
+    fn alike_query(&self, entry: &IdEntry, id: &ParsedSeqId) -> Option<usize> {
         let Some(BindAnswer::ByAddress(Some(at))) = self.query_binds.answer(entry.handle) else {
             return None;
         };
@@ -2459,10 +2460,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// database's (`QueryLookups::database`); without a database the `-subject` Bioseqs, which
     /// hold a query location's sequence; last GenBank's loader, which asks NCBI's servers for
     /// none of an id of `asks_no_server` and gives nothing (a location that no place holds,
-    /// `QueryEntry::unresolved`).
+    /// `QueryEntry::unresolved`). `number` is the number of `id` in the object's table where the
+    /// caller has it ([`Self::entry_of`]).
     pub(super) fn row_query<'db>(
         &self,
         id: &ParsedSeqId,
+        number: Option<u32>,
         lookups: &mut QueryLookups<'r>,
         inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
@@ -2482,7 +2485,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         self.note_handles([id]);
         let refuse = |miss: SubjectMiss| refused_in(inputs.format, &miss.words());
-        let found = match self.queries_holding(id) {
+        let entry = self.entry_of(id, number);
+        let held = self.with_blockers(|blockers| self.queries_holding_keys(&entry, id, blockers));
+        let found = match held {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
             // A located run's query id that two copies of the `-subject` Bioseqs hold: the
@@ -2491,7 +2496,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // `Eb`, `Ew`, `Na` of WKFL3-14h, `LFm` of WKFL3-16f).
             Err(SubjectMiss::Conflict { source, .. }) => self.located_query(source),
             Ok(Some(Finds::Several)) => {
-                Some((self.alike_query(id)).map_or(Finds::Several, Finds::One))
+                Some((self.alike_query(&entry, id)).map_or(Finds::Several, Finds::One))
             }
             found => found.map_err(refuse)?,
         };
@@ -2559,7 +2564,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             (Ok(None), Some((name, db))) => {
                 lookups.database(self, id, inputs, (name, db), subjects, Lookup::AccVer)
             }
-            _ => self.row_query(id, lookups, inputs, subjects),
+            _ => self.row_query(id, None, lookups, inputs, subjects),
         }
     }
 
@@ -2728,8 +2733,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// [`SubjectMiss::taken`]). A lookup of an XML2/JSON object 2..N that finds two copies of
     /// them ([`SubjectMiss::Conflict`]) gets none: the prefetch reads no Bioseq for it and its
     /// `Hit` is the `catch`'s (cell `Fc` of WKFL3-16a of line RG-F3 item WKF-L3, NCBI BLAST+
-    /// 2.17.0 rc 0). The id's own keys are made once, for both data sources.
-    pub(super) fn holds_none(&self, id: &ParsedSeqId, formats: FormatsName) -> Result<bool> {
+    /// 2.17.0 rc 0). The id's entry is read once, for both data sources, by its number `number`
+    /// where the caller has it ([`Self::entry_of`]).
+    pub(super) fn holds_none(
+        &self,
+        id: &ParsedSeqId,
+        number: Option<u32>,
+        formats: FormatsName,
+    ) -> Result<bool> {
         let held = |found: std::result::Result<Option<Finds>, SubjectMiss>| match found
             .or_else(SubjectMiss::taken)
         {
@@ -2738,7 +2749,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Err(SubjectMiss::Conflict { .. }) => Ok(false),
             Err(miss) => Err(refused_in(formats, &miss.words())),
         };
-        let entry = self.id_entry(id);
+        let entry = self.entry_of(id, number);
         Ok(!held(self.queries_holding_own(&entry, id))?
             && !held(self.subjects_holding(&entry, id))?)
     }
@@ -2767,6 +2778,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             },
             None => self.table.read(id),
         }
+    }
+
+    /// The entry of `id` for its lookups: of the number `number` of the object's table where the
+    /// caller has it (an XML2/JSON object's rows, `AlignRows`), else [`Self::id_entry`].
+    fn entry_of(&self, id: &ParsedSeqId, number: Option<u32>) -> IdEntry {
+        let Some(number) = number else {
+            return self.id_entry(id);
+        };
+        debug_assert_eq!(self.table().find(id), Ok(number), "the number of {id:?}");
+        self.table().at(number)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 3280-3369
@@ -2893,12 +2914,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `CObjMgrException::eFindConflict` because two objects' query data sources hold it and no
     /// lookup bound it ([`QueryBinds`]), with whether NCBI picks that query among several of
     /// differing lengths by memory addresses; `None` where the scope keeps an answer for its handle
-    /// (`queries_holding_own`) or for any other id.
-    pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
+    /// (`queries_holding_own`) or for any other id. `number`: [`Self::entry_of`].
+    pub(super) fn query_conflict(
+        &self,
+        id: &ParsedSeqId,
+        number: Option<u32>,
+    ) -> Option<(usize, bool)> {
         if self.query_binds.is_empty() {
             return None;
         }
-        let entry = self.id_entry(id);
+        let entry = self.entry_of(id, number);
         if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(&entry)) {
             return None;
         }
@@ -2908,12 +2933,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The `-subject` Bioseq (position) whose length NCBI's catch gives the `Hit` of the
     /// Seq-align subject id `id`, whose lookup in an XML2/JSON object 2..N finds two copies
     /// ([`SubjectMiss::Conflict`]; no query Bioseq holds it), with whether NCBI picks that
-    /// length by memory addresses (`by_address`); `None` for any other lookup.
-    pub(super) fn subject_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
+    /// length by memory addresses (`by_address`); `None` for any other lookup. `number`:
+    /// [`Self::entry_of`].
+    pub(super) fn subject_conflict(
+        &self,
+        id: &ParsedSeqId,
+        number: Option<u32>,
+    ) -> Option<(usize, bool)> {
         if !self.readded() {
             return None;
         }
-        match self.subject_answer(id) {
+        match self.subject_answer(id, number) {
             Some(Err(SubjectMiss::Conflict { source, by_address })) => Some((source, by_address)),
             _ => None,
         }
@@ -2952,8 +2982,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// What the object's scope answers now for the `Hit` of the Seq-align subject id `id`:
     /// `None` where a query Bioseq holds it and the scope keeps no answer for its handle
     /// (`queries_holding_own`), else the `-subject` Bioseqs' answer (`subjects_holding`).
-    pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
-        let entry = self.id_entry(id);
+    /// `number`: [`Self::entry_of`].
+    pub(super) fn subject_answer(
+        &self,
+        id: &ParsedSeqId,
+        number: Option<u32>,
+    ) -> Option<ScopeAnswer> {
+        let entry = self.entry_of(id, number);
         if !matches!(self.queries_holding_own(&entry, id), Ok(None)) {
             return None;
         }
@@ -4032,7 +4067,7 @@ impl<'r> QueryLookups<'r> {
             },
             Some(id) => {
                 let before = self.loaded.len();
-                let at = scope.row_query(id, self, inputs, subjects)?;
+                let at = scope.row_query(id, None, self, inputs, subjects)?;
                 if self.loaded[before..]
                     .iter()
                     .any(|from| matches!(from, LoadedFrom::Query(_)))
@@ -8502,7 +8537,13 @@ impl<'p> PrePass<'p, '_, '_> {
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
         let q_idx = self
             .scope
-            .row_query(query_id, &mut self.lookups, &self.inputs.scope(), subjects)
+            .row_query(
+                query_id,
+                None,
+                &mut self.lookups,
+                &self.inputs.scope(),
+                subjects,
+            )
             .map_err(RowEnd::Refusal)?;
         let id = align
             .seq_id(1)
@@ -9052,7 +9093,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     if inputs.database.is_none()
         && firsts.iter().any(|&id| {
             !asks_no_server(id)
-                && scope.holds_none(id, formats).is_ok_and(|none| {
+                && scope.holds_none(id, None, formats).is_ok_and(|none| {
                     if !none {
                         firsts_held.insert(std::ptr::from_ref(id));
                     }
@@ -9087,7 +9128,7 @@ pub(super) fn prefetch_object<'db, 'r>(
                 if firsts_held.contains(&std::ptr::from_ref(id)) {
                     Ok(false)
                 } else {
-                    scope.holds_none(id, formats)
+                    scope.holds_none(id, None, formats)
                 }
             },
             flipped,
@@ -9265,7 +9306,7 @@ fn prefetch_maps<'db, 'r>(
                 })?
             };
             let flipped = prefetch_flipped(&align, formats)?;
-            let slot = if inputs.database.is_none() && scope.holds_none(id, formats)? {
+            let slot = if inputs.database.is_none() && scope.holds_none(id, None, formats)? {
                 None
             } else {
                 Some(NonZeroUsize::MIN.saturating_add(subjects.index_of(inputs, scope, id)?))

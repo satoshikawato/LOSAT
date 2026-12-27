@@ -49,6 +49,8 @@ struct Read {
     ids: Vec<String>,
     /// [`AlignRows::whole_kept`] of each set.
     whole: Vec<Option<Vec<[Option<String>; 2]>>>,
+    /// [`AlignRows::report_rows`] of each set.
+    report: Vec<Vec<[Option<String>; 2]>>,
     /// [`AlignRows::push_lookups`] of each set.
     lookups: Vec<Vec<String>>,
     split: bool,
@@ -77,6 +79,13 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
                 )
             })
             .collect(),
+        report: (0..sets.len())
+            .map(|set| {
+                (rows.report_rows(set).iter())
+                    .map(|row| row.map(named))
+                    .collect()
+            })
+            .collect(),
         lookups: (0..sets.len())
             .map(|set| {
                 let mut out = Vec::new();
@@ -85,6 +94,29 @@ fn read(sets: &[&[Value]], cut: u32, ungapped: bool) -> Read {
             })
             .collect(),
         split: rows.split.is_some(),
+    }
+}
+
+/// The report's rows are those that `read_set` reads of each set, the ones that the pruning cuts
+/// too: a Seq-align of several Std-segs one row per segment in an ungapped search.
+#[test]
+fn the_report_rows_are_those_of_read_set() {
+    let two = align(&std_segs(&[[Some("q"), Some("s")], [Some("q"), None]]));
+    let one = align(&denseg("q", "t"));
+    let sets: [&[Value]; 3] = [&[one.clone(), two.clone()], &[], &[two, one]];
+    for ungapped in [false, true] {
+        let rows = read(&sets, 1, ungapped);
+        assert_eq!(rows.split, ungapped);
+        for (set, report) in sets.iter().zip(&rows.report) {
+            let set: Vec<V<'_>> = (set.iter())
+                .map(|value| V::new(named::SEQ_ALIGN, value))
+                .collect();
+            let expected: Vec<[Option<String>; 2]> =
+                (crate::report::serial::seqalign_read::read_set(&set, ungapped).iter())
+                    .map(|align| [0, 1].map(|side| align.seq_id(side).ok().map(name)))
+                    .collect();
+            assert_eq!(report, &expected, "ungapped {ungapped}");
+        }
     }
 }
 

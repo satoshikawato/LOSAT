@@ -382,7 +382,7 @@ fn a_local_number_and_its_string_are_two_handles_of_the_memos() {
         assert_eq!(
             rows.map(|id| {
                 scope
-                    .row_query(id, &mut lookups, &inputs, &mut subjects)
+                    .row_query(id, None, &mut lookups, &inputs, &mut subjects)
                     .unwrap()
             }),
             found

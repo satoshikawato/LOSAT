@@ -71,13 +71,21 @@ impl RowList {
         self.sets.push(RowSet { kept, end });
     }
 
+    /// The place in `rows` of the first row of the result set `set`.
+    fn start(&self, set: usize) -> usize {
+        set.checked_sub(1).map_or(0, |before| self.sets[before].end) as usize
+    }
+
+    /// Every row of the result set `set`.
+    fn all(&self, set: usize) -> &[[u32; 2]] {
+        &self.rows[self.start(set)..self.sets[set].end as usize]
+    }
+
     /// The rows of the result set `set` that the pruning keeps, else (`Err`: it throws) all.
     fn kept(&self, set: usize) -> Result<&[[u32; 2]], &[[u32; 2]]> {
-        let start = set.checked_sub(1).map_or(0, |before| self.sets[before].end) as usize;
-        let RowSet { kept, end } = self.sets[set];
-        match kept {
-            Some(kept) => Ok(&self.rows[start..kept as usize]),
-            None => Err(&self.rows[start..end as usize]),
+        match self.sets[set].kept {
+            Some(kept) => Ok(&self.rows[self.start(set)..kept as usize]),
+            None => Err(self.all(set)),
         }
     }
 }
@@ -165,6 +173,13 @@ impl<'i> AlignRows<'i> {
     /// them, that the pruning keeps; `None` where it throws.
     pub(super) fn whole_kept(&self, set: usize) -> Option<&[[u32; 2]]> {
         self.whole.kept(set).ok()
+    }
+
+    /// Every row (query, subject) of the result set `set` as the report reads its Seq-aligns
+    /// (split where the search is ungapped), in the order of `read_set`; the pruning is the
+    /// reader's (`group_set`).
+    pub(super) fn report_rows(&self, set: usize) -> &[[u32; 2]] {
+        self.split.as_ref().unwrap_or(&self.whole).all(set)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150

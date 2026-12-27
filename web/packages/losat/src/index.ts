@@ -10,6 +10,7 @@ export {
   discardSignal,
   DISCARD_STREAM,
   EngineAllocationError,
+  EngineAnswerError,
   EngineCallError,
   EngineStoppedError,
   FILE_REGISTRY,

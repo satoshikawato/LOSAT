@@ -183,3 +183,23 @@ fn the_letters_of_the_records_own_ranges_are_compared() {
     );
     assert_eq!(subject_range(&gapped), Some(100..109));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// Whether the default mode's sort keeps the Seq-aligns' order: by the start of the query row, then
+/// the e-value (`print_object`, the lookups of an id that throws; rows `pigl_sam_*`).
+#[test]
+fn the_sort_of_the_default_mode_keeps_seq_aligns_in_the_order_of_their_starts() {
+    let at = |start| PairDenseg::new(&[start, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
+    let (first, second) = (at(0), at(78));
+    let align = |dense_seg, evalue| SamAlign {
+        subject: 0,
+        dense_seg,
+        scores: SamScores::default(),
+        sort_evalue: Some(evalue),
+    };
+    let in_order = |a, b| in_start_order(&[a, b]);
+    assert!(in_order(align(&first, 1.0), align(&second, 0.0)));
+    assert!(!in_order(align(&second, 0.0), align(&first, 1.0)));
+    assert!(in_order(align(&first, 1.0), align(&first, 1.0)));
+    assert!(!in_order(align(&first, 1.0), align(&first, 0.0)));
+}

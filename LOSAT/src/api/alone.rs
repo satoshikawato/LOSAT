@@ -16,7 +16,7 @@
 //!   batch, searched apart where a later batch reads a record that meets an earlier batch's (line
 //!   RG-XT item X7-2h V1), the call failing with the error of the formats' lowest place
 //!   (`SpanCalls`, `CallPlace`, by which `api::run` also orders the errors of its searches);
-//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
+//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search
 //!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
 //!
 //! The joined search writes the archive round by round and stops it at the first round boundary
@@ -24,7 +24,9 @@
 //! raised by the round driver, `blast_engine::psi_round::run_queries`). What it wrote until then is
 //! the archive's own run's (the boundary's verdict is made before the next round's archive, whose
 //! messages carry the boundary's reads), so the caller runs the archive alone and drops the bytes
-//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`).
+//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`). Where
+//! the rule refuses an archive after the organism report (`ArchiveShare::Alone`), at rounds or at one
+//! round that saves its PSSM, the engine stops it before the search, with nothing written.
 //!
 //! The rerun is the archive's call alone, a call of `-outfmt 11` with the call's options, as the
 //! command line runs each format in a run of its own:
@@ -2120,7 +2122,7 @@ impl ReportOutputs<'_> {
 
 // The rerun of a joined archive.
 
-/// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`
+/// The error of a joined archive that the engine stopped (`FormatRefusal::FailsAlone`
 /// stores it as the format's refusal; for one that fails the call, `FailsCall`, it is the call's
 /// error): the archive's own run may differ from the shared search, so the caller runs the
 /// archive alone (`archive_end`).
@@ -2255,7 +2257,7 @@ impl<W: Write> Write for SkippingWriter<W> {
 pub enum ArchiveEnd {
     /// The archive is whole: the shared search wrote all of it.
     Whole,
-    /// The round driver stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
+    /// The engine stopped it (`ArchiveDiverged`) after `written` bytes: the caller runs it
     /// alone into a `SkippingWriter` of that many bytes.
     Diverged {
         /// The bytes the joined search wrote to the archive's writer.
@@ -2284,8 +2286,7 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
 /// is kept, as the options of the PSSM files change the archive (`-out_ascii_pssm` the PSSM it
 /// saves, the saves their posts in its messages), but the run keeps none of its PSSM files
 /// (`RunFiles::unkept`) and numbers them in streams of its own (`PssmVersions`). The call's PSSM
-/// files are those that the search before the rerun wrote, as with `LOSAT_X_PSIARCH=0`, whose
-/// call writes them in its one search: the rerun neither writes them again nor moves on the
+/// files are those that the search before the rerun wrote, its first format's: the rerun neither writes them again nor moves on the
 /// numbers of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
 /// command shares with its other searches.
 pub fn rerun_command(command: Commands) -> Commands {
@@ -2307,8 +2308,9 @@ pub fn rerun_command(command: Commands) -> Commands {
 
 /// The places in `numbers` (the `-outfmt` numbers of a psiblast search's formats, in the order in
 /// which the search writes them) of the archives (`-outfmt 11`) that share that search with the
-/// formats before them, where it has rounds: psiblast's search of `-num_iterations` other than 1
-/// (`BlastpArgs::archive_has_rounds`) whose first format, which decides the search's reads of the
+/// formats before them, where it makes a PSSM of its subjects: psiblast's search of
+/// `-num_iterations` other than 1, or of one round that saves its PSSM
+/// (`BlastpArgs::makes_subjects_pssm`), whose first format, which decides the search's reads of the
 /// subjects, is not an archive, under the LOSAT_X_PSIARCH (`BlastpArgs::archive_share`, which the
 /// engine reads too, `args` being blastp's arguments of the search): the archives that joined a
 /// format that cuts a copy of the lists after the round's PSSM under the rule of
@@ -2320,7 +2322,7 @@ pub fn rerun_command(command: Commands) -> Commands {
 /// fails on its own (`-subject`'s second round), so each fails alone: the other formats of the
 /// search are written whole, and the archive ends with `joined_ends`. Every archive of the search
 /// is treated alike: a repeated archive is one more run of `-outfmt 11` alone. The archive of a
-/// search of one round keeps its failing the call (`FormatRefusal::FailsCall`). The one rule of
+/// search of one round that saves no PSSM keeps its failing the call (`FormatRefusal::FailsCall`). The one rule of
 /// the library's calls (`joined_archives`) and of LOSAT Web's (`web/adapter` `search`).
 pub fn joined_archives_of(
     args: &crate::algorithm::blastp::BlastpArgs,
@@ -2343,9 +2345,9 @@ pub fn joined_archives_of(
 }
 
 /// The positions in `formats` of the archives that share the search of `group` (a group of
-/// `api::run::search_groups`) with the formats before them, where the search has rounds
-/// (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
-/// search has an archive). None where a format's value does not parse (the search fails).
+/// `api::run::search_groups`) with the formats before them, where the search makes a PSSM
+/// of its subjects (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only
+/// where the search has an archive). None where a format's value does not parse (the search fails).
 pub(super) fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let Commands::Psiblast(args) = command else {

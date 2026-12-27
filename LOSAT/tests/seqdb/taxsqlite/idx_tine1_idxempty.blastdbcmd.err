@@ -1,0 +1,12 @@
+Error: NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 193: Error: (CSQLITE_Exception::eStmtPrepare) ncbi::s_ProcessErrorCode() - Error from sqlite3: [1] no such table: TaxidInfo
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/db/sqlite/sqlitewrapp.cpp", line 672: Error: (CSQLITE_Exception::eStmtPrepare) ncbi::CSQLITE_Statement::x_Prepare() - Error preparing statement for "
+WITH RECURSIVE descendants_from(taxid, parent) AS
+    (SELECT ?1, NULL
+     UNION ALL
+     SELECT T.taxid, T.parent
+       FROM descendants_from D, TaxidInfo T
+       WHERE D.taxid = T.parent)
+SELECT taxid from descendants_from;
+"
+

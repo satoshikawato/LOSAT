@@ -9931,7 +9931,12 @@ fn resolve_subject_finds<'r>(
             },
             (None, _) => return None,
         };
-        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+        // A repeated query's own ids, not the earlier record's that its view shows: queries of
+        // one accession version with two names do not tell which of them NCBI's scope takes.
+        Some(crate::report::query_bioseq::QueryRecordRef {
+            believed: record.seq_loc_believed(),
+            ..crate::report::query_bioseq::QueryRecordRef::of(record)
+        })
     };
     let parsed = parsed.get_or_init(|| {
         crate::report::db_subject::parsed_records(

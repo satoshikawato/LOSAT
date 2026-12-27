@@ -549,6 +549,46 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     }
 }
 
+// Line RG-XT item X7-2g-R3 (NCBI BLAST+ 2.17.0, 2026-12-28): two queries of one accession version
+// with two names, which the `-subject` record `gb|AAQ00002|` matches weakly. NCBI's scope takes the
+// second, which their ids do not tell, so LOSAT refuses the record in every format (BLASTN wrote
+// the first there, exit status 0: its view of the second query has the first's ids).
+#[test]
+fn a_subject_record_of_two_queries_of_one_accession_version_and_two_names_is_refused() {
+    // Not BLASTX and TBLASTN, where NCBI stops at the alignment and LOSAT writes its error.
+    for search in (DISPLAY_ID_SEARCHES.iter())
+        .filter(|search| matches!(search.program, "blastp" | "blastn" | "tblastx"))
+    {
+        let (query, subject) = search.nucleotide;
+        let (one, two) = (drawn(query, 11), drawn(query, 12));
+        let queries = [
+            ("gb|AAQ00002.1|NAMEA one", &one[..]),
+            ("gb|AAQ00002.1|NAMEB two", &two[..]),
+        ];
+        let queries = TempFasta::new("two_names_queries.fa", &queries);
+        let letters = drawn(subject, 11);
+        let record = [("gb|AAQ00002| database sequence", &letters[..])];
+        let record = TempFasta::new("two_names_subject.fa", &record);
+        let paths = [&queries, &record].map(|file| file.0.display().to_string());
+        let argv = [
+            "losat",
+            search.program,
+            "-query",
+            &paths[0],
+            "-subject",
+            &paths[1],
+            "-evalue",
+            "1e-10",
+            "-parse_deflines",
+        ];
+        for outfmt in ["0", "5", "6", "15"] {
+            let refusal = search_refusing(&argv, &[(outfmt, false)]).0.err();
+            let refusal = refusal.unwrap_or_else(|| panic!("{} {outfmt}", search.program));
+            assert!(refusal.contains("gb|AAQ00002.1|NAMEA"), "{refusal}");
+        }
+    }
+}
+
 // Line RG-XT item X7-2g-R3, review RVR3FY Y1 (NCBI BLAST+ 2.17.0, psiblast's outfmt 15 and 16):
 // the report of a query is held until the next query's result makes it, in the scope of that
 // result's batch alone, also in a library call that writes outfmt 5 too, whose scope is the run's.

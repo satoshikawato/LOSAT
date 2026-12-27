@@ -4035,7 +4035,6 @@ fn search(
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
         let ended = reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
-        let batch_reached = |first: usize| batch_reached(ended, reported.as_ref(), first);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).
@@ -4049,7 +4048,7 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts(batch_reached)?,
+            reads.take_title_posts(|first| batch_reached(ended, reported.as_ref(), first))?,
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),

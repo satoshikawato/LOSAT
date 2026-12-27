@@ -2,7 +2,7 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
@@ -30,7 +30,8 @@ import {
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
-import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import { readDifferenceText } from '../../src/domain/input-parts';
+import { runInputRecord, type RunRecord, type RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
@@ -40,6 +41,7 @@ import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
+import { runSetup } from './support/component-setup';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -698,7 +700,7 @@ function snapshot(runId: string, argv: readonly string[] = ['blastn', '-query', 
     bytes: new Uint8Array(),
     sha256: '0',
     revisionIds: [],
-    records: records.map((id) => ({ id, length: 500 })),
+    records: recordKeys(records.map((id) => ({ id, length: 500 }))),
   });
   return { runId, number: 1, program: 'blastn', argv, query: input(['q0', 'q1']), subject: input(['s0', 's1', 's2']), requestedThreads: 1, queuedAt: 0 };
 }
@@ -1621,6 +1623,57 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
   });
 });
 
+describe('what a run read otherwise than its record tables (ResultsPanel)', () => {
+  // Review 2 of WPUB-DB-READ (2026-12-26): each draw of the panel compared all records of a role up to four times.
+  it('is told for each role from one pass over its records', async () => {
+    let reads = 0;
+    /** Records whose lengths count each time that they are asked for. */
+    const counted = (...given: Parameters<typeof recordKeys>) => {
+      const keys = recordKeys(...given);
+      return {
+        ...keys,
+        get lengths() {
+          reads++;
+          return keys.lengths;
+        },
+      };
+    };
+    const { query, subject } = snapshot('r1');
+    const readRecords = {
+      query: counted([{ id: 'q0', length: 500 }, { id: 'q1', length: 499 }]),
+      subject: counted([{ id: 's0', length: 500 }, { id: 'S1', length: 500 }, { id: 's2', length: 500 }]),
+    };
+    const said = {
+      query: readDifferenceText(query.records, readRecords.query, 1),
+      subject: readDifferenceText(subject.records, readRecords.subject, 1),
+    };
+    const onePass = reads;
+    expect(onePass).toBeGreaterThan(0);
+    const { results, runs, view } = setup({ record: { readRecords } });
+    await results.open('r1');
+    // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
+    await settle();
+    const props = { coordinator: { state: runs } as unknown as Coordinator, results, runs: [view] };
+    // Its setup listens to the document.
+    vi.stubGlobal('document', new EventTarget());
+    const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
+    reads = 0;
+    // As a draw asks: up to four times for each role, and again when something else of the panel changes.
+    for (const tab of ['hits', 'details', 'outputs']) {
+      state.view = tab;
+      for (let time = 0; time < 4; time++) expect(state.readDiffs).toEqual(said);
+    }
+    expect(reads).toBe(onePass);
+    stop();
+    vi.unstubAllGlobals();
+    const html = (await renderHtml(ResultsPanel, props)).replaceAll('&quot;', '"');
+    for (const role of ['query', 'subject'] as const) {
+      expect(said[role]).toBeDefined();
+      expect(html).toContain(`data-testid="results-${role}-read-diff">${said[role]}</span>`);
+    }
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -1645,16 +1698,16 @@ describe('ResultsBrowser', () => {
     const { results } = setup({
       record: {
         readRecords: {
-          query: [
+          query: recordKeys([
             { id: 'q0', length: 120 },
             { id: 'q1', length: 180 },
             { id: 'q2', length: 90 },
-          ],
-          subject: [
+          ]),
+          subject: recordKeys([
             { id: 's0', length: 300 },
             { id: 's1', length: 310 },
             { id: 's2', length: 320 },
-          ],
+          ]),
         },
       },
     });
@@ -1671,6 +1724,74 @@ describe('ResultsBrowser', () => {
       ['s0', 300],
       ['s2', 320],
     ]);
+  });
+
+  // Each list of the subjects reads their IDs and lengths from the record table's columns, and those of a subject that the table
+  // does not hold (a run without its subject's records) from its HSPs: the round's list and each occurrence's.
+  it("names and measures a subject by its record, and one past the record table by its HSPs, also in an occurrence's table", async () => {
+    const { records: _, ...input } = snapshot('r1').subject;
+    void _;
+    const subject = { ...input, records: recordKeys([{ id: 'rec-0', length: 900 }, { id: 'rec-1', length: 300 }]) };
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV, snapshot: { subject } });
+    await results.open('r1');
+    results.selectRound(1);
+    const listed = (subjects: ReturnType<typeof results.state.get>['subjects']) => subjects.map((s) => [s.sIdx, s.recordId, s.length]);
+    const tables = () => {
+      const { subjects, occurrences } = results.state.get();
+      return [subjects, ...occurrences.map((o) => o.subjects)].map(listed);
+    };
+    const [s0, s1, s2] = [[0, 'rec-0', 900], [1, 'rec-1', 300], [2, 's2', 500]];
+    expect(tables()).toEqual([[s1, s2, s0], [s1, s2], [s2, s0], []]);
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(tables()).toEqual([[s0, s2, s1], [s2, s1], [s0, s2], []]);
+    // The filter reads the record's own ID, which the rows of outfmt 6 (s1) do not hold, and NCBI's name of one without an ID.
+    results.setFilters({ subjectText: 'REC-1' });
+    expect(tables()).toEqual([[s1], [s1], [], []]);
+    results.setFilters({ subjectText: 'subject_3' });
+    expect(tables()).toEqual([[s2], [s2], [s2], []]);
+  });
+
+  it('gives no record of a run input for an index that is none of its records', () => {
+    const run = { snapshot: snapshot('r1'), record: {} };
+    // The Dot Plot and the Graphic Summary ask for -1 while no query is chosen.
+    expect([-1, 0, 1, 2, 0.5, Number.NaN].map((index) => runInputRecord(run, 'query', index)?.id)).toEqual([undefined, 'q0', 'q1', undefined, undefined, undefined]);
+    const read = { ...run, record: { readRecords: { query: recordKeys([{ id: 'only', length: 7 }]) } } };
+    expect([0, 1].map((index) => runInputRecord(read, 'query', index))).toEqual([{ id: 'only', length: 7 }, undefined]);
+  });
+
+  it('finds a query by its number where its record has no title', async () => {
+    const { records: _, ...input } = snapshot('r1').query;
+    void _;
+    const query = { ...input, records: recordKeys(['q0', '', 'Query_9'].map((id) => ({ id, length: 500 }))) };
+    const { results } = setup({ snapshot: { query } });
+    await results.open('r1');
+    const found = (queryText: string) => {
+      results.setFilters({ queryText });
+      return results.state.get().queries.map((q) => [q.qIdx, q.id]);
+    };
+    expect(found('QUERY_')).toEqual([[1, 'Query_2'], [2, 'Query_9']]);
+    expect(found('query_2')).toEqual([[1, 'Query_2']]);
+    expect(found('')).toHaveLength(3);
+  });
+
+  it('finds queries among those with hits without reading the names of the others', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    await settle();
+    const found = (queryText: string, queriesWithHitsOnly: boolean) => {
+      results.setFilters({ queryText, queriesWithHitsOnly });
+      return results.state.get().queries.map((q) => q.id);
+    };
+    expect(found('Q', false)).toEqual(['q0', 'q1']);
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      expect(found('Q', true)).toEqual(['q0']);
+      expect(found('q1', true)).toEqual([]);
+      const read = decode.mock.results.map((result) => String(result.value));
+      expect(read.filter((text) => text.includes('q1'))).toEqual([]);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {
@@ -1813,7 +1934,7 @@ describe('ResultsBrowser', () => {
   // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records by the IDs that its
   // outputs show (the run record's shownIds), in the query list and in the filters.
   it('lists and filters the records of a -parse_deflines run by the IDs that the outputs show', async () => {
-    const { results } = setup({ record: { shownIds: { query: ['AB000001.1', 'AB000002.1'], subject: ['NP_1.1', 'NP_2.1', 'NP_3.1'] } } });
+    const { results } = setup({ record: { shownIds: { query: recordIds(['AB000001.1', 'AB000002.1']), subject: recordIds(['NP_1.1', 'NP_2.1', 'NP_3.1']) } } });
     await results.open('r1');
     expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000001.1', 'AB000002.1']);
     results.setFilters({ queryText: 'ab000002' });
@@ -1826,7 +1947,7 @@ describe('ResultsBrowser', () => {
   // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
   // the app names the subject by it, as the rows do.
   it('names a subject that the run found as a query by the found query\'s ID', async () => {
-    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const shownIds = { query: recordIds(['KCW91004.1']), subject: recordIds(['kco1', 'KCW91004', 'kcb3']), foundIds: { 1: 'KCW91004.1' } };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
@@ -1840,7 +1961,12 @@ describe('ResultsBrowser', () => {
   // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
   // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
   it("shows a subject that the run found as a query with the found query's letters", async () => {
-    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const shownIds = {
+      query: recordIds(['KCW91004.1', 'q1']),
+      subject: recordIds(['kco1', 'KCW91004', 'kcb3']),
+      foundIds: { 1: 'KCW91004.1' },
+      subjectLengths: { 1: 960 },
+    };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
@@ -1852,7 +1978,7 @@ describe('ResultsBrowser', () => {
     // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
     expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
     expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
-    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, { query: recordIds([]), subject: recordIds([]) })).toBe(500);
     expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 

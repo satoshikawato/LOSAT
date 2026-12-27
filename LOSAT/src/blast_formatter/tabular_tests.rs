@@ -3596,6 +3596,22 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             let (equal, no_version) = (("gb|AB000020.2|", sorted), ("gb|AB000020|", sorted));
             assert!(last(&[&[no_version, equal]]));
 
+            // A hit whose Seq-aligns name two Bioseqs, under a sort: refused beside an id that
+            // unequal Bioseqs hold, looked up (`AB000018.2`) or matched by one looked up.
+            let joined = |ids: &[&str]| {
+                let mut subjects = Subjects::default();
+                for id in ids {
+                    let index = subjects.index_when(inputs, scope, &seq_id(id), sorted);
+                    index.unwrap();
+                }
+                subjects.note_joined_in_sort();
+                subjects.end_query(inputs.formats(), scope).is_err()
+            };
+            assert!(joined(&[named, own, "gb|AB000018.2|"]));
+            assert!(joined(&[named, own, "gb|AB000018.2|NAME"]));
+            assert!(!joined(&[named, own, "gb|AB000018.1|"]));
+            assert!(!joined(&[named, own, equal.0]));
+
             let mut subjects = Subjects::default();
             for (text, when) in [two[0], two[1], (bare, letters)] {
                 let id = seq_id(text);

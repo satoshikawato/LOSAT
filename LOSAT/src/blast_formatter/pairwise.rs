@@ -1428,6 +1428,9 @@ pub(super) fn print_object(
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
             // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
             let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+                if sort.sorts() {
+                    subjects.note_joined_in_sort();
+                }
                 joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]

@@ -2120,6 +2120,34 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         others
     }
 
+    /// Whether several `-subject` Bioseqs of the scope's index hold an own key of `id`.
+    fn several_hold(&self, id: &ParsedSeqId) -> bool {
+        let own = OwnKeys::of(id);
+        let several = self.subject_ids.own_holders(&own).nth(1).is_some();
+        several
+    }
+
+    /// Whether several `-subject` Bioseqs hold `id`, or, where none does, an id that it matches.
+    fn finds_copies(&self, id: &ParsedSeqId) -> bool {
+        if self.subject_ids.first_holding(id).is_some() {
+            return self.several_hold(id);
+        }
+        let holders = self.matched_holders(id).into_iter();
+        let mut held = holders.flat_map(|at| self.subjects[at].ids());
+        held.any(|held| {
+            let registered = || self.subjects.iter().flat_map(|bioseq| bioseq.ids());
+            self.several_hold(held)
+                && loaded_match(
+                    self,
+                    std::slice::from_ref(held),
+                    registered,
+                    id,
+                    subject_unsure,
+                )
+                .unwrap_or(true)
+        })
+    }
+
     /// The `-subject` Bioseqs that may hold an id that `id` finds, in their order
     /// (`OwnHandleFinds::matched_holders`).
     fn matched_holders(&self, id: &ParsedSeqId) -> Vec<usize> {
@@ -3922,6 +3950,12 @@ pub(super) struct Subjects<'db> {
     /// `copied_upto` of `keys` (`note_copied`).
     copied: FxHashSet<FoundKey>,
     copied_upto: usize,
+    /// Whether an id found that is not in `copied` matches one that several `-subject` Bioseqs
+    /// hold, or is one of a hit that the report does not read (`note_copied`, `index_apart`).
+    found_copies: bool,
+    /// Whether the Seq-aligns of a hit under a sort name two `-subject` Bioseqs
+    /// (`note_joined_in_sort`).
+    joined_in_sort: bool,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -4040,8 +4074,15 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
     ) -> Result<()> {
         let further = std::mem::take(&mut self.further);
-        if further.iter().any(|&(_, when)| when.is_unordered()) {
+        if self.joined_in_sort || further.iter().any(|&(_, when)| when.is_unordered()) {
             self.note_copied(scope);
+        }
+        if self.joined_in_sort && (self.found_copies || !self.copied.is_empty()) {
+            return Err(refused_in(
+                formats,
+                "a sort of a hit whose Seq-aligns name two -subject Bioseqs, where several \
+                 -subject Bioseqs hold a subject id of the report",
+            ));
         }
         let mut decided: FxHashSet<usize> = FxHashSet::default();
         for (key_at, when) in further {
@@ -4127,9 +4168,7 @@ impl<'db> Subjects<'db> {
         at: usize,
     ) -> bool {
         match scope.subject_ids.finds_itself(&OwnKeys::of(id)) {
-            Some(Finds::One(held)) => {
-                held != at && self.index_of_bioseq(scope, held).is_some()
-            }
+            Some(Finds::One(held)) => held != at && self.index_of_bioseq(scope, held).is_some(),
             _ => false,
         }
     }
@@ -4139,12 +4178,22 @@ impl<'db> Subjects<'db> {
     /// (`ScopeIndex::add_first_unless_repeated`), and gives the report nothing else than that one.
     fn note_copied(&mut self, scope: &ScopeBioseqs<'_, '_>) {
         for (id, _) in &self.keys[self.copied_upto..] {
-            let own = OwnKeys::of(id);
-            if scope.subject_ids.own_holders(&own).nth(1).is_some() {
-                self.copied.extend(FoundKey::of(id));
+            match FoundKey::of(id).filter(|_| scope.several_hold(id)) {
+                Some(key) => {
+                    self.copied.insert(key);
+                }
+                None => self.found_copies = self.found_copies || scope.finds_copies(id),
             }
         }
         self.copied_upto = self.keys.len();
+    }
+
+    /// Notes a hit under a sort whose Seq-aligns name two `-subject` Bioseqs: LOSAT writes it as
+    /// without the sort, where NCBI's sort can head it with the other Bioseq, or split it. The
+    /// report is refused at the query's end (`end_query`) where it also finds an id that several
+    /// `-subject` Bioseqs hold.
+    pub(super) fn note_joined_in_sort(&mut self) {
+        self.joined_in_sort = true;
     }
 
     /// Whether the reads of the report load the `-subject` Bioseqs one by one, and so decide which
@@ -4400,6 +4449,7 @@ impl<'db> Subjects<'db> {
             }
         };
         self.unread_at.insert(id.clone(), index);
+        self.found_copies = self.found_copies || scope.finds_copies(id);
         Ok(index)
     }
 

@@ -428,9 +428,11 @@ pub(crate) struct HitFields<'a> {
 }
 
 impl HitFields<'_> {
-    /// Writes the row: whole, as one write, where a `probe` marks it (`FormatProbe::whole_row`: up
-    /// to `DEFAULT_ROW_WRITES` writes of a caller's writer else), and piece by piece, each piece an
-    /// insertion of NCBI's, where none does (the command line's stream, the report pools' buffers).
+    /// Writes the row: whole, as one write, where a `probe` marks it (`FormatProbe::whole_row`: the
+    /// calls with an observer, `run_collect`, `run_batches` and LOSAT Web's), and piece by piece, up
+    /// to `DEFAULT_ROW_WRITES` writes, where none does (the command line's stream and the report
+    /// pools' buffers, where each piece is an insertion of NCBI's; the caller's writer of
+    /// `api::run`).
     #[inline(always)]
     pub(crate) fn write<W: Write + ?Sized>(
         &self,

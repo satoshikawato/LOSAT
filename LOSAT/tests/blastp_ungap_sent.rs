@@ -17,8 +17,8 @@
 //! (`-xdrop_ungap`), where the default and `=0` runs must still agree. The scans of ranges take the
 //! path too: `-subject` sequences with lower-case letters under `-lcase_masking` and database
 //! sequences with `-db_soft_mask` masks, on the scan's diagonal table, and `-db_hard_mask` sequences
-//! kept apart because their masks overlap or are out of order (`db_search/dbmaskp`'s `ov_*`), on
-//! tables of their own.
+//! kept apart because their masks overlap or are out of order, or that follow such a sequence
+//! (`db_search/dbmaskp`'s `ov_*`), on tables of their own.
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
 //! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants
@@ -464,9 +464,9 @@ fn lower_case_subjects_take_the_path() {
 }
 
 /// Databases with masks: `-db_soft_mask` sequences scanned over the ranges between the masks
-/// (`ps5`), and `-db_hard_mask` sequences whose masks overlap, kept apart and scanned over their
-/// ranges on NCBI's table of each query batch (`ov_th10`, `ov_zt`; `ov_atha` with another matrix
-/// than BLOSUM62), take the path.
+/// (`ps5`), and `-db_hard_mask` sequences whose masks overlap or that follow such a sequence, kept
+/// apart and scanned over their ranges on NCBI's table of each query batch (`ov_th10`, `ov_zt`;
+/// `ov_atha` with another matrix than BLOSUM62), take the path.
 #[test]
 fn masked_databases_take_the_path() {
     let masked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dbmaskp");

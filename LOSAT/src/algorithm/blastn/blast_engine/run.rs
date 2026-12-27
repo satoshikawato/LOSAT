@@ -3375,10 +3375,10 @@ fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) -> bool {
 
 /// No NCBI counterpart: room for `additional` more hits in a list of initial hits, which the
 /// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, or with
-/// `mapped` (LOSAT_X_BNMAPPED, the seed stages' pushes, `x_grow_ungapped`)
+/// `mapped` (LOSAT_X_BNMAPPED: the seed stages' pushes, `x_grow_ungapped`, and the merge of the
+/// folded strips, `x_pair_seed_part.rs`)
 /// `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the list's capacity
-/// never passes it (a push at the bound then reaches `x_grow_ungapped`). The merge of the folded
-/// strips (`x_pair_seed_part.rs`) grows its list as `Vec` does (`mapped` false).
+/// never passes it (a push at the bound then reaches `x_grow_ungapped`).
 fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize, mapped: bool) {
     let max = x_hits_max();
     let need = hits.len().saturating_add(additional);

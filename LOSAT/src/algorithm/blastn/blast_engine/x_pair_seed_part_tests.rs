@@ -203,15 +203,14 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
     assert_eq!(below, want);
 }
 
-// No NCBI counterpart (LOSAT_X_BNMAPPED; review R2 F2 of RG-X C4): the merge of a stage grows
-// its list as `Vec` does (`x_reserve_ungapped` with `mapped` false), as before the bound, not to
-// a mapped buffer's capacity: 40,000 hits (1.25 MiB, past the 1 MiB from which a mapped buffer
-// takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
-// threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
-// a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
-// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,704.
+// No NCBI counterpart (LOSAT_X_BNMAPPED): the merge of a stage grows its list as the seed stages'
+// pushes do (`x_reserve_ungapped` with `x_bn_mapped()`), so that a long list is a mapped buffer
+// and goes back to the system when the chunk's gapped stage has read it, whichever way the hits came:
+// 40,000 hits (1.25 MiB, past the 1 MiB from which a buffer is mapped) put after an empty list on a
+// pool of two threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by
+// `merge` give the capacity of that growth.
 #[test]
-fn the_merge_grows_its_list_as_vec_does() {
+fn the_merge_grows_its_list_as_the_pushes_do() {
     let strips = 4;
     let mut states: Vec<PartState> = (0..2).map(|_| PartState::new()).collect();
     for index in 0..40_000usize {
@@ -241,8 +240,14 @@ fn the_merge_grows_its_list_as_vec_does() {
         &mut Vec::new(),
         &mut Vec::new(),
     );
+    let mut want = Vec::new();
+    super::super::super::x_reserve_ungapped(&mut want, 40_000, super::super::super::x_bn_mapped());
     for (name, hits) in [("pool", &on_pool), ("here", &here), ("merge", &merged)] {
-        assert_eq!((hits.len(), hits.capacity()), (40_000, 40_000), "{name}");
+        assert_eq!(
+            (hits.len(), hits.capacity()),
+            (40_000, want.capacity()),
+            "{name}"
+        );
     }
 }
 

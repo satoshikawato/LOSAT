@@ -544,8 +544,10 @@ impl<'a> FoldScratch<'a> {
 }
 
 /// No NCBI counterpart (scheduling only): the scratch a stage holds (`FoldScratch::take`); its
-/// drop gives the pool's back, without the partitions' long lists (`PartState::give_back`). A stage that unwinds frees it: its partitions are gone and the
-/// owner's map may be half written.
+/// drop gives the pool's back, without the partitions' long lists (`PartState::give_back`) and
+/// without the pieces' seeds (`PartScratch::store`, whose pages the pieces of every stage add to: a
+/// free scratch of a megablast `-db` search at 16 threads held 5 to 10 MB of them). A stage that
+/// unwinds frees it: its partitions are gone and the owner's map may be half written.
 pub(super) struct StageScratch<'a>(FoldScratch<'a>);
 
 impl std::ops::Deref for StageScratch<'_> {
@@ -568,6 +570,7 @@ impl Drop for StageScratch<'_> {
             let mut scratch = std::mem::take(self.0.own);
             if !std::thread::panicking() {
                 scratch.parts.iter_mut().for_each(PartState::give_back);
+                scratch.store = piece::Store::default();
                 lock(&pool.0).push(scratch);
             }
         }
@@ -1808,7 +1811,8 @@ fn hits_by_strips_here(
     runs: &mut Vec<(u64, u32, u32)>,
 ) {
     let mut cur = vec![0usize; states.len()];
-    super::super::x_reserve_ungapped(hits, states.iter().map(|st| st.hits.len()).sum(), false);
+    let more = states.iter().map(|st| st.hits.len()).sum();
+    super::super::x_reserve_ungapped(hits, more, super::super::x_bn_mapped());
     hits_of_strips(states, 0..strips, &mut cur, runs, |hit| hits.push(hit));
     // every key is of one of the stage's strips
     assert!(cur.iter().zip(states).all(|(&c, st)| c == st.hits.len()));
@@ -1849,7 +1853,7 @@ fn hits_by_strips_on_pool(
     // every key is of one of the stage's strips
     assert_eq!(total, states.iter().map(|st| st.hits.len()).sum::<usize>());
     let len0 = hits.len();
-    super::super::x_reserve_ungapped(hits, total, false);
+    super::super::x_reserve_ungapped(hits, total, super::super::x_bn_mapped());
     let mut rest = &mut hits.spare_capacity_mut()[..total];
     let mut slices = Vec::with_capacity(ranges);
     for r in 0..ranges {
@@ -1975,7 +1979,7 @@ fn merge(
             );
         }
         order.sort_unstable();
-        super::super::x_reserve_ungapped(hits, order.len(), false);
+        super::super::x_reserve_ungapped(hits, order.len(), super::super::x_bn_mapped());
         for &(_, p, j) in order.iter() {
             hits.push(states[p as usize].hits[j as usize]);
         }

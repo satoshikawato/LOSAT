@@ -9583,7 +9583,9 @@ fn batch_reported_subjects(
 }
 
 /// Whether the reports of `format` look a reported sequence up in NCBI's scope by its display id
-/// (`report::query_bioseq::FoundWriter::display_lookup`): the description lines and SAM.
+/// (`report::query_bioseq::FoundWriter::display_lookup`, whose answer this is to repeat for every
+/// format, since a lookup that is not noted counts as this report's own): the description lines
+/// and SAM.
 fn looks_display_ids_up(format: BlastnOutputFormat) -> bool {
     format.is_pairwise() || matches!(format, BlastnOutputFormat::Sam(_))
 }
@@ -10590,7 +10592,9 @@ fn check_batch_finds(
     ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<Option<anyhow::Error>> {
-    // DUST's binds decide what the lookups by a display id find, and an archive's messages.
+    // DUST's binds decide what the lookups by a display id find, and an archive's messages. With
+    // `-db`, SAM's lookups alone read them (`query_bioseq::check`): those of outfmt 0 to 4 are
+    // noted there too, and nothing reads them.
     let binds = |&format: &BlastnOutputFormat| {
         looks_display_ids_up(format) || matches!(format, BlastnOutputFormat::Archive)
     };

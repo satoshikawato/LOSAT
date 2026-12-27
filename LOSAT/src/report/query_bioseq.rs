@@ -1159,7 +1159,7 @@ impl FoundShown {
     /// Seq-align id's find ([`NotNoted`]: several queries as [`OfSeveral`] says, a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
     /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
-    /// notes that `to` names ([`NoteTo`]).
+    /// notes that `to` names ([`NoteTo`]). The callers pass a `display`; only the tests pass none.
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -2401,10 +2401,13 @@ impl FoundWriter<'_> {
 
     /// How the report looks a reported sequence's display id up, apart from its Seq-align id: the
     /// one answer to "does this writer look the id up, and when" (when first in the run:
-    /// [`FirstReports`]). A description line writes the title of the Bioseq that it finds; SAM
-    /// names the sequence by an accession of its Bioseq (`AdjustSeqIdType`,
-    /// `ParsedSubject::sam_id`) and reads the length and the letters of the Bioseq that this id
-    /// finds, at every record. No other report looks one up.
+    /// [`FirstReports`]). The programs that note the lookups of a `-subject` run
+    /// ([`RecordLookups::note`]'s `displays`) say the same from their own format types: BLASTN's
+    /// `looks_display_ids_up`, TBLASTX's SAM number, BLASTX's none; a change here changes them. A
+    /// description line writes the title of the Bioseq that it finds; SAM names the sequence by an
+    /// accession of its Bioseq (`AdjustSeqIdType`, `ParsedSubject::sam_id`) and reads the length
+    /// and the letters of the Bioseq that this id finds, at every record. No other report looks
+    /// one up.
     pub(crate) fn display_lookup(&self) -> Option<DisplayLookup> {
         match self {
             FoundWriter::Pairwise | FoundWriter::Anchored => Some(DisplayLookup::Lines),

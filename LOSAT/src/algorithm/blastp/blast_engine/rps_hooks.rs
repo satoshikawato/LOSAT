@@ -298,13 +298,15 @@ fn rps_volume_error(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
-/// The RPS set-up of the domain search of deltablast's query batch whose PSSM engine fails
-/// (`DeltaRun::stop_set_up`; `records`, `scopes`, `start` as `rps_volume_error`'s), before that
-/// search runs (`DeltaRun::cdd_domains`). NCBI's domain search opens the first volume alone
-/// (`CBlastRPSInfo` of the database's first volume path, the search's first volume:
-/// `RpsVolumeSet::first`), whose error is the batch's (`rps_volume_error`, with the reader's
-/// messages of the run's scopes; a batch the scopes refuse keeps that refusal before any set-up
-/// error, `QueryBatches::next_batch`). LOSAT's refusals here are those of what the set-up reads
+/// The RPS set-up of the domain search of deltablast's query batch whose search does not set it
+/// up (`DeltaRun::batch_set_up`: a batch whose PSSM engine fails, a domain database of several
+/// volumes; `records`, `scopes`, `start` as `rps_volume_error`'s), before that search runs or is
+/// refused (`DeltaRun::cdd_domains`). NCBI's domain search opens the first volume alone
+/// (`CBlastRPSInfo` of the `-rpsdb` name's first volume path, the search's first volume:
+/// `RpsVolumeSet::first`; the `.freq` error names the `-rpsdb` value, `with_database`), whose
+/// error is the batch's (`rps_volume_error`, with the reader's messages of the run's scopes; a
+/// batch the scopes refuse keeps that refusal before any set-up error,
+/// `QueryBatches::next_batch`). LOSAT's refusals here are those of what the set-up reads
 /// (`RpsVolumeSetup::set_up`); those of the search come with it (`cdd_domains`).
 pub(super) fn rps_set_up(
     args: &ResolvedBlastpArgs,
@@ -317,8 +319,11 @@ pub(super) fn rps_set_up(
         return Ok(());
     };
     let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
-    let setup =
-        RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.volumes.len());
+    let setup = RpsVolumeSetup::new(rps.program()).with_database(
+        database.name(),
+        volumes.volumes.len(),
+        rps.domain_search,
+    );
     match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -428,7 +433,11 @@ pub(super) fn rps_search(
     let mut state = database.rps_state();
     let state = &mut *state;
     let setup = state.setup.get_or_insert_with(|| {
-        RpsVolumeSetup::new(program).with_database(database.name(), db_volumes.len())
+        RpsVolumeSetup::new(program).with_database(
+            database.name(),
+            db_volumes.len(),
+            rps.domain_search,
+        )
     });
     let workers = RpsWorkers::new(pool.threads());
     // The first failing batch (its number and error) of the volumes searched so far: the run

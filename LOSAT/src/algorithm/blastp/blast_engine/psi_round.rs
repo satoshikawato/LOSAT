@@ -75,6 +75,7 @@ pub(super) fn search_rounds(
     subject_source: BlastpSubjectSource<'_>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     let mut batches = batches;
     // deltablast's batch that its PSSM engine stops, which runs its steps up to the failing query
@@ -166,6 +167,7 @@ pub(super) fn search_rounds(
                                     xml2_carries: &xml2_carries,
                                     record_hits: &record_hits,
                                     apart: &[],
+                                    pssm_scope,
                                 };
                                 search_stop_batch(
                                     &run, delta, stop, span, &mut files, &mut None, &mut 0, outputs,
@@ -247,6 +249,7 @@ pub(super) fn search_rounds(
                 requests.as_ref(),
                 &mut files,
                 stop_set_up,
+                pssm_scope,
             )
         })?;
         // Where every format has failed alone (`formats_all_failed`: at a call, where
@@ -491,6 +494,8 @@ struct RoundsRun<'r> {
     record_hits: &'r super::RunRecords,
     /// Each format's rounds apart from the run's counts (`BlastpReports::x_queries_apart`).
     apart: &'r [isize],
+    /// The queries that the check of the run's PSSM files counts (`check_psiblast_pssm_files`).
+    pssm_scope: &'r crate::algorithm::psiblast::pssm::PssmCheckScope,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -1677,7 +1682,7 @@ fn round_one_scope<'r>(
 /// query's first result's (`RoundOne`). `calls` counts the result sets formatted in the run.
 ///
 /// A batch whose PSSM engine fails (`stop`, `QueryBatches::stop_set_up`) runs the same steps up to
-/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::stop_set_up`),
+/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::batch_set_up`),
 /// the domain search, then each query before the failing one, and the failing query's profile
 /// input (`DeltaRun::cdd_stop`); `None` then, and the caller returns the engine's error (NCBI
 /// 2.17.0 probes of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows
@@ -1710,6 +1715,7 @@ fn search_delta_batch(
         xml2_carries,
         record_hits,
         apart,
+        pssm_scope,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1754,23 +1760,19 @@ fn search_delta_batch(
             outputs,
         )
     };
-    // The set-up of a stopping batch's domain search, with the run's scopes
-    // (`DeltaRun::stop_set_up`).
-    let stop_at = match stop {
-        Some(stop) => {
-            delta.stop_set_up(
-                args,
-                (
-                    &searched_queries[batch_queries.clone()],
-                    crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
-                    batch_queries.start,
-                ),
-                &mut *outputs.diagnostics,
-            )?;
-            Some(stop.at)
-        }
-        None => None,
-    };
+    // The set-up of the batch's domain search that its search does not run, with the run's scopes
+    // (`DeltaRun::batch_set_up`: a stopping batch's, a domain database of several volumes').
+    delta.batch_set_up(
+        args,
+        (
+            &searched_queries[batch_queries.clone()],
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            batch_queries.start,
+        ),
+        stop.is_some(),
+        &mut *outputs.diagnostics,
+    )?;
+    let stop_at = stop.map(|stop| stop.at);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
@@ -1956,6 +1958,21 @@ fn search_delta_batch(
             })
         {
             return Err(failure.error(args.app.name()));
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
+        // NCBI saves the first batch's PSSM once `CDeltaBlast::Run` has returned, so its errors of
+        // the first query's domain stage (`NULL alignments` of a query of X alone) and PSSM, of
+        // `-db` and of round 1's set-up for the subjects (`first_batch_fails_set_up`) come before
+        // LOSAT's refusals of the files; a batch that stops saves none. (The refusals come before
+        // an error of a later query's PSSM or of round 1's search after its set-up.)
+        if index == 0 && *calls == 0 && stop_at.is_none() {
+            super::check_psiblast_pssm_files(
+                args,
+                (query_records, searched_queries),
+                batches,
+                (subject_source.database(), &subjects.records),
+                pssm_scope,
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // A batch that stops makes no report, which writes the posts of the search's first
@@ -2528,6 +2545,7 @@ fn run_queries(
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
     files: &mut RoundFiles,
     stop: Option<crate::blastinput::query_batch::SetUpStop>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -2673,6 +2691,7 @@ fn run_queries(
                     xml2_carries: &xml2_carries,
                     record_hits: &record_hits,
                     apart: &apart_rounds,
+                    pssm_scope,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -3262,6 +3281,7 @@ fn run_queries(
             xml2_carries: &xml2_carries,
             record_hits: &record_hits,
             apart: &apart_rounds,
+            pssm_scope,
         };
         return search_stop_batch(
             &run,

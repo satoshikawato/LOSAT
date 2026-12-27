@@ -1170,6 +1170,15 @@ impl ReportedSubjects {
                 let seen_by_scope = written.seen_by_scope(
                     parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
                 );
+                if reports && (reads || prefetched) {
+                    shared::check_loaded_title(
+                        &database.db,
+                        subject,
+                        load,
+                        seen_by_scope,
+                        database.program,
+                    )?;
+                }
                 if reports && reads {
                     subject
                         .fetched_with_scope(bioseq_reads, load, seen_by_scope)

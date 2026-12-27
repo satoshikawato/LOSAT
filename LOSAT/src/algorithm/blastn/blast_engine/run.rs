@@ -11206,6 +11206,7 @@ fn run_in_pool(
                 &mut title_loads,
                 title_reads,
                 args.hits_only,
+                &|| crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {

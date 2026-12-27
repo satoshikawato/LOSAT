@@ -2561,6 +2561,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::SeqAligns, false),
             None,
             None,
+            &|_| true,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2576,6 +2577,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::SeqAligns, false),
             None,
             None,
+            &|_| true,
         )
         .unwrap()
         .is_empty());
@@ -2600,6 +2602,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::Prefetched, false),
             None,
             None,
+            &|_| true,
         )
         .unwrap();
     assert_eq!(posts.len(), 1);
@@ -2612,6 +2615,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
             (shared::TitleReads::Prefetched, false),
             None,
             None,
+            &|_| true,
         )
         .unwrap()
         .is_empty());
@@ -3725,6 +3729,7 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
                 (shared::TitleReads::Prefetched, false),
                 None,
                 None,
+                &|_| true,
             )
             .unwrap();
         assert!(posts.is_empty());
@@ -3782,6 +3787,7 @@ fn check_seq_aligns(
                 (shared::TitleReads::Prefetched, false),
                 None,
                 None,
+                &|_| true,
             )
             .unwrap();
         assert!(posts.is_empty());
@@ -3789,7 +3795,15 @@ fn check_seq_aligns(
         // refusal, `ParsedSubjects::hold`): no later call reads what its loads leave.
         let reached = batches.iter().take(1).map(|batch| (batch, None));
         let prefetched = (shared::TitleReads::Prefetched, true);
-        let posts = titles.title_posts(&db, (&hit_lists, &[]), reached, prefetched, None, None);
+        let posts = titles.title_posts(
+            &db,
+            (&hit_lists, &[]),
+            reached,
+            prefetched,
+            None,
+            None,
+            &|_| true,
+        );
         assert!(posts.unwrap().is_empty());
         for (batch, reads) in batches.iter().zip(reads) {
             assert_eq!(titles.seq_align_reads(&hit_lists, batch.clone()), *reads);

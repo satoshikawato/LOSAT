@@ -4619,6 +4619,10 @@ impl<'a> HeaderReader<'a> {
         // where it fails after them (`lookup_utf8`): the load of the id reads them first.
         let found = lookup.seqid_to_oid(id);
         resolution.utf8 = self.lookup_utf8(lookup);
+        let versions = lookup.take_versions(self.db.oid(ordinal).get());
+        if !versions.is_empty() {
+            self.db.note_version_reads(ordinal, versions);
+        }
         let first = match found {
             Ok(_) if giim => return resolution,
             Ok(first) => first,
@@ -4846,6 +4850,28 @@ impl<'a> HeaderReader<'a> {
         }
     }
 
+    /// The other sequences, besides the one that its lookup gives (`given`), whose headers NCBI's
+    /// load of the subject `ordinal` may read, or whose load before may answer it by the id that
+    /// they hold (`m_Ids`): those whose version the lookup compared (`SeqDb::version_reads`), and
+    /// where the lookup gives another sequence, every other holder of the id (that sequence itself
+    /// where LOSAT cannot list them).
+    fn more_loaded(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+        ordinal: u32,
+        given: Option<u32>,
+    ) -> Vec<u32> {
+        let mut more = self.db.version_reads(ordinal);
+        if let Some(given) = given {
+            match self.id_holders(subject) {
+                Some(oids) => more.extend(oids.into_iter().map(|oid| self.db.ordinal_of(oid))),
+                None => return vec![given],
+            }
+        }
+        more.retain(|&other| other != ordinal && Some(other) != given);
+        more
+    }
+
     /// The OIDs of every sequence of the database that NCBI's scope or its data loader may give
     /// for the Seq-align id of `subject` in a run: every OID of its lookup (of the keys that
     /// makeblastdb writes for it where its lookup throws on the id), with the holders in another
@@ -4873,7 +4899,7 @@ impl<'a> HeaderReader<'a> {
             let weak = self.weak_matches(lookup, subject, &oids)?;
             Ok((self.case_holders(lookup, subject)?, oids, weak))
         });
-        let _ = lookup.take_utf8();
+        let _ = (lookup.take_utf8(), lookup.take_versions(0));
         let (in_case, oids, weak) = listed.ok()?;
         if matches!(weak, WeakMatches::Unlisted) {
             return None;
@@ -6512,6 +6538,9 @@ pub(crate) fn check_reported_parsed(
         shown.titles,
         program,
     )?;
+    if shown.resolves_subject() {
+        check_loaded_title(db, subject, load, seen_by_scope, program)?;
+    }
     if shown.reads_bioseq() {
         subject
             .fetched_with_scope(shown.bioseq_reads(), load, seen_by_scope)
@@ -7847,12 +7876,6 @@ fn batch_title_loads(
     }
     let mut unasked = None;
     let read = LoadedRecords::of(db, subjects, parsed);
-    if replaced && titles != TitleReads::SeqAligns {
-        if let Err(refusal) = read.check_titles(db, program) {
-            posts.loads = Err(refusal);
-            return Ok((posts, unasked));
-        }
-    }
     match titles {
         TitleReads::Prefetched if replaced => {
             let mut loads = crate::report::diag_log::Posts::default();
@@ -7904,13 +7927,17 @@ pub(crate) fn titled_parsed(
 // `tests/score0_title_posts.rs`).
 /// The sequences whose header records the loads of a batch's subjects read, by ordinal id: each
 /// subject's own, or the other one that its lookup gives (`ParsedSubject::load_reads_other`).
-/// Not modelled: a load that NCBI's data loader answers by an id that another load registered.
+/// Not modelled, so each sequence that the load may read leaves its slot open and a later posting
+/// read there is refused ([`HeaderReader::more_loaded`]): a load that NCBI's data loader may answer
+/// by an id that another load registered, and the headers of the other versions of an accession.
+/// `parsed` gives no subject for one that the batch's scope finds as a query, whose load reads no
+/// other sequence.
 pub(crate) struct LoadedRecords<'s> {
     /// The distinct sequences whose blobs the loads keep.
     kept: std::borrow::Cow<'s, [u32]>,
     /// The other sequences that lookups give.
     pub(crate) others: Vec<u32>,
-    /// Those of `others` whose header a load reads without a blob of it.
+    /// The sequences whose header a load reads, or may read, without a blob of it.
     unkept: Vec<u32>,
 }
 
@@ -7927,8 +7954,21 @@ impl<'s> LoadedRecords<'s> {
             };
         }
         let mut kept = BatchSubjects::default();
+        let holders = db.replaced_titles().then(|| HeaderReader::new(db, false));
         for &ordinal in subjects {
-            let other = parsed(ordinal).and_then(|subject| subject.load_reads_other());
+            let subject = parsed(ordinal);
+            let other = subject.and_then(|subject| subject.load_reads_other());
+            // Which headers the load reads is not known: every slot is open.
+            if let (Some(holders), Some(subject)) = (&holders, subject) {
+                let given = other.map(|(other, _)| other.ordinal());
+                let more = holders.more_loaded(subject, ordinal, given);
+                if !more.is_empty() {
+                    unkept.push(ordinal);
+                    unkept.extend(given.into_iter().chain(more));
+                    others.extend_from_slice(&unkept);
+                    continue;
+                }
+            }
             let (read, keeps) =
                 other.map_or((ordinal, true), |(other, keeps)| (other.ordinal(), keeps));
             if other.is_some() {
@@ -7951,20 +7991,39 @@ impl<'s> LoadedRecords<'s> {
     pub(crate) fn kept(&self) -> &[u32] {
         &self.kept
     }
+}
 
-    /// LOSAT's refusal where the title of one of the other sequences posts: NCBI's posts of its
-    /// load and of the reports' reads are not modelled, as of a subject with parsed Seq-ids
-    /// ([`check_reported_title`]).
-    pub(crate) fn check_titles(&self, db: &SeqDb, program: &str) -> Result<()> {
-        let prefix = program.to_ascii_lowercase();
-        let posts = |ordinal: &&u32| {
-            db.location_of(**ordinal)
-                .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
-        };
-        match self.others.iter().find(posts) {
-            Some(&other) => Err(reported_title_refusal(db, other, program)),
-            None => Ok(()),
-        }
+/// LOSAT's refusal of the subject `subject` that a load of the run reads (`load`, what the reports
+/// or the batch's prefetch do; not one that every reporting query's scope finds as a query,
+/// `seen_by_scope`), where its lookup gives another sequence ([`LoadedRecords`]) whose title posts:
+/// NCBI's posts of that load and of the reports' reads are not modelled, as of the subject's own
+/// title ([`check_reported_title`]). Asked where the walk of the reports answers the load, so not
+/// of a subject that the batch's Seq-aligns alone read.
+pub(crate) fn check_loaded_title(
+    db: &SeqDb,
+    subject: &crate::report::db_subject::ParsedSubject,
+    load: crate::report::db_subject::HitLoad,
+    seen_by_scope: bool,
+    program: &str,
+) -> Result<()> {
+    use crate::report::db_subject::HitLoad;
+    if seen_by_scope || !db.replaced_titles() || !db.other_given() {
+        return Ok(());
+    }
+    // The sequence that a place before the lookup gives (`HitLoad::Shown`), or the lookup's.
+    let read = match load {
+        HitLoad::Unread => None,
+        HitLoad::Shown(shown) if shown.holder().is_some() => shown.holder(),
+        _ => subject.load_reads_other().map(|(other, _)| other),
+    };
+    let prefix = program.to_ascii_lowercase();
+    let posts = |ordinal: &u32| {
+        db.location_of(*ordinal)
+            .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
+    };
+    match read.map(|other| other.ordinal()).filter(posts) {
+        Some(other) => Err(reported_title_refusal(db, other, program)),
+        None => Ok(()),
     }
 }
 
@@ -7991,8 +8050,7 @@ pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
 /// so a later title that posts there is written. Asked before the next batch's Seq-aligns, of a
 /// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
 /// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
-/// another subject's id may read, a sequence that such a subject's lookup gives ([`LoadedRecords`]),
-/// and every one where such a subject has an id of the ordinal form (`gnl|BL_ORD_ID|n`,
+/// another subject's id may read, and every one where such a subject has an id of the ordinal form (`gnl|BL_ORD_ID|n`,
 /// `lcl|Subject_n`: `defline_set::replaces_an_id`). Nothing is done where no title of the run
 /// posts.
 pub(crate) fn narrow_title_loads<'p>(
@@ -8011,12 +8069,8 @@ pub(crate) fn narrow_title_loads<'p>(
     };
     db.narrow_header_loads(|pending| {
         if !pending.iter().any(|&ordinal| ordinal_form(ordinal)) {
-            let given = |&ordinal: &u32| Some(parsed(ordinal)?.load_reads_other()?.0.ordinal());
-            let given: rustc_hash::FxHashSet<u32> = pending.iter().filter_map(given).collect();
             pending.retain(|&ordinal| {
-                parsed(ordinal).is_some()
-                    || given.contains(&ordinal)
-                    || reads(ordinal) == RankReads::Loaded
+                parsed(ordinal).is_some() || reads(ordinal) == RankReads::Loaded
             });
         }
     });

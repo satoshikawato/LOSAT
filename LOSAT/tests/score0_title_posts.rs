@@ -151,17 +151,9 @@ impl Case {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// [`Case::check_end`] of the search of the database or list of databases `db` with the
-    /// queries of the file `query`.
-    fn check_search(
-        &self,
-        name: &str,
-        (query, db): (&Path, &std::ffi::OsStr),
-        rows: &[&str],
-        (count, byte, title): (usize, usize, &str),
-        refusal: Option<&str>,
-    ) {
-        let output = losat(self.program)
+    /// The search of the database or list of databases `db` with the queries of the file `query`.
+    fn search(&self, query: &Path, db: &std::ffi::OsStr) -> std::process::Output {
+        losat(self.program)
             .env("BATCH_SIZE", "1")
             // BLASTP: one search a batch; the default searches these few letters in one.
             .env("LOSAT_X_BPQBLOCK", "1")
@@ -173,7 +165,19 @@ impl Case {
             .args(self.options)
             .args(["-outfmt", self.outfmt])
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// [`Case::check_end`] of [`Case::search`]; the rows of a table alone.
+    fn check_search(
+        &self,
+        name: &str,
+        (query, db): (&Path, &std::ffi::OsStr),
+        rows: &[&str],
+        (count, byte, title): (usize, usize, &str),
+        refusal: Option<&str>,
+    ) {
+        let output = self.search(query, db);
         let post = title_post(self.program, byte, title);
         let mut want = Vec::new();
         if self.program == "psiblast" {
@@ -193,6 +197,9 @@ impl Case {
         assert_eq!(output.stderr, want, "{name}");
         let code = i32::from(refusal.is_some());
         assert_eq!(output.status.code(), Some(code), "{name}");
+        if !self.outfmt.starts_with('6') {
+            return;
+        }
         let stdout = String::from_utf8(output.stdout).unwrap();
         let named: Vec<String> = stdout
             .lines()
@@ -697,18 +704,13 @@ fn a_title_is_refused_after_a_load_of_the_block_before() {
     }
 }
 
-/// A search of a list of two version 4 databases with parsed Seq-ids (`case.subjects`, then
-/// `second`), which ends as [`Case::check_end`] says.
-fn check_two_volumes(
-    name: &str,
+/// The queries' file and the list of two version 4 databases with parsed Seq-ids (`case.subjects`,
+/// then `second`), in `dir`.
+fn two_volumes(
+    dir: &Path,
     case: &Case,
     second: &[(String, &str)],
-    rows: &[&str],
-    posts: (usize, usize, &str),
-    refusal: Option<&str>,
-) {
-    let dir =
-        std::env::temp_dir().join(format!("losat-lookup-title-{name}-{}", std::process::id()));
+) -> (PathBuf, std::ffi::OsString) {
     let nucleotide = case.program == "blastn";
     let mut list = std::ffi::OsString::new();
     for (volume, subjects) in [("v0", &case.subjects[..]), ("v1", second)] {
@@ -720,7 +722,21 @@ fn check_two_volumes(
         }
         list.push(make_db(&place, nucleotide, &options, subjects));
     }
-    let query = case.write_queries(&dir);
+    (case.write_queries(dir), list)
+}
+
+/// A search of the databases of [`two_volumes`], which ends as [`Case::check_end`] says.
+fn check_two_volumes(
+    name: &str,
+    case: &Case,
+    second: &[(String, &str)],
+    rows: &[&str],
+    posts: (usize, usize, &str),
+    refusal: Option<&str>,
+) {
+    let dir =
+        std::env::temp_dir().join(format!("losat-lookup-title-{name}-{}", std::process::id()));
+    let (query, list) = two_volumes(&dir, case, second);
     case.check_search(name, (&query, &list), rows, posts, refusal);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -816,4 +832,136 @@ fn a_blob_is_held_by_the_sequence_that_the_lookup_gives_blastn() {
     );
     let second = [("y0 f".to_string(), "GG"), ("dup cleanD".to_string(), Z)];
     check_two_volumes("held", &case, &second, &["Q1 dup", "Q2 dup"], posts, None);
+}
+
+// A title of the sequence that a lookup gives is LOSAT's refusal only where a load reads it: the
+// archive of psiblast loads nothing, and outfmt 15 nothing after a `Hit` whose lookup throws
+// (`gnl|PIG|abc`), without the prefetch. NCBI 2.17.0 on 2026-12-27: no post, exit 0.
+#[test]
+fn a_title_that_no_load_reads_is_not_refused() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    let subjects = || vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")];
+    let archive = Case {
+        program: "psiblast",
+        options: &["-evalue", "1e4", "-seg", "no", "-max_target_seqs", "2"],
+        outfmt: "11",
+        environment: &[],
+        subjects: subjects(),
+        queries: vec!["HCDWNNHCWKDE".into()],
+    };
+    let second = [own("y0 f", "GG"), own("dup cleanD", "HCDWNNHCWKDE")];
+    let none = (0, 17, "zeroQ?QZP");
+    check_two_volumes("archive", &archive, &second, &[], none, None);
+
+    let thrown = Case {
+        program: "blastn",
+        options: BLASTN,
+        outfmt: "15",
+        environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
+        subjects: subjects(),
+        queries: vec![format!("{Z}NNNNNGATTACAGGCTCAATGCCTG")],
+    };
+    let second = [
+        own("y0 f", "GG"),
+        own("gnl|PIG|abc thr", Z),
+        own("dup cleanD", "GATTACAGGCTCAATGCCTG"),
+    ];
+    let dir = std::env::temp_dir().join(format!("losat-thrown-title-{}", std::process::id()));
+    let (query, list) = two_volumes(&dir, &thrown, &second);
+    let output = thrown.search(&query, &list);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("Object-id.str"), "{stderr}");
+    assert!(!stderr.contains("stored title"), "{stderr}");
+    assert!(!stderr.contains("Bad char"), "{stderr}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A subject that the batch's scope finds as a query (Q2, by `-parse_deflines`) loads nothing: not
+// the slot of the sequence that its lookup gives (`slot`: 1 post), nor that one's title (`title`:
+// none). NCBI 2.17.0 on 2026-12-27.
+#[test]
+fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    for (program, options, zero, x1, aligned) in [
+        (
+            "blastn",
+            &[
+                "-task",
+                "blastn",
+                "-evalue",
+                "1e6",
+                "-dust",
+                "no",
+                "-parse_deflines",
+            ][..],
+            STORED,
+            HALF_N,
+            Z,
+        ),
+        (
+            "blastp",
+            &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
+            "GGGGAGGGGGGDIV",
+            "GGGGGSGGGGKKIHGLDDDG",
+            "HCDWNNHCWKDE",
+        ),
+    ] {
+        let mut list = subjects("GG", (ZERO, x1), (CLEAN, "GG"));
+        list[257].0 = format!("Q2 {CLEAN}");
+        let mut case = Case {
+            program,
+            options,
+            outfmt: "6",
+            environment: &[],
+            subjects: list,
+            queries: vec![zero.into(), aligned.into(), zero.into()],
+        };
+        let second = [own("y0 f", "GG"), own("Q2 cleanD", aligned)];
+        let posts = |count| (count, 17, "zeroQ?QZP");
+        let name = format!("found_slot_{program}");
+        check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(1), None);
+        case.subjects = vec![own("x0 f", "GG"), own("Q2 zeroQZQZP", "GG")];
+        case.queries = vec!["GG".into(), aligned.into()];
+        let name = format!("found_title_{program}");
+        check_two_volumes(&name, &case, &second, &["Q2 Q2"], posts(0), None);
+    }
+}
+
+// Which records a load reads is not known to LOSAT, so the later read of x1's title, whose slot one
+// of them may take, is refused: `registered`, where s5, loaded before, holds the id `dup` too (NCBI:
+// 1 post, by the id that s5 registered), and `versions`, where a version 4 lookup reads the
+// definition lines of AAA00001.2 to choose AAA00001.1 (NCBI: 2 posts). NCBI 2.17.0 on 2026-12-27.
+#[test]
+fn a_title_is_refused_where_a_load_may_read_a_third_sequence_blastn() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    let posts = (1, 17, "zeroQ?QZP");
+    let search = |id: &str, queries| {
+        let mut list = subjects("GG", (ZERO, HALF_N), (CLEAN, "GG"));
+        list[257].0 = format!("{id} {CLEAN}");
+        Case {
+            program: "blastn",
+            options: BLASTN,
+            outfmt: "6",
+            environment: &[],
+            subjects: list,
+            queries,
+        }
+    };
+    let holder = "GATTACAGGCTCAATGCCTG";
+    let mut case = search(
+        "dup",
+        vec![holder.into(), STORED.into(), Z.into(), STORED.into()],
+    );
+    case.subjects.push(own("s5 lineA\u{1}dup lineB", holder));
+    let second = [own("y0 f", "GG"), own("dup cleanD", Z)];
+    let rows = ["Q1 s5", "Q3 dup"];
+    let refusal = Some(NOT_MODELLED);
+    check_two_volumes("registered", &case, &second, &rows, posts, refusal);
+
+    let queries = vec![STORED.into(), Z.into(), STORED.into()];
+    let case = search("gb|AAA00001.2|", queries);
+    let second = [own("y0 f", "GG"), own("gb|AAA00001.1| cleanD", Z)];
+    let rows = ["Q2 AAA00001.1"];
+    check_two_volumes("versions", &case, &second, &rows, posts, refusal);
 }

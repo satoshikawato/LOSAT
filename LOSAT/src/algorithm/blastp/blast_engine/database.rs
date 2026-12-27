@@ -4795,6 +4795,30 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
+    /// LOSAT's refusal of a reported subject whose load reads another sequence with a title that
+    /// posts (`shared::check_loaded_title`), as the walk `loads` answers it, of each query whose
+    /// subjects the run loads (`loads_subjects`: its batch's prefetch, a report or a PSSM).
+    pub(super) fn check_loaded_titles(
+        &self,
+        database: &BlastpDatabase,
+        hit_lists: &[Option<BlastpHitList>],
+        loads: &HitLoads,
+        loads_subjects: &dyn Fn(usize) -> bool,
+    ) -> Result<()> {
+        let db = database.seqdb();
+        if !db.replaced_titles() || !db.other_given() {
+            return Ok(());
+        }
+        let seen = self.seen();
+        for (query, rank) in report_pairs(hit_lists).filter(|&(query, _)| loads_subjects(query)) {
+            if let Some(subject) = self.parsed.get(rank).and_then(Option::as_deref) {
+                let finds = seen.hides_ordinal([query], self.listed.ordinals[rank]);
+                shared::check_loaded_title(db, subject, loads.load(rank), finds, self.program)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The number of the listed subjects (their ranks, `shared::RunReads`).
     pub(super) fn ranks(&self) -> usize {
         self.listed.ordinals.len()
@@ -4933,6 +4957,7 @@ impl ListedTitles<'_> {
     /// for the loads that LOSAT does not model (`shared::narrow_title_loads`);
     /// `None` for an app whose loads after its reports the walk does not hold (psiblast,
     /// deltablast, rpsblast).
+    /// `loads_subjects`: whether the run loads the subjects of a query (`check_loaded_titles`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
@@ -4941,6 +4966,7 @@ impl ListedTitles<'_> {
         (title_reads, run_ends): (shared::TitleReads, bool),
         delta_loads: Option<&std::sync::Mutex<Vec<u32>>>,
         mut run_reads: Option<&mut dyn FnMut(usize) -> shared::RankReads>,
+        loads_subjects: &dyn Fn(usize) -> bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -4962,7 +4988,25 @@ impl ListedTitles<'_> {
             }
             return Ok(posts);
         }
+        let seen = self.seen();
         for (batch, number) in batches {
+            // The subjects whose loads may read another sequence: not of a batch that loads none,
+            // nor one that the batch's scope finds as a query.
+            let listing = |rank: usize| {
+                let lists = hit_lists.get(batch.clone()).unwrap_or_default();
+                report_pairs(lists)
+                    .filter(move |&(_, listed)| listed == rank)
+                    .map(|(query, _)| batch.start + query)
+            };
+            let finds = |ordinal: u32| {
+                seen.any()
+                    && rank(ordinal).is_some_and(|rank| {
+                        listing(rank).next().is_some() && seen.hides_ordinal(listing(rank), ordinal)
+                    })
+            };
+            let loaded = |ordinal: u32| {
+                parsed(ordinal).filter(|_| loads_subjects(batch.start) && !finds(ordinal))
+            };
             let (reads, subjects) = if traceback.is_empty() {
                 let aligned = hit_lists.get(batch.clone()).unwrap_or_default();
                 (
@@ -4983,8 +5027,7 @@ impl ListedTitles<'_> {
             };
             let title_reads = match delta_loads {
                 Some(loads) => {
-                    let read = shared::LoadedRecords::of(db, subjects.listed(), &parsed);
-                    read.check_titles(db, self.program)?;
+                    let read = shared::LoadedRecords::of(db, subjects.listed(), &loaded);
                     let mut loads = loads.lock().expect("the batch's loads");
                     loads.extend_from_slice(subjects.listed());
                     loads.extend(read.others);
@@ -5008,7 +5051,7 @@ impl ListedTitles<'_> {
                 reads.iter().copied(),
                 utf8,
                 Some(lookups.of_batch(number)),
-                (title_reads, subjects.listed(), &parsed),
+                (title_reads, subjects.listed(), &loaded),
                 self.program,
             )?;
             // Before the next batch's reads. A batch that lists no subject loads none, so loads

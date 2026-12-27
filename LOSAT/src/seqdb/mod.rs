@@ -1861,6 +1861,8 @@ pub struct SeqDb {
     /// Whether the lookup of a reported sequence's Seq-align id gave another sequence
     /// (`SeqDb::note_other_given`).
     other_given: AtomicBool,
+    /// By reported sequence, the others whose versions its lookup compared (`version_reads`).
+    version_reads: std::sync::Mutex<std::collections::BTreeMap<u32, Vec<u32>>>,
     /// The models of NCBI's caches of header records and of released blobs ([`TitleCaches`]),
     /// made at their first use: the first read of such a title, or the first batch's prefetch
     /// (`SeqDb::batch_blobs` or `SeqDb::prefetch_blobs`, which every prefetch meets from the run's
@@ -3427,6 +3429,7 @@ impl SeqDb {
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
             other_given: AtomicBool::new(false),
+            version_reads: Default::default(),
             title_caches: Default::default(),
             formatter_keeps_scope: false,
         };
@@ -5336,7 +5339,31 @@ impl SeqDb {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Whether a lookup gave another sequence (`note_other_given`).
+    /// Notes that the lookup of the Seq-align id of the reported sequence `ordinal` read the
+    /// headers of the sequences `oids` too (`lookup::SeqidLookup::take_versions`), as
+    /// `note_other_given` does of the one that it gives.
+    #[cold]
+    pub fn note_version_reads(&self, ordinal: u32, oids: Vec<u32>) {
+        let read = oids.into_iter().map(|oid| self.ordinal_of(oid)).collect();
+        let mut noted = self
+            .version_reads
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        noted.insert(ordinal, read);
+        self.note_other_given();
+    }
+
+    /// The sequences that `note_version_reads` noted for the reported sequence `ordinal`.
+    #[cold]
+    pub fn version_reads(&self, ordinal: u32) -> Vec<u32> {
+        let noted = self
+            .version_reads
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        noted.get(&ordinal).cloned().unwrap_or_default()
+    }
+
+    /// Whether a lookup gave another sequence or read one's version (`note_other_given`).
     pub fn other_given(&self) -> bool {
         self.other_given.load(std::sync::atomic::Ordering::Relaxed)
     }

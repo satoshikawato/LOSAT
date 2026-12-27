@@ -784,9 +784,9 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
     let long = letters(b"ACGTACGTACGTacgtn", 5_000, 7);
     let first = packed(&long, 1, true).unwrap();
     let at = first.buffers.residues.as_ptr();
-    let capacity = first.buffers.residues.capacity();
+    assert_eq!(first.buffers.residues.capacity(), X_JOINED_BYTES);
     drop(first);
-    assert_eq!(x_kept_residues(), capacity);
+    assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     let mut kept_plans = Vec::new();
     for (length, seed) in (0..=200).chain([1_001, 9_002, 60_000]).zip(8u64..) {
         let subject = letters(b"ACGTMRSVWYHKDBN-acgtmrsvwyhkdbn", length, seed);
@@ -804,7 +804,10 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         assert_eq!(units.capacity(), units.len(), "{length} bases");
         assert!(residues.as_ptr() != at || residues.is_empty());
         let before = x_kept_residues();
-        assert!(before >= capacity, "a kept plan leaves the thread's set");
+        assert_eq!(
+            before, X_JOINED_BYTES,
+            "a kept plan leaves the thread's set"
+        );
         if length % 2 == 0 {
             kept_plans.push(kept);
         } else {
@@ -814,23 +817,18 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         let own = packed(&subject, 4, true);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
         assert_eq!(x_plan_difference(&own, &reference), None, "{length} bases");
-        if length <= 1_001 {
-            assert_eq!(own.as_ref().unwrap().buffers.residues.as_ptr(), at);
-        }
+        assert_eq!(own.as_ref().unwrap().buffers.residues.as_ptr(), at);
         drop(own);
-        assert_eq!(
-            x_kept_residues(),
-            before.max(XFrames::of(length).residue_bytes())
-        );
+        assert_eq!(x_kept_residues(), before);
     }
 }
 
 // No NCBI counterpart: test of the bounds of the buffers' capacity; it does not change any value
 // NCBI computes.
-// The residues of up to `X_JOINED_BYTES` are one buffer, which the thread keeps between two plans
-// for one use, also through a plan without residues and a longer one, whose frames have a buffer of
-// their own size each and are freed; of the units it keeps up to as many bytes. A plan a search
-// keeps has its own.
+// The residues of up to `X_JOINED_BYTES` are one buffer, which the thread takes once, with that
+// capacity, and keeps between two plans for one use, also through a plan without residues and a
+// longer one, whose frames have a buffer of their own size each and are freed; of the units it
+// keeps up to as many bytes. A plan a search keeps has its own.
 #[test]
 fn c5_the_kept_buffers_are_bounded() {
     // The plan of a subject of `length` bases made and dropped: where its joined residues were.
@@ -857,19 +855,19 @@ fn c5_the_kept_buffers_are_bounded() {
     let longest = 786_428;
     let bytes = |length| XFrames::of(length).residue_bytes();
     assert!(bytes(longest) <= X_JOINED_BYTES && bytes(longest + 1) > X_JOINED_BYTES);
-    let first = next(longest);
-    assert_eq!(x_kept_residues(), bytes(longest));
+    let first = next(300);
+    assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     // A long plan right after a short one, and one whose frames are mapped (1 MiB or more).
-    for length in [300, longest + 1, 0, 3_200_000, longest] {
+    for length in [longest, 300, longest + 1, 0, 3_200_000, longest] {
         assert_eq!(next(length), first, "{length} bases");
-        assert_eq!(x_kept_residues(), bytes(longest));
+        assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     }
     let mut listed = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer);
     listed
         .units
         .reserve_exact(X_JOINED_BYTES / size_of::<XUnit>() + 1);
     x_drop_buffers(listed, true);
-    assert_eq!(x_kept_residues(), bytes(longest));
+    assert_eq!(x_kept_residues(), X_JOINED_BYTES);
     let units = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer).units;
     assert_eq!(units.capacity(), 0, "a longer list of units is freed");
     for length in [300, longest, longest + 1] {

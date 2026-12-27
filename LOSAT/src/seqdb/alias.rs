@@ -731,8 +731,9 @@ pub(crate) enum FoundOutside {
     /// found by its spelling, except in a working directory that NCBI cannot read, where a
     /// relative name is found along `BLASTDB` and that database is removed, as NCBI removes it,
     /// but for the volumes outside the output's folder that NCBI passes over for the working
-    /// directory's, [`OldDbFiles::passed_over`]). A name with a space or a double quote NCBI splits
-    /// and does not find, so a database of that name there is kept ([`Self::Split`]).
+    /// directory's, [`OldDbFiles::passed_over`]). A name with a double quote NCBI splits and does
+    /// not find, so a database of that name there is kept ([`Self::Split`]); one with a space
+    /// makeblastdb refuses.
     Removed,
     // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
     /// Its files in the output's folder; the others are kept ([`OutputFolder::split`]):
@@ -762,16 +763,16 @@ impl<'n> OutputFolder<'n> {
     /// look-up of the name found (`found`, [`find_volume_paths`] along this process's search
     /// path), and whether the program's rule `rule` splits that database as one that lies outside
     /// the folder ([`FoundOutside::Split`], [`Self::split`]). Under [`FoundOutside::Removed`]
-    /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name with a space
-    /// or a double quote, which NCBI's look-up splits (`SeqDB_SplitQuoted`) and so does not find,
-    /// and under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
+    /// (makeblastdb) it is removed whole wherever the look-up found it, but for a name with a
+    /// double quote, which NCBI's look-up splits (`SeqDB_SplitQuoted`) and so does not find, and
+    /// under [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed
     /// as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one found along the
     /// working directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no
     /// folder is read. Else the folders' identities tell (a directory of `BLASTDB` or of the
     /// registry's entry may also be the output's folder).
     pub(crate) fn removing(name: &'n [u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
-        let splits = rule == FoundOutside::Split || name.iter().any(|&c| matches!(c, b' ' | b'"'));
+        let splits = rule == FoundOutside::Split || name.contains(&b'"');
         let outside = splits
             && !found.by_spelling
             && !output.compare(folder_of(&path_of_bytes(&found.path))).0;

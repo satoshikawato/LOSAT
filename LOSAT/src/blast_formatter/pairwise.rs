@@ -3248,7 +3248,9 @@ fn write_query_range(
 /// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
 /// Without the prefetch (`OwnHandleFinds::at_reads`) a subject in two hits is refused
 /// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
-/// shown is not looked up, and another id may find another Bioseq for the one that is. There the
+/// shown is not looked up, and another id may find another Bioseq for the one that is. So is one
+/// of a request with query locations on its `-subject` Bioseqs (`OwnHandleFinds::locations`),
+/// whose Bioseq of a shared id the order of all lookups decides. Without the prefetch the
 /// join test asks what holds an id in the order of the reads (`sorted_reads`), after those of the
 /// queries before, so each query's reads are noted, whether its hits join or not
 /// (`Subjects::unheld_at_reads`; rows `d75_u1_1sh1d0a2_np` to `d75_uqj_1sh1d0a2_np`).
@@ -3271,6 +3273,7 @@ fn hits_as_shown<'db>(
     let views = (view, inputs.sort);
     let hits = (runs, joined);
     let at_reads = scope.own_finds.at_reads;
+    let order_decides = at_reads || scope.own_finds.locations;
     // Sorted once, where a use below asks for it.
     let sorted_groups = std::cell::OnceCell::new();
     let groups = || {
@@ -3303,7 +3306,10 @@ fn hits_as_shown<'db>(
     let (held_in_hits, refusal) =
         hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), sorted);
     let refusal = refusal.and_then(|()| {
-        if at_reads && held_in_hits && subjects.in_two_hits((runs, run_ids), joined.hit_sources()) {
+        if order_decides
+            && held_in_hits
+            && subjects.in_two_hits((runs, run_ids), joined.hit_sources())
+        {
             refuse_bioseq_in_hits(anchored, inputs.sort)?;
         }
         refuse_another_line_in_hits(subjects, runs, run_ids, formatting)

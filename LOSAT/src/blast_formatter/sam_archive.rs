@@ -398,7 +398,9 @@ impl<'a> Slots<'a> {
     /// before had it. With `SR` (the subjects are the references), a subject under two names is
     /// refused where the names are two handles: NCBI lists a reference in `@SQ` once per Bioseq
     /// within a query (`m_KnownRefSeqs`) and once per handle across the queries
-    /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`). A
+    /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`). With
+    /// query locations on the `-subject` Bioseqs every second id is refused: the order of all
+    /// lookups decides which Bioseq a shared id finds (`OwnHandleFinds::locations`). A
     /// reference that no sequence holds is refused: NCBI takes its length from an empty Bioseq
     /// handle, a null pointer (rows `d75_nna_17sr`, `d75_lcr_17sr`).
     fn slot_of(
@@ -439,8 +441,9 @@ impl<'a> Slots<'a> {
             }
         };
         if spec.subject_as_reference
-            && self.first_of_source[source]
-                .is_some_and(|first| !one_handle(&self.names[first], &name))
+            && self.first_of_source[source].is_some_and(|first| {
+                scope.own_finds.locations || !one_handle(&self.names[first], &name)
+            })
         {
             return Err(refused(
                 "a subject named by two Seq-ids with the subjects as the references (SR), whose \

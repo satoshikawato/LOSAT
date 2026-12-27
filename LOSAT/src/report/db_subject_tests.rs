@@ -357,26 +357,20 @@ fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
     assert_eq!(line(&gb("AAA00005", 2)), None);
 }
 
-/// Whether [`OwnLines`] finds each Seq-id of the definition lines `deflines` on its own line
-/// alone, as [`BlobKeys::of_deflines`] asks it.
+/// [`held_by_own_lines`] of the definition lines `deflines`, as [`BlobKeys::of_deflines`] asks it.
 fn own_lines_hold(deflines: &[BlastDefline]) -> bool {
-    let mut own = OwnLines::default();
     let mut keys = Vec::new();
-    for defline in deflines {
-        own.next_line();
-        for id in &defline.ids {
-            own.add(id, handle_changes(id).is_some());
-            crate::seqid::defline_set::scope_keys(id, &mut keys);
-        }
+    for id in deflines.iter().flat_map(|defline| &defline.ids) {
+        crate::seqid::defline_set::scope_keys(id, &mut keys);
     }
-    own.hold(keys.len(), keys.into_iter())
+    held_by_own_lines(deflines, keys.into_iter())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
 // No row of its own (review 8 of #2271, M1): the keys of a sequence whose ids are each held by
-// their own line alone (`OwnLines`) are made without the index of its lines, and are those that
-// the index gives, over random definition lines of ids that match across alternatives, versions,
-// names, PDB chains and dates, and local forms.
+// their own line alone (`held_by_own_lines`) are made without the index of its lines, and are
+// those that the index gives, over random definition lines of ids that match across alternatives,
+// versions, names, PDB chains and dates, and local forms.
 #[test]
 fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
     use crate::seqid::model::{Date, IdPat, PatentSeqId, TextseqId};
@@ -418,10 +412,17 @@ fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
                     }),
                     7 | 8 => ParsedSeqId::Pdb(PdbSeqId {
                         mol: bytes(["1ABC", "1ABC", "1abc", "2ABC"][number]),
-                        chain: [None, Some(65), Some(66), Some(321)][below(4)],
+                        chain: [None, Some(65), Some(66), Some(321), Some(233)][below(5)],
                         rel: [None, None, None, None, Some(Date::Str(bytes("d")))][below(5)]
                             .clone(),
-                        chain_id: [None, Some("A"), Some("B"), Some("AA")][below(4)].map(bytes),
+                        chain_id: [
+                            None,
+                            Some(&b"A"[..]),
+                            Some(b"B"),
+                            Some(b"AA"),
+                            Some(b"\xe9"),
+                        ][below(5)]
+                        .map(<[u8]>::to_vec),
                     }),
                     9 => ParsedSeqId::Gi(1 + number as i64),
                     10 => ParsedSeqId::Local(match number {
@@ -465,12 +466,12 @@ fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
         text.name = Some(bytes(name));
         ParsedSeqId::Swissprot(text)
     };
-    let pdb = |chain: u8| {
+    let pdb = |chain: Option<i32>, chain_id: &str| {
         ParsedSeqId::Pdb(PdbSeqId {
             mol: bytes("1ABC"),
-            chain: Some(i32::from(chain)),
+            chain,
             rel: None,
-            chain_id: Some(vec![chain]),
+            chain_id: Some(bytes(chain_id)),
         })
     };
     let line = |ids| BlastDefline {
@@ -480,8 +481,9 @@ fn ids_held_by_their_own_line_alone_need_no_index_of_the_lines() {
     let mut deflines = vec![
         line(vec![ParsedSeqId::Gi(1), sp("P00001", "NAMEA")]),
         line(vec![ParsedSeqId::Gi(2), sp("P00002", "NAMEA")]),
-        line(vec![pdb(b'A')]),
-        line(vec![pdb(b'B')]),
+        line(vec![pdb(Some(65), "A")]),
+        line(vec![pdb(Some(66), "B")]),
+        line(vec![pdb(None, "AA")]),
         line(vec![gb("AAA00001", 1)]),
         line(vec![emb("AAA00001", 2)]),
         line(vec![ParsedSeqId::Pir(TextseqId {

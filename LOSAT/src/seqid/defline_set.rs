@@ -532,83 +532,62 @@ impl<'a> BioseqLines<'a> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052
-/// Whether every Seq-id of a sequence is held by its own definition line alone, so that
+/// Whether each Seq-id of the definition lines `deflines` is held by its own line alone, so that
 /// [`BioseqLines::of`] of it is that line and needs no index: no line has two ids that `compare`
-/// compares (the first of them answers for both, `seqid_in`), and no two lines have ids that it
-/// finds the same. Those have one scope key ([`scope_keys`]), or they are ids of one accession or
-/// PDB molecule in two forms (`relation::match_form`), or one of them is a name alone or a local
-/// id ([`local_form`]). It holds for nearly every sequence of a database, whose ids are GIs,
-/// accessions with a version and PDB chains.
-#[derive(Default)]
-pub(crate) struct OwnLines {
-    /// The classes ([`OwnLines::class`], as bits) of the ids of the line added last.
-    line: u32,
-    /// The forms of the ids of each class: `match_form`'s, and those below.
-    forms: [u8; 20],
-    /// Whether two lines have ids of one class.
-    again: bool,
-    /// Whether an id may be held by another line than its own (or by none).
-    unsure: bool,
+/// may compare (the first of them answers for both, `seqid_in`), every id has its usual form
+/// ([`usual_form`]), and no two have one [`scope_keys`] key (`keys`: those of all the ids; asked
+/// only where the rest holds). It holds for nearly every sequence of a database; where it does
+/// not, a line may still hold its ids alone.
+pub(crate) fn held_by_own_lines(
+    deflines: &[BlastDefline],
+    mut keys: impl Iterator<Item = u64>,
+) -> bool {
+    for defline in deflines {
+        let mut classes = 0u32;
+        for id in &defline.ids {
+            // 0: those compared across alternatives (else the local ids', of no usual form).
+            let class = match compared_across(id) {
+                true => 1,
+                false => 1 << id.alternative(),
+            };
+            if classes & class != 0 || !usual_form(id) {
+                return false;
+            }
+            classes |= class;
+        }
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    deflines.len() < 2 || keys.all(|key| seen.insert(key))
 }
 
-impl OwnLines {
-    /// The form of every id.
-    const ANY: u8 = 1 << 6;
-    /// The form of a text Seq-id without an accession.
-    const NAME: u8 = 1 << 7;
-
-    /// The number of the ids that `compare` compares with `id`: its alternative, one for those
-    /// that it compares across.
-    fn class(id: &ParsedSeqId) -> usize {
-        usize::from(match compared_across(id) {
-            true => ParsedSeqId::Genbank(TextseqId::default()).alternative(),
-            false => id.alternative(),
-        })
-    }
-
-    /// Starts the next line.
-    pub(crate) fn next_line(&mut self) {
-        self.line = 0;
-    }
-
-    /// Adds an id of the line; `other_handle`: whether the data loader looks for another id than
-    /// `id` by its handle (`db_subject::loader_seq_id`).
-    pub(crate) fn add(&mut self, id: &ParsedSeqId, other_handle: bool) {
-        let class = Self::class(id);
-        let form = match id {
-            ParsedSeqId::Local(_) => {
-                self.unsure = true;
-                return;
-            }
-            // Two PDB ids that match can differ in the date.
-            ParsedSeqId::Pdb(pdb) if other_handle || pdb.rel.is_some() => {
-                self.unsure = true;
-                return;
-            }
-            _ => match id.textseq() {
-                Some(text) if text.accession.is_none() => Self::NAME,
-                _ => crate::seqid::relation::match_form(id),
-            },
-        };
-        let forms = &mut self.forms[class];
-        if *forms != 0 {
-            self.again = true;
-            let both = (*forms | form) & !Self::ANY;
-            self.unsure |= both & Self::NAME != 0 || both.count_ones() > 1;
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67, 163-184
+/// Whether `id` has the form that NCBI's databases give an id of its alternative, in which two ids
+/// that `compare` finds the same have one [`scope_keys`] key: an accession with a version, a PIR
+/// or PRF name alone, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
+/// one character) without a date, which is also the Seq-id of its handle
+/// (`mask_handle::pdb_handle_seq_id`). No local id has it, which the label of an id of another
+/// alternative can match ([`local_form`]).
+fn usual_form(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => false,
+        ParsedSeqId::Pdb(pdb) => {
+            let chain = match pdb.chain_id.as_deref() {
+                Some(&[chain]) if chain.is_ascii() => Some(i32::from(chain)),
+                Some([_]) | None => return false,
+                Some(_) => None,
+            };
+            pdb.chain == chain && pdb.rel.is_none()
         }
-        *forms |= form | Self::ANY;
-        self.unsure |= self.line >> class & 1 == 1;
-        self.line |= 1 << class;
-    }
-
-    /// Whether each id added is held by its line alone, where `keys` gives the [`scope_keys`] of
-    /// all of them (at most `count`; asked only where they decide).
-    pub(crate) fn hold(&self, count: usize, mut keys: impl Iterator<Item = u64>) -> bool {
-        if self.unsure || !self.again {
-            return !self.unsure;
+        ParsedSeqId::Pir(text) | ParsedSeqId::Prf(text) => {
+            text.accession.is_none()
+                && text.name.is_some()
+                && text.version.is_none()
+                && text.release.is_none()
         }
-        let mut seen = rustc_hash::FxHashSet::with_capacity_and_hasher(count, Default::default());
-        keys.all(|key| seen.insert(key))
+        _ => id
+            .textseq()
+            .is_none_or(|text| text.accession.is_some() && text.version.is_some()),
     }
 }
 

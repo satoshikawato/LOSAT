@@ -21,8 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id,
-    BioseqLines, OwnLines, Sic, TabularId,
+    alignment_line_id, compare, description_id, held_by_own_lines, replaces_an_id, seq_id_list,
+    tabular_id, BioseqLines, Sic, TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -699,7 +699,6 @@ impl BlobKeys {
         let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
-        let mut own_lines = OwnLines::default();
         // One scope key and at most two kind keys for standard ids (`kind_keys`: an accession's
         // kind and one name key; an ASN.1 id with a custom release can add one more) after the two
         // words of its record, after the end of each line.
@@ -707,11 +706,9 @@ impl BlobKeys {
         keys.resize(lines, 0);
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
-            own_lines.next_line();
             for id in &defline.ids {
                 let handle = handle_key(id);
                 handles.extend(handle);
-                own_lines.add(id, handle_changes(id).is_some());
                 IndexedId::push(id, handle, &mut keys);
             }
             keys[line_idx] = keys.len() as u64;
@@ -729,10 +726,11 @@ impl BlobKeys {
                 }
             }
         }
-        let other_lines = match own_lines.hold(ids, IndexedId::scope_keys_of(&keys[lines..])) {
-            true => Box::default(),
-            false => Self::other_lines(deflines),
-        };
+        let other_lines =
+            match held_by_own_lines(deflines, IndexedId::scope_keys_of(&keys[lines..])) {
+                true => Box::default(),
+                false => Self::other_lines(deflines),
+            };
         BlobKeys {
             sequence,
             target,

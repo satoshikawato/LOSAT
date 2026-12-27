@@ -10751,6 +10751,16 @@ impl TaxdbRun {
         self.lazy_taxdb(db).map(std::sync::Arc::clone)
     }
 
+    /// The run's taxonomy database where a request without a database looks names up, through the
+    /// search path `path` of the run's settings ([`TaxdbSetting::taxdb_search_path`]): one handle
+    /// for the run, as [`TaxdbRun::taxdb`]'s.
+    fn request_taxdb(&self, path: SearchPath) -> std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb> {
+        std::sync::Arc::clone(
+            self.lazy
+                .get_or_init(|| std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(path))),
+        )
+    }
+
     /// [`TaxdbRun::taxdb`], borrowed.
     fn lazy_taxdb(&self, db: &SeqDb) -> Option<&std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
         if let Some(taxdb) = self.lazy.get() {
@@ -11552,15 +11562,14 @@ where
     } else {
         Vec::new()
     };
-    let taxdb = lazy
-        .database()
+    lazy.database()
         .map_err(|error| taxdb_error(error, program))?;
     let notes = TaxdbNotes {
         program: run.prefix(program),
         open,
     };
     let mut lookups = HitLookups {
-        taxdb,
+        taxdb: lazy,
         asked: Default::default(),
         program,
         open: Some(Vec::new()),
@@ -11608,12 +11617,12 @@ impl<'p> HitLookups<'p> {
         setting: &TaxdbSetting,
         program: &'p str,
     ) -> Option<Self> {
-        let path = match db {
-            Some(db) => run.found(db).then(|| db.search_path().cloned()).flatten()?,
-            None => setting.taxdb_search_path()?,
+        let taxdb = match db {
+            Some(db) => run.found(db).then(|| run.taxdb(db)).flatten()?,
+            None => run.request_taxdb(setting.taxdb_search_path()?),
         };
         Some(HitLookups {
-            taxdb: run.taxdb(&path),
+            taxdb,
             asked: Default::default(),
             program,
             open: None,
@@ -11626,9 +11635,12 @@ impl<'p> HitLookups<'p> {
         use crate::report::blast_xml::HitTaxonomy;
         if let std::collections::btree_map::Entry::Vacant(slot) = self.asked.entry(taxid) {
             let mut messages = Vec::new();
+            // The texts of opening were taken before (`open`), or stay for the run's first lookup
+            // (a held report, `read_reported_taxonomy`): these reads take none.
             let found = self
                 .taxdb
-                .names(taxid, &mut messages)
+                .database()
+                .and_then(|taxdb| taxdb.names(taxid, &mut messages))
                 .map_err(|error| taxdb_error(error, self.program))?;
             // The scientific name reaches NCBI's stream as it is (raw bytes of `taxdb.btd`): the
             // XML stream writes or throws on them (`report::serial::xml`), JSON writes them.
@@ -11907,7 +11919,7 @@ pub(crate) fn request_tabular_names(
     };
     let names = crate::report::tabular::TabularNames::look_up(
         spec,
-        &run.taxdb(&search_path),
+        &run.request_taxdb(search_path),
         taxonomies,
         run.prefix(program).as_deref(),
     )

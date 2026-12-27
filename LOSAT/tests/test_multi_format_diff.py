@@ -298,9 +298,10 @@ class PostsTests(unittest.TestCase):
     HANDLER = b"Warning: [blastp] The parameter -line_length is not applicable for output formats > 4 .\n"
 
     @staticmethod
-    def web(diagnostics, posts, streams, refused=None, rc=0, reruns=None):
+    def web(diagnostics, posts, streams, refused=None, rc=0, reruns=None, first_alone=False):
         return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), b"e" if rc else diagnostics,
-                              diagnostics=diagnostics, posts=list(posts), reruns=dict(reruns or {}))
+                              diagnostics=diagnostics, posts=list(posts), reruns=dict(reruns or {}),
+                              first_alone=first_alone)
 
     @staticmethod
     def classes(call, alone, multi):
@@ -344,7 +345,7 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(self.classes(call, alone, multi), ["EQUAL", "EQUAL"])
         # The shared search's receiver is not the archive's then; it still tells that search's own lines.
         self.assertEqual(diff.later_added(1, call, web(b"x\n", multi.reruns)), b"w\np\ns\n")
-        # The run's own lines count on top of the search's also where it does not repeat those, as `Diagnostics::rerun`.
+        # The run's own lines count on top of the search's also where it does not repeat those, as `Diagnostics::alone`.
         self.assertEqual(diff.later_added(1, call, web(b"", {1: (b"s\np\n", b"s\np\n")})), b"s\np\n")
         self.assertEqual(diff.later_added(1, call, web(b"", {1: (b"s\n", b"")})), b"")
         handled = (call[0], W("11", False, self.HANDLER))
@@ -816,6 +817,7 @@ class PostsTests(unittest.TestCase):
                 for name, text in ((".rerun", b"s\\nq\\n"), (".rerun_posts", b"q\\n")):
                     with open(f"{out}.2{name}", "wb") as posts:
                         posts.write(text)
+                open(f"{out}.first_alone", "wb").close()
                 sys.stderr.write("s\\n")
                 """))
             fake.chmod(0o755)
@@ -827,7 +829,39 @@ class PostsTests(unittest.TestCase):
             got = diff.run_web_call(fake, case, "6", (W("6", True), W("0", False)), folder)
         self.assertEqual((got.rc, got.streams, got.refused), (0, [b"report 1", b"report 2"], [None, None]))
         self.assertEqual((got.diagnostics, got.posts), (b"s\n", [b"", b"q\n"]))
-        self.assertEqual(got.reruns, {1: (b"s\nq\n", b"q\n")})
+        self.assertEqual((got.reruns, got.first_alone), ({1: (b"s\nq\n", b"q\n")}, True))
+
+    def test_a_first_format_that_ended_in_its_run_alone_gives_the_call_that_runs_posts(self):
+        # The diagnostics are the first format's run alone's, whose reports' lines are taken off them; each later
+        # format that the search served has its whole standard error without its handler's lines.
+        call = (W("6", True), W("0", False), W("7", False, self.HANDLER))
+        alone = {"6": result(0, b"a", stderr=b"s\nq\n"), "0": result(0, b"b", stderr=b"s\nq\nr\n"),
+                 "7": result(0, b"c", stderr=self.HANDLER + b"s\nt\n")}
+        reruns = {0: (b"s\nq\n", b"q\n"), 1: (b"s\nq\nr\n", b"q\nr\n"), 2: (b"s\nt\n", b"t\n")}
+
+        def web(reruns, first_alone):
+            return self.web(b"s\nq\n", [b"x\n", b"q\nr\n", b"t\n"], [b"a", b"b", b"c"], reruns=reruns,
+                            first_alone=first_alone)
+
+        multi = web(reruns, True)
+        self.assertEqual(diff.shared_lines(call, multi), {b"s\n": 1})
+        self.assertEqual(diff.later_added(1, call, multi), b"r\n")
+        self.assertEqual(sorted(diff.post_lines(diff.later_added(2, call, multi))), [b"Warning: " + self.HANDLER[9:],
+                                                                                    b"t\n"])
+        self.assertEqual(self.classes(call[:2], alone, multi), ["EQUAL", "EQUAL"])
+        # A later format whose run alone wrote a line twice that the search wrote once.
+        twice = {**reruns, 1: (b"s\nq\nr\ns\n", b"q\nr\n")}
+        self.assertEqual(self.classes(call[:2], alone, web(twice, True)), ["EQUAL", "POSTS-DIFFER"])
+
+    def test_the_rest_of_the_diagnostics_goes_with_the_first_format_that_the_search_served(self):
+        # Format 0 refused, format 1 ended by its run alone, format 2 served: the diagnostics hold format 2's line.
+        call = (W("6", False), W("7", False), W("0", False))
+        alone = {"6": result(1, b"", stderr=b"s\nerror\n"), "7": result(0, b"b", stderr=b"s\nq\n"),
+                 "0": result(0, b"c", stderr=b"s\nr\n")}
+        multi = self.web(b"s\nr\n", [b"", b"", b"r\n"], [b"", b"b", b"c"], refused=[b"error\n", None, None],
+                         reruns={1: (b"s\nq\n", b"q\n")})
+        self.assertEqual(diff.first_served(multi), 2)
+        self.assertEqual(self.classes(call, alone, multi), ["BOTH-REFUSE", "EQUAL", "EQUAL"])
 
 
 class AdapterRuleTests(unittest.TestCase):
@@ -836,8 +870,8 @@ class AdapterRuleTests(unittest.TestCase):
     fails here until the copy follows it (the gate's rows would else be false or hide real ones without an error)."""
 
     ADAPTER = Path(__file__).resolve().parents[2] / "web" / "adapter" / "src" / "run.rs"
-    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold`, `warnings`, `shared`, `rerun`,
-    # `unwritten` and `added`, and of `Searched::copied`.
+    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold`, `warnings`, `shared`, `alone`,
+    # `unwritten` and `added`, and of `copied_lines`.
     AFTER = ["fn after(first: &'t [u8]) -> Self {", "let mut texts = Diagnostics {",
              "lines: LineCounts::new(),", "errors: Vec::new(),", "};", "texts.hold(first);", "texts",
              "}"]
@@ -854,11 +888,11 @@ class AdapterRuleTests(unittest.TestCase):
               "for line in written.flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n')) {",
               "if let Some(count) = shared.get_mut(line) {", "*count = count.saturating_sub(1);", "}", "}", "shared",
               "}"]
-    RERUN = ["fn rerun(", "&mut self,", "shared: &LineCounts<'t>,", "handler: &[u8],", "rerun: &'t Rerun,",
-             "sink: &mut CallerSink<'_>,", ") {", "let unwritten = Self::unwritten(shared, handler, rerun);",
-             "self.format(&unwritten, [&rerun.warnings, &[]], sink);", "}"]
-    UNWRITTEN = ["fn unwritten(shared: &LineCounts<'t>, handler: &[u8], rerun: &Rerun) -> LineCounts<'t> {",
-                 "let own = Diagnostics::shared(&rerun.warnings, handler, [rerun.later.as_slice()]);", "shared",
+    ALONE = ["fn alone(", "&mut self,", "shared: &LineCounts<'t>,", "handler: &[u8],", "alone: &'t AlonePosts,",
+             "sink: &mut CallerSink<'_>,", ") {", "let unwritten = Self::unwritten(shared, handler, alone);",
+             "self.format(&unwritten, [&alone.whole, &[]], sink);", "}"]
+    UNWRITTEN = ["fn unwritten(shared: &LineCounts<'t>, handler: &[u8], alone: &AlonePosts) -> LineCounts<'t> {",
+                 "let own = Diagnostics::shared(&alone.whole, handler, [alone.own.as_slice()]);", "shared",
                  ".iter()", ".map(|(&line, &count)| {", "(", "line,",
                  "count.saturating_sub(own.get(line).copied().unwrap_or(0)),", ")", "})", ".collect()", "}"]
     ADDED = ["fn added(&mut self, shared: &LineCounts<'t>, texts: [&'t [u8]; 2]) -> Vec<&'t [u8]> {",
@@ -868,9 +902,12 @@ class AdapterRuleTests(unittest.TestCase):
              "*copy += 1;", "if *copy > self.lines.get(line).copied().unwrap_or(0) {", "added.push(line);", "}", "}",
              "for (line, copies) in copies {", "let held = self.lines.entry(line).or_default();",
              "*held = (*held).max(copies);", "}", "added", "}"]
-    COPIED = ["fn copied<'s>(&'s self, group: &[Output]) -> impl Iterator<Item = &'s [u8]> {", "let first = group",
-              ".iter()", ".position(|output| !self.refused(output.stream))", ".unwrap_or(group.len());",
-              "self.later.iter().take(first + 1).map(Vec::as_slice)", "}"]
+    COPIED = ["fn copied_lines(later: &[LaterPosts], failed: impl Iterator<Item = bool>) -> Vec<u8> {",
+              "if let Some(LaterPosts {", "alone: Some(first), ..", "}) = later.first()", "{",
+              "return first.own.clone();", "}", "let lead = (later.iter().zip(failed))",
+              ".position(|(posts, failed)| !failed && posts.alone.is_none())", ".unwrap_or(later.len());",
+              "let copies = later.iter().take(lead + 1).map(|posts| &posts.own[..]);",
+              "copies.collect::<Vec<_>>().concat()", "}"]
     # The lines of `search_all` that `format_posts`, `compared_posts` and `failed_posts` follow, in their order: the
     # handler's warnings of each format; only the own search's error (or a fault) ends the run; a failed run's stream 3
     # (the own search's warnings); the held text; the other search's warnings; a failed search's handler warnings after
@@ -883,12 +920,11 @@ class AdapterRuleTests(unittest.TestCase):
                   "texts.warnings(warnings, diagnostics);", "Err(failed) => {",
                   "for handler in &handlers[position][1..] {", "texts.warnings(handler, diagnostics);",
                   "let place = texts.error(failed, diagnostics);",
-                  "let shared = Diagnostics::shared(", "warnings,", "&handlers[position][0],",
-                  "done.copied(&groups[position]),", "let handler = match index {", "0 => &[][..],",
-                  "_ => &handlers[position][index],",
-                  "match done.rerun.as_ref().filter(|rerun| rerun.position == index) {",
-                  "Some(rerun) => texts.rerun(&shared, handler, rerun, diagnostics),",
-                  "None => texts.format(&shared, [handler, &done.later[index]], diagnostics),",
+                  "Diagnostics::shared(warnings, &handlers[position][0], [done.copied.as_slice()]);",
+                  "let handler = match index {", "0 => &[][..],", "_ => &handlers[position][index],",
+                  "match &posts.alone {", "texts.alone(&shared, &handlers[position][index], alone, diagnostics);",
+                  "texts.warnings(handler, diagnostics);",
+                  "None => texts.format(&shared, [handler, &posts.own], diagnostics),",
                   "let place = texts.error(refused, diagnostics);"]
 
     @staticmethod
@@ -912,8 +948,8 @@ class AdapterRuleTests(unittest.TestCase):
         text = self.ADAPTER.read_text()
         for head, pinned in (("    fn after(", self.AFTER), ("    fn hold(", self.HOLD),
                              ("    fn warnings(", self.WARNINGS), ("    fn shared<", self.SHARED),
-                             ("    fn rerun(", self.RERUN), ("    fn unwritten(", self.UNWRITTEN),
-                             ("    fn added(", self.ADDED), ("    fn copied<", self.COPIED)):
+                             ("    fn alone(", self.ALONE), ("    fn unwritten(", self.UNWRITTEN),
+                             ("    fn added(", self.ADDED), ("fn copied_lines(", self.COPIED)):
             self.assertEqual(self.code_of(text, head), pinned,
                              f"{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "
                              "follow it, then this pin")

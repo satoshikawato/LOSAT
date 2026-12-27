@@ -693,10 +693,14 @@ pub(super) struct Called {
     pub(super) posts: Vec<u8>,
     pub(super) hit_lists: usize,
     pub(super) hit_records: Vec<PairwiseHit>,
+    /// The receivers of the first search's formats (none without `later`).
+    pub(super) received: Vec<crate::api::local_blast::LaterPosts>,
 }
 
 /// [`search_refusing_posts_with`], whose call gives the later formats' warnings to `later`
-/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) and its events to `observer`
+/// (`ReportOutputs::later_warnings`, as LOSAT Web's calls do: `LaterPosts::own`, and the whole
+/// standard error of a format whose text the call's diagnostics hold no line of,
+/// `LaterPosts::alone`) and its events to `observer`
 /// (`ReportOutputs::observer`) where they are given.
 pub(super) fn search_called(
     argv: &[&str],
@@ -879,6 +883,7 @@ fn search_grouped(
         posts: Vec::new(),
         hit_lists: 0,
         hit_records: Vec::new(),
+        received: Vec::new(),
     };
     for (ordinal, group) in groups.iter().enumerate() {
         let own: Vec<(&str, bool)> = group.iter().map(|&at| formats[at]).collect();
@@ -904,6 +909,7 @@ fn search_grouped(
                 called.posts = searched.posts;
                 called.hit_lists = searched.hit_lists;
                 called.hit_records = searched.hit_records;
+                called.received = searched.received;
             }
             false => called.posts.extend_from_slice(&searched.posts),
         }
@@ -964,6 +970,9 @@ fn search_group(
     .expect("records");
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut received = later
+        .as_ref()
+        .map(|later| vec![crate::api::local_blast::LaterPosts::default(); later.len()]);
     let mut diagnostics = Vec::new();
     // A later search's diagnostics, which repeat the first's, and its `-html` posts.
     let (mut repeated, mut later_posts) = (Vec::new(), Vec::new());
@@ -1001,7 +1010,7 @@ fn search_group(
             true => &mut repeated as &mut (dyn Write + Send),
             false => &mut diagnostics,
         },
-        later_warnings: later,
+        later_warnings: received.as_deref_mut(),
         hits: match hits {
             true => Some(&mut on_hits),
             false => None,
@@ -1036,6 +1045,13 @@ fn search_group(
         .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
         .collect();
     drop(outputs);
+    let received = received.unwrap_or_default();
+    for (later, posts) in later.into_iter().flatten().zip(&received) {
+        *later = match &posts.alone {
+            Some(alone) => alone.whole.clone(),
+            None => posts.own.clone(),
+        };
+    }
     Called {
         result: result.map_err(|error| error.to_string()),
         sinks,
@@ -1046,6 +1062,7 @@ fn search_group(
         },
         hit_lists,
         hit_records,
+        received,
     }
 }
 

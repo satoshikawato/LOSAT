@@ -2091,7 +2091,9 @@ impl ReportOutputs<'_> {
                         .filter_map(|(format, _)| std::str::from_utf8(format.outfmt).ok()),
                 )
                 .collect();
-            let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); places.len()];
+            // What the search gives the receivers: its formats' own lines (`LaterPosts::own`; the
+            // formats' runs alone come after the call's searches, `search_formats_alone`).
+            let mut warnings = vec![LaterPosts::default(); places.len()];
             let mut copied = Copied {
                 inner: &mut **diagnostics,
                 copy: &mut first_copy,
@@ -2150,9 +2152,9 @@ impl ReportOutputs<'_> {
                 formats[at].refusal = SpanCalls::given_back(calls.as_ref(), refusal);
             }
             if let Some(receivers) = later_warnings.as_deref_mut() {
-                for (&at, text) in places.iter().zip(warnings) {
+                for (&at, posts) in places.iter().zip(warnings) {
                     if let Some(receiver) = receivers.get_mut(at) {
-                        receiver.extend_from_slice(&text);
+                        receiver.own.extend_from_slice(&posts.own);
                     }
                 }
             }

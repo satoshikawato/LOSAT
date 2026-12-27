@@ -9,7 +9,7 @@
 use super::support::{fixture_sequence, TempFasta};
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
-    FormatOutput, FormatRefusal, OutputSink, ReportOutputs,
+    FormatOutput, FormatRefusal, LaterPosts, OutputSink, ReportOutputs,
 };
 use crate::api::Program;
 use crate::cli::{try_parse_from, Cli, Commands};
@@ -90,7 +90,7 @@ impl Search {
         .expect("inputs");
         let mut sinks = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();
-        let mut later = vec![Vec::new(); formats.len()];
+        let mut later = vec![LaterPosts::default(); formats.len()];
         let mut first = Some(first);
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
@@ -141,7 +141,7 @@ impl Search {
         let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
         Given {
             diagnostics: text(diagnostics),
-            later: later.into_iter().map(text).collect(),
+            later: later.into_iter().map(|posts| text(posts.own)).collect(),
             refused,
         }
     }

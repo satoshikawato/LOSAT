@@ -83,9 +83,10 @@ A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the forma
   (`search_all`): the formatting handler's warnings that web_calls gives for it (`WebFormat.handler`) and its receiver
   (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), counted as LOSAT Web counts them on top of the lines that the
   run of every format of the call writes (`added`, `shared_lines`; with the diagnostics alone held: stricter than
-  stream 3, which holds the earlier formats' lines too); for the archive that its run alone ended (`<out>.<n>.rerun`),
-  all that this run posted in place of its receiver, counted on top of the lines that it did not write itself
-  (`unwritten_lines`);
+  stream 3, which holds the earlier formats' lines too); for a format whose whole standard error the caller
+  has (`<out>.<n>.rerun`, `LaterPosts::alone`: its run alone ended it, or the call's first format's did), all of it in
+  place of its receiver, counted on top of the lines that it did not write itself (`unwritten_lines`), then the lines
+  of its handler's warnings that are not held yet;
 - a format refused in a call that completes: the same, of its run alone's posts before its error (LOSAT Web writes
   the refusal after them). A first format refused so (`[6,7]/own=5`) is compared by owner, not by place (`lead_posts`):
   its posts that the diagnostics hold, against the start of the diagnostics that is its own (`diagnostics_split`: as
@@ -552,11 +553,12 @@ class WebResult:
     """A call of LOSAT Web's form: its status, each format's report, each format's refusal (failing alone) or None,
     the call's error (`<out>.error`, else its standard error), whether it ended without a post, its standard error
     (the call's diagnostics: what it posts for its first format), each format's receiver (`<out>.<n>.posts`,
-    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics), by position what the run
-    alone of an archive that the call stopped posted, with that run's receiver (`<out>.<n>.rerun`, `.rerun_posts`),
-    and, for a failed call of the other search (`own_needed`), whether the argv's own format fails alone (an error, or
-    a timeout): LOSAT Web's run then does not complete and shows nothing of this call (set by the runner,
-    `run_web_case` and the matrix's `run_variant`)."""
+    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics), by position the whole
+    standard error of a format that the caller has in place of its receiver, with the lines of it that its reports
+    write (`LaterPosts::alone`: `<out>.<n>.rerun`, `.rerun_posts`), whether the call's diagnostics are its first
+    format's run alone's (`<out>.first_alone`), and, for a failed call of the other search (`own_needed`), whether the
+    argv's own format fails alone (an error, or a timeout): LOSAT Web's run then does not complete and shows nothing
+    of this call (set by the runner, `run_web_case` and the matrix's `run_variant`)."""
 
     rc: int
     streams: list[bytes]
@@ -567,6 +569,7 @@ class WebResult:
     diagnostics: bytes = b""
     posts: list[bytes] = field(default_factory=list)
     reruns: dict[int, tuple[bytes, bytes]] = field(default_factory=dict)
+    first_alone: bool = False
     own_fails: bool = False
 
 
@@ -660,7 +663,7 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
     return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
                      done.stderr if error is None else error, read(".silent") is not None,
                      diagnostics=done.stderr, posts=[read(f".{number}.posts") or b"" for number in numbers],
-                     reruns=reruns)
+                     reruns=reruns, first_alone=read(".first_alone") is not None)
 
 
 def same_error(alone: bytes, error: bytes) -> bool:
@@ -730,20 +733,24 @@ def receiver_of(position: int, multi: WebResult) -> bytes:
 def shared_lines(call: Call, multi: WebResult) -> collections.Counter:
     """The lines that the run of every format of a call that completes writes, with their copies
     (`Diagnostics::shared`): the call's diagnostics without its first format's formatting handler's warnings and
-    without what its reports wrote there, which the receivers of its formats up to the first written one hold a copy
-    of (`Searched::copied`)."""
+    without what its reports wrote there (`Searched::copied`, `copied_lines`): the reports' lines of the first
+    format's run alone where the diagnostics are that run's (`WebResult.first_alone`), else the receivers of its
+    formats up to the first one that the search served (`first_served`), which hold a copy of them."""
     shared = collections.Counter(post_lines(multi.diagnostics))
-    written = first_written(multi)
-    copied = range(len(call) if written is None else written + 1)
-    for text in (call[0].handler, *(receiver_of(position, multi) for position in copied)):
+    if multi.first_alone:
+        copied = [multi.reruns[0][1]]
+    else:
+        served = first_served(multi)
+        copied = [receiver_of(position, multi) for position in range(len(call) if served is None else served + 1)]
+    for text in (call[0].handler, *copied):
         shared -= collections.Counter(post_lines(text))
     return shared
 
 
 def unwritten_lines(position: int, call: Call, multi: WebResult) -> collections.Counter:
-    """The lines of `shared_lines` beyond those that the run alone of the archive at `position` wrote itself
-    (`Diagnostics::unwritten`): what it posted without the archive's formatting handler's warnings and without what its
-    reports wrote there, which its receiver holds a copy of."""
+    """The lines of `shared_lines` beyond those that the whole standard error of the format at `position`
+    (`WebResult.reruns`) holds itself (`Diagnostics::unwritten`): without the format's formatting handler's warnings
+    and without what its reports wrote there."""
     posted, receiver = multi.reruns[position]
     own = collections.Counter(post_lines(posted))
     for text in (call[position].handler, receiver):
@@ -752,8 +759,9 @@ def unwritten_lines(position: int, call: Call, multi: WebResult) -> collections.
 
 
 def first_added(call: Call, multi: WebResult) -> bytes:
-    """The lines that the receiver of the call's first format adds to the call's diagnostics."""
-    return added([receiver_of(0, multi)], multi.diagnostics, shared_lines(call, multi))
+    """The lines that the receiver of the call's first format adds to the call's diagnostics, which hold its formatting
+    handler's warnings (`later_added`)."""
+    return later_added(0, call, multi)
 
 
 def first_posts(call: Call, multi: WebResult) -> bytes:
@@ -778,13 +786,16 @@ def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> 
 
 
 def later_added(position: int, call: Call, multi: WebResult) -> bytes:
-    """What LOSAT Web adds to the call's diagnostics for its format at `position` after the first (`search_all`): the
-    formatting handler's warnings (`WebFormat.handler`), then its receiver, counted on top of the lines that the run
-    of every format writes (`added`, `shared_lines`); for an archive that its run alone ended, all that this run posted,
-    in its order, counted on top of the lines that it did not write itself (`Diagnostics::rerun`, `unwritten_lines`)."""
+    """What LOSAT Web adds to the call's diagnostics for its format at `position` (`search_all`): the formatting
+    handler's warnings (`WebFormat.handler`; the search writes its first format's), then its receiver, counted on top of
+    the lines that the run of every format writes (`added`, `shared_lines`); for a format whose whole standard error
+    the caller has (`WebResult.reruns`), all of it, in its order, counted on top of the lines that it did not write
+    itself (`Diagnostics::alone`, `unwritten_lines`), then the lines of its handler's warnings not held then."""
+    handler = call[position].handler if position else b""
     if position in multi.reruns:
-        return added([multi.reruns[position][0]], multi.diagnostics, unwritten_lines(position, call, multi))
-    return added([call[position].handler, receiver_of(position, multi)], multi.diagnostics, shared_lines(call, multi))
+        whole = added([multi.reruns[position][0]], multi.diagnostics, unwritten_lines(position, call, multi))
+        return whole + added([handler], multi.diagnostics + whole)
+    return added([handler, receiver_of(position, multi)], multi.diagnostics, shared_lines(call, multi))
 
 
 def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tuple[bytes, bytes]:
@@ -802,9 +813,11 @@ def refused_posts(position: int, call: Call, alone: dict[str, Result], multi: We
     return before_error(one.stderr, refusal)
 
 
-def first_written(multi: WebResult) -> int | None:
-    """The position of the first format that a call that completes writes (not refused in it), or None."""
-    return next((position for position, refusal in enumerate(multi.refused) if refusal is None), None)
+def first_served(multi: WebResult) -> int | None:
+    """The position of the first format that the search of a call that completes writes to its end (not refused in it,
+    and not ended by a run alone, `WebResult.reruns`): what its reports post is in the call's diagnostics; or None."""
+    return next((position for position, refusal in enumerate(multi.refused)
+                 if refusal is None and position not in multi.reruns), None)
 
 
 def unposted(text: bytes, posts: list[bytes]) -> bytes:
@@ -878,7 +891,7 @@ def lead_posts(call: Call, alone: dict[str, Result], lead: bytes, multi: WebResu
     head, rest = diagnostics_split(call, lead, multi)
     posts = (owned_posts(lead, b"", multi.diagnostics),
              head + first_added(call, multi))
-    if first_written(multi) is not None:
+    if first_served(multi) is not None:
         return posts
     laters = [later_held(position, call, alone, head, multi) for position in range(1, len(call))]
     return posts[0], posts[1] + unposted(rest, laters)
@@ -893,7 +906,7 @@ def later_held(position: int, call: Call, alone: dict[str, Result], head: bytes,
 
 
 def rest_posts(position: int, call: Call, lead: bytes, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
-    """The call's first written format at `position` (`first_written`) after a first format refused in the call with
+    """The call's first written format at `position` (`first_served`) after a first format refused in the call with
     its alone error, whose run alone posts `lead` before it (`refused_posts`; LOSAT Web's call of the other search,
     `[6,7]/own=5`), as (alone, call), by owner (`owned_posts`): the lines of its run alone's standard error `posted`
     that the diagnostics hold after the refused format's start (`diagnostics_split`), in their order, against that
@@ -972,7 +985,7 @@ def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: W
     if refused is None:
         if one.rc != 0:
             return None
-        if lead is not None and position == first_written(multi):
+        if lead is not None and position == first_served(multi):
             return rest_posts(position, call, lead, one.stderr, multi)
         return web_posts(position, call, one, multi)
     posted = refused_posts(position, call, alone, multi)
@@ -980,7 +993,7 @@ def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: W
         return None
     if position == 0:
         return lead_posts(call, alone, posted, multi)
-    if lead is not None and first_written(multi) is None:
+    if lead is not None and first_served(multi) is None:
         return refused_rest_posts(position, call, lead, posted, multi)
     return format_posts(position, call, posted, multi)
 

@@ -35,9 +35,12 @@
 //! `<out>.<n>`, which the caller drops. What the call posts for a format besides its standard
 //! error (the diagnostics, its first format's posts), the format's receiver
 //! (`ReportOutputs::later_warnings`, which LOSAT Web adds to stream 3 after the diagnostics), goes
-//! to `<out>.<n>.posts` where it is not empty. Where the archive's run alone wrote the rest of it
-//! (`rerun_archives`), all that this run posts goes to `<out>.<n>.rerun` and its receiver to
-//! `<out>.<n>.rerun_posts`, each also where it is empty. A failed call has its error also in
+//! to `<out>.<n>.posts` where it is not empty. Where the caller has the format's whole standard
+//! error in place of it (`LaterPosts::alone`: the format ended in its run alone, the archive's in
+//! `rerun_archives`, or the call's first format did), it goes to `<out>.<n>.rerun` and, of it, what
+//! its reports write to `<out>.<n>.rerun_posts`, each also where it is empty; `<out>.first_alone`
+//! says that the call's first format ended so in the call's searches, whose diagnostics are then
+//! that run's. A failed call has its error also in
 //! `<out>.error`, and `<out>.silent` where the run ended without a post
 //! (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
 //! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
@@ -594,6 +597,11 @@ fn web_call(
         .map(|format| format.refusal.take_refused())
         .collect();
     drop(outputs);
+    // The call's diagnostics are its first format's run alone's (the adapter's `copied_lines`,
+    // before the joined archive's run alone too).
+    if later.first().is_some_and(|posts| posts.alone.is_some()) {
+        write_file(&format!("{}.first_alone", call.path), b"")?;
+    }
     // The joined archive's end, as the adapter's `run::search` ends it (`joined_ends`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
     // alone (`rerun_archives`, of the argv parsed again, `reparsed`, made only where it stopped)

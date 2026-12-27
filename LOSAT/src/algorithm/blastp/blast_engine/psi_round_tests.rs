@@ -711,13 +711,13 @@ fn end_xml2_line_apart(
 // format 2's lines twice).
 #[test]
 fn the_first_lines_format_after_one_of_a_line_apart_writes_to_its_receiver_alone() {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, LaterPosts, OutputSink};
     use std::io::Write as _;
     // Whether the first line runs with format 1 on a line apart, whether the caller has
     // receivers; the diagnostics, format 2's receiver.
     let written = |apart: bool, receives: bool| {
         let mut diagnostics: Vec<u8> = Vec::new();
-        let mut later = vec![Vec::new(); 3];
+        let mut later = vec![LaterPosts::default(); 3];
         let failed = || FormatRefusal::Refused(anyhow::anyhow!("failed alone"));
         let refusals = match apart {
             true => [
@@ -768,9 +768,9 @@ fn the_first_lines_format_after_one_of_a_line_apart_writes_to_its_receiver_alone
         let messages = [&b"no\n"[..], b"no\n", b"pssm\n"].map(<[u8]>::to_vec);
         write_pssm_messages(&mut outputs, masked, true, &messages).unwrap();
         drop(outputs);
-        assert!(later[..2].iter().all(Vec::is_empty));
+        assert!(later[..2].iter().all(|posts| posts.own.is_empty()));
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
-        (text(diagnostics), text(later.remove(2)))
+        (text(diagnostics), text(later.remove(2).own))
     };
     let of = |posts: &str, own: &str| (posts.to_string(), own.to_string());
     let (all, own) = ("search\nreport\npssm\n", "report\npssm\n");

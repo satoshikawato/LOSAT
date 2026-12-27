@@ -104,8 +104,15 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   (`qn_gipairthird.fna`) `gipair`'s ids with 300 random letters, then `lcl|third` with `gipair`'s. Of random letters
   and types mixed as above: `typeshole` (`qp_typeshole.faa`) `lcl|o0` of `types`, `gb|KCW99999.1|KCNA`,
   `gb|KCW99999.1|`, `gi|5|gb|KCW99990.1|K1`, `lcl|f`, `gb|KCW99990.1|`, `gi|5|gb|KCW99990.1|` and the last record of
-  `typescut`; `typesone` (`qp_typesone.faa`, `stypesone.faa`) and `typesby` (`qp_typesby.faa`, `stypesby.faa`), a
+  `typescut`; `typesone` (`qp_typesone.faa`, `stypesone.faa`) and `typesby` (`qp_typesby.faa`, `stypesby.faa`) and
+  `typeslate` (`qp_typeslate.faa`, `stypeslate.faa`; `.fna` the same proteins back-translated), a
   query file and its `-subject` file each.
+- 2026-12-27, review RVPPOL, of the letters of `KCW91010.1`: `gititle` (`qp_gititle.faa`, `qn_gititle.fna`)
+  `giname`'s ids with two titles; `subsecond` (`qp_subsecond.faa`) `lcl|z0` of 40 random letters, then
+  `gb|KCW91010.1|KCNA` of the first 80 and `gb|KCW91010.1|` of all; `cutwith` (`qn_cutwith.fna`) four parts under
+  `gi|6|gb|KCX99999.1|`, `gb|KCX99999.1|KCNA`, `gi|6|gb|KCX99999.1|KCNB` and `gi|5|emb|KCX99998.1|`. Of random
+  letters: `gipairapart` (`qp_gipairapart.faa`, `sgipairapart.faa`), a query with `gipair`'s ids and a record of its
+  two ends about other letters.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

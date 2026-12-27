@@ -824,6 +824,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             headers: None,
             kept: None,
             query_bioseqs: None,
+            table: None,
         }
     }
     for value in [&mm2, &mm3] {
@@ -987,7 +988,7 @@ fn subject_scope_keeps_a_resolved_handle() {
     let mut held = subjects[1].ids();
     let (prf, ref9) = (held.next().unwrap(), held.next().unwrap());
     let one = |at| Ok(Some(Finds::One(at)));
-    let mut scope = SubjectScope::new(None, &subjects, &[gb, prf, ref9]);
+    let mut scope = SubjectScope::new(None, &subjects, &[gb, prf, ref9], Handles::default());
     let held = ScopeHeld {
         subjects: &subjects,
         queries: &[],
@@ -1303,11 +1304,13 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
     // a query past `asked` (8, a repeat of 5) keep their finds.
     let asked: Vec<QueryIds<'_>> = queries[..6].iter().map(|query| query.seq_ids()).collect();
     let mut scope = scope;
-    let bound = ScopeHandle::of(asked[5][0].unwrap()).unwrap();
-    let binds = QueryBinds {
-        bound: vec![(bound, 7)],
-        ..QueryBinds::default()
-    };
+    let bound = scope.table.entry(asked[5][0].unwrap()).handle.unwrap();
+    let mut binds = QueryBinds::default();
+    binds.bind(bound, BindAnswer::Bound(7));
+    // The first answer of a handle stays; an id without a number of its own has none.
+    binds.bind(bound, BindAnswer::Elsewhere);
+    assert_eq!(binds.answer(Some(bound)), Some(BindAnswer::Bound(7)));
+    assert!(binds.answer(Some(bound + 1)).is_none() && binds.answer(None).is_none());
     scope.bind_queries(binds, &asked);
     assert_eq!([4, 5, 8].map(|q| scope.shown_bioseq(q)), [4, 7, 5]);
     assert_eq!(scope.bioseq_found(5, 1), Some(5));

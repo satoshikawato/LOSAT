@@ -275,6 +275,13 @@ fn a_bound_own_query_asks_its_own_ids_and_a_joining_result_is_not_refused() {
     );
 }
 
+/// An object's table that holds `id`.
+fn table_of(id: &ParsedSeqId) -> Handles {
+    let mut table = Handles::default();
+    table.entry(id);
+    table
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 3280-3343
 /// Line RG-F3 item WKF-L3, WKFL3-17k6 (NCBI BLAST+ 2.17.0 rc 0, twice): a query data source of
@@ -467,8 +474,10 @@ fn a_weak_tie_of_a_later_object_is_bound_by_address_and_refused() {
     let (ids, mut kept) = (ScopeIds::default(), KeptAnswers::default());
     let refused = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
-        let binds = scope.binds(&[], &[], [id]);
-        assert!(binds.by_address == [(key.clone(), None)] && binds.conflicts.is_empty());
+        let table = table_of(id);
+        let binds = scope.binds(&table, &[], &[], [id]);
+        let answer = binds.answer(table.read(id).handle);
+        assert_eq!(answer, Some(BindAnswer::ByAddress(None)));
         scope.query_lookup(Some(id), None).shown().is_err()
     };
     assert!(refused(&kept));
@@ -517,9 +526,15 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
         let (ids, mut kept) = (ScopeIds::default(), KeptAnswers::default());
         let reads = |kept: &KeptAnswers| {
             let scope = QueryScope::new(Some(&sources), &ids, kept, true);
-            let binds = scope.binds(&entries, &[Some(0), Some(1)], [id]);
+            let positions = [Some(0), Some(1)];
+            // Every id that the binds read is in the table.
+            let mut table = table_of(id);
+            for held in own.iter().flat_map(|bioseq| bioseq.ids()) {
+                table.entry(held);
+            }
+            let binds = scope.binds(&table, &entries, &positions, [id]);
             let refused = scope.query_lookup(Some(id), None).shown().is_err();
-            (refused, binds.by_address)
+            (refused, binds.answer(table.read(id).handle))
         };
         let before = reads(&kept);
         let Some(SourceFinds::One(pick)) = sources.look_up(&OwnKeys::of(id), id) else {
@@ -529,7 +544,7 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
         assert_eq!(before, reads(&kept));
         (pick, before)
     };
-    let tie = |alike: Option<usize>| (alike.is_none(), vec![(key.clone(), alike)]);
+    let tie = |alike: Option<usize>| (alike.is_none(), Some(BindAnswer::ByAddress(alike)));
     let by_address = |alike| (QueryPick::ByAddress { alike }, tie(alike));
     // Other Seq-ids alone, in either order: the report shows the same.
     assert_eq!(pick_of([0, 1]), by_address(Some(0)));
@@ -539,7 +554,7 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
     assert_eq!(pick_of([0, 2]), by_address(None));
     assert_eq!(pick_of([1, 3]), by_address(None));
     // A descriptor that no report shows.
-    assert_eq!(pick_of([0, 4]), (QueryPick::One(0), (false, Vec::new())));
+    assert_eq!(pick_of([0, 4]), (QueryPick::One(0), (false, None)));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
@@ -647,17 +662,19 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
     let entries = [QueryEntry::new(query, true)];
     let binds = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
-        let binds = scope.binds(&entries, &[Some(0)], [id]);
-        let conflicts = (
-            scope.query_lookup(Some(id), None).conflicted,
-            binds.conflicts.len(),
-        );
-        (conflicts, binds.elsewhere.contains(&key))
+        let table = table_of(id);
+        let binds = scope.binds(&table, &entries, &[Some(0)], [id]);
+        let conflicted = scope.query_lookup(Some(id), None).conflicted;
+        (conflicted, binds.answer(table.read(id).handle))
     };
     let mut kept = KeptAnswers::default();
-    assert_eq!(binds(&kept), ((true, 1), false));
+    let conflict = BindAnswer::Conflict {
+        at: 0,
+        by_address: false,
+    };
+    assert_eq!(binds(&kept), (true, Some(conflict)));
     kept.keep(&key, &Ok(Some(Finds::One(0))));
-    assert_eq!(binds(&kept), ((false, 0), true));
+    assert_eq!(binds(&kept), (false, Some(BindAnswer::Elsewhere)));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1706

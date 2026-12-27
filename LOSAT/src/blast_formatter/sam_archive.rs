@@ -161,6 +161,7 @@ pub(super) fn print_object(
         headers: None,
         kept: None,
         query_bioseqs: None,
+        table: None,
     };
     let queries = object_queries(
         inputs,

@@ -71,9 +71,9 @@
 //! body as above (a flag-1 cell goes there before any write). An unmasked cell's address comes
 //! from 64-bit offsets: `lo` is q_min - (s_len - 1) - bias of the unit for its lowest query offset
 //! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
-//! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact integers is the cell the 32-bit wrapping
-//! gives, in [0, width); the table's address minus `lo` cells, plus q - s, is the cell's address
-//! (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap and the address wraps to the same
+//! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact
+//! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo` cells,
+//! plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap and the address wraps to the same
 //! place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
 //! order, so the same states and calls as above. On the workstation's Ice Lake cores the hit loop
 //! is issue-bound: the cell's address in 32 bits (two instructions more), the candidate compare
@@ -159,7 +159,8 @@ const X_HIT_STEP: usize = 2;
 /// SAFETY: `pairs` points to `n` entries, and with `PF` to `X_PREFETCH_AHEAD` initialized entries
 /// after them; every hit's cell is below `width`, the length of the table `diag_ptr` points into;
 /// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length plus
-/// the unit's bias (module doc: the pairs and `cells` both carry it) and every flag-0 cell holds a value the unit stored (module doc); with `XUnmasked`, every hit's
+/// the unit's bias (module doc: the pairs and `cells` both carry it) and every flag-0
+/// cell holds a value the unit stored or an earlier unit left (module doc); with `XUnmasked`, every hit's
 /// q - s - `cells.lowest_diagonal()` in exact integers is its cell (so it is for a unit's hits:
 /// module doc); `rare` writes only cells of the table, values the unit's per-hit body stores (the
 /// loop keeps no cell value across a call).

@@ -3481,8 +3481,8 @@ fn x_unit_batch<
         let diag_coord = cells.cell(query_offset, subject_offset);
         debug_assert!(diag_coord < width, "unit diagonal outside its table");
         // SAFETY: q_min <= query_offset <= q_max (the group's entries) and
-        // subject_offset - bias < s_len (`x_unit_lo`), so an unmasked diag_coord is below width = scratch.diag.len();
-        // a masked one is at most the mask, width - 1.
+        // subject_offset - bias < s_len (`x_unit_lo`), so an unmasked diag_coord is below width =
+        // scratch.diag.len(); a masked one is at most the mask, width - 1.
         let diag_entry = unsafe { &mut *diag_ptr.add(diag_coord) };
         probe.at(diag_coord, subject_offset.wrapping_sub(h.bias()));
         let outcome = x_hit::<S, P, _, SENT>(

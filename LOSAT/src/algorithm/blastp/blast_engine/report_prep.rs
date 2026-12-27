@@ -6337,7 +6337,8 @@ impl FormatReads {
         self.add_report_reads(lists, (parsed, found_before), call);
         let first_subject = delta_result.map_or(0, |result| result.first_subject);
         // The reads are numbered by value.
-        *self = std::mem::take(self).numbered_from(first_subject);
+        let reads = std::mem::take(self);
+        *self = reads.numbered_from(first_subject);
     }
 
     /// Each reads' `RecordReads::add_report_reads` of the kept readings (`keep_report_readings`),

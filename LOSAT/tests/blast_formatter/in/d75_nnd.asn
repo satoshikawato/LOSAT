@@ -77,7 +77,7 @@ Blast4-archive ::= {
           },
           {
             id str "bit_score",
-            value real { 370, 10, 0 }
+            value real { 37, 10, 1 }
           },
           {
             id str "num_ident",
@@ -130,7 +130,7 @@ Blast4-archive ::= {
           },
           {
             id str "bit_score",
-            value real { 360, 10, 0 }
+            value real { 36, 10, 1 }
           },
           {
             id str "num_ident",
@@ -183,7 +183,7 @@ Blast4-archive ::= {
           },
           {
             id str "bit_score",
-            value real { 350, 10, 0 }
+            value real { 35, 10, 1 }
           },
           {
             id str "num_ident",
@@ -236,7 +236,7 @@ Blast4-archive ::= {
           },
           {
             id str "bit_score",
-            value real { 340, 10, 0 }
+            value real { 34, 10, 1 }
           },
           {
             id str "num_ident",

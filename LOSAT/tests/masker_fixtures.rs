@@ -3277,6 +3277,56 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
     },
+    // A query location on `-subject` Bioseqs whose id names two unequal Bioseqs: LOSAT does not
+    // cover it and refuses it, as it did before this id was looked up among them.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h267_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h267_0_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h267_5_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h267_7",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_h082_17sr",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_s082_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location whose id names several -subject Bioseqs",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -3309,20 +3359,20 @@ static DEPARTED_ROWS: [DepartedRow; 3] = [
     DepartedRow {
         program: "blast_formatter",
         name: "d75_heap_6",
-        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
-                   of one id; Owner question Q-2182-HEAP, pending",
+        decision: "PD-LOSAT-NCBI-DEFECTS exception #2182: the first added of unequal -subject \
+                   copies of one id (Owner 2026-12-27)",
     },
     DepartedRow {
         program: "blast_formatter",
         name: "d75_heap_0",
-        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
-                   of one id; Owner question Q-2182-HEAP, pending",
+        decision: "PD-LOSAT-NCBI-DEFECTS exception #2182: the first added of unequal -subject \
+                   copies of one id (Owner 2026-12-27)",
     },
     DepartedRow {
         program: "blast_formatter",
         name: "d75_heap_11",
-        decision: "line WQA-AR item D75 (PR #2182): the first added of unequal -subject copies \
-                   of one id; Owner question Q-2182-HEAP, pending",
+        decision: "PD-LOSAT-NCBI-DEFECTS exception #2182: the first added of unequal -subject \
+                   copies of one id (Owner 2026-12-27)",
     },
 ];
 

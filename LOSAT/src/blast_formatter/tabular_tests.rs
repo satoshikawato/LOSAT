@@ -3109,7 +3109,7 @@ fn a_further_id_of_a_hit_is_asked_of_the_loaded_sequences() {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// Review 14 of PR #2182, H3 without a database: of the `-subject` Bioseqs found so far the
 /// highest version, of two copies of it the first added, and none that nothing found (rows
-/// `d75_abc_5_np`, `d75_two2_5_np`, `d75_bare_5_np`, `d75_qla_5_np`, `d75_qle_5_np`).
+/// `d75_abc_5_np`, `d75_two2_5_np`, `d75_bare_5_np`, `d75_qla_5_np`).
 #[test]
 fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
     let accession = |version: &str| format!("genbank {{ accession \"AB000013\"{version} }}");

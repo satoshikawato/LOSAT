@@ -643,11 +643,9 @@ pub enum FormatRefusal {
     /// (`psi_round::LineMask`), whose own line does: it writes nothing in that line's calls
     /// (`refused`), but its run has not stopped (`stopped`), so it keeps its place among the
     /// call's formats (`first_live`). The mask gives the format its own refusal back after the
-    /// line; a caller never sees it. `apart`: its own line is one apart and the running line is the
-    /// first, whose formats come after it (`ReportOutputs::lead_apart`); off in the calls of a line
-    /// apart, which write no diagnostics.
+    /// line; a caller never sees it.
     #[doc(hidden)]
-    OtherLine { apart: bool },
+    OtherLine,
 }
 
 /// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
@@ -685,12 +683,6 @@ impl std::error::Error for OrderedRefusal {
 }
 
 impl FormatRefusal {
-    /// Whether a line apart of a psiblast query's rounds writes the format, and the running line is
-    /// the first (`OtherLine`; `ReportOutputs::lead_apart`).
-    fn is_line_apart(&self) -> bool {
-        matches!(self, FormatRefusal::OtherLine { apart: true })
-    }
-
     /// `checked`, a check of the format's report before its rows or the result of (a query batch
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
     /// written, `Ok(false)` where it is not (the format fails alone, now or earlier: `Refused`
@@ -728,9 +720,7 @@ impl FormatRefusal {
         match (checked, &*self) {
             (
                 _,
-                FormatRefusal::Refused(_)
-                | FormatRefusal::Diverged(_)
-                | FormatRefusal::OtherLine { .. },
+                FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine,
             ) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall | FormatRefusal::FailsCallAlone(_)) => Err(error),
@@ -778,9 +768,7 @@ impl FormatRefusal {
     pub(crate) fn refused(&self) -> bool {
         matches!(
             self,
-            FormatRefusal::Refused(_)
-                | FormatRefusal::Diverged(_)
-                | FormatRefusal::OtherLine { .. }
+            FormatRefusal::Refused(_) | FormatRefusal::Diverged(_) | FormatRefusal::OtherLine
         )
     }
 
@@ -1034,11 +1022,49 @@ pub struct LaterPosts {
     /// (`later_receivers`), up to where the search stopped writing them: the caller counts it on
     /// top of the lines that the run of every format writes.
     pub own: Vec<u8>,
+    /// The parts of `own` that the call's diagnostics hold too, noted where the writer of both
+    /// wrote them (`copy`): in order, apart from each other. The other lines of `own` went here
+    /// alone. So the lines that the run of every format writes are the diagnostics without the
+    /// copies of every format (`copies`), also where one of them equals a line of `own`.
+    pub copied: Vec<std::ops::Range<usize>>,
     /// The format's whole standard error, which takes the place of `own` and of those lines, where
     /// the call's diagnostics do not hold them: the format ended in its run alone (`api::alone`: it
     /// diverged, or it is a joined archive that the search stopped), or the call's first format did,
     /// whose run alone writes the call's diagnostics (`ReportOutputs::search_formats_alone`).
     pub alone: Option<AlonePosts>,
+}
+
+impl LaterPosts {
+    /// The format's lines that the call's diagnostics hold (`copied`).
+    pub fn copies(&self) -> impl Iterator<Item = &[u8]> {
+        self.copied.iter().map(|part| &self.own[part.clone()])
+    }
+
+    /// Adds `written`, which the format's report also wrote to the call's diagnostics: the one
+    /// place that notes a copy (`copied`).
+    pub(crate) fn copy(&mut self, written: &[u8]) {
+        let start = self.own.len();
+        self.own.extend_from_slice(written);
+        self.note_copied(start..self.own.len());
+    }
+
+    /// Adds what `posts`, the receiver of the same format in a search of the call, holds of it.
+    pub(crate) fn append(&mut self, posts: &LaterPosts) {
+        let start = self.own.len();
+        self.own.extend_from_slice(&posts.own);
+        for part in &posts.copied {
+            self.note_copied(start + part.start..start + part.end);
+        }
+    }
+
+    /// Notes the part `part` at the end of `own` as copied, joined with one that it follows on.
+    fn note_copied(&mut self, part: std::ops::Range<usize>) {
+        match self.copied.last_mut() {
+            _ if part.is_empty() => {}
+            Some(last) if last.end == part.start => last.end = part.end,
+            _ => self.copied.push(part),
+        }
+    }
 }
 
 /// The whole standard error of a format's run (`LaterPosts::alone`).
@@ -1058,8 +1084,9 @@ pub struct AlonePosts {
 pub(crate) struct LaterReceivers<'s> {
     /// The receiver of the format that writes the search's warnings to the diagnostics (the
     /// call's first format, or the first written one where those before it failed alone): what
-    /// its reports write to the diagnostics is copied here (`ReportStderr::Copied`).
-    pub(crate) copy: Option<&'s mut Vec<u8>>,
+    /// its reports write to the diagnostics is copied here (`ReportStderr::Copied`), noted as a
+    /// copy (`LaterPosts::copy`).
+    pub(crate) copy: Option<&'s mut LaterPosts>,
     /// The receiver of a later format: its reports write their standard error here, not to the
     /// diagnostics (`ReportStderr::Own`): its writer's lines (the BLAST archive's posts of the
     /// bytes that its stream replaces, a Seq-annot's, the taxonomy lookups of a field list, the
@@ -1180,12 +1207,13 @@ pub(crate) enum LaterLines {
 pub(crate) enum ReportStderr<'s> {
     /// The diagnostics (no receiver: the command line, a caller without receivers).
     Diagnostics(&'s mut dyn Write),
-    /// The diagnostics, each byte written there also copied to the format's receiver, except
+    /// The diagnostics, each byte written there also copied to the format's receiver, which notes
+    /// it as a copy (`LaterPosts::copy`), except
     /// while `shared_posts` is on (the search's posts that the run of every format writes,
     /// `QueryWarnings::with_shared_posts`).
     Copied {
         diagnostics: &'s mut dyn Write,
-        receiver: &'s mut Vec<u8>,
+        receiver: &'s mut LaterPosts,
         shared_posts: Option<&'s std::cell::Cell<bool>>,
     },
     /// The format's receiver alone.
@@ -1213,7 +1241,7 @@ impl Write for ReportStderr<'_> {
             } => {
                 let written = diagnostics.write(buf)?;
                 if !shared_posts.is_some_and(std::cell::Cell::get) {
-                    receiver.extend_from_slice(&buf[..written]);
+                    receiver.copy(&buf[..written]);
                 }
                 Ok(written)
             }
@@ -1281,7 +1309,6 @@ pub(crate) fn later_receivers<'s>(
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
         return LaterReceivers::default();
     };
-    let place = &mut place.own;
     match (first, later_search) {
         (true, false) => LaterReceivers {
             copy: Some(place),
@@ -1289,12 +1316,12 @@ pub(crate) fn later_receivers<'s>(
         },
         (true, true) => LaterReceivers {
             query_warnings: report_format().is_none_or(ReportFormat::writes_query_warnings),
-            later_search_first: Some(place),
+            later_search_first: Some(&mut place.own),
             ..LaterReceivers::default()
         },
         (false, _) => LaterReceivers {
             query_warnings: report_format().is_none_or(ReportFormat::writes_query_warnings),
-            own: Some(place),
+            own: Some(&mut place.own),
             ..LaterReceivers::default()
         },
     }
@@ -1691,9 +1718,9 @@ pub struct ReportOutputs<'a> {
     /// run reads the subjects as the first format's does). A format whose report stops (it failed
     /// alone, `FormatRefusal`) has given what it wrote until then, one refused before its report
     /// nothing. The first format (the first written one where those before it failed alone)
-    /// writes these lines to the diagnostics and a copy of them to its receiver; a later format
-    /// writes them to its receiver alone. So the diagnostics without the first format's receiver
-    /// are the lines that the run of every format writes (the readers' warnings, the strategy's
+    /// writes these lines to the diagnostics and a copy of them to its receiver, which notes them
+    /// as such (`LaterPosts::copied`); a later format writes them to its receiver alone. So the
+    /// diagnostics without the copies (`LaterPosts::copies` of every format) are the lines that the run of every format writes (the readers' warnings, the strategy's
     /// posts, the search's posts), and the command line's text of a later format is those lines
     /// and its receiver (`LaterPosts::own`; `LaterPosts::alone` where a run alone made its report):
     /// the caller counts each line of a later format's receiver on top of them
@@ -1707,9 +1734,7 @@ pub struct ReportOutputs<'a> {
     /// (`search_spans_apart`), every format is a later format of the call: the formats after its
     /// first as above, and its first writes the search's posts to the diagnostics, which repeat
     /// the earlier search's, and every other line of its reports to its receiver alone
-    /// (`later_receivers`). So does the first format of a call of the first line of a psiblast
-    /// query's rounds where a line apart writes the first format that has not failed
-    /// (`lead_apart`).
+    /// (`later_receivers`).
     pub later_warnings: Option<&'a mut [LaterPosts]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the
@@ -1836,24 +1861,9 @@ impl<'a> ReportOutputs<'a> {
     /// format is an earlier search's, so every format here is a later format of the call, which
     /// writes the queries' warnings to its receiver (`later_warnings`) or nowhere, as the
     /// command line's run of a format after the first does, and none to the diagnostics, which
-    /// repeat the earlier search's. So is a call of the first line of a psiblast query's rounds
-    /// whose first written format a line apart writes (`lead_apart`).
+    /// repeat the earlier search's.
     pub(crate) fn later_search(&self) -> bool {
-        self.html_posts.is_some() || self.lead_apart()
-    }
-
-    /// Whether the caller has receivers and the first format that has not failed alone is written
-    /// by a line apart of a psiblast query's rounds (`FormatRefusal::OtherLine`: those before it
-    /// failed in a later round of the first line): the first line's formats then come after it,
-    /// and their own lines go to their receivers alone, as a later format's, since the caller
-    /// takes the copies of the diagnostics from the receivers up to that format's (LOSAT Web's
-    /// `Searched::copied`).
-    fn lead_apart(&self) -> bool {
-        self.later_warnings.is_some()
-            && (self.formats.iter())
-                .map(|format| &format.refusal)
-                .find(|refusal| !refusal.refused() || refusal.is_line_apart())
-                .is_some_and(FormatRefusal::is_line_apart)
+        self.html_posts.is_some()
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first

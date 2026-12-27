@@ -842,6 +842,8 @@ struct SharedEnd {
 struct AloneRun {
     result: anyhow::Result<()>,
     posts: AlonePosts,
+    /// The parts of `posts.own` that the run's diagnostics hold (`LaterPosts::copied`).
+    copied: Vec<std::ops::Range<usize>>,
     unlike: bool,
 }
 
@@ -1304,15 +1306,9 @@ impl<'a> ReportOutputs<'a> {
             refused[place] = std::mem::replace(&mut alone.result, Ok(())).err();
             posts[place] = Some(alone);
         }
-        // The first format that the shared search wrote to its end (`ReportOutputs::lead`).
-        let lead = shared.iter().position(|state| match state {
-            Shared::Written(_) => true,
-            Shared::Kept(refusal) => !refusal.refused(),
-            Shared::Diverged(_) => false,
-        });
         self.take_shared(shared, call);
         self.refuse_alone(refused)?;
-        self.alone_posts(posts, held, lead)
+        self.alone_posts(posts, held)
     }
 
     /// By the place of each format, its place in the order in which the call's shared search took
@@ -1410,17 +1406,18 @@ impl<'a> ReportOutputs<'a> {
 
     /// The posts of step 3 of `search_formats_alone`: the call's diagnostics (`call_posts`) and
     /// the formats' receivers, of the runs alone `posts` (by place) and the shared search's posts
-    /// `held`, whose first written format at its end is `lead`.
+    /// `held`.
     ///
     /// A format that ended in its run alone has that run's standard error as its text
     /// (`LaterPosts::alone`). Where the call's first format did, the diagnostics are its run's, and
     /// the lines that the shared search wrote for every format's run are in nothing that the caller
-    /// has: each format that the shared search served gets them with its own lines so too.
+    /// has: each format that the shared search served gets them with its own lines so too. The
+    /// diagnostics then hold none of the copies that the shared search noted, but those of the first
+    /// format's run (`LaterPosts::copied`).
     fn alone_posts(
         &mut self,
         posts: Vec<Option<AloneRun>>,
         held: SharedPosts,
-        lead: Option<usize>,
     ) -> anyhow::Result<()> {
         let first = posts.first().and_then(Option::as_ref);
         self.call_posts(first, &held)?;
@@ -1434,14 +1431,22 @@ impl<'a> ReportOutputs<'a> {
                 &held.held.bytes,
             ]
             .concat();
-            let copies = receivers.iter().take(lead.map_or(usize::MAX, |at| at + 1));
-            common_lines(&written, copies.map(|receiver| receiver.own.as_slice()))
+            common_lines(&written, receivers.iter().flat_map(LaterPosts::copies))
         } else {
             Vec::new()
         };
-        for (receiver, alone) in receivers.iter_mut().zip(posts) {
+        for (place, (receiver, alone)) in receivers.iter_mut().zip(posts).enumerate() {
+            if first_alone {
+                receiver.copied.clear();
+            }
             match alone {
-                Some(alone) => receiver.alone = Some(alone.posts),
+                Some(alone) => {
+                    if place == 0 {
+                        receiver.own.clone_from(&alone.posts.own);
+                        receiver.copied = alone.copied;
+                    }
+                    receiver.alone = Some(alone.posts);
+                }
                 None if first_alone => {
                     receiver.alone = Some(AlonePosts {
                         whole: [common.as_slice(), &receiver.own].concat(),
@@ -1566,7 +1571,7 @@ impl<'a> ReportOutputs<'a> {
             Some(posts) if !later_posts.is_empty() => posts.write_all(&later_posts),
             _ => Ok(()),
         };
-        let [LaterPosts { own, .. }] = receiver;
+        let [LaterPosts { own, copied, .. }] = receiver;
         let mut whole = match first_posts {
             Some(first) => first.whole.unwrap_or_default(),
             None => alone_posts.bytes,
@@ -1578,6 +1583,7 @@ impl<'a> ReportOutputs<'a> {
         AloneRun {
             result: result.and(posted.map_err(anyhow::Error::from)),
             posts: AlonePosts { whole, own },
+            copied,
             unlike,
         }
     }
@@ -1649,7 +1655,9 @@ fn error_address(error: &(dyn std::error::Error + 'static)) -> usize {
 
 /// The lines of `written`, what the shared search of a call wrote for its diagnostics, that the run
 /// of every format writes: without those that its formats' reports wrote there, which their
-/// receivers hold a copy of (`copies`), each line as many times as `written` holds it beyond them.
+/// receivers noted (`copies`, `LaterPosts::copies`), each line as many times as `written` holds it
+/// beyond them. A line of a report that went to its receiver alone is not among them, so a common
+/// line that equals it stays.
 fn common_lines<'c>(written: &'c [u8], copies: impl Iterator<Item = &'c [u8]>) -> Vec<u8> {
     let mut own: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();
     for line in copies.flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\n')) {
@@ -2154,7 +2162,7 @@ impl ReportOutputs<'_> {
             if let Some(receivers) = later_warnings.as_deref_mut() {
                 for (&at, posts) in places.iter().zip(warnings) {
                     if let Some(receiver) = receivers.get_mut(at) {
-                        receiver.own.extend_from_slice(&posts.own);
+                        receiver.append(&posts);
                     }
                 }
             }

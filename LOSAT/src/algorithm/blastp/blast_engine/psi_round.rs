@@ -3470,9 +3470,7 @@ impl<'o> LineMask<'o> {
             .iter()
             .filter_map(|&format| {
                 let refusal = &mut outputs.formats[format].refusal;
-                // The first line's calls know a format that a line apart writes from one that
-                // failed (`ReportOutputs::lead_apart`); a line apart writes no diagnostics.
-                let other = FormatRefusal::OtherLine { apart: !apart };
+                let other = FormatRefusal::OtherLine;
                 (!refusal.refused()).then(|| (format, std::mem::replace(refusal, other)))
             })
             .collect();
@@ -3524,8 +3522,7 @@ impl<'o> LineMask<'o> {
 /// lines): lines of the runs that make that PSSM, so each format of the line that has not failed
 /// gives its own to its receiver (`ReportOutputs::later_warnings`), and on the first line
 /// (`first_line`) the first of them also writes its own to the diagnostics, whose copy its
-/// receiver holds (`local_blast::LaterReceivers::copy`); not where the caller has receivers and a
-/// line apart writes the call's first written format (`ReportOutputs::lead_apart`).
+/// receiver holds (`local_blast::LaterPosts::copy`).
 fn write_pssm_messages(
     outputs: &mut ReportOutputs<'_>,
     masked: &[usize],
@@ -3535,18 +3532,21 @@ fn write_pssm_messages(
     if outputs.formats.is_empty() && first_line {
         return outputs.diagnostics.write_all(&messages[0]);
     }
-    let lead_apart = (outputs.lead()).is_some_and(|lead| masked.contains(&lead));
-    let mut writes = first_line && !(lead_apart && outputs.later_warnings.is_some());
+    let mut writes = first_line;
     for (index, format) in outputs.formats.iter().enumerate() {
         if masked.contains(&index) || format.refusal.refused() {
             continue;
         }
-        if std::mem::take(&mut writes) {
+        let written = std::mem::take(&mut writes);
+        if written {
             outputs.diagnostics.write_all(&messages[index])?;
         }
         let receivers = outputs.later_warnings.as_deref_mut();
         if let Some(receiver) = receivers.and_then(|receivers| receivers.get_mut(index)) {
-            receiver.own.extend_from_slice(&messages[index]);
+            match written {
+                true => receiver.copy(&messages[index]),
+                false => receiver.own.extend_from_slice(&messages[index]),
+            }
         }
     }
     Ok(())

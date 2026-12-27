@@ -1079,33 +1079,41 @@ impl ReportedPrefetch {
 
     /// Where the caller has receivers, puts into `files` the messages of the first format that
     /// has not failed alone, which writes the diagnostics and whose receiver copies them
-    /// (`add_pssm_messages`): the files' own are the lead walk's of the time they were made
-    /// (`make_pssms`), whose formats a later check can have refused.
-    pub(super) fn lead_pssm_messages(&self, outputs: &ReportOutputs<'_>, files: &mut PssmFiles) {
-        if outputs.later_warnings.is_none() {
-            return;
-        }
-        if let Some(lead) = outputs.lead() {
-            files.set_read_messages(self.messages_of(self.answers.answer_of(lead)).to_vec());
-        }
+    /// (`add_pssm_messages`, which takes that format from here): the files' own are the lead
+    /// walk's of the time they were made (`make_pssms`), whose formats a later check can have
+    /// refused.
+    pub(super) fn lead_pssm_messages(
+        &self,
+        outputs: &ReportOutputs<'_>,
+        files: &mut PssmFiles,
+    ) -> Option<usize> {
+        outputs.later_warnings.as_ref()?;
+        let lead = outputs.lead()?;
+        files.set_read_messages(self.messages_of(self.answers.answer_of(lead)).to_vec());
+        Some(lead)
     }
 
     /// Adds to the caller's receiver of each format of the call that has not failed alone what
     /// NCBI writes while its run makes `-out_pssm`'s PSSMs (`pssm_messages` of its answer), once,
-    /// after the call's reports. The first such format's also go to the diagnostics
-    /// (`lead_pssm_messages`, `PssmFiles::take_read_warnings`), and its receiver holds them as a
-    /// copy (`local_blast::LaterReceivers::copy`). Those of a round's next PSSM go with the round
+    /// after the call's reports. Those of the format `lead` are the ones that the diagnostics hold
+    /// (`lead_pssm_messages`, `PssmFiles::take_read_warnings`), and its receiver notes them as a
+    /// copy (`local_blast::LaterPosts::copy`), also where its report has stopped since: the
+    /// diagnostics have them whole. Those of a round's next PSSM go with the round
     /// (`psi_round::write_pssm_messages`).
-    pub(super) fn add_pssm_messages(&self, outputs: &mut ReportOutputs<'_>) {
+    pub(super) fn add_pssm_messages(&self, outputs: &mut ReportOutputs<'_>, lead: Option<usize>) {
         let Some(receivers) = outputs.later_warnings.as_deref_mut() else {
             return;
         };
         for (index, (format, receiver)) in outputs.formats.iter().zip(receivers).enumerate() {
-            if format.refusal.refused() {
+            let written = lead == Some(index);
+            if format.refusal.refused() && !written {
                 continue;
             }
             for (_, messages) in self.messages_of(self.answers.answer_of(index)) {
-                receiver.own.extend_from_slice(&messages.bytes());
+                match written {
+                    true => receiver.copy(&messages.bytes()),
+                    false => receiver.own.extend_from_slice(&messages.bytes()),
+                }
             }
         }
     }

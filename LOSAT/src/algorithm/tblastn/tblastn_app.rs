@@ -3077,13 +3077,12 @@ fn search(
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
         // The query records that NCBI's scope holds for the batch of the searched queries `span`,
-        // which its titles (`CallReads::titles`) and its prefetch (`shared::PrefetchQueries`, made
-        // only where the batch stops) ask: the PSSM's query of `-in_pssm`
-        // (`PsiSearch::query_scope`), else the input records that NCBI's reader added for the batch
-        // (`RangedBatch::input`: the records that `-query_loc` drops included, numbered in the run,
-        // `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
-        // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches
-        // before.
+        // asked by its titles (`CallReads::titles`) and, where it stops, by its prefetch
+        // (`shared::PrefetchQueries`): the PSSM's query of `-in_pssm` (`PsiSearch::query_scope`),
+        // else the input records that NCBI's reader added for the batch (`RangedBatch::input`: those
+        // that `-query_loc` drops too, numbered in the run, `FastaRecord::local_id`), and in outfmt 5
+        // those of the batches before, whose scope the formatter keeps (`ResetScopeHistory`, cited at
+        // `shared::stop_lookup_unsure`).
         let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
@@ -3229,10 +3228,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => {
-                    let scope = || batch_scope(&range);
-                    reads.titles(&mut batch_results, &range, &mut titles, &scope)
-                }
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles, &batch_scope),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));

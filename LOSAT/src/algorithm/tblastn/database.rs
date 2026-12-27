@@ -804,14 +804,14 @@ impl<'a> CallReads<'a> {
     /// after a report whose load ends the run, so LOSAT's refusals of the batch's reads, or of the
     /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
     /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
-    /// database. `batch_scope`: the batch's queries, which NCBI's scope finds before it loads a
-    /// subject with their id.
+    /// database. `batch_scope`: the queries of a batch (`range`), which NCBI's scope finds before it
+    /// loads a subject with their id.
     pub(super) fn titles(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
-        batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> Option<anyhow::Error> {
         let database = self.database?;
         let fetched = self
@@ -862,7 +862,7 @@ impl<'a> CallReads<'a> {
                 let loaded = |subject: &&ParsedSubject| {
                     reads_other()
                         && !scope
-                            .get_or_init(batch_scope)
+                            .get_or_init(|| batch_scope(range))
                             .surely_finds(subject.reported_keys())
                 };
                 let (posts, loads) = match shared::batch_title_posts_before_loads(

@@ -1536,14 +1536,18 @@ fn the_family_firsts_of_shared_ids_are_those_of_the_rows() {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     });
     for form in 0..3usize.pow(5) {
-        let shared: Vec<&ParsedSeqId> = (0..5)
-            .map(|row| &noted[form / 3usize.pow(row) % 3])
+        let shared: Vec<(Option<u32>, &ParsedSeqId)> = (0..5)
+            .map(|row| form / 3usize.pow(row) % 3)
+            .map(|at| (Some(at as u32), &noted[at]))
             .collect();
-        let copies: Vec<ParsedSeqId> = shared.iter().map(|&id| id.clone()).collect();
-        let read: Vec<&ParsedSeqId> = copies.iter().collect();
+        let copies: Vec<ParsedSeqId> = shared.iter().map(|&(_, id)| id.clone()).collect();
+        let read = copies.iter().map(|id| (None, id));
+        let ids = |firsts: Vec<(Option<u32>, &ParsedSeqId)>| -> Vec<ParsedSeqId> {
+            firsts.into_iter().map(|(_, id)| id.clone()).collect()
+        };
         assert_eq!(
-            family_firsts(&shared, true),
-            family_firsts(&read, false),
+            ids(family_firsts(shared.iter().copied())),
+            ids(family_firsts(read)),
             "form {form}"
         );
     }

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::align_rows::{AlignRows, NumberedRows};
+use super::align_rows::{AlignRows, Asked, NumberedRows};
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::structured::same_report;
@@ -3399,6 +3399,19 @@ impl Hasher for IdMatch<'_> {
     }
 }
 
+/// Whether the bytes `key` are those that [`IdBytes`] writes of `id`. Never inlined: in the probe
+/// loop of [`KeyArena::find`] the compiler makes the lengths of every alternative of a Seq-id
+/// before the first probe.
+#[inline(never)]
+fn is_id(key: &[u8], id: &ParsedSeqId) -> bool {
+    let mut held = IdMatch {
+        rest: key,
+        same: true,
+    };
+    id.hash(&mut held);
+    held.same && held.rest.is_empty()
+}
+
 /// The Seq-ids and handles of one archive object, each made once (line RG-F3 item WKF-L3,
 /// PERF-P2): every distinct Seq-id that the object's lookups or adds ask, with its own keys and
 /// the number of its handle ([`IdEntry`]), so that no later lookup makes them again, and the
@@ -3434,14 +3447,7 @@ impl Handles {
     fn find(&self, id: &ParsedSeqId) -> std::result::Result<u32, u64> {
         let mut hasher = FxHasher::default();
         id.hash(&mut hasher);
-        self.ids.find(hasher.finish(), |key| {
-            let mut held = IdMatch {
-                rest: key,
-                same: true,
-            };
-            id.hash(&mut held);
-            held.same && held.rest.is_empty()
-        })
+        self.ids.find(hasher.finish(), |key| is_id(key, id))
     }
 
     /// The number of `id`'s entry ([`Self::at`]), made and kept at its first ask, with whether
@@ -3524,15 +3530,6 @@ impl Handles {
     fn number_of_key(&mut self, key: &ScopeHandle) -> u32 {
         self.by_key.bytes.extend_from_slice(&key.0);
         self.by_key.number_written()
-    }
-
-    /// The [`ScopeHandle`] bytes of the handle of `id`: those kept, else made now; `None` for an
-    /// id without one.
-    pub(super) fn key_of(&self, id: &ParsedSeqId) -> Option<Cow<'_, [u8]>> {
-        match self.kept(id) {
-            Some(entry) => entry.handle.map(|at| Cow::Borrowed(self.handle_key(at))),
-            None => ScopeHandle::of(id).map(|key| Cow::Owned(key.0)),
-        }
     }
 
     /// The [`ScopeHandle`] bytes of the handle `handle`.
@@ -7996,14 +7993,14 @@ impl SubjectScope {
         };
         if let Some(firsts) = plan.prefetch.and_then(PrefetchRead::firsts) {
             if let Some(handles) = &mut self.handles {
-                handles.add_ids(firsts.iter().copied());
+                handles.add_ids(firsts.iter().map(|&(_, id)| id));
             }
             // The object's Seq-ids: its subjects' families and its result sets' queries (in the
             // table already where its rows are numbered).
             if plan.numbered.is_none() {
                 self.ids.reserve(firsts.len() + plan.sets.len());
             }
-            for &id in firsts {
+            for &(_, id) in firsts {
                 // `GetBlobs` asks the data sources by priority: the query data source's ids are
                 // not asked of the `-subject` Bioseqs' (and their handles are bound).
                 let entry = self.ids.entry(id);
@@ -8629,7 +8626,7 @@ struct PrefetchIds<'a> {
     /// The subject id of each Seq-align, in order.
     ids: Vec<&'a ParsedSeqId>,
     /// The family firsts among them, in order ([`family_firsts`]).
-    firsts: Vec<&'a ParsedSeqId>,
+    firsts: Vec<Asked<'a>>,
     /// Whether equal ids are one reference (of an object that numbers its rows), so that a
     /// question of a Seq-id is asked once by its address.
     shared: bool,
@@ -8650,10 +8647,14 @@ impl<'a> PrefetchRead<'a> {
             let ids = prefetch_reads(sets, alignments, rows, format);
             let shared = rows.is_some();
             PrefetchRead(ids.map(|ids| {
-                ids.map(|ids| PrefetchIds {
-                    firsts: family_firsts(&ids, shared),
-                    ids,
-                    shared,
+                ids.map(|ids| {
+                    let number = |at| rows.and_then(|rows| rows.prefetch_number(at));
+                    let asked = (ids.iter().enumerate()).map(|(at, &id)| (number(at), id));
+                    PrefetchIds {
+                        firsts: family_firsts(asked),
+                        ids,
+                        shared,
+                    }
                 })
             }))
         })
@@ -8661,7 +8662,7 @@ impl<'a> PrefetchRead<'a> {
 
     /// The Seq-ids whose handles the prefetch makes, in order ([`family_firsts`]); `None` where
     /// the read ended.
-    pub(super) fn firsts(&self) -> Option<&[&'a ParsedSeqId]> {
+    pub(super) fn firsts(&self) -> Option<&[Asked<'a>]> {
         let read = self.0.as_ref().ok()?.as_ref()?;
         Some(&read.firsts)
     }
@@ -8672,14 +8673,12 @@ impl<'a> PrefetchRead<'a> {
 /// each family that `CSeq_id::CompareOrdered` takes as one ([`ordered_key`]), the key of
 /// `s_ExtractSeqidsAndRanges`'s map, from which alone it makes its handles. A later id of a
 /// family gets its handle at its own lookup (line RG-F3 item WKF-L3, design check C1: cell `Qn`,
-/// NCBI BLAST+ 2.17.0 rc 0, twice). Where equal ids are one reference (`shared`), the family of
-/// each is made once.
-fn family_firsts<'i>(ids: &[&'i ParsedSeqId], shared: bool) -> Vec<&'i ParsedSeqId> {
+/// NCBI BLAST+ 2.17.0 rc 0, twice). Of ids with numbers, the family of each number is made once.
+fn family_firsts<'i>(ids: impl Iterator<Item = Asked<'i>>) -> Vec<Asked<'i>> {
     let mut families = FxHashSet::default();
-    let mut seen: FxHashSet<*const ParsedSeqId> = FxHashSet::default();
-    (ids.iter().copied())
-        .filter(|&id| !shared || seen.insert(std::ptr::from_ref(id)))
-        .filter(|id| families.insert(ordered_key(id)))
+    let mut seen: FxHashSet<u32> = FxHashSet::default();
+    ids.filter(|(number, _)| number.is_none_or(|number| seen.insert(number)))
+        .filter(|(_, id)| families.insert(ordered_key(id)))
         .collect()
 }
 
@@ -9363,7 +9362,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     else {
         return Ok(PrefetchRun::THREW);
     };
-    scope.note_handles(firsts.iter().copied());
+    scope.note_handles(firsts.iter().map(|&(_, id)| id));
     // Without a database, `GetBioseqHandles` asks NCBI's servers for a first id that no Bioseq
     // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
     // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
@@ -9373,7 +9372,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     // between the two changes the scope.
     let mut unheld: FxHashMap<*const ParsedSeqId, bool> = FxHashMap::default();
     if inputs.database.is_none()
-        && firsts.iter().any(|&id| {
+        && firsts.iter().any(|&(_, id)| {
             !asks_no_server(id)
                 && scope.holds_none(id, None, formats).is_ok_and(|none| {
                     unheld.insert(std::ptr::from_ref(id), none);
@@ -9384,7 +9383,7 @@ pub(super) fn prefetch_object<'db, 'r>(
         return Err(refused_in(formats, PREFETCH_ELSEWHERE));
     }
     let unhandled: FxHashSet<ParsedSeqId> = if scope.keeps_handles() {
-        let firsts: FxHashSet<&ParsedSeqId> = firsts.iter().copied().collect();
+        let firsts: FxHashSet<&ParsedSeqId> = firsts.iter().map(|&(_, id)| id).collect();
         (ids.iter().copied())
             .filter(|id| !firsts.contains(id))
             .cloned()

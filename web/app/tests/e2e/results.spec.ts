@@ -32,6 +32,7 @@ import { repeats } from './support/synthetic';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 import { axeViolations } from './support/axe';
+import { fakeEngineOnly } from './support/fake-engine';
 
 type ProgramId = 'blastn' | 'blastp' | 'blastx' | 'tblastn' | 'tblastx';
 type Unit = 'nt' | 'aa';
@@ -2107,8 +2108,7 @@ test('a Range that could not be read is read again each time it comes back into 
 // watch of the made text) while it is out of view, is read once as it comes back while the reads fail: its read on
 // its return is the one that its leave asked for. It was read twice: the leave was still told after the first read had
 // failed, and that read the section again at once.
-test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the engine build makes no text from this run's archive (no outfmt0-partial notice)");
+test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', fakeEngineOnly("the engine build makes no text from this run's archive (no outfmt0-partial notice)"), async ({ page }) => {
   // The reads of the made text (the run's third subject's) are held from the start: it is made when the test says so.
   await page.evaluate(() => {
     const w = window as unknown as { __madeHeld?: (() => void)[] | null };
@@ -3725,8 +3725,7 @@ test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every 
   }
 });
 
-test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", fakeEngineOnly(`the FakeEngine writes them for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
   // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
   // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
@@ -3772,8 +3771,7 @@ test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, a
   }
 });
 
-test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', fakeEngineOnly("the FakeEngine's HSPs run over the first half of their subject"), async ({ page }) => {
   // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
   // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
   // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
@@ -3851,8 +3849,7 @@ const cutInBoth = async (page: Page) => [
   ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
 ];
 
-test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
   // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
   // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
@@ -3863,8 +3860,7 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
   // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
   // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
@@ -3879,8 +3875,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", fakeEngineOnly('the FakeEngine writes the values "0" and "FAKE", narrower than their headers'), async ({ page }) => {
   // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
   // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
   // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
@@ -3929,8 +3924,7 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
 });
 
 for (const width of [390, 1280]) {
-  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
-    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
     // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
     // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
     // measured: they have no widths of their own, or those of the run before. They are measured
@@ -4641,8 +4635,7 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
 // 2026-12-09): before it is made the Outputs say that Download makes it; Download shows its progress, which Cancel ends
 // with nothing to tell; a second Download of a made format saves it at once. SAM's tags go in the order they were ticked.
 // The made bytes are made-formats.spec.ts's (engine build); here the FakeEngine's tool run waits on the page's timers.
-test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await page.clock.install();
   await openSearch(page);
   // Run 1 writes -outfmt 5 as its own value (stored, served as written); run 2 is a default run, whose archive the

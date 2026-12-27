@@ -99,6 +99,16 @@ export default tseslint.config(
           ],
         },
       ],
+      // web.yml runs on the FakeEngine build only the tests tagged for it: a test that skips itself where the build has
+      // the engine, without the tag, would run nowhere in CI.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:matches(Identifier[name='BUILD_HAS_ENGINE'], BinaryExpression[operator='!=='][left.name='ENGINE'], LogicalExpression:has(> Identifier[name='BUILD_HAS_ENGINE']), LogicalExpression:has(> BinaryExpression[operator='!=='][left.name='ENGINE']))",
+          message: 'Tag the test with fakeEngineOnly(reason) (tests/e2e/support/fake-engine.ts): CI runs no other test on the FakeEngine build.',
+        },
+      ],
     },
   },
 );

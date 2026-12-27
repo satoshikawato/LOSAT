@@ -4246,9 +4246,11 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
 /// holds the `Hit`'s Seq-align id (`CaughtLoad::MainServed`: `pdbdualmh`'s third record beside
 /// `pdbdualdomok`'s `pdb|1AB1|A`), which NCBI BLAST+ 2.17.0 shows once a main report has loaded it
 /// (`q_domh_dn.faa`: the row `qdn pdb|1AB1|A 220 main holder`, `240 dom ok` for `qdn` alone);
-/// written without that sequence, or in a format that shows nothing of a domain `Hit`'s load. The ids of the sequence that `-db` loads for the `Hit`
-/// (`kb12i/pv6d`'s `gb|DDD00001.1| ^A pdb|1ABC|` for `kb12i/pv4`'s `pdb|1ABC|`) join a later `-db`
-/// ask of one of them, where the run shows what such an ask gives.
+/// written without that sequence, in a format that shows nothing of a domain `Hit`'s load, or where
+/// the other sequence has no other id (`pdbdualnorm`'s second record), so that each load of its id
+/// gives the first one (the row `qdn pdb|1AB1|A 240 dom ok`). The ids of the sequence that `-db`
+/// loads for the `Hit` (`kb12i/pv6d`'s `gb|DDD00001.1| ^A pdb|1ABC|` for `kb12i/pv4`'s
+/// `pdb|1ABC|`) join a later `-db` ask of one of them, where the run shows what such an ask gives.
 #[test]
 fn a_domain_section_hit_that_the_main_database_serves_counts_its_other_holders() {
     use crate::blastinput::app::Program;
@@ -4301,10 +4303,13 @@ fn a_domain_section_hit_that_the_main_database_serves_counts_its_other_holders()
     let domain = open_db(&["pdbchain/pdbdualdomn"]);
     let served = open_db(&["pdbchain/pdbdualdomok"]);
     let two_holders = open_db(&["pdbchain/pdbdualdomok", "pdbchain/pdbdualmh"]);
+    let one_id = open_db(&["pdbchain/pdbdualdomok", "pdbchain/pdbdualnorm"]);
     let (blank, loaded) = (open_db(&["kb12i/pv4"]), open_db(&["kb12i/pv6d"]));
     for outfmt in ["15", "5", "0", "6 qseqid sseqid slen", "8"] {
         let shows = outfmt != "8";
-        assert_eq!(section((&domain, &served), 1, outfmt).unwrap().0, 1);
+        for main in [&served, &one_id] {
+            assert_eq!(section((&domain, main), 1, outfmt).unwrap().0, 1);
+        }
         match section((&domain, &two_holders), 1, outfmt) {
             Ok((shown, _)) => assert!(!shows && shown == 1, "{outfmt}"),
             Err(error) => {

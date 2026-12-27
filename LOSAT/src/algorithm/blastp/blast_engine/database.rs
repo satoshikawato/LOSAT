@@ -2797,7 +2797,8 @@ enum CaughtLoad {
     DomainAlone,
     /// Another sequence of `-db` alone: no failed load, but a domain section's subject that `-db`'s
     /// loader serves by its lookup, in whose place NCBI shows such a sequence once a main report's
-    /// load, which the section's walk does not know, has registered the id for it.
+    /// load by another of its ids, which the section's walk does not know, has registered the id
+    /// for it (`LoaderLoads::ServedOfRun`).
     MainServed,
 }
 
@@ -4505,15 +4506,14 @@ impl ListedTitles<'_> {
     /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as a load of its
     /// Seq-align id `id` that gives no sequence, or (`MainServed`) as one that gives the sequence of
     /// `-db`'s lookup (`domain_shown`, `section_shown`; `load`, which one: `CaughtLoad`), where
-    /// another sequence of the domain database `domain` or of `-db` (`main`) holds the id: each load registers every id of its sequence for the whole run, which the
-    /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
-    /// it. Only the holders that the run's reads of the subject's id can meet count (`reads`:
-    /// `LoaderAnswers::holder_reads`; `None`: none). Which sequences NCBI has
-    /// loaded by the `Hit` depends
-    /// on the order of the reports, the prefetch and the PSSMs' reads, so that the holder alone
-    /// decides (`ScopeDatabase::serves_loading`). Without a refusal no
-    /// load of the run gives a sequence for the id later either, so a later `-db` subject of the id
-    /// is its own walk's.
+    /// another sequence of the domain database `domain` or of `-db` (`main`) holds the id: each load
+    /// registers every id of its sequence for the whole run, which the loader answers before its
+    /// lookup, so that NCBI writes that sequence once the run has loaded it. Only the holders that
+    /// the run's reads of the subject's id can meet count (`reads`: `LoaderAnswers::holder_reads`;
+    /// `None`: none). Which sequences NCBI has loaded by the `Hit` depends on the order of the
+    /// reports, the prefetch and the PSSMs' reads, so that the holder alone decides
+    /// (`ScopeDatabase::serves_loading`). Without a refusal no load of the run gives another
+    /// sequence for the id later either, so a later `-db` subject of the id is its own walk's.
     fn refuse_held_catch(
         &self,
         reads: Option<LoaderLoads>,
@@ -4527,7 +4527,7 @@ impl ListedTitles<'_> {
         let loads = match (reads, load) {
             (None, _) => return Ok(()),
             // The sequence that `-db`'s lookup gives is the one shown: no other holder.
-            (Some(LoaderLoads::AnyOfRun), CaughtLoad::MainServed) => LoaderLoads::OtherBatches,
+            (Some(LoaderLoads::AnyOfRun), CaughtLoad::MainServed) => LoaderLoads::ServedOfRun,
             (Some(loads), _) => loads,
         };
         let of_domain = (

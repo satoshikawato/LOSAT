@@ -4303,3 +4303,13 @@ proteins of other letters, `gb|AAA00001.1|`, `gb|AAA00001.2|` and the unversione
 
     for d in g h i j k; do makeblastdb -in ../db_search/sh1_ids/$d.faa -dbtype prot -parse_seqids -title $d \
         -out ../db_search/sh1_ids/$d; done
+
+`l` holds one protein `gb|AAA00030.1| subject`, `m` one protein `gb|AAA00031.1|gb|AAA00030.1| holder` and `n` one
+protein `ref|NP_100031.1|gb|AAA00030.1| holder`, of other letters than `l`'s (`makeblastdb` refuses one id in two
+records of one database, so they are separate databases, searched as `-db "l m"` or `-db "l n"`). `q4.faa` holds one
+query that hits the holder and then one that hits `l`'s protein; with `BATCH_SIZE=1` they are two query batches. Rows
+`db.sh1ids.blastp.twogb.b1` (NCBI stops in the second batch with `oid headers do not contain target gi/seq_id`, LOSAT
+refuses) and `db.sh1ids.blastp.refgb.b1` (NCBI writes the holder for the second query) of
+`tests/db_search_manifest/blastp.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
+
+    for d in l m n; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done

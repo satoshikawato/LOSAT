@@ -1528,6 +1528,71 @@ fn two_subjects_of_one_id_give_the_first_added() {
     assert_eq!(tie().or_else(SubjectMiss::taken), one(0));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+/// Review 9 H-1 of line RG-F3 item WKF-L3 (cell `own_l`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 6
+/// and 15): the only `-subject` Bioseq with the own key of a Seq-id may hold another handle of
+/// that key (`gb|A|NAMEY` for `gb|A|`). It is then one of the handles that the Seq-id matches
+/// weakly, of which a version is better than none; a general tag below 0 matches no other form.
+#[test]
+fn the_only_holder_of_a_subject_ids_key_is_not_taken_before_a_better_match() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::model::Dbtag;
+    use crate::seqid::parse::seq_id_from_text;
+    let seqs = [
+        "genbank { name \"NAMEY\", accession \"AB000021\" }",
+        "genbank { accession \"AB000021\", version 1 }",
+        "general { db \"XDB\", tag id -5 }",
+    ]
+    .map(|id| {
+        format!(
+            "seq {{ id {{ {id} }}, descr {{ title \"s\" }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        )
+    });
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let item = |n: usize| {
+        let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+        Bioseq::of(item.choice().1)
+    };
+    let ranks = HandleRanks::default();
+    let finds = |subjects: &[usize], id: &ParsedSeqId| {
+        let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
+        subject_finds(
+            &scope_index(&bioseqs, OwnKeys::of),
+            None,
+            (&bioseqs, TiedSubjects::FirstAdded),
+            &OwnKeys::of(id),
+            id,
+            NameBlockers::Unknown,
+            || &ranks,
+        )
+    };
+    let one = |at| Ok(Some(Finds::One(at)));
+    let id =
+        |text: &str| seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).unwrap();
+    let bare = id("gb|AB000021|");
+    assert_eq!(finds(&[0, 1], &bare), one(1));
+    assert_eq!(finds(&[1, 0], &bare), one(0));
+    // No better match; the Bioseq that holds the id's own handle.
+    assert_eq!(finds(&[0], &bare), one(0));
+    assert_eq!(finds(&[0, 1], &id("gb|AB000021|NAMEY")), one(0));
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    assert_eq!(finds(&[0, 2], &general(ObjectId::Id(-5))), one(1));
+    let text = general(ObjectId::Str(b"-5".to_vec()));
+    assert_eq!(finds(&[0, 2], &text), Ok(None));
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
 /// Decision D110-2 of line RG-F3 item WKF-L3: of `-subject` Bioseqs that are not equal and hold a
 /// Seq-id, object 1's scope finds the first added; that of an object 2..N, whose order is that of

@@ -80,8 +80,9 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, found_by_name_alone, loaded_find, weak_match_choice_in, AddedHandles,
-    HandleRanks, LoadedFind, NameBlockers, OwnKeys, PICKED_BY_ADDRESS, UNSURE_FIND,
+    asks_name_blockers, found_by_handle_alone, found_by_name_alone, loaded_find,
+    weak_match_choice_in, AddedHandles, HandleRanks, LoadedFind, NameBlockers, OwnKeys,
+    PICKED_BY_ADDRESS, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -996,10 +997,14 @@ fn repeated_bioseq(
 /// of `index`, their `scope_index`, each key looked up once), in a lookup whose handles' unpacked
 /// accessions are `blockers` (`ScopeBioseqs::with_blockers`: they hold those of every `-subject`
 /// Bioseq's ids, which the scope holds from the start, `start_handles`): a Bioseq that holds `id`
-/// itself; else those that `id` matches weakly by an id that the exact rule of the pair takes
-/// (`relation::loaded_find`), and of several the one that the scope takes among the handles
-/// found (`relation::weak_match_choice`: an accession without a version finds its highest
-/// version, as the archive lists it, line DBID item s7wk-a11), a handle's Bioseq being the first
+/// itself (its handle, `ScopeIndex::finds_own_key`: the only Bioseq with the own key of `id` may
+/// hold another handle of that key, `gb|A|NAMEY` for `gb|A|`, and is then one of the walk, where
+/// `gb|A.1|` is better; cells `own_l` and `own_q` of line RG-F3 item WKF-L3 review 9 H-1, NCBI
+/// BLAST+ 2.17.0 rc 0); none where NCBI finds `id` by its handle alone and only another handle of
+/// its key is held (`found_by_handle_alone`: a patent's other number); else those that `id` matches
+/// weakly by an id that the exact rule of the pair takes (`relation::loaded_find`), and of several
+/// the one that the scope takes among the handles found (`relation::weak_match_choice`: an accession
+/// without a version finds its highest version, as the archive lists it, line DBID item s7wk-a11), a handle's Bioseq being the first
 /// added of its holders, of which equal copies are one (`scope_index`); several where that choice
 /// is not sure. A `pir` or `prf` accession alone
 /// that packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
@@ -1038,9 +1043,10 @@ fn subject_finds<'h>(
     ranks: impl FnOnce() -> &'h HandleRanks,
 ) -> std::result::Result<Option<Finds>, SubjectMiss> {
     let skipped = |at: usize| among.is_some_and(|among| !among[at]);
-    let found = match index.finds_itself(own) {
+    let holds = |at: usize| subjects[at].ids().any(|held| held == id);
+    let found = match index.finds_own_key(own, id, blockers, holds) {
         Some(Finds::Several) => {
-            // The keys of several hold the id.
+            // The own key holds several, or one that need not hold the id's own handle.
             let handle = handle_key(id);
             let holds_handle =
                 |at: usize| subjects[at].ids().any(|held| handle_key(held) == handle);
@@ -1048,6 +1054,7 @@ fn subject_finds<'h>(
             match holders.next() {
                 // The first added that holds its own handle.
                 Some(first) => return first_added(subjects, first, holders, tied),
+                None if found_by_handle_alone(id) => return Ok(None),
                 // The keys of other handles alone (another name or release): the walk of those.
                 None => Some(Finds::Several),
             }

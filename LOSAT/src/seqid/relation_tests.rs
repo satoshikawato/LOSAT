@@ -394,6 +394,60 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
 }
 
+// Review 9 H-1 of line RG-F3 item WKF-L3 (cells `own_l` and `own_q`, NCBI BLAST+ 2.17.0 rc 0 at
+// `-outfmt` 0, 6 and 15: `gb|A.1|`, not `gb|A|NAMEY`, for `gb|A|`): the only Bioseq with the own key
+// of an id is the answer where it holds the id, or where nothing else can be; else the ids of the
+// Bioseqs decide (`ScopeIndex::finds_own_key`).
+#[test]
+fn finds_own_key_takes_the_only_holder_of_a_key_where_no_other_can_be_the_answer() {
+    let finds = |added: &[ParsedSeqId], sought: &ParsedSeqId| {
+        let mut index = ScopeIndex::default();
+        for (item, each) in added.iter().enumerate() {
+            index.add(item, each);
+        }
+        index.finds_own_key(
+            &OwnKeys::of(sought),
+            sought,
+            NameBlockers::Unknown,
+            |item| added[item] == *sought,
+        )
+    };
+    let subjects = ["gb|AB000021|NAMEY", "gb|AB000021.1|"].map(id);
+    assert_eq!(finds(&subjects, &id("gb|AB000021|")), Some(Finds::Several));
+    // It holds the id itself, or no other Bioseq matches the id.
+    assert_eq!(
+        finds(&subjects, &id("gb|AB000021|NAMEY")),
+        Some(Finds::One(0))
+    );
+    assert_eq!(
+        finds(&subjects[..1], &id("gb|AB000021|")),
+        Some(Finds::One(0))
+    );
+    // Several Bioseqs hold the key; none does (weak matches are `found_weakly`'s).
+    let twice = ["gb|AB000021.1|", "gb|AB000021.1|"].map(id);
+    assert_eq!(finds(&twice, &id("gb|AB000021.1|")), Some(Finds::Several));
+    assert_eq!(finds(&twice, &id("gb|AB000021|")), None);
+    // The two forms of a tag: linked, or (a general tag below 0) each found by its handle alone.
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    let text = |digits: &str| ObjectId::Str(digits.as_bytes().to_vec());
+    let (five, below) = (general(ObjectId::Id(5)), general(ObjectId::Id(-5)));
+    assert_eq!(
+        finds(std::slice::from_ref(&five), &general(text("5"))),
+        Some(Finds::One(0))
+    );
+    let below = std::slice::from_ref(&below);
+    assert_eq!(finds(below, &general(text("-5"))), Some(Finds::Several));
+    assert_eq!(finds(below, &below[0]), Some(Finds::One(0)));
+    assert!(found_by_handle_alone(&below[0]));
+    assert!(!found_by_handle_alone(&five));
+    assert!(!found_by_handle_alone(&subjects[0]));
+}
+
 // Review rv_b57 LOW-2 of line RG-KB item b5-2 (2026-12-09): a `pir` or `prf` accession alone that
 // packs finds an id of that name alone only where the name's tree holds no unpacked accession of
 // its prefix, which the search programs' lookups do not know (`NameBlockers::Unknown`). Such a

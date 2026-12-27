@@ -2310,10 +2310,11 @@ impl ApplicationStart {
 
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a
     /// load, `Ok(Some(2))` when the program's `.ini` (or the file of `-conffile`) threw (the
-    /// application then exits with that status, having posted the report and then the replay),
-    /// `Ok(Some(255))` when the file of `-conffile` is not a file (NCBI's post, then its abort),
-    /// `Err` with LOSAT's refusal. The replay goes to `target`, except in the programs whose
-    /// application holds a `CBlastAppDiagHandler` (`replays_to_stderr`).
+    /// application then exits with that status, having posted the report and then, in the
+    /// programs of `replays_collected`, the replay), `Ok(Some(255))` when the file of `-conffile`
+    /// is not a file (NCBI's post, then its abort), `Err` with LOSAT's refusal. The replay goes to
+    /// `target`, except in the programs whose application holds a `CBlastAppDiagHandler`
+    /// (`replays_to_stderr`).
     pub fn write_config_load(
         &self,
         target: &mut DiagTarget,

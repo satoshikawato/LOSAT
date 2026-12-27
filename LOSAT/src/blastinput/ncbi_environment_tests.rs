@@ -1807,16 +1807,12 @@ fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
 // reads `-rpsdb` or a database: the start below is what NCBI's deltablast has there.
 #[test]
 fn the_start_writes_where_ncbi_writes() {
-    let (a, p) = ("A\n", "P\n");
+    let a = "A\n";
     let s = |text: &str| text.to_string();
     let loaded = start_with(ConfigLoad::Loaded(s(a)));
     assert_eq!(writes_of(&loaded, "stderr"), (s(a), s(""), None));
     assert_eq!(writes_of(&loaded, "file"), (s(""), s(a), None));
     assert_eq!(writes_of(&loaded, "nowhere"), (s(""), s(""), None));
-    let failed = start_with(ConfigLoad::Failed(s(p).into_bytes()));
-    assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
-    assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
-    assert_eq!(writes_of(&failed, "nowhere"), (s(""), s(""), Some(2)));
     // The programs with a `CBlastAppDiagHandler`: a loaded configuration's messages to the
     // target.
     for program in [
@@ -1856,10 +1852,11 @@ enum FailedLoad {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1544-1547 (cited at
 // `replays_collected`)
 // NCBI BLAST+ 2.17.0, the official release and the conda build, a malformed `-conffile`
-// (2026-12-25, item WQA-LOG-ENVREPLAY): every program of the command line writes the report on
-// stderr and in the file of `-logfile` as its row says; frozen in the fixtures `conf_malformed`
-// of dustmasker, segmasker, convert2blastmask, blast_formatter and blastdbcheck (blastdbcheck's
-// `conf_malformed_log` too) and rpsbproc's `e1c_ini_bad`, `e1c_conf_bad` and `e1c_conf_bad_log`.
+// (2026-12-25, item WQA-LOG-ENVREPLAY): every program but rpsbproc, which they do not hold,
+// writes the report on stderr and in the file of `-logfile` as its row says; frozen in the
+// fixtures `conf_malformed` of dustmasker, segmasker, convert2blastmask, blast_formatter and
+// blastdbcheck (blastdbcheck's `conf_malformed_log` too). rpsbproc (0.5.1, the 2025-05-13
+// package): its `e1c_ini_bad`, `e1c_conf_bad` and `e1c_conf_bad_log`.
 // cleanup-blastdb-volumes.py is NCBI's Python script and has no application start
 // (`main_entry`).
 #[test]

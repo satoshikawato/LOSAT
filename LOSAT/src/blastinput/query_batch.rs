@@ -2563,8 +2563,8 @@ pub(crate) struct QueryScopes {
     doubled: Option<crate::seqid::ParsedSeqId>,
     handles_read: bool,
     /// The queries of the run's scope (by their number in it) that a later one repeats by the own
-    /// keys of its ids alone, which by them is that query (`refuse_unfollowed_record`); not one that
-    /// a later query repeats by its handles too.
+    /// keys of its ids, which by them is that query, whether by its handles too
+    /// (`refuse_unfollowed_record`).
     key_repeated: rustc_hash::FxHashSet<usize>,
     /// The `-subject` records that the reports have shown (`refuse_unfollowed_record`), for the
     /// later batches (`note_key_repeats`).
@@ -2613,7 +2613,8 @@ pub(crate) struct RepeatQuery {
 #[derive(Debug, Default)]
 struct RecordsShownAs {
     queries: rustc_hash::FxHashSet<usize>,
-    /// Whether one of them was shown where the own keys of the ids alone find several queries.
+    /// Whether one of them was shown where the own keys of the ids alone find several queries, or as
+    /// a query that another one repeats by them.
     several: bool,
     /// The records (by subject index) shown as a query that NCBI's scope finds, or a like query, by
     /// its allocator (`QueryScopes::record_shown_like`).
@@ -3754,7 +3755,7 @@ impl QueryScopes {
     /// LOSAT's refusal of a `-subject` record that a report shows, where the run has Seq-ids that
     /// LOSAT does not follow (`refuse_unfollowed_ids`) and what the record's lookup finds in the
     /// run's scope (`found`) is several queries by the own keys of the ids, or one that a query of
-    /// any batch repeats by them (`key_repeated`): the handles alone tell them apart. A run whose
+    /// any batch repeats by them (`key_repeated`), whole or for its handles alone to tell. A run whose
     /// repeat or whose second type comes with a batch still to be read is refused where the scope
     /// takes that batch (`note_key_repeats`).
     pub(crate) fn refuse_unfollowed_record(
@@ -3791,16 +3792,16 @@ impl QueryScopes {
         shown.like.insert(record);
     }
 
-    /// Notes the queries that the batch `counted` repeats by the own keys of its ids alone
-    /// (`key_repeated`). Whether a report has shown a `-subject` record that only the handles tell
-    /// from another query's, one of these or one of the batches before (`records_shown_as`).
+    /// Notes the queries that the batch `counted` repeats by the own keys of its ids
+    /// (`key_repeated`). Whether a report has shown a `-subject` record as one of these or one of the
+    /// batches before, or where those keys find several queries (`records_shown_as`).
     fn note_key_repeats(&mut self, counted: &CountedBatch) -> bool {
         let shown = self.records_shown_as.get_mut();
         let shown = shown.unwrap_or_else(std::sync::PoisonError::into_inner);
         for (_, read) in &counted.reads {
-            if let Some(Meets::Repeat {
+            if let Meets::Repeat {
                 first: Some((first, _)),
-            }) = read.by_key
+            } = read.by_key.unwrap_or(read.meets)
             {
                 shown.several |= shown.queries.contains(&first);
                 self.key_repeated.insert(first);

@@ -115,7 +115,8 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   two ends about other letters.
 - 2026-12-27, a random run: `typesloop` (`qp_typesloop.faa`), the letters of `KCW91010.1` under `ref|KCW91010.1|` and
   `emb|KCW91010.1|`, then 110 random letters under `gi|77|gb|KCW91010.1|`.
-- 2026-12-27, review RVPPON: `typesafter` (`qn_typesafter.fna`, `stypesafter.fna`) of random letters and types mixed;
+- 2026-12-27, review RVPPON: of random letters and types mixed `typesafter` (`qn_typesafter.fna`, `stypesafter.fna`)
+  and `typesrep` (`qp_typesrep.faa`, `stypesrep.faa`; `.fna` the same proteins back-translated);
   `gipairafter` (`qp_gipairafter.faa`) `lcl|third` with `gipairapart`'s letters, then `gipairapart`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 

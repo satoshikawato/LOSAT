@@ -4796,21 +4796,24 @@ impl ListedTitles<'_> {
     }
 
     /// LOSAT's refusal of a reported subject whose load reads another sequence with a title that
-    /// posts (`shared::check_loaded_title`), as the walk `loads` answers it, of each query whose
-    /// subjects the run loads (`loads_subjects`: its batch's prefetch, a report or a PSSM).
+    /// posts (`shared::check_loaded_title`), as the walk `loads` answers it, of each query for
+    /// which the run loads the subject (`loads_subject`, by query and rank: its batch's prefetch, a
+    /// report or its PSSM).
     pub(super) fn check_loaded_titles(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         loads: &HitLoads,
-        loads_subjects: &dyn Fn(usize) -> bool,
+        loads_subject: &dyn Fn(usize, usize) -> bool,
     ) -> Result<()> {
         let db = database.seqdb();
         if !db.replaced_titles() || !db.other_given() {
             return Ok(());
         }
         let seen = self.seen();
-        for (query, rank) in report_pairs(hit_lists).filter(|&(query, _)| loads_subjects(query)) {
+        for (query, rank) in
+            report_pairs(hit_lists).filter(|&(query, rank)| loads_subject(query, rank))
+        {
             if let Some(subject) = self.parsed.get(rank).and_then(Option::as_deref) {
                 let finds = seen.hides_ordinal([query], self.listed.ordinals[rank]);
                 shared::check_loaded_title(db, subject, loads.load(rank), finds, self.program)?;
@@ -4957,7 +4960,8 @@ impl ListedTitles<'_> {
     /// for the loads that LOSAT does not model (`shared::narrow_title_loads`);
     /// `None` for an app whose loads after its reports the walk does not hold (psiblast,
     /// deltablast, rpsblast).
-    /// `loads_subjects`: whether the run loads the subjects of a query (`check_loaded_titles`).
+    /// `loads_subject`: whether the run loads the subject of a rank for the queries of a batch
+    /// (`check_loaded_titles`).
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
@@ -4966,7 +4970,7 @@ impl ListedTitles<'_> {
         (title_reads, run_ends): (shared::TitleReads, bool),
         delta_loads: Option<&std::sync::Mutex<Vec<HeaderLoad>>>,
         mut run_reads: Option<&mut dyn FnMut(usize) -> shared::RankReads>,
-        loads_subjects: &dyn Fn(usize) -> bool,
+        loads_subject: &dyn Fn(std::ops::Range<usize>, usize) -> bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -4974,7 +4978,7 @@ impl ListedTitles<'_> {
         let rank = |ordinal: u32| self.listed.ordinals.binary_search(&ordinal).ok();
         let parsed = |ordinal: u32| self.parsed.get(rank(ordinal)?)?.as_deref();
         let seen = self.seen();
-        // What the load of a subject reads: its own record in a batch that loads none by its
+        // What the load of a subject reads: its own record where the batch loads it by no
         // Seq-align id, nothing where the batch's scope finds it as a query (by the display id
         // too: it is that id, or not known).
         let loaded_in = |batch: &std::ops::Range<usize>, ordinal: u32| {
@@ -4990,7 +4994,8 @@ impl ListedTitles<'_> {
                         listing(rank).next().is_some() && seen.hides_ordinal(listing(rank), ordinal)
                     })
             };
-            match parsed(ordinal).filter(|_| loads_subjects(batch.start)) {
+            let loads = |rank| loads_subject(batch.clone(), rank);
+            match parsed(ordinal).filter(|_| rank(ordinal).is_some_and(loads)) {
                 None => shared::LoadOf::Own,
                 Some(subject) if !finds(ordinal) => shared::LoadOf::Parsed(subject),
                 Some(subject)
@@ -7154,6 +7159,17 @@ impl PssmReads {
     /// asks its domain database's loader for first (`ListedTitles::domain_shown`).
     pub(super) fn domain_reads(&self, queries: usize) -> Vec<Vec<usize>> {
         self.reads_after(queries, |_| true)
+    }
+
+    /// The subjects with parsed Seq-ids that the PSSMs load by their Seq-align ids, each rank with
+    /// the call's query whose PSSM reads it.
+    pub(super) fn loaded(&self) -> std::collections::BTreeSet<(usize, usize)> {
+        let queries = self.order.iter().map(|(query, _)| query + 1).max();
+        let reads = self.after_reads(queries.unwrap_or(0)).into_iter();
+        reads
+            .enumerate()
+            .flat_map(|(query, ranks)| ranks.into_iter().map(move |rank| (rank, query)))
+            .collect()
     }
 
     /// The ranks of `order` that each of the call's first `queries` queries reads from a place

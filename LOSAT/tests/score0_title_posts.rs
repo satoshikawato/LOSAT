@@ -834,9 +834,38 @@ fn a_blob_is_held_by_the_sequence_that_the_lookup_gives_blastn() {
     check_two_volumes("held", &case, &second, &["Q1 dup", "Q2 dup"], posts, None);
 }
 
+// blastx writes the record of the sequence that the lookup of `dup` gives: LOSAT refuses its title
+// where a report or the prefetch loads it. NCBI 2.17.0 on 2026-12-27: 5 posts (outfmt 0), 3 (5) and
+// 2 (the table).
+#[test]
+fn a_title_of_the_holder_that_blastx_writes_is_refused() {
+    let own = |title: &str, letters| (title.to_string(), letters);
+    let refusal = NOT_MODELLED.replace("BLASTN", "BLASTX");
+    let second = [own("y0 f", "GG"), own("dup cleanD", "HCDWNNHCWKDEWWHC")];
+    // The posts of the batch's prefetch come before the refusal.
+    for (outfmt, environment, count) in [
+        ("0", &[][..], 2),
+        ("5", &[], 2),
+        ("6", &[("PRE_FETCH_SEQS_LIMIT", "0")], 0),
+    ] {
+        let case = Case {
+            program: "blastx",
+            options: PROTEIN,
+            outfmt,
+            environment,
+            subjects: vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")],
+            queries: vec!["CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGT".into()],
+        };
+        let posts = (count, 17, "zeroQ?QZP");
+        let name = format!("written_{outfmt}");
+        check_two_volumes(&name, &case, &second, &[], posts, Some(&refusal));
+    }
+}
+
 // A title of the sequence that a lookup gives is LOSAT's refusal only where a load reads it: the
-// archive of psiblast loads nothing, and outfmt 15 nothing after a `Hit` whose lookup throws
-// (`gnl|PIG|abc`), without the prefetch. NCBI 2.17.0 on 2026-12-27: no post, exit 0.
+// archive of psiblast loads nothing but the subjects that its PSSM includes, and outfmt 15 nothing
+// after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch. NCBI 2.17.0 on
+// 2026-12-27: no post, exit 0.
 #[test]
 fn a_title_that_no_load_reads_is_not_refused() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -853,30 +882,80 @@ fn a_title_that_no_load_reads_is_not_refused() {
     let none = (0, 17, "zeroQ?QZP");
     check_two_volumes("archive", &archive, &second, &[], none, None);
 
-    // Longer than the next subject, so its `Hit` comes first.
-    const FIRST: &str = "TTGACCGTAAGCTCTGACGGCATTGC";
-    let thrown = Case {
-        program: "blastn",
-        options: BLASTN,
-        outfmt: "15",
-        environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
-        subjects: subjects(),
-        queries: vec![format!("{FIRST}NNNNNGATTACAGGCTCAATGCCTG")],
+    // Round 2's PSSM includes s1 alone.
+    const INCLUDED: &str = "MFPYWMRFYHQWCCWMHKDEWWHCNRTYWPMC";
+    let excluded = Case {
+        options: &[
+            "-evalue",
+            "1e4",
+            "-seg",
+            "no",
+            "-comp_based_stats",
+            "0",
+            "-num_iterations",
+            "2",
+            "-inclusion_ethresh",
+            "1e-10",
+        ],
+        queries: vec![INCLUDED.into()],
+        ..archive
     };
     let second = [
         own("y0 f", "GG"),
-        own("gnl|PIG|abc thr", FIRST),
-        own("dup cleanD", "GATTACAGGCTCAATGCCTG"),
+        own("s1 cleanS", INCLUDED),
+        own("dup cleanD", "GGGGHKDEWGGGG"),
     ];
-    let dir = std::env::temp_dir().join(format!("losat-thrown-title-{}", std::process::id()));
-    let (query, list) = two_volumes(&dir, &thrown, &second);
-    let output = thrown.search(&query, &list);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("Object-id.str"), "{stderr}");
-    assert!(!stderr.contains("stored title"), "{stderr}");
-    assert!(!stderr.contains("Bad char"), "{stderr}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    check_two_volumes("excluded", &excluded, &second, &[], none, None);
+
+    // The first subject is longer than the next, so its `Hit` comes first.
+    for (program, options, first, next, query) in [
+        (
+            "blastn",
+            BLASTN,
+            "TTGACCGTAAGCTCTGACGGCATTGC",
+            "GATTACAGGCTCAATGCCTG",
+            "TTGACCGTAAGCTCTGACGGCATTGCNNNNNGATTACAGGCTCAATGCCTG",
+        ),
+        (
+            "blastp",
+            PROTEIN,
+            "HCDWNNHCWKDEWWHCMF",
+            "MFPYWMRFYHQW",
+            "HCDWNNHCWKDEWWHCMFXXXXXMFPYWMRFYHQW",
+        ),
+        (
+            "blastx",
+            PROTEIN,
+            "HCDWNNHCWKDEWWHCMF",
+            "MFPYWMRFYHQW",
+            "CATTGTGATTGGAATAATCATTGTTGGAAAGATGAATGGTGGCATTGTATGTTTNNNNNNNNNNNNNNN\
+             ATGTTTCCTTATTGGATGCGTTTTTATCATCAATGG",
+        ),
+    ] {
+        let thrown = Case {
+            program,
+            options,
+            outfmt: "15",
+            environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
+            subjects: subjects(),
+            queries: vec![query.into()],
+        };
+        let second = [
+            own("y0 f", "GG"),
+            own("gnl|PIG|abc thr", first),
+            own("dup cleanD", next),
+        ];
+        let name = format!("losat-thrown-title-{program}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let (query, list) = two_volumes(&dir, &thrown, &second);
+        let output = thrown.search(&query, &list);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
+        assert!(stderr.contains("Object-id.str"), "{program}: {stderr}");
+        assert!(!stderr.contains("stored title"), "{program}: {stderr}");
+        assert!(!stderr.contains("Bad char"), "{program}: {stderr}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// A search whose scope finds the queries' ids (`-parse_deflines`): the program, its options, the

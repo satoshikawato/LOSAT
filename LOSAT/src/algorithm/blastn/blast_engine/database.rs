@@ -2993,11 +2993,15 @@ pub(super) fn reported_subjects(
             .map_or(shared::RankReads::Loaded, |reads| reads[rank as usize])
     };
     // Before the next batch's Seq-aligns, where the call's reports are one batch's (the report
-    // stream's): the loads of the last batch, which `batch_titles` took before this walk.
+    // stream's): the loads of the last batch, which `batch_titles` took before this walk. Formats
+    // that read nothing of a subject load none that no batch's prefetch reads.
     shared::narrow_title_loads(
         &database.db,
         |ordinal| titled_parsed(titles, ordinal as usize),
         |ordinal| match (&rank_reads, ordinals.binary_search(&ordinal)) {
+            (_, Ok(_)) if !reads.shown(shown, ordinal).resolves_subject() => {
+                shared::RankReads::SeqAligns
+            }
             (Some(reads), Ok(rank)) => reads[rank],
             _ => shared::RankReads::Loaded,
         },

@@ -78,6 +78,7 @@ not-a-site	ScopeBioseqs::carry_untitled_ties	a setter of the note of later untit
 not-a-site	ScopeBioseqs::untitled_ties	a getter of that note, kept for the next XML2/JSON object; it asks nothing	#2021
 not-a-site	ScopeBioseqs::own_keys	a getter of the own keys of a Seq-id that the object's lookups made (`Handles::own_keys`), else made now (`OwnKeys::of`); it asks nothing	#2021
 not-a-site	ScopeBioseqs::table	a getter of the object's table of Seq-ids and handle numbers (`Handles`), by which `QueryScope::binds` numbers its answers; it asks nothing (the lookups that read the answers count where they are made)	#2021
+not-a-site	ScopeBioseqs::into_table	the same table (`ScopeBioseqs::table`) moved out of a scope that is read no more, for the verdicts of the lookups after it; it asks nothing (those lookups count where they are made)	#2021
 not-a-site	ScopeBioseqs::id_entry	a getter of the own keys and the handle number of a Seq-id that the object's table holds (`Handles::read`), else made now; it asks nothing (the lookups that take the entry count where they are made)	#2021
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

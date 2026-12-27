@@ -1215,7 +1215,7 @@ impl Document {
                 &self.bindings.answers,
                 self.bindings.readded,
             );
-            let binds = (self.bindings).prefetch_binds(ids.iter().copied(), &scope, &table);
+            let binds = ScopeBindings::prefetch_binds(ids.iter().copied(), &scope, &table);
             self.bindings.bind(binds);
         }
         let mut query_scope = QueryScope::new(
@@ -1466,8 +1466,7 @@ impl Document {
                     (&rows, q),
                 );
             }
-            let binds =
-                (self.bindings).single_binds(lookups.end(last), &query_scope, scope.table());
+            let binds = ScopeBindings::single_binds(lookups.end(last), &query_scope, scope.table());
             self.bindings.bind(binds);
             query_scope = QueryScope::new(
                 query_sources.as_ref(),
@@ -2343,7 +2342,7 @@ impl Document {
             &self.bindings.answers,
             self.bindings.readded,
         );
-        let binds = (self.bindings).single_binds(flush_lookups(&reports), &query_scope, &table);
+        let binds = ScopeBindings::single_binds(flush_lookups(&reports), &query_scope, &table);
         self.bindings.bind(binds);
         let query_scope = QueryScope::new(
             sources.as_ref(),
@@ -2612,50 +2611,57 @@ impl ScopeBindings {
 
     /// The bindings that the prefetch's bulk lookup makes of the handles that it asks (`ids`,
     /// `PrefetchRead::firsts`) and that the query data sources of objects 2..N find: each to the
-    /// first data source's Bioseq (also where a single lookup conflicts), of those that the scope
-    /// binds nothing for yet (`unbound`), which it touches ([`ScopeSources::prefetch_finds`]).
-    /// None is made here of an id whose verdict in the object's table `table` tells the lookup
-    /// (`QueryScope::looks_up_alone`).
+    /// first data source's Bioseq (also where a single lookup conflicts), which it touches
+    /// ([`ScopeSources::prefetch_finds`]), of those that [`Self::binds_by`] makes.
     fn prefetch_binds<'i>(
-        &self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
         scope: &QueryScope<'_, '_>,
         table: &Handles,
     ) -> Vec<(ScopeHandle, QueryPick)> {
-        (ids.into_iter())
-            .filter(|&id| !scope.looks_up_alone((None, id), table))
-            .filter_map(|id| Some((self.unbound(id, scope)?, id)))
-            .filter_map(|((key, own), id)| Some((key, scope.sources?.prefetch_finds(&own, id)?)))
-            .collect()
+        let asked = ids.into_iter().map(|id| (None, id));
+        Self::binds_by(asked, scope, table, |sources, own, id| {
+            sources.prefetch_finds(own, id)
+        })
     }
 
     /// The bindings that the single lookups of `ids`, in NCBI's order ([`ObjectLookups`],
     /// [`flush_lookups`]), make: of an id that one object's query data source alone finds
     /// ([`SourceFinds::One`]; else the lookup conflicts and binds nothing), as
     /// [`Self::prefetch_binds`]. Each lookup touches what it finds
-    /// ([`ScopeSources::look_up`]), which decides the lookups after it. A handle is looked up
-    /// once: its lookup again finds what the first one touched.
+    /// ([`ScopeSources::look_up`]), which decides the lookups after it.
     fn single_binds<'i>(
-        &self,
         ids: impl IntoIterator<Item = Asked<'i>>,
         scope: &QueryScope<'_, '_>,
         table: &Handles,
+    ) -> Vec<(ScopeHandle, QueryPick)> {
+        Self::binds_by(ids, scope, table, |sources, own, id| {
+            match sources.look_up(own, id)? {
+                SourceFinds::One(pick) => Some(pick),
+                SourceFinds::Conflict { .. } => None,
+            }
+        })
+    }
+
+    /// The bindings that the lookups `look_up` of `ids` make in the query data sources of the
+    /// scope `scope` of the object whose table is `table`, each of a handle that is still to look
+    /// up there ([`QueryScope::unbound`]), once: its lookup again finds what the first one touched.
+    fn binds_by<'i>(
+        ids: impl IntoIterator<Item = Asked<'i>>,
+        scope: &QueryScope<'_, '_>,
+        table: &Handles,
+        look_up: impl Fn(&ScopeSources<'_>, &OwnKeys, &ParsedSeqId) -> Option<QueryPick>,
     ) -> Vec<(ScopeHandle, QueryPick)> {
         let Some(sources) = scope.sources else {
             return Vec::new();
         };
         let mut seen: FxHashSet<ScopeHandle> = FxHashSet::default();
         (ids.into_iter())
-            .filter(|&asked| !scope.looks_up_alone(asked, table))
-            .filter_map(|(_, id)| {
-                let (key, own) = self.unbound(id, scope)?;
+            .filter_map(|asked| {
+                let (key, own) = scope.unbound(asked, table)?;
                 if !seen.insert(key.clone()) {
                     return None;
                 }
-                match sources.look_up(&own, id)? {
-                    SourceFinds::One(pick) => Some((key, pick)),
-                    SourceFinds::Conflict { .. } => None,
-                }
+                Some((key, look_up(sources, &own, asked.1)?))
             })
             .collect()
     }
@@ -2665,22 +2671,6 @@ impl ScopeBindings {
         for (key, pick) in binds {
             self.answers.bind_query(key, pick);
         }
-    }
-
-    /// The handle of `id` and the own keys of `id`, where the scope binds nothing for it yet: no
-    /// answer kept for it (of the `-subject` Bioseqs, or a query binding) and object 1 does not
-    /// answer it.
-    fn unbound(
-        &self,
-        id: &ParsedSeqId,
-        scope: &QueryScope<'_, '_>,
-    ) -> Option<(ScopeHandle, OwnKeys)> {
-        let key = ScopeHandle::of(id)?;
-        if self.answers.contains(&key) {
-            return None;
-        }
-        let own = OwnKeys::of(id);
-        (!scope.in_obj1(&own, id)).then_some((key, own))
     }
 
     /// The position in the [`EarlierStore`] of the query Bioseq that the handle of `id` is bound
@@ -2918,7 +2908,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     fn verdict(&self, handle: Option<u32>) -> Holder {
         let holders = self.sources.and_then(|sources| sources.holders.as_ref());
         (holders.zip(handle)).map_or(Holder::Undecided, |(holders, handle)| {
-            holders.verdict(handle)
+            holders.of_handle(handle)
         })
     }
 
@@ -2952,10 +2942,28 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         }
     }
 
+    /// The handle and the own keys of the Seq-id `asked` where its lookup is still to make: the
+    /// verdict in the object's table `table` does not tell it ([`Self::looks_up_alone`], which
+    /// makes it then), the scope binds nothing for it yet (no answer kept, of the `-subject`
+    /// Bioseqs or a query binding), and object 1 does not answer it.
+    fn unbound(&self, asked: Asked<'_>, table: &Handles) -> Option<(ScopeHandle, OwnKeys)> {
+        if self.looks_up_alone(asked, table) {
+            return None;
+        }
+        let (_, id) = asked;
+        let key = ScopeHandle::of(id)?;
+        if self.bound.contains(&key) {
+            return None;
+        }
+        let own = OwnKeys::of(id);
+        (!self.in_obj1(&own, id)).then_some((key, own))
+    }
+
     /// The bound handles of `ids` (the object's lookups' Seq-ids), each with the first of
     /// `queries` (positions in the [`EarlierStore`]: `positions`) of the bound Bioseq, and the
-    /// handles of `ids` that two objects' query data sources find and no lookup bound, where object 1 does not answer them ([`Self::query_lookup`]), each with the first query of
-    /// the first data source's Bioseq, the handles of `ids` whose Bioseq NCBI picks by memory
+    /// handles of `ids` that two objects' query data sources find and no lookup bound, where
+    /// object 1 does not answer them ([`Self::query_lookup`]), each with the first query of the
+    /// first data source's Bioseq, the handles of `ids` whose Bioseq NCBI picks by memory
     /// addresses, each with the first query of the one that stands for them in a query's report
     /// (`BindAnswer::ByAddress`), and the handles of `ids` that object 1's query locations
     /// resolved to the database's sequence ([`Self::located`]): what the object's
@@ -3835,7 +3843,7 @@ struct Holders {
 
 impl Holders {
     /// The verdict on the handle of the number `handle`.
-    fn verdict(&self, handle: u32) -> Holder {
+    fn of_handle(&self, handle: u32) -> Holder {
         self.of.get(handle as usize).copied().unwrap_or_default()
     }
 
@@ -3900,7 +3908,7 @@ impl Holders {
             let Some(handle) = table.at(number).handle else {
                 continue;
             };
-            let Holder::Sole { at: position, .. } = self.verdict(handle) else {
+            let Holder::Sole { at: position, .. } = self.of_handle(handle) else {
                 continue;
             };
             let at = position as usize;
@@ -5148,7 +5156,8 @@ impl HeldPlace {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:443-466
     /// The place of a `Search` of a report (`joins_held`: after the report's first) in the scope
-    /// `scope` of the object whose table is `table`: each `Search` looks the report's one query `query` up (its shown query's Seq-id
+    /// `scope` of the object whose table is `table`: each `Search` looks the report's one query
+    /// `query` up (its shown query's Seq-id
     /// and `-subject` location, of the first held iteration: the report data's `m_Query`) by
     /// [`QueryScope::query_lookup`], each HSP its own Seq-align's query id (`group_set`) (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
     /// BLAST+ 2.17.0, rc 0, twice: in a report of `lcl|5` and `lcl|"5"`, the first `Search`'s

@@ -866,7 +866,7 @@ fn a_held_location_is_looked_up_as_any_seq_id_at_its_flush() {
     assert!(!scope.query_lookup(None, Some(id_x), &table).conflicted);
     assert!(scope.query_lookup(None, Some(id_y), &table).conflicted);
     assert_eq!(scope.answer(id_y, &table), None);
-    let binds = bindings.single_binds([(None, id_x), (None, id_y)], &scope, &table);
+    let binds = ScopeBindings::single_binds([(None, id_x), (None, id_y)], &scope, &table);
     bindings.bind(binds);
     let key = ScopeHandle::of(id_y).unwrap();
     bindings.answers.keep(&key, &Ok(Some(Finds::One(1))));

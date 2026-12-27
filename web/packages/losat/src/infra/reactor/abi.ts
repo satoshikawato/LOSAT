@@ -12,6 +12,7 @@ import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
+import type { InputPieces } from '../../ports/input-check.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
@@ -302,17 +303,14 @@ function encodeArgv(argv: readonly string[]): Uint8Array {
   return encoder.encode(argv.map((word) => `${word}\0`).join(''));
 }
 
-/** The bytes of an input in pieces that follow each other, `size` bytes in all: each is copied into engine memory before the next one is asked for. */
-export interface InputPieces {
-  readonly size: number;
-  readonly pieces: Iterable<Uint8Array>;
-}
-
-/** Bytes copied into engine memory that the caller holds (`ChunkBuffer`). */
+/**
+ * `len` bytes of engine memory that the caller holds: a `ChunkBuffer`, into which `bytes` are copied first, or the memory of
+ * an input that `registerRead` filled.
+ */
 interface Placed {
   readonly ptr: number;
   readonly len: number;
-  readonly bytes: Uint8Array;
+  readonly bytes?: Uint8Array;
 }
 
 export class ReactorAbi {
@@ -322,6 +320,8 @@ export class ReactorAbi {
   private responseBytes = 0;
   private unheld: { readonly cause: unknown } | undefined;
   private stopped: EngineStoppedError | undefined;
+  /** Whether `registerRead` is waiting for a piece of an input: the instance then takes no other call (`ready`). */
+  private reading = false;
 
   /**
    * `exports.memory` is read again at every access: the buffer of a memory changes when
@@ -462,6 +462,42 @@ export class ReactorAbi {
 
   /** Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off (ABI v2 §4, version 15). */
   register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array | InputPieces): RegisteredInput {
+    return this.registerOf(program, role, dataLoaders, parseDeflines, bytes);
+  }
+
+  /**
+   * `register` of an input whose pieces come as they are read (a check's, from the input's file): `size` bytes of memory are
+   * taken first, each piece is copied into them when it comes, and the engine reads the bytes that the pieces held; the
+   * memory is given back in every case. An error of the pieces ends the call as it was thrown, and the instance goes on (the
+   * export was not called). Between the pieces the instance takes no other call (`ready` refuses it): it must be the
+   * caller's alone until the call ends, as a check's own instance is (checker.ts).
+   */
+  async registerRead(
+    program: string,
+    role: number,
+    dataLoaders: boolean,
+    parseDeflines: boolean,
+    input: InputPieces<Iterable<Uint8Array> | AsyncIterable<Uint8Array>>,
+  ): Promise<RegisteredInput> {
+    const { size } = input;
+    const ptr = this.trapped(() => this.exports.losat_web2_alloc(size)) >>> 0;
+    if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${size} bytes for an input`);
+    try {
+      let at = 0;
+      this.reading = true;
+      try {
+        for await (const piece of input.pieces) at = this.place(ptr, size, at, piece);
+      } finally {
+        this.reading = false;
+      }
+      return this.registerOf(program, role, dataLoaders, parseDeflines, { ptr, len: at });
+    } finally {
+      if (this.stopped === undefined) this.trapped(() => this.exports.losat_web2_dealloc(ptr, size));
+    }
+  }
+
+  /** `losat_web2_register` of an input, whole, in pieces or already in engine memory, and its *register* response. */
+  private registerOf(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array | InputPieces | Placed): RegisteredInput {
     const handle = this.check(
       this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
     );
@@ -586,12 +622,29 @@ export class ReactorAbi {
 
   /** Calls the engine outside `call`: a trap stops the instance, as one in `call` does. */
   private trapped<T>(body: () => T): T {
-    if (this.stopped !== undefined) throw this.stopped;
+    this.ready();
     try {
       return body();
     } catch (error) {
       throw this.stop(error);
     }
+  }
+
+  /** Refuses a call to a stopped instance, and one that would meet `registerRead` while it waits for a piece of an input. */
+  private ready(): void {
+    if (this.stopped !== undefined) throw this.stopped;
+    if (this.reading) throw new Error('the instance is taking an input as it is read (registerRead), and takes no other call until then');
+  }
+
+  /**
+   * Copies the next piece of an input into its `size` bytes of memory at `ptr`, at `at`; returns where the piece after it goes.
+   * Pieces that hold more than `size` are refused.
+   */
+  private place(ptr: number, size: number, at: number, piece: Uint8Array): number {
+    if (piece.length > size - at) throw new Error(`the pieces of an input hold more than its ${size} bytes`);
+    // The memory view is taken again for each piece: the buffer of a memory changes when it grows.
+    new Uint8Array(this.exports.memory.buffer, ptr, size).set(piece, at);
+    return at + piece.length;
   }
 
   /** Notes that `error` stopped the instance: nothing is called on it again. */
@@ -755,13 +808,16 @@ export class ReactorAbi {
 
   /**
    * Calls an export; each byte array, whole or in pieces, becomes a (ptr, len) pair in engine memory, and a `Placed`
-   * argument (bytes copied into memory the caller holds) a (ptr, len) pair as it is.
+   * argument (memory the caller holds) a (ptr, len) pair as it is. Pieces take `size` bytes of memory and give the engine the
+   * bytes that they held; an error of the pieces (InputPieces: the caller's) frees the memory taken and ends the call as it
+   * was thrown, and the instance goes on, as the export was not called.
    */
   private call(fn: Export, args: ReadonlyArray<number | Uint8Array | InputPieces | Placed>): number {
-    if (this.stopped !== undefined) throw this.stopped;
+    this.ready();
     // A response belongs to the call that sends it.
     this.dropResponse();
     const allocations: Array<readonly [number, number]> = [];
+    let filling = false;
     try {
       const flat: number[] = [];
       for (const arg of args) {
@@ -771,7 +827,7 @@ export class ReactorAbi {
         }
         if ('ptr' in arg) {
           // The memory view is taken again here: the buffer of a memory changes when it grows.
-          new Uint8Array(this.exports.memory.buffer, arg.ptr, arg.len).set(arg.bytes);
+          if (arg.bytes !== undefined) new Uint8Array(this.exports.memory.buffer, arg.ptr, arg.len).set(arg.bytes);
           flat.push(arg.ptr, arg.len);
           continue;
         }
@@ -779,19 +835,17 @@ export class ReactorAbi {
         const ptr = this.exports.losat_web2_alloc(size) >>> 0;
         if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${size} bytes for an input`);
         allocations.push([ptr, size]);
-        const memory = new Uint8Array(this.exports.memory.buffer, ptr, size);
         let at = 0;
-        for (const piece of pieces) {
-          memory.set(piece, at);
-          at += piece.length;
-        }
-        flat.push(ptr, size);
+        filling = true;
+        for (const piece of pieces) at = this.place(ptr, size, at, piece);
+        filling = false;
+        flat.push(ptr, at);
       }
       const result = fn(...flat);
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);
       return result;
     } catch (error) {
-      if (isInstanceOf(error, EngineCallError)) {
+      if (filling || isInstanceOf(error, EngineCallError)) {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }

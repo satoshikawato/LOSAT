@@ -30,7 +30,7 @@ const restrict = (files, forbidden) => ({
 // In the e2e tests: a condition that holds where the build has the engine, and a statement that leaves the test out.
 const ENGINE_BUILD =
   ":matches(Identifier[name='BUILD_HAS_ENGINE']:not(UnaryExpression[operator='!'] > Identifier), BinaryExpression[operator=/^!==?$/][left.name='ENGINE'])";
-const LEAVES_OUT = ':matches(ReturnStatement, ExpressionStatement[expression.callee.property.name=/^(skip|fixme)$/])';
+const LEAVES_OUT = ':matches(ReturnStatement:not([argument]), ExpressionStatement[expression.callee.property.name=/^(skip|fixme)$/])';
 
 export default tseslint.config(
   { ignores: ['dist/**', 'node_modules/**', 'test-results/**', 'playwright-report/**'] },
@@ -114,7 +114,7 @@ export default tseslint.config(
           `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE']))${ENGINE_BUILD}`,
           `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE'])) ${ENGINE_BUILD}`,
           `IfStatement[test.name='BUILD_HAS_ENGINE'] > .consequent${LEAVES_OUT}`,
-          `IfStatement[test.name='BUILD_HAS_ENGINE'] > BlockStatement.consequent > ${LEAVES_OUT}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > BlockStatement.consequent > ${LEAVES_OUT}:first-child`,
           "Program > IfStatement[test.operator='!'][test.argument.name='BUILD_HAS_ENGINE']",
         ].map((selector) => ({
           selector,

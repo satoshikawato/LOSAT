@@ -11,7 +11,7 @@ test('the page is cross-origin isolated, so the threaded engine can use shared m
   expect(await page.evaluate(() => typeof SharedArrayBuffer)).toBe('function');
 });
 
-// CI runs it on both builds: the banner and the marked output of the FakeEngine are checked nowhere else there.
+// CI runs it on both builds: the FakeEngine's banner is checked nowhere else there.
 const build = BUILD_HAS_ENGINE ? {} : fakeEngineOnly('the banner and the marked output of the FakeEngine');
 test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the fake engine'}`, build, async ({ page }) => {
   // With the engine, more than the default 30 s, as in the other specs that search with it: on

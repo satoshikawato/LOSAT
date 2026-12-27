@@ -1,0 +1,164 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+<b>Query=</b> NM_912002.1 q own_ref holder
+
+Length=360
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 270480
+
+
+<b>Query=</b> kcz1 q own_ref reporter
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+<a title="Show report for NM_912002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912002.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >NM_912002.1 </a>q own_ref holder                                          <a href=#NM_912002.1>318</a>     1e-90  1
+
+
+><a title="Show report for NM_912002.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912002.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >NM_912002.1</a><a name=NM_912002></a> q own_ref holder
+Length=360
+
+ Score = 318 bits (688),  Expect = 1e-90
+ Identities = 5/120 (4%), Positives = 18/120 (15%), Gaps = 0/120 (0%)
+ Frame = +1/+1
+
+Query  1    RGQAMKRYEVGVDMFLHKMIWMHKDIEWDRWTAKMMTMHYTGCERWCENTMGKTACYTVN  180
+              +   R +                  W   T  +        +   ++           
+Sbjct  1    FFEHTIRSKQTGGDHCEDWTQGSFRYVWQEATHGLCRCTPGANKPTHKHQCSHKQHRQKR  180
+
+Query  181  AMKQLEVMNNWLLSDYIQNSDRCVCFMGNDFSMEMTKIKWDWHIIYLPRREYFRLRIYTG  360
+                              +                    +D  +     ++   L+ +  
+Sbjct  181  IGWGGLNCCYICFKKNHCSCGLTHSMNSYCGCQSPATTDYDDVVSLDDIKKRSPLQCFIH  360
+
+
+ Score = 301 bits (652),  Expect = 1e-85
+ Identities = 13/120 (11%), Positives = 17/120 (14%), Gaps = 0/120 (0%)
+ Frame = -1/-1
+
+Query  360  TGVDTQTEVFTTRQVDDVPVPFDFGHFHREVVTHEANATVRVLDVVRQQPVVHNFQLFHS  181
+                 Q   F      +  V           V            V  +  V         
+Sbjct  360  VDEALQRRTFFDVVQRNNVVVVGGSRRLATAVRVHRVGQTARAVVFFEADVAAVQTTPTD  181
+
+Query  180  VNGVASGFTHGVFAPTFATGVVHGHHFSGPTVPFDVFVHPDHFVQEHVNTNFVTFHSLTT  1
+                       VF   F +         G  +P                  F T      
+Sbjct  180  TFLTVLFVRALVFVGRFVSTRGATAQTVGSFLPNVTERTLGPVFAVVTTGLFRTDGVFEE  1
+
+
+ Score = 292 bits (632),  Expect = 7e-83
+ Identities = 7/119 (6%), Positives = 17/119 (14%), Gaps = 0/119 (0%)
+ Frame = -3/-3
+
+Query  358  RCRYADGSIHDAAGR*CASPI*FWSFP*RSRYP*SKRNGQSSGCSQTAASCS*LPAVS*R  179
+                A  ++             +              + + S     +   S     +  
+Sbjct  358  G*STAAENVF*CRPEKQRRRSRW*PETGNRSKSS*SGSDRKSSGFF*SRCSSSSDHPNRY  179
+
+Query  178  *RCSKRFYPWCFRTNVRNRCSAWSSF*RSNGPIRCLCASRSFCAGTCQHQLRNVS*PDH  2
+                          +V        +        R      S         + N      
+Sbjct  178  VSDGAVCESTGVCGSVC*HPGCNGTDRG*LPAKRNGKNPGSSLRSGHHRSV*NGWCVRR  2
+
+
+ Score = 282 bits (611),  Expect = 5e-80
+ Identities = 11/119 (9%), Positives = 21/119 (18%), Gaps = 0/119 (0%)
+ Frame = +2/+2
+
+Query  2    VVRL*NVTKLVLTCSCTK*SGCTKTSNGTVGPLK**PCTTPVANVGAKTPWVKPLATPLT  181
+                 +V    +  +          + G   P         + N    T  +        
+Sbjct  2    SSNTPSVLNRPVVTTAKTGPRVLSVTFGRKLPTVCAVAPRVLTNRPTNTSALTNSTVRNV  181
+
+Query  182  L*NSWKL*TTGCCLTTSRTLTVAFASWVTTSLWK*PKSNGTGTSSTCRVVNTSVCVSTP  358
+                     T     T+          +T           T         N   C ++ 
+Sbjct  182  SVGVV*TAATSASKKTTALAV*PTL*TLTAVASLRLPPTTTTLFLWTTSKNVLRCSASS  358
+
+
+ Score = 235 bits (507),  Expect = 1e-65
+ Identities = 4/119 (3%), Positives = 16/119 (13%), Gaps = 0/119 (0%)
+ Frame = -2/-2
+
+Query  359  PV*I<font color="#000000">rrrkysrrgr</font>*MMCQSHLILVISIEKSLPMKQTQRSEFWM*SDSSQLFITSSCFIA  180
+             +     +           S  ++    +      +  R +                   
+Sbjct  359  WMKHCSGERFLMSSRETTSS*SVVAGDWQPQ*EFIEWVRPQEQWFFLKQM*QQFRPPQPI  180
+
+Query  179  LTV*QAVLPMVFSHQRSQPV*CMVIILAVQRSHSMSLCIQIILCRNMSTPTS*RFIA*P  3
+                  +                     V    +      +   +        R +   
+Sbjct  179  RF*RCCL*EHWCLWVGLLAPGVQRHRPWVASCQT*RKEPWVQSSQWSPPVCLERMVCSK  3
+
+
+ Score = 122 bits (262),  Expect(3) = 2e-51
+ Identities = 3/48 (6%), Positives = 10/48 (21%), Gaps = 0/48 (0%)
+ Frame = +3/+3
+
+Query  3    WSGYETLRSWC*HVPAQNDLDAQRHRMGPLDR*NDDHALHRLRTLVRK  146
+               +    +       + D      R+      +        +T  + 
+Sbjct  3    LRTHHPF*TDRW*PLRRLDPGFFPLRLAGSYPRSVPLHPGC*QTDPQT  146
+
+
+ Score = 70.3 bits (147),  Expect(3) = 2e-51
+ Identities = 3/28 (11%), Positives = 8/28 (29%), Gaps = 0/28 (0%)
+ Frame = +3/+3
+
+Query  276  YGNDQNQMGLAHHLPAAS*ILPSAYLHR  359
+              +  +++              +A LH 
+Sbjct  276  PVSGYHRLRRRCFSGRHQKTFSAAVLHP  359
+
+
+ Score = 32.2 bits (64),  Expect(3) = 2e-51
+ Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Frame = +3/+3
+
+Query  183  YETAGSYEQLAAV  221
+                         
+Sbjct  183  RLGWSELLLHLLQ  221
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

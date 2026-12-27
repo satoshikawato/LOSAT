@@ -2063,7 +2063,9 @@ impl SubjectFinds {
     ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
-    ///    whose title it does not write (`FoundWriters::describes_found`).
+    ///    whose title it does not write (`FoundWriters::describes_found`), and either in a program
+    ///    whose pairwise report writes no `-subject` record's find
+    ///    (`FoundWriters::pairwise_reads_subject_finds`).
     ///
     /// Before them, a record found as a query that is not in the run's first batch (its number at
     /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format:
@@ -2124,10 +2126,13 @@ impl SubjectFinds {
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
         let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
+        // The pairwise report and the query-anchored formats write a record's find where the
+        // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
+        let subject_rows = writers.pairwise_reads_subject_finds();
         let refuses_own = reports(&|writer| {
-            pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
+            pairwise(writer) && (!subject_rows || writers.finds_of(writer) == WrittenFinds::Refused)
         });
-        let refuses_display = reports(&pairwise) && !writers.describes_found();
+        let refuses_display = reports(&pairwise) && (!subject_rows || !writers.describes_found());
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         let looks_display_id_up =
             reports(&|writer| pairwise(writer) || matches!(writer, FoundWriter::Sam { .. }));
@@ -2406,8 +2411,10 @@ pub(crate) struct QueryScopes {
     /// The scope that the batches add their records to: with `QueryScopeSpan::Run` the run's one
     /// scope, else empty between the batches.
     adding: QueryScope,
-    /// The first searched query of each scope.
-    starts: Vec<usize>,
+    /// The first searched query of each scope, and the input record of the scope's first record
+    /// (`input_records` then): a record's number in the scope from there is its input record
+    /// (`RepeatQuery::first_input`).
+    starts: Vec<(usize, usize)>,
     /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
     /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
     /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
@@ -2461,11 +2468,8 @@ pub(crate) struct QueryScopes {
     /// The Seq-ids of the run's searched queries as NCBI's formatter meets them where it holds a
     /// query's report (`HeldIds`, `xml_failing_query`).
     held: HeldIds,
-    /// The input records that the batches added before the one being added (skipped ones too),
-    /// and the input record of the first record of the last scope: a record's number in its
-    /// scope from there is its input record (`RepeatQuery::first_input`).
+    /// The input records that the batches added before the one being added (skipped ones too).
     input_records: usize,
-    scope_input: usize,
     /// The input records of the run's first batch (skipped ones too): the scope's numbers below it
     /// are that batch's queries (`read_items`); 0 in a call after others of one run
     /// (`after_calls`), which holds none of them.
@@ -3558,7 +3562,6 @@ impl QueryScopes {
             query_masks: QueryMasks::None,
             held: HeldIds::default(),
             input_records: 0,
-            scope_input: 0,
             first_end: 0,
             after_calls: false,
             repeats: Vec::new(),
@@ -4032,6 +4035,23 @@ impl QueryScopes {
         find_repeat(&scopes.repeats, query)
     }
 
+    /// The place among the records (skipped ones too) of the scope of the searched queries `span`
+    /// (`span_of`; `batch_span_of`, one batch's) of the earlier record that the scope finds for the
+    /// own Seq-id of the searched query `query` (`repeat`). `None` for a query that finds itself,
+    /// as one does in a scope that does not hold its earlier record.
+    #[inline]
+    pub(crate) fn earlier_place(
+        &self,
+        query: usize,
+        span: &std::ops::Range<usize>,
+    ) -> Option<usize> {
+        let repeat = Self::repeat(Some(self), query)?;
+        let starts = self.batch_starts.as_ref().unwrap_or(&self.starts);
+        let after = starts.partition_point(|&(start, _)| start <= span.start);
+        let first = after.checked_sub(1).map_or(0, |scope| starts[scope].1);
+        repeat.first_input.checked_sub(first)
+    }
+
     /// Whether a later batch's query can repeat the ids of an earlier batch's record that the
     /// scopes do not know of yet: they span the run (`QueryScopeSpan::Run`) and no read before the
     /// search added every batch (`read_ahead`).
@@ -4275,8 +4295,7 @@ impl QueryScopes {
         let first_batch = self.starts.is_empty();
         if first_batch || self.span == QueryScopeSpan::Batch {
             // `adding` is empty: the run's first batch, or the last batch's scope finished.
-            self.starts.push(first_searched);
-            self.scope_input = self.input_records;
+            self.starts.push((first_searched, self.input_records));
         }
         // The number in the scope of the batch's first record: a scope of one batch is the count's
         // scope of the batch's records alone; the run's scope takes the count's part of the batch,
@@ -4420,10 +4439,11 @@ impl QueryScopes {
         // whose refusals are all of such repeats is searched as NCBI searches it (`RepeatQuery`;
         // line RG-KB item 7d), where the program's search follows it (`follows_repeats`). Else the
         // refusal keeps them (`ScopeRefusal::repeats`).
+        let scope_input = self.starts.last().map_or(0, |&(_, input)| input);
         let mut repeats = reads
             .as_deref()
             .filter(|_| !unexplained)
-            .and_then(|batch_reads| repeat_queries(batch_reads, first_searched, self.scope_input));
+            .and_then(|batch_reads| repeat_queries(batch_reads, first_searched, scope_input));
         if let Some(repeats) =
             repeats.take_if(|repeats| set_up && follows_repeats(self.program, repeats))
         {
@@ -4815,7 +4835,7 @@ impl QueryScopes {
         if self.span == QueryScopeSpan::Run {
             return QueryFinds::Index(&self.adding.index);
         }
-        let after = self.starts.partition_point(|&start| start <= query);
+        let after = self.starts.partition_point(|&(start, _)| start <= query);
         QueryFinds::Keys(&self.finished[after.saturating_sub(1)])
     }
 
@@ -4917,7 +4937,7 @@ impl QueryScopes {
         if self.whole_run.is_some() {
             return 0..usize::MAX;
         }
-        span_among(&self.starts, |&start| start, query)
+        span_among(&self.starts, |&(start, _)| start, query)
     }
 
     /// `span_of` of a format whose scope holds the batch of the searched query `query` alone, as

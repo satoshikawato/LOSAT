@@ -594,9 +594,9 @@ impl QueryScopes {
         let (scope, start) = match self.span {
             QueryScopeSpan::Run => (0, 0),
             QueryScopeSpan::Batch => {
-                let scope = self.starts.partition_point(|&start| start <= query);
+                let scope = self.starts.partition_point(|&(start, _)| start <= query);
                 let scope = scope.saturating_sub(1);
-                (scope, self.starts.get(scope).copied().unwrap_or(0))
+                (scope, self.starts.get(scope).map_or(0, |&(start, _)| start))
             }
         };
         let bound = (self.dust_bound.get(&handle).into_iter().flatten())

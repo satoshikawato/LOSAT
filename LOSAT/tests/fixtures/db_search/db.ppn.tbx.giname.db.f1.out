@@ -1,0 +1,157 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= KCW91010.1 one record
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW91010.1 one record                                                 321     1e-91  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCW91010.1  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  180
+KCW91010.1  1    ............................................................  180
+
+KCW91010.1  181  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  360
+KCW91010.1  181  ............................................................  360
+
+For reading frame +2 of query sequence:
+
+KCW91010.1  68   ALPNTSPrswvlsttrsslsvLAV*KTLTNSTACGTKSLTSTKVLNLTRTTSACAVTLVS  247
+KCW91010.1  68   ........................*...................................  247
+
+KCW91010.1  248  LNTVGPSCTCTNSLCSTA  301
+KCW91010.1  248  ..................  301
+
+For reading frame +3 of query sequence:
+
+KCW91010.1  3    QPGFHLLQRYRFWYRLEPGSDLLYQTHHPDPGCYRPPAVLYPFLPYERR*RTVLPVARNR  182
+KCW91010.1  3    .................................................*..........  182
+
+KCW91010.1  183  *HPQRC*I*PARPVPVP*LWYL*IPLDPAAPAQILSVQLLGSRFPALSHEQPVLRLAAF  359
+KCW91010.1  183  *.....*.*........*....*....................................  359
+
+For reading frame -1 of query sequence:
+
+KCW91010.1  306  SPAVEQREFVQVQLGPTVFRDTRVTAQALVVRVRFNTFVDVNDFVPQAVLFVNVFHTART  127
+KCW91010.1  306  ............................................................  127
+
+KCW91010.1  126  DRELRVVDSTQDRGDVFGRADLTRVPTDTRTDNVEEGENQVV  1
+KCW91010.1  126  ..........................................  1
+
+For reading frame -2 of query sequence:
+
+KCW91010.1  359  KRSQS*YRLFM*ECRKP*AQQLNRENLCRCSWVQRYSEIPESRHRHWSCGSDLTPLWMST  180
+KCW91010.1  359  .....*.....*.....*..........................................  180
+
+KCW91010.1  179  ISCHRQYCSLTSFIRQERIENCGWSIAPRIGVMCLVEQI*PGFQPIPEPITLKKVKTRL  3
+KCW91010.1  179  .......................................*...................  3
+
+For reading frame -3 of query sequence:
+
+KCW91010.1  358  NAASRSTGCSCESAGNREPSS*TERICAGAAGSNGIQRYQSHGTGTGRAGQI*HLCGCQR  179
+KCW91010.1  358  .....................*..............................*.......  179
+
+KCW91010.1  178  FRATGSTVR*RLSYGKNG*RTAGGR*HPGSG*CVW*SRSDPGSNRYQNr*r*rR*KPGC  2
+KCW91010.1  178  .........*........*......*.....*...*.............*.*..*....  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 270480
+
+
+Query= KCW91010.1 one record
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW91010.1 one record                                                 321     1e-91  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCW91010.1  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  180
+KCW91010.1  1    ............................................................  180
+
+KCW91010.1  181  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  360
+KCW91010.1  181  ............................................................  360
+
+For reading frame +2 of query sequence:
+
+KCW91010.1  68   ALPNTSPrswvlsttrsslsvLAV*KTLTNSTACGTKSLTSTKVLNLTRTTSACAVTLVS  247
+KCW91010.1  68   ........................*...................................  247
+
+KCW91010.1  248  LNTVGPSCTCTNSLCSTA  301
+KCW91010.1  248  ..................  301
+
+For reading frame +3 of query sequence:
+
+KCW91010.1  3    QPGFHLLQRYRFWYRLEPGSDLLYQTHHPDPGCYRPPAVLYPFLPYERR*RTVLPVARNR  182
+KCW91010.1  3    .................................................*..........  182
+
+KCW91010.1  183  *HPQRC*I*PARPVPVP*LWYL*IPLDPAAPAQILSVQLLGSRFPALSHEQPVLRLAAF  359
+KCW91010.1  183  *.....*.*........*....*....................................  359
+
+For reading frame -1 of query sequence:
+
+KCW91010.1  306  SPAVEQREFVQVQLGPTVFRDTRVTAQALVVRVRFNTFVDVNDFVPQAVLFVNVFHTART  127
+KCW91010.1  306  ............................................................  127
+
+KCW91010.1  126  DRELRVVDSTQDRGDVFGRADLTRVPTDTRTDNVEEGENQVV  1
+KCW91010.1  126  ..........................................  1
+
+For reading frame -2 of query sequence:
+
+KCW91010.1  359  KRSQS*YRLFM*ECRKP*AQQLNRENLCRCSWVQRYSEIPESRHRHWSCGSDLTPLWMST  180
+KCW91010.1  359  .....*.....*.....*..........................................  180
+
+KCW91010.1  179  ISCHRQYCSLTSFIRQERIENCGWSIAPRIGVMCLVEQI*PGFQPIPEPITLKKVKTRL  3
+KCW91010.1  179  .......................................*...................  3
+
+For reading frame -3 of query sequence:
+
+KCW91010.1  358  NAASRSTGCSCESAGNREPSS*TERICAGAAGSNGIQRYQSHGTGTGRAGQI*HLCGCQR  179
+KCW91010.1  358  .....................*..............................*.......  179
+
+KCW91010.1  178  FRATGSTVR*RLSYGKNG*RTAGGR*HPGSG*CVW*SRSDPGSNRYQNr*r*rR*KPGC  2
+KCW91010.1  178  .........*........*......*.....*...*.............*.*..*....  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 270480
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

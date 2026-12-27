@@ -1101,6 +1101,33 @@ fn the_records_beside_outfmt_8_tell_a_query_from_its_shorter_repeat() {
     }
 }
 
+// NCBI's scope of a query batch holds the records that `-query_loc` skips
+// (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
+// display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
+// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`).
+#[test]
+fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_skips() {
+    for (program, range, query, database) in [
+        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp"),
+        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn"),
+        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn"),
+    ] {
+        let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];
+        let search = validate(program, &options).unwrap();
+        let query = format!("tests/db_search/kb12c/{query}");
+        let (queries, _) =
+            crate::api::read_inputs(&search, &std::fs::read(&query).unwrap(), b"").unwrap();
+        let database = format!("tests/db_search/kb12c/{database}");
+        let inputs = Inputs::database(&queries, &database).named(&query, "ignored");
+        let outcome = run_collect(&search, inputs, &["0"]).unwrap();
+        let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
+        assert!(
+            pairwise.contains("\nkcd8 SKIPPED short rec "),
+            "{program:?}: {pairwise}"
+        );
+    }
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.
@@ -1129,6 +1156,84 @@ fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
         .named(query_name, "ignored")
         .phi_pattern(&pattern);
     each_report_is_its_formats_alone(&search, inputs, &[&["6", "11"]], "-phi_pattern");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): a record without letters before a query joins its
+// PHI-BLAST batch, whose results NCBI's reports name by that record (rows `db.phi.e1.*`: `Query=
+// e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). Each record names the query of its outfmt 6 row,
+// with that query's length, and counts its rank among that query's records. At the default E value
+// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1); with `-evalue 1e-3` (`db.phi.e1.0`) it has
+// none.
+#[test]
+fn a_phi_batch_has_its_records_under_its_first_query() {
+    let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
+    let query_name = "tests/fasta/psiblast/ps8_e1_q3.faa";
+    let (queries, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    assert_eq!(queries.len(), 4);
+    assert!(queries[0].seq().is_empty(), "e1 has no letters");
+    let pattern = std::fs::read("tests/fixtures/phi/c2c.pat").unwrap();
+    let inputs = Inputs::database(&queries, "tests/db_search/paja")
+        .named(query_name, "ignored")
+        .phi_pattern(&pattern);
+    let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+    let rows: Vec<&[u8]> = outcome.reports[0]
+        .bytes
+        .split(|&byte| byte == b'\n')
+        .filter(|line| line.contains(&b'\t'))
+        .collect();
+    assert_eq!(rows.len(), outcome.hsps.len());
+    for (record, row) in outcome.hsps.iter().zip(&rows) {
+        let qseqid = row.split(|&byte| byte == b'\t').next().unwrap();
+        assert_eq!(
+            record.query_id.as_bytes(),
+            qseqid,
+            "record {}",
+            record.index
+        );
+        assert_eq!(record.query_id.as_bytes(), queries[record.q_idx].shown_id());
+        assert_eq!(record.query_length, queries[record.q_idx].seq().len());
+        assert!(record.occurrence.is_some(), "record {}", record.index);
+    }
+    let first = outcome.hsps.iter().filter(|record| record.q_idx == 0);
+    assert!(first.clone().count() > 0, "e1's batch has HSPs");
+    assert!(first.clone().all(|record| record.query_length == 0));
+    assert!(outcome.hsps.iter().all(|record| record.q_idx != 1));
+    for q_idx in 0..queries.len() {
+        let ranks: Vec<usize> = outcome
+            .hsps
+            .iter()
+            .filter(|record| record.q_idx == q_idx)
+            .map(|record| record.rank)
+            .collect();
+        assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
+    }
+    // With `-query_loc` the length of each record is the interval's as given, as its `qlen`: 100
+    // for e1 too, which has no letters (NCBI BLAST+ 2.17.0 writes 100). The first two records alone:
+    // letters 1 to 100 of the third do not hold the pattern, which ends the run with an error.
+    let search = validate(
+        Program::Psiblast,
+        &["-num_iterations", "1", "-query_loc", "1-100"],
+    )
+    .unwrap();
+    let inputs = Inputs::database(&queries[..2], "tests/db_search/paja")
+        .named(query_name, "ignored")
+        .phi_pattern(&pattern);
+    let outcome = run_collect(&search, inputs, &["6 qseqid qlen"]).unwrap();
+    let report = std::str::from_utf8(&outcome.reports[0].bytes).unwrap();
+    let rows: Vec<&str> = report.lines().filter(|line| line.contains('\t')).collect();
+    let records: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|record| {
+            let id = String::from_utf8_lossy(record.query_id.as_bytes());
+            format!("{id}\t{}", record.query_length)
+        })
+        .collect();
+    assert_eq!(rows, records);
+    assert!(outcome.hsps.iter().any(|record| record.q_idx == 0));
+    assert!(outcome.hsps.iter().all(|record| record.query_length == 100));
 }
 
 #[test]

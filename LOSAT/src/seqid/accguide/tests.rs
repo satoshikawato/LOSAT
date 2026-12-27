@@ -1,3 +1,4 @@
+use super::acc_info::names::{ACC_INFO_NAMES, F_FALLBACK};
 use super::*;
 use crate::seqid::model::{Dbtag, ObjectId};
 
@@ -18,6 +19,7 @@ fn the_tables_hold_what_the_lookups_read() {
         .chain(SMALL_SPECIALS.iter().map(|row| row.1))
         .chain(BIG_SPECIALS.iter().map(|row| row.2));
     for value in values {
+        assert_eq!(value & F_FALLBACK, 0, "{value:#x}");
         assert_ne!(name_of(value & !F_SPECIALS), "?", "{value:#x}");
     }
     assert!(WILDCARDS

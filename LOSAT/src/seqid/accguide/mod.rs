@@ -245,7 +245,7 @@ fn find(fmt: u32, acc_or_pfx: &[u8]) -> AccInfo {
 /// Whether the wildcard `mask` of the guide (letters, `_` and `?`) matches `pfx`: `NStr::MatchesMask`
 /// with the check of `Find` that `?` stands for a letter or a digit (or for itself, in a prefix rule).
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1391-1405
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1387-1410
 fn matches_wildcard(pfx: &[u8], mask: &[u8]) -> bool {
     pfx.len() == mask.len()
         && pfx
@@ -453,7 +453,7 @@ pub fn is_local_id(id: &ParsedSeqId) -> bool {
 /// The databases of `SAccGuide::x_InitGeneral`, which the built-in guide's `gnl` rules (it has none)
 /// would replace.
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1443-1498
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1484-1498
 const GENERAL_NUC_DATABASES: [&[u8]; 5] =
     [b"SRA", b"TI", b"TR_ASSM_CH", b"TRACE_ASSM", b"TRACE_CHGR"];
 

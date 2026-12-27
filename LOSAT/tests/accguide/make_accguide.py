@@ -5,7 +5,7 @@ Input: NCBI BLAST+ 2.17.0 source (598d8ae6), c++/src/objects/seqloc/accguide2.in
 `kBuiltInGuide` that `SAccGuide::SAccGuide` feeds line by line to `AddRule`, Seq_id.cpp:1462-1471).
 The script loads it as SAccGuide's constructor does (AddRule, x_AddSpecial, x_SplitSpecial and the
 cleanup, Seq_id.cpp:1030-1053,1054-1131,1133-1247,1292-1323,1443-1498,1513-1594,1596-1625), with the
-values of the type names in acc_info.rs of the output directory, and refuses what it does not model:
+values of the type names in acc_info_tests.rs of the output directory, and refuses what it does not model:
 an unknown type name (NCBI's fallbacks), a line that AddRule ignores with a warning, a `gnl` rule (it
 would replace x_InitGeneral's databases), a mask with `*`, `[` or a backslash, a range of more digits
 than x_SplitSpecial reads for the bit, and a special whose prefix rule does not say that it has some.
@@ -58,11 +58,12 @@ def to_uint(text):
     return int(text) if text.isdigit() and text.isascii() else 0
 
 
-def acc_info_values(path):
-    """The value of each type name of acc_info.rs (ACC_INFO_NAMES), its constants evaluated
-    with `|`, `<<` and acc(a, b, c) = a | b | c."""
-    text = open(path, encoding="utf-8").read()
-    consts = dict(re.findall(r"pub(?:\(super\))? const (\w+): u32 = ([^;]+);", text))
+def acc_info_values(out_dir):
+    """The value of each type name of acc_info_tests.rs (ACC_INFO_NAMES), its constants and those of
+    acc_info.rs evaluated with `|`, `<<` and acc(a, b, c) = a | b | c."""
+    text = "".join(open(os.path.join(out_dir, name), encoding="utf-8").read()
+                   for name in ("acc_info.rs", "acc_info_tests.rs"))
+    consts = dict(re.findall(r"\bconst (\w+): u32 = ([^;]+);", text))
     values = {}
 
     def evaluate(expr):
@@ -109,7 +110,7 @@ def acc_info_values(path):
         assert pos == len(tokens), expr
         return result
 
-    table = text[text.index("ACC_INFO_NAMES"):]
+    table = text[text.index("const ACC_INFO_NAMES"):]
     table = table[table.index("= [") + 3:table.index("\n];")]
     names, depth, item = {}, 0, ""
     for c in table:
@@ -278,7 +279,7 @@ def load_guide(compact, names, f_specials, f_fallback):
             sys.exit("a line that AddRule ignores with a warning: %r" % tokens)
 
     for fmt, (prefixes, wildcards, big, small) in rules.items():
-        # The cleanup of the constructor (Seq_id.cpp:1476-1490).
+        # The cleanup of the constructor (Seq_id.cpp:1472-1481).
         for key in list(small):
             small[key] = [option for option in small[key] if option[0].starts]
             if not small[key]:
@@ -483,7 +484,7 @@ def main():
                 block_bits = bit_digits(to_uint(tokens[1].partition("+")[2]))
     canonical = "".join(" ".join(t) + "\n" for t in compact).encode("ascii")
     print("lines", len(compact), "bytes", len(canonical), "fnv1a64 0x%016x" % fnv1a64(canonical))
-    names, f_specials, f_fallback = acc_info_values(os.path.join(out_dir, "acc_info.rs"))
+    names, f_specials, f_fallback = acc_info_values(out_dir)
     rules = load_guide(compact, names, f_specials, f_fallback)
     write_tables(rules, out_dir)
     print("guide fingerprint 0x%016x" % fingerprint(rules))

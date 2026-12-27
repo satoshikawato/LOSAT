@@ -30,9 +30,9 @@ use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BindAnswer, BioseqKey,
-    DatabaseBioseq, Handles, KeptAnswers, LetterCache, LetterEnd, LoaderRun, LocatedHandles,
-    MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds, QueryEntry, QueryIds,
-    QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectRead,
+    DatabaseBioseq, Handles, IdEntry, KeptAnswers, LetterCache, LetterEnd, LoaderRun,
+    LocatedHandles, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds, QueryEntry,
+    QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectRead,
     SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -2585,23 +2585,26 @@ impl ScopeBindings {
         }
     }
 
-    /// The position in the [`EarlierStore`] of the query Bioseq that the handle of `id` is bound
-    /// to (`table`: of the object, [`Handles::key_of`]), if bound to one whose report the archive
-    /// decides ([`QueryPick::reported`]; the report of a query bound to another is refused,
-    /// [`HeldPlace::of`]).
-    fn bound(&self, id: &ParsedSeqId, table: &Handles) -> Option<usize> {
+    /// The position in the [`EarlierStore`] of the query Bioseq that the handle of the Seq-id of
+    /// `entry` is bound to (an entry of the object's table `table`), if to one whose report the
+    /// archive decides ([`QueryPick::reported`]; the report of a query bound to another is
+    /// refused, [`HeldPlace::of`]).
+    fn bound(&self, entry: IdEntry, table: &Handles) -> Option<usize> {
         if self.answers.is_empty() {
             return None;
         }
-        self.answers.query(&table.key_of(id)?)?.reported()
+        self.answers
+            .query(table.handle_key(entry.handle?))?
+            .reported()
     }
 
-    /// The `-subject` Bioseq (its position) that the handle of `id` is bound to, if to one.
-    fn bound_subject(&self, id: &ParsedSeqId, table: &Handles) -> Option<usize> {
+    /// The `-subject` Bioseq (its position) that the handle of the Seq-id of `entry` is bound to,
+    /// if to one ([`Self::bound`]).
+    fn bound_subject(&self, entry: IdEntry, table: &Handles) -> Option<usize> {
         if self.answers.is_empty() {
             return None;
         }
-        self.answers.subject(&table.key_of(id)?)
+        self.answers.subject(table.handle_key(entry.handle?))
     }
 }
 
@@ -3104,6 +3107,15 @@ impl<'a> OwnQueries<'a> {
         // data source holds them all the same, so a lookup of another of their Seq-ids finds
         // them (rows `wkfl3_L2Ggpi_*`), as queries without a result set, after the rest.
         let mut unshown = Vec::new();
+        // The entry of an own Seq-id in the object's table, which holds each of them where a
+        // lookup before bound a handle or the scope has query data sources: one find for all
+        // the lookups of the id below.
+        let asks = is_xml2 && (!bindings.answers.is_empty() || query_scope.sources.is_some());
+        let entry_of = |id: Option<&ParsedSeqId>| {
+            let entry = table.kept(id.filter(|_| asks)?);
+            debug_assert!(entry.is_some() || query_scope.sources.is_none(), "{id:?}");
+            entry
+        };
         for (&bioseq, &[first, best]) in self.bioseqs.iter().zip(&self.ids) {
             let kept = first.and_then(|id| query_scope.located(id));
             if let (Some((kept, taken)), Some(obj1)) = (kept, obj1) {
@@ -3143,27 +3155,30 @@ impl<'a> OwnQueries<'a> {
                     continue;
                 }
             }
+            let best_entry = entry_of(best);
             // XML2/JSON: a Seq-id that a `-subject` Bioseq answered before stays that Bioseq's
             // (rows `wkfl3_ds1_*` to `wkfl3_ds4_*`): the query is the one of a location that
             // the Bioseq gives; of the best id alone, which the HSPs' rows ask, a query
             // without a result set.
-            let of_subject = |id: Option<&ParsedSeqId>| {
-                let id = id.filter(|_| is_xml2)?;
-                let subject = *subject_bioseqs.get(bindings.bound_subject(id, table)?)?;
-                Some(QueryEntry::new(subject, believe).at_location(id))
+            let of_subject = |id: Option<&ParsedSeqId>, entry: Option<IdEntry>| {
+                let subject = *subject_bioseqs.get(bindings.bound_subject(entry?, table)?)?;
+                Some(QueryEntry::new(subject, believe).at_location(id?))
             };
-            if first != best {
-                unshown.extend(of_subject(best));
-            }
-            if let Some(entry) = of_subject(first) {
+            let first_entry = if first == best {
+                best_entry
+            } else {
+                unshown.extend(of_subject(best, best_entry));
+                entry_of(first)
+            };
+            if let Some(entry) = of_subject(first, first_entry) {
                 entries.push(entry);
                 unshown.push(QueryEntry::new(bioseq, believe));
                 continue;
             }
             // XML2/JSON: a Seq-id that an earlier lookup bound finds the bound Bioseq
             // (`ScopeBindings`; cell `H10`).
-            let bound = (best.filter(|_| is_xml2))
-                .and_then(|id| bindings.bound(id, table))
+            let bound = best_entry
+                .and_then(|entry| bindings.bound(entry, table))
                 .and_then(|at| earlier.get(at));
             if let Some(bound) = bound {
                 entries.push(QueryEntry::new(bound, believe));
@@ -3172,9 +3187,8 @@ impl<'a> OwnQueries<'a> {
             }
             // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
             // in XML2/JSON (`blast_formatter.cpp:486`).
-            let resolved = best
-                .filter(|_| query_scope.sources.is_some())
-                .and_then(|id| query_scope.obj1_finds(&table.own_keys(id), id))
+            let resolved = (best_entry.zip(best))
+                .and_then(|(entry, id)| query_scope.obj1_finds(&entry.own, id))
                 .and_then(|at| Some((at, *obj1_bioseqs.get(at)?)));
             let own = QueryEntry::new(bioseq, believe);
             entries.push(match resolved {

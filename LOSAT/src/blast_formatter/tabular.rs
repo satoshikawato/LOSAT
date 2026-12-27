@@ -3532,15 +3532,6 @@ impl Handles {
         self.by_key.number_written()
     }
 
-    /// The [`ScopeHandle`] bytes of the handle of `id`: those kept, else made now; `None` for an
-    /// id without one.
-    pub(super) fn key_of(&self, id: &ParsedSeqId) -> Option<Cow<'_, [u8]>> {
-        match self.kept(id) {
-            Some(entry) => entry.handle.map(|at| Cow::Borrowed(self.handle_key(at))),
-            None => ScopeHandle::of(id).map(|key| Cow::Owned(key.0)),
-        }
-    }
-
     /// The [`ScopeHandle`] bytes of the handle `handle`.
     pub(super) fn handle_key(&self, handle: u32) -> &[u8] {
         self.by_key.key(handle)

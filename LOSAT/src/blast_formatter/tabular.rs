@@ -1068,7 +1068,7 @@ fn acknowledged_text<'i>(
 /// the scope takes among the handles found (`relation::weak_match_choice`: an accession without a
 /// version finds its highest version, as the archive lists it, line DBID item s7wk-a11), a
 /// handle's Bioseq taken as the first added of its holders (the add order; NCBI's pick follows its
-/// heap: `subject_holding_own_handle`, a recorded departure); several where that choice is not
+/// heap: `subject_holding_own_handle`, an approved difference); several where that choice is not
 /// sure. `made` keeps that answer for each id held by several (`OwnHandleFinds`), made once for
 /// the lookups in `index`. A `pir` or `prf` accession alone
 /// that packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
@@ -1177,8 +1177,8 @@ fn subject_finds(
 /// memory; on Linux that is the later copy for some pairs from the 65th `-subject` Bioseq on
 /// (review 3 of PR #2182, H1: a block that the heap freed and gave again), and one later copy in
 /// every place of an id of many such copies (review 4 of PR #2182, M-C: copy 57 of 800 and more
-/// copies of one id after 200 `-subject` Bioseqs). LOSAT does not model the allocator: a recorded
-/// departure (Owner card Q-2182-HEAP).
+/// copies of one id after 200 `-subject` Bioseqs). LOSAT does not model the allocator: an approved
+/// difference (`PD-LOSAT-NCBI-DEFECTS` exception #2182, Owner 2026-12-27).
 /// `Several` where a Bioseq of the own key holds only another handle that the id
 /// matches (`lcl id 5` and `lcl str "5"`, `gb|X.3|` and `gb|X.3|NAME`, a general tag in its two
 /// forms): the `-subject` Bioseqs are a scope of their own that the formatter's scope takes by
@@ -1402,7 +1402,7 @@ pub(super) fn load_names(
 /// DBID item s7wk-a11); any other two Bioseqs of one
 /// id are both added, and LOSAT takes the first added of them that holds the id's own handle
 /// (`subject_holding_own_handle`: the add order; NCBI's scope takes the copy that lies lower in
-/// memory, a recorded departure). The adds keep the Bioseqs of each own key that several hold
+/// memory, an approved difference). The adds keep the Bioseqs of each own key that several hold
 /// (`ScopeIndex::add_bioseq_keys`) for that lookup.
 /// Each id's own keys are made once, for the test and the add, and given to `keep` with the
 /// position of its Bioseq: the first id of every Bioseq and every id of a Bioseq that the index
@@ -2129,7 +2129,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// that hold the id (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR
     /// item D75: a later copy of one id that differs in the title, the letters or another id is
     /// written as the first one, and a query Bioseq of the id in both places), where NCBI writes
-    /// the copy that lies lower in memory (`subject_holding_own_handle`: a recorded departure for
+    /// the copy that lies lower in memory (`subject_holding_own_handle`: an approved difference for
     /// some copies from the 65th `-subject` Bioseq on: a pair's later copy, and one later copy in
     /// every place of an id of many copies). A Bioseq without a best id is written as read;
     /// refused (in the formats `format`) where the find depends on the order of the run's lookups

@@ -1061,7 +1061,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// `-subject` Bioseqs of one Seq-id that are not equal (another title, other letters), in either
 /// order, LOSAT takes the first added (the add order; NCBI's scope takes the copy that lies lower
 /// in memory, which is the first added in these archives of 2 or 3 `-subject` Bioseqs and, for
-/// some pairs from the 65th Bioseq on, the later one: a recorded departure, rows `d75_heap_*`,
+/// some pairs from the 65th Bioseq on, the later one: `PD-LOSAT-NCBI-DEFECTS` exception #2182, rows `d75_heap_*`,
 /// `subject_holding_own_handle`), for the id itself, for the same id without its version
 /// and for another database's form of it (`gb||LOCUSY` and `emb||LOCUSY`; `gb|AB000011.3|`,
 /// `gb|AB000011|` and `emb|AB000011.3|`, one handle), also where the later one holds another id
@@ -3109,7 +3109,7 @@ fn a_further_id_of_a_hit_is_asked_of_the_loaded_sequences() {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// Review 14 of PR #2182, H3 without a database: of the `-subject` Bioseqs found so far the
 /// highest version, of two copies of it the first added, and none that nothing found (rows
-/// `d75_abc_5_np`, `d75_two2_5_np`, `d75_bare_5_np`, `d75_qla_5_np`, `d75_qle_5_np`).
+/// `d75_abc_5_np`, `d75_two2_5_np`, `d75_bare_5_np`, `d75_qla_5_np`).
 #[test]
 fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
     let accession = |version: &str| format!("genbank {{ accession \"AB000013\"{version} }}");

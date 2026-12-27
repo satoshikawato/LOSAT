@@ -15029,6 +15029,10 @@ fn prefetch_call<'a>(
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
+    let next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .map(|(main, _)| main);
     let own_ordinals = listed_titles
         .as_ref()
         .map_or(&[][..], database::ListedTitles::ordinals);
@@ -15040,15 +15044,7 @@ fn prefetch_call<'a>(
             described,
         ),
         &ranges.query_input.placements,
-        (
-            database,
-            prefetched.domain.as_ref(),
-            reports
-                .domain_results
-                .and_then(|results| results.scope_next)
-                .map(|(main, _)| main),
-            own_ordinals,
-        ),
+        (database, prefetched.domain.as_ref(), next, own_ordinals),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
         (query_records, &args, shown_subjects),
@@ -15081,14 +15077,7 @@ fn prefetch_call<'a>(
             &mut set_writes,
             (&prefetched, &set_readers[1..], &set_scopes[1..]),
             found_in,
-            (
-                database,
-                reports
-                    .domain_results
-                    .and_then(|results| results.scope_next)
-                    .map(|(main, _)| main),
-                own_ordinals,
-            ),
+            (database, next, own_ordinals),
             &mut phi_call,
             (query_records, &args, shown_subjects),
             (

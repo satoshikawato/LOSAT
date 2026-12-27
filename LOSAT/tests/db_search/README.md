@@ -4391,3 +4391,12 @@ own, whose letters NCBI cannot translate, so that it writes no section after the
 `LOSAT/tests/db_search/sh1_ids`:
 
     makeblastdb -in o.faa -dbtype prot -parse_seqids -title o -out o
+
+`p` holds two nucleotide sequences of one family, `sp|P01001.1| pair one` and `sp|P01001| pair two`, and two others;
+`q6.fna` is the TBLASTX query `sp|P01001|`, a gene of the family. NCBI's scope finds the query for the database's
+`sp|P01001|`, so that sequence's rows and the query's rows are on one sequence of the merge, where TBLASTX's frames
+differ. Rows `db.sh1ids.tblastx.own.*` of `tests/db_search_manifest/tblastx.sh1ids.tsv`: with `-sorthits 2` NCBI merges
+the section, with `-sorthits 4` it takes a segment length below zero and does not end (LOSAT refuses). Made with NCBI
+BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
+
+    makeblastdb -in p.fna -dbtype nucl -parse_seqids -title p -out p

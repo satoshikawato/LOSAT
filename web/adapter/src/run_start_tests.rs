@@ -3214,7 +3214,7 @@ fn joined_archive_and_reports_are_the_cli_s(words: &[&str], query: &str) -> Pair
 }
 
 // Line WUX's merge of #2097 (line PSIR, D-M2097-2): the Web's archive (stream 13) that shares a
-// psiblast search of rounds with 0, 6 and 7, or with the argv's organism report, ends as the
+// psiblast search with 0, 6 and 7, or with the argv's organism report, ends as the
 // library's joined archive does (`archive_end`): whole where its reads are those of its own run
 // (the database and query of `psiblast_archive_join.rs`'s joined case N1a); where the round driver
 // stops it (`ArchiveDiverged`: the PSSM of round 2 reads OID 6 through the first format's prefetch,

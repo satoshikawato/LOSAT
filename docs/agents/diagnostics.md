@@ -3634,13 +3634,13 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, and at rounds, or at one round that saves its PSSM, where outfmt 18
-  comes before the archive, in a search,
+  before the archive and outfmt 18 is not asked, and at rounds where outfmt 18 comes before the archive, in a search,
   at any number of rounds since #2097 (the Owner's answer of
   2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that has no `-phi_pattern` and is
   not one round of a FASTA query with `-save_pssm_after_last_round` (its PSSM is made after the round with no
-  boundary check; the PSSM files of rounds were a term too until 2026-12-26), not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
-  4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
+  boundary check; the PSSM files of rounds were a term too until 2026-12-26), not of `-subject` with `-in_pssm` or
+  `-in_msa` (after outfmt 18 a search that the rule refuses, one round that saves its PSSM too, stops its archive,
+  which runs alone: below), and also after formats 0 to 4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
   archive's own search there, the Owner's answer of 2026-12-10); `algorithm/blastp/args.rs`
   `BlastpArgs::archive_joins` (the rule and its `x_reach!` mark, asked once per call where the archive follows such a
   format) and `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's formats other than
@@ -3655,9 +3655,10 @@ Rebuilding less:
   first format; with one round that saves its PSSM; with `-phi_pattern` (the PHI-BLAST round is written of the lists that the first
   format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the joined search
   would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps the lists whole
-  already). At more than one round (#2097), and at one round that saves its PSSM (#2437), an archive after outfmt 18 in its search is treated as a joined archive:
-  the next rounds' PSSMs are made of the report's reads, so it takes the same check at each round boundary under the
-  rule, and where the rule refuses (`-phi_pattern`, `-subject` with `-in_pssm` or `-in_msa`) it stays in
+  already). At more than one round (#2097), and at one round that saves its PSSM (#2437), an archive after
+  outfmt 18 in its search is treated as a joined archive: the PSSMs that follow are made of the
+  report's reads, so it takes the same check at each round boundary under the rule, and where the rule refuses (one round that saves its PSSM, `-phi_pattern`, `-subject` with `-in_pssm` or
+  `-in_msa`) it stays in
   the report's search (the one grouping of the library's `api::run::search_groups`, the Web adapter's and the
   engine's check) but is stopped before round 1, writing nothing (`BlastpArgs::archive_share`,
   `ArchiveShare::Alone`), and the archive's run alone below writes it whole: the report is written whole before the
@@ -3700,7 +3701,8 @@ Rebuilding less:
   too. An error of the shared search ends the call before the archive's run alone, unless the archive stands before the
   failing format in the call (`SpanCalls::after_step`): a stopped archive then keeps the first bytes of its own run
   (`api::run::Failed`). A PSSM file that cannot be written always ends it so, `-out_ascii_pssm` after the other
-  reports, `-out_pssm` where NCBI stops (LOSAT Web's run fails whole).
+  reports, `-out_pssm` where NCBI stops or, for a file that fails only at its close, at the run's end (LOSAT Web's
+  run fails whole).
   Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
   archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). One round of a FASTA
   query that saves its PSSM, `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as

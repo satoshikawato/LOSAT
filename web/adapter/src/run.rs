@@ -2112,11 +2112,11 @@ fn search(
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
     // The archive that the argv does not ask for, where it shares a psiblast search that makes a
-    // PSSM of its subjects with the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
-    // `api::run` reads for its joined archives): the engine stops it where its own run may differ
-    // from the shared search (`ArchiveDiverged`, or before the search where the rule refuses), and its
-    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
-    // command of that run (the search takes the call's).
+    // PSSM of its subjects with the formats before it (`joined_archives_of`, the engine's one owner
+    // of that fact, which `api::run` reads for its joined archives): the engine stops it where its
+    // own run may differ from the shared search (`ArchiveDiverged`, or before the search where the
+    // rule refuses), and its run alone writes it whole after the search (`api::alone`). Its
+    // position in `formats` and the command of that run (the search takes the call's).
     let joined = match &command {
         Commands::Blastp(args) => {
             let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();

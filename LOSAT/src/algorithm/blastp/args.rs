@@ -1195,11 +1195,11 @@ impl BlastpArgs {
     /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
     /// engine, whose round driver checks at each round boundary whether the archive's own run
     /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or which stops the
-    /// archives before the search, of one round too (`Alone`), whatever the archive's `FormatRefusal`: that decides only what
-    /// follows where they stop (`FailsAlone`: the archive stops alone; `FailsCall`: the call
-    /// fails). The search is the organism report's (outfmt 18) or one that cuts a copy of the
-    /// lists after the round's PSSM (`BlastpApp::search_cuts`, which groups the archive with
-    /// such a format only under the rule).
+    /// archives before the search, of one round too (`Alone`), whatever the archive's
+    /// `FormatRefusal`: that decides only what follows where they stop (`FailsAlone`: the archive
+    /// stops alone; `FailsCall`: the call fails). The search is the organism report's (outfmt 18)
+    /// or one that cuts a copy of the lists after the round's PSSM (`BlastpApp::search_cuts`, which
+    /// groups the archive with such a format only under the rule).
     pub fn archive_share(&self, numbers: &[i32]) -> Option<ArchiveShare> {
         use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
         let shares = numbers

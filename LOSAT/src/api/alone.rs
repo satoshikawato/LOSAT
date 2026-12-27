@@ -13,7 +13,7 @@
 //!   format whose batches' prefetch stops where the call's first format goes on), made by the
 //!   search of that format alone (`ReportOutputs::alone_stop_errors`), its sink of the kind of the
 //!   format's (`alone_sink`);
-//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
+//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search
 //!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
 //!
 //! The joined search writes the archive round by round and stops it at the first round boundary
@@ -972,8 +972,8 @@ pub fn joined_archives_of(
 
 /// The positions in `formats` of the archives that share the search of `group` (a group of
 /// `api::run::search_groups`) with the formats before them, where the search makes a PSSM
-/// of its subjects (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
-/// search has an archive). None where a format's value does not parse (the search fails).
+/// of its subjects (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only
+/// where the search has an archive). None where a format's value does not parse (the search fails).
 pub(super) fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let Commands::Psiblast(args) = command else {

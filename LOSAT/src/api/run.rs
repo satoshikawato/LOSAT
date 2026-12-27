@@ -1455,8 +1455,9 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
 /// never ends the process. An error ends the call before its later searches, but for those of a
-/// format that stands before the failing one in the call (`run_collect`). What was written before an error stays in the writers;
-/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
+/// format that stands before the failing one in the call (`run_collect`). What was written before
+/// an error stays in the writers; [`run_collect_written`] returns the same bytes with the error
+/// ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1505,7 +1506,8 @@ pub fn run(
             // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
             // The archives that share the search of the formats before them, where it makes a
-            // PSSM of its subjects: the writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
+            // PSSM of its subjects: the writer of each counts its bytes, and each fails alone
+            // (`alone::joined_archives`).
             let joined = alone::joined_archives(start.command_ref(), &formats, group);
             let mut counted: Vec<(usize, alone::CountingWriter<_>)> = joined
                 .iter()

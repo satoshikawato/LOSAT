@@ -703,3 +703,59 @@ fn an_input_database_whose_volumes_the_removal_kept_is_not_found() {
         db_files(&layout.b)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1077-1124,1231,1294,1329
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// The same build where the working directory is named `my data` (makeblastdb 2.17.0, probe of
+/// 2026-12-27, line WQA-LOG, case input-space). NCBI's removal splits the output's absolute name at
+/// the space and finds nothing, so O's volumes are there for its reader: it copies O into `b/db`,
+/// and ends with exit status 2 at the open of the new database, whose name it splits too. LOSAT
+/// copies O as well and ends with exit status 0 (exception #2199), the files of the working
+/// directory as they were. LOSAT took O's volumes for absent: exit status 2, "Unable to open input".
+#[test]
+fn an_input_database_is_read_where_the_output_name_has_a_space() {
+    let mut layout = Layout::with_other_alias_file("mkdb-kept-input-space");
+    let folder = layout.root.join("my data");
+    std::fs::rename(&layout.cwd, &folder).unwrap();
+    layout.b = folder.join("b");
+    layout.cwd = folder;
+    let kept = file_bytes(&layout.cwd);
+
+    let args = ["makeblastdb", "-in", "db", "-input_type", "blastdb"];
+    let output = layout.losat(
+        &layout.cwd,
+        &[
+            &args[..],
+            &["-dbtype", "prot", "-out", "b/db", "-title", "copied"],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (Some(0), String::new()),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let deleted = format!(
+        "\nDeleted existing Protein BLAST database named {}\n",
+        layout.b.join("db").display()
+    );
+    assert!(stdout.contains(&deleted), "{stdout}");
+    assert!(
+        file_bytes(&layout.cwd) == kept,
+        "the files of the working directory changed"
+    );
+    let new = [
+        "pdb", "phr", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ];
+    assert_eq!(
+        db_files(&layout.b),
+        new.map(|extension| format!("db.{extension}"))
+    );
+    let pjs = std::fs::read_to_string(layout.b.join("db.pjs")).unwrap();
+    assert_eq!(pjs_number(&pjs, "number-of-letters"), 2100, "{pjs}");
+}

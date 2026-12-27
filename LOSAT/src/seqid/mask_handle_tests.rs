@@ -1019,3 +1019,21 @@ fn unpacked_accession_of_key_reads_the_key_of_each_unpacked_id() {
     assert_eq!(unpacked_accession_of_key(&key[..10]), None);
     assert_eq!(unpacked_accession_of_key(&[]), None);
 }
+
+// A key in the stack buffer, or spilled to the heap past its 128 bytes at any member, is the one
+// written to a `Vec`: the text in lower case, bytes past ASCII kept.
+#[test]
+fn a_key_is_the_same_on_the_stack_and_on_the_heap() {
+    for len in [0, 1, 7, 8, 9, 118, 119, 120, 121, 122, 123, 124, 300] {
+        let text: Vec<u8> = b"aZ09_@[`{\xc3\x84"
+            .iter()
+            .copied()
+            .cycle()
+            .take(len)
+            .collect();
+        let id = ParsedSeqId::Local(ObjectId::Str(text.clone()));
+        let key = with_handle_key(&id, <[u8]>::to_vec).expect("a local id has a handle");
+        assert_eq!(Ok(Some(key.clone())), mask_handle_key(&id), "{len}");
+        assert!(key.ends_with(&text.to_ascii_lowercase()), "{len}");
+    }
+}

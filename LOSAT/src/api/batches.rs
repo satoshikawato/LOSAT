@@ -190,6 +190,16 @@ impl FormatObserver for BatchObserver {
 
 /// The search of one query batch at a time (`run_batches`). Each `next` searches one batch; a
 /// caller that drops the iterator stops the search there.
+///
+/// Between two `next` calls the iterator keeps what its batches share: the opened database and,
+/// with `-num_threads` 2 or more, that many threads with the memory they hold (none in
+/// WebAssembly). Both go as soon as the last batch has been searched, a batch has failed or the run
+/// has ended, before that `next` returns, or when the iterator is dropped.
+///
+/// The threads belong to the process that started them. A process forked between two `next` calls
+/// has a copy of the iterator without its threads and should not use it: with `-num_threads` 2 or
+/// more its `next` gives an error ([`Error::Search`]) instead of a batch. Dropping the copy is
+/// safe.
 pub struct Batches<'a> {
     search: &'a Search,
     inputs: Inputs<'a>,
@@ -257,7 +267,7 @@ pub struct Batches<'a> {
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A
 /// batch is searched by one `run_local` call; the batches of one call share one thread pool of
-/// `-num_threads` threads, which the call holds from its first batch to its end (on a thread of
+/// `-num_threads` threads, which the call holds from its first batch to its last (on a thread of
 /// its own; none with 1 thread, and in WebAssembly each batch makes its own pool), as the formats
 /// of one `run` share theirs. Of a database, the
 /// batches read the one that the call opened (`api::held`; for its first batch, or for the size
@@ -797,6 +807,13 @@ impl Batches<'_> {
         ))
     }
 
+    /// Whether the batches have read all the query records and their end: no batch follows. An end
+    /// of the records that the last batch did not meet (it reached its size) is a batch of its own,
+    /// and queries without a record are one call: NCBI's `Query is Empty!`.
+    fn read_all(&self) -> bool {
+        self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending
+    }
+
     /// The end of the batches of a run that ended without an error: once, LOSAT's error of a
     /// failed post to the file of `-logfile` (`RunLog::end`), else none.
     fn log_end(&mut self) -> Option<Result<Batch, Error>> {
@@ -839,10 +856,7 @@ impl Iterator for Batches<'_> {
                 diagnostics: std::mem::take(&mut self.start_messages),
             }));
         }
-        // Queries without a record are one call: NCBI's `Query is Empty!`. An end of the records
-        // that the last batch did not meet (it reached its size) is a batch of its own.
-        let done = self.next_query >= self.lengths.len() && self.searched_one && !self.end_pending;
-        if self.finished || done {
+        if self.finished || self.read_all() {
             // After the last batch, the run ends (`end_run`) once; a run that ends without an
             // error then ends its posts to the file of `-logfile` (`log_end`) once.
             if !std::mem::replace(&mut self.finished, true) {
@@ -872,6 +886,11 @@ impl Iterator for Batches<'_> {
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
+        // The caller can hold the iterator after its last batch: the threads and the database go
+        // now. The end of the run (`end_run`, `log_end`) needs neither.
+        if self.finished || self.read_all() {
+            self.start.end_searches();
+        }
         Some(batch.map(|(batch, _)| batch))
     }
 }

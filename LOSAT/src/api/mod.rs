@@ -86,7 +86,7 @@
 //!   [`Batches::failed_diagnostics`]; [`run_collect`] and [`run_batches`] return the error alone.
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of
 //!   two or more threads builds its own thread pool for the call (`run_batches`: one for all the
-//!   batches of the call, on a thread of its own that ends with the iterator) and cannot start
+//!   batches of the call, on a thread of its own that ends with the last batch) and cannot start
 //!   from inside a Rayon worker; one of one thread can. Searches may run on several threads of a
 //!   process at once; each has its own pool and its own outputs.
 //! - A call that searches a database opens it once: the searches of its formats, of an archive

@@ -77,6 +77,7 @@ not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (t
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
 not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
+not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

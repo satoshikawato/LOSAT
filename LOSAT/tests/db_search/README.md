@@ -4493,6 +4493,22 @@ subjects in their order and take the holder's letters as a call of `-outfmt 11` 
 pairwise report's format in that run, they were refused). Each format of the call is that of a call
 of it alone, which NCBI BLAST+ 2.17.0 writes too, but for the version lines.
 
+## `psiblast_line_apart/`: an id that the first format's prefetch and the archive's own run read as two sequences
+
+Rows `APART`, `APART_IT3`, `APART_POSTS` and `FOUND_QUERY` of `ROUNDS` in `tests/psiblast_archive_join.rs`. Letters made for
+these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
+
+    for d in v0 v1 w0 w1 x0 x1; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -out $d; done
+    makeblastdb -in ../x7d/kcm.fa -dbtype prot -parse_seqids -blastdb_version 4 -out kcm
+
+- `w0 w1` with `w_q.faa` (three queries), `v0 v1` with `v_q.faa` (two, the byte 0xE9 in the second one's title): the first
+  sequence of the second database (`gb|TTT00001.1|`) holds `gb|SSS00001.1|` too, the id of the first sequence of the
+  first. With `-inclusion_ethresh 1e-60` query 1 reports it without including it, so the first format's prefetch loads it
+  and no PSSM reads it; the next PSSM of query 2 reads `gb|SSS00001.1|`, as the prefetched sequence there and as its own in
+  a run of `-outfmt 11`, which prefetches nothing.
+- `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
+- `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
+
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 
 Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and of the library test

@@ -1822,7 +1822,7 @@ impl PendingLoad {
 }
 
 /// The refusal of an id whose sequence an earlier load decides (`LoaderRun::resolve`).
-const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequence in the \
+const LOADED_BEFORE: &str = "an id whose sequence in the \
      database may be another than the one an earlier load left for it, where NCBI BLAST+ \
      keeps the loads for the whole run and its map of ids drops the least recently used past \
      1000 of them";
@@ -3146,8 +3146,9 @@ impl<'db> Subjects<'db> {
     /// The ordinal id of the sequence that a load of a report whose every lookup loads registered
     /// the subject id of `thrown` for (`ScopeWalk::registered_ordinal`), whose lookup in the
     /// database throws; `None` where no load did. Refused in the formats `format` where the walk
-    /// does not know it, and where only the load of a row's own query id holds it: LOSAT does not
-    /// follow at which of the report's reads NCBI makes that load.
+    /// does not know it, where only the load of a row's own query id holds it (LOSAT does not
+    /// follow at which of the report's reads NCBI makes that load), and where the walk's map
+    /// dropped the id of a subject that the report read (`read_holds`).
     fn registered(&self, thrown: &ParsedSubject, format: FormatsName) -> Result<Option<u32>> {
         let found = match &self.db_readers {
             Some((_, _, walk)) => walk.registered_ordinal(thrown),
@@ -3158,11 +3159,25 @@ impl<'db> Subjects<'db> {
             let mut ids = subject.deflines().iter().flat_map(|line| line.ids.iter());
             key.is_some() && ids.any(|id| FoundKey::of(id) == key)
         };
-        match found {
-            Ok(None) if !self.query_loads.iter().any(|loaded| holds(loaded)) => Ok(None),
-            Ok(Some(ordinal)) => Ok(Some(ordinal)),
-            Ok(None) | Err(()) => Err(refused_in(format, SCOPE_ELSEWHERE)),
-        }
+        let what = match found {
+            Ok(Some(ordinal)) => return Ok(Some(ordinal)),
+            Ok(None) if self.read_holds(holds) => LOADED_BEFORE,
+            Ok(None) if !self.query_loads.iter().any(|loaded| holds(loaded)) => return Ok(None),
+            Ok(None) | Err(()) => SCOPE_ELSEWHERE,
+        };
+        Err(refused_in(format, what))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// Whether a database subject that a report read is one that `holds` tells. NCBI's loader may
+    /// load such a subject again at a later read, which registers its ids again; the walk notes the
+    /// first read alone, so past `MAP_HANDLES` ids it does not know whether the map holds them.
+    fn read_holds(&self, holds: impl Fn(&ParsedSubject) -> bool) -> bool {
+        self.sources.iter().enumerate().any(|(at, source)| {
+            let subject = database_load(source).and_then(|(_, subject)| subject);
+            subject.is_some_and(&holds) && !self.unnoted.contains(&at)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387

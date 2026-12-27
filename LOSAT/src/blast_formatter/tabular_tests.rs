@@ -2465,6 +2465,38 @@ fn a_row_load_registers_every_id_of_its_sequence() {
     assert_eq!(loads.holder(&key("gnl|PIG|xyz")), Ok(None));
 }
 
+/// An id that the walk's map of 1000 handles dropped is refused where a subject that the report
+/// read holds it (`Subjects::registered`): not where no report read the subject.
+#[test]
+fn a_subject_that_a_report_read_holds_the_ids_of_its_lines() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let subject = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![id("gnl|ZZZ|zz")],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    });
+    let mut subjects = Subjects::default();
+    subjects.sources.push(SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(Arc::new(subject.unwrap())),
+    });
+    let holds = |text: &str| {
+        let key = FoundKey::of(&id(text));
+        subjects.read_holds(|read| FoundKey::of(read.alignment_id()) == key)
+    };
+    assert!(holds("gnl|ZZZ|zz") && !holds("gnl|PIG|abc"));
+    subjects.unnoted.insert(0);
+    assert!(!subjects.read_holds(|_| true));
+}
+
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its
 /// display id can ask the handles: a parsed database sequence one of whose definition lines' ids
 /// asks them (`display_asks`, `relation::asks_name_blockers`); for the others a lookup sees the

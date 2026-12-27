@@ -440,8 +440,6 @@ pub(super) trait XCells: Copy {
     /// exact integer, so that the cell of a hit (q, s) of the unit is q - s minus it, without a
     /// wrap (`XUnmasked`); 0 for `XMasked`, whose cells are masked (`cell`).
     fn lowest_diagonal(self) -> isize;
-    /// The cells that give (q, s + `bias`) the cell these give (q, s).
-    fn shifted(self, bias: u32) -> Self;
 }
 
 /// The unmasked cells: q - s - lo (u32 wrapping).
@@ -453,12 +451,6 @@ pub(super) struct XUnmasked {
 impl XCells for XUnmasked {
     const MASKED: bool = false;
     #[inline(always)]
-    fn shifted(self, bias: u32) -> Self {
-        Self {
-            lo: self.lo.wrapping_sub(bias),
-        }
-    }
-    #[inline(always)]
     fn of(lo: u32, _mask: u32) -> Self {
         Self { lo }
     }
@@ -468,12 +460,12 @@ impl XCells for XUnmasked {
             .wrapping_sub(subject_offset)
             .wrapping_sub(self.lo) as usize
     }
-    // No NCBI counterpart: `lo` is q_min - (s_len - 1) of a unit (`scan_unit` and the batched and
-    // sliced scans set it so). q_min is a query offset, below 2^31 (a frame's `frame_base` plus a
-    // position, an i32), and s_len is below 2^29 (x_tbx_hitbf.rs `fits`), so as an i32 `lo` is
-    // that exact value, and so is `shifted`'s, lower by a bias that is with s_len below 2^29;
-    // every hit (q, s) of the unit has q_min <= q and s < s_len, so q - s - lo, computed without a
-    // wrap, is its cell.
+    // No NCBI counterpart: `lo` is q_min - (s_len - 1) - bias of a unit (`x_unit_lo`, for
+    // `scan_unit` and the batched and sliced scans). q_min is a query offset, below 2^31 (a frame's
+    // `frame_base` plus a position, an i32), and s_len + bias is below 2^29 (x_tbx_hitbf.rs `fits`,
+    // `XScratch::table`), so as an i32 `lo` is that exact value; every hit (q, s) of the unit, s with
+    // the bias as the scan writes it, has q_min <= q and s < s_len + bias, so q - s - lo, computed
+    // without a wrap, is its cell.
     #[inline(always)]
     fn lowest_diagonal(self) -> isize {
         self.lo as i32 as isize
@@ -489,13 +481,6 @@ pub(super) struct XMasked {
 
 impl XCells for XMasked {
     const MASKED: bool = true;
-    #[inline(always)]
-    fn shifted(self, bias: u32) -> Self {
-        Self {
-            lo: self.lo.wrapping_sub(bias),
-            mask: self.mask,
-        }
-    }
     #[inline(always)]
     fn of(lo: u32, mask: u32) -> Self {
         Self { lo, mask }
@@ -1494,7 +1479,9 @@ impl XGroup {
     /// One scan call of this group's table: `x_scan_subject_byte` on a table with presence bytes
     /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
     /// `x_scan_subject_compact` on a compacted table. The offset array holds
-    /// `x_offset_pairs_len(array_size)` entries.
+    /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
+    /// unit's bias (`XHitCtx::bias`): a scan adds it to the first offset of each block of words, not
+    /// to a hit; `scan_range` has no base.
     #[inline(always)]
     fn scan(
         &self,
@@ -1503,6 +1490,7 @@ impl XGroup {
         offset_pairs: &mut [OffsetPair],
         array_size: i32,
         scan_range: &mut [i32; 3],
+        base: u32,
     ) -> i32 {
         if let Some(presence) = &self.presence {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
@@ -1513,6 +1501,7 @@ impl XGroup {
                 offset_pairs,
                 array_size,
                 scan_range,
+                base,
             )
         } else if self.rank.is_empty() {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject(
@@ -1523,6 +1512,7 @@ impl XGroup {
                 offset_pairs,
                 array_size,
                 scan_range,
+                base,
             )
         } else {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_compact(
@@ -1533,6 +1523,7 @@ impl XGroup {
                 offset_pairs,
                 array_size,
                 scan_range,
+                base,
             )
         }
     }
@@ -1927,10 +1918,21 @@ struct XHitCtx<'a, M: TbxScore = Blosum62Score> {
 }
 
 impl<M: TbxScore> XHitCtx<'_, M> {
-    /// The unit's `diag_offset` minus the window (x_tbx_hitbf.rs module doc).
+    /// The unit's `diag_offset` minus the window: what the scan adds to every subject offset it
+    /// writes (`XGroup::scan`), so that the test of a hit reads `s + diag_offset` as the pair's
+    /// offset plus the window (x_tbx_hitbf.rs module doc).
     #[inline(always)]
     fn bias(&self) -> u32 {
         self.diag_offset.wrapping_sub(self.window) as u32
+    }
+
+    /// The lowest diagonal of the unit (`XCells`): `q_min - (s_len - 1)` for the lowest query offset
+    /// of its table and its chunk's letters, less the bias of the subject offsets (u32 wrapping).
+    #[inline(always)]
+    fn x_unit_lo(&self, q_min: u32) -> u32 {
+        q_min
+            .wrapping_sub(self.subject.len() as u32 - 1)
+            .wrapping_sub(self.bias())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243
@@ -2605,7 +2607,6 @@ impl<M: TbxScore> XPairPar<M> {
             return;
         }
         let width = (q_max - q_min) as usize + chunk.length;
-        let cells = XUnmasked::of(q_min.wrapping_sub(chunk.length as u32 - 1), 0);
         let diag_offset = scratch.table(width, chunk.length, window, false);
         let h = XHitCtx {
             diag_offset,
@@ -2627,6 +2628,7 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        let cells = XUnmasked::of(h.x_unit_lo(q_min), 0);
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
@@ -3292,11 +3294,6 @@ impl<M: TbxScore> XPairPar<M> {
                 .offset_pairs
                 .resize(offset_pairs_len, OffsetPair::default());
         }
-        // Unit cell of hit (q, s): q - s - lo, lo = q_min - (s_len - 1) (u32 wrapping), so the
-        // cells run from 0 to (q_max - q_min) + (s_len - 1). LOSAT_X_TBXUNITMASK: that value
-        // masked to the table's mask + 1 cells.
-        let lo = group.q_min.wrapping_sub(chunk.length as u32 - 1);
-        let cells = C::of(lo, mask);
         let width = if C::MASKED {
             mask as usize + 1
         } else {
@@ -3327,6 +3324,10 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        // Unit cell of hit (q, s): q - s - lo, lo = q_min - (s_len - 1) (u32 wrapping), so the
+        // cells run from 0 to (q_max - q_min) + (s_len - 1); s and `lo` both carry the unit's bias
+        // (`x_unit_lo`). LOSAT_X_TBXUNITMASK: that value masked to the table's mask + 1 cells.
+        let cells = C::of(h.x_unit_lo(group.q_min), mask);
 
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
@@ -3412,6 +3413,7 @@ fn x_unit_batch<
         &mut scratch.offset_pairs[..],
         offset_array_size,
         scan_range,
+        h.bias(),
     );
     if hits == 0 && scan_range[1] == prev_scan_left {
         return false;
@@ -3435,7 +3437,6 @@ fn x_unit_batch<
                 width,
                 h.window,
                 h.wordsize,
-                h.bias(),
                 |cell, query_offset, subject_offset| {
                     x_hit::<S, P, _, SENT>(
                         &mut *diag_ptr.add(cell),
@@ -3480,10 +3481,10 @@ fn x_unit_batch<
         let diag_coord = cells.cell(query_offset, subject_offset);
         debug_assert!(diag_coord < width, "unit diagonal outside its table");
         // SAFETY: q_min <= query_offset <= q_max (the group's entries) and
-        // subject_offset < s_len, so an unmasked diag_coord is below width = scratch.diag.len();
+        // subject_offset - bias < s_len (`x_unit_lo`), so an unmasked diag_coord is below width = scratch.diag.len();
         // a masked one is at most the mask, width - 1.
         let diag_entry = unsafe { &mut *diag_ptr.add(diag_coord) };
-        probe.at(diag_coord, subject_offset);
+        probe.at(diag_coord, subject_offset.wrapping_sub(h.bias()));
         let outcome = x_hit::<S, P, _, SENT>(
             diag_entry,
             query_offset,
@@ -3508,12 +3509,13 @@ fn x_unit_batch<
 // goes to the caller's sink (today's `Vec<InitHSP>`, or the records of LOSAT_X_SEEDCOMPACT, section
 // above `XUnitHsp`), by the same push statement.
 /// The two-hit test and extension of one hit on its cell (`SENT`: LOSAT_X_TBXUNGAPSENT, the
-/// sentinel walks of `SENT`-letter words, `TbxScore::sent_two_hit_of`; 0: none).
+/// sentinel walks of `SENT`-letter words, `TbxScore::sent_two_hit_of`; 0: none). `s_scanned` is the
+/// hit's subject offset plus the unit's bias, as the scan wrote it (`XGroup::scan`).
 #[inline(always)]
 fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     diag_entry: &mut DiagStruct,
     query_offset: u32,
-    subject_offset: u32,
+    s_scanned: u32,
     h: &XHitCtx<'_, M>,
     init_hsps: &mut S,
     probe: &mut P,
@@ -3521,11 +3523,12 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     let diag_offset = &h.diag_offset;
     let window = h.window;
     let wordsize = h.wordsize;
+    // The hit's subject offset plus `diag_offset`: the bias is `diag_offset` minus the window.
+    let subject_plus_offset = s_scanned.wrapping_add(window as u32);
     // When the diagonal's `flag` is set, skip hits covered by a prior right extension.
     if diag_entry.flag() != 0 {
         // Skip the hit if the offset-adjusted subject position precedes `last_hit`
         // (signed `Int4` comparison in NCBI; Rust compares unsigned).
-        let subject_plus_offset = subject_offset.wrapping_add(*diag_offset as u32);
         if subject_plus_offset < diag_entry.last_hit() as u32 {
             return XHit::Masked;
         }
@@ -3536,14 +3539,12 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     }
     // Diagonal flag is clear: test distance from the previous hit.
     else {
-        // Recover the previous hit's subject offset by subtracting `diag_offset`.
-        let last_hit = diag_entry.last_hit() - *diag_offset;
-        // Compute the subject distance from `last_hit` to `subject_offset`.
-        let diff = subject_offset.wrapping_sub(last_hit as u32) as i32;
+        // The subject distance from the previous hit: `subject_offset - (last_hit - diag_offset)`.
+        let diff = subject_plus_offset.wrapping_sub(diag_entry.last_hit() as u32) as i32;
 
         // Outside the two-hit window: record this hit as the new `last_hit` and return.
         if diff >= window {
-            diag_entry.set_last_hit(subject_offset.wrapping_add(*diag_offset as u32) as i32);
+            diag_entry.set_last_hit(subject_plus_offset as i32);
             return XHit::TooFar;
         }
 
@@ -3552,6 +3553,9 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
             return XHit::Overlap;
         }
 
+        // The hit's subject offset, and the previous hit's (without `diag_offset`).
+        let subject_offset = s_scanned.wrapping_sub(h.bias());
+        let last_hit = diag_entry.last_hit() - *diag_offset;
         // Look up the query context containing `query_offset` (as `BSearchContextInfo`).
         let ctx_idx = h.context_of(query_offset);
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
@@ -3563,7 +3567,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
         // Reject hits whose earlier partner lies before the start of the current query context.
         let q_minus_diff = query_offset.wrapping_sub(diff as u32);
         if q_minus_diff < ctx.frame_base as u32 {
-            diag_entry.set_last_hit(subject_offset.wrapping_add(*diag_offset as u32) as i32);
+            diag_entry.set_last_hit(subject_plus_offset as i32);
             return XHit::ContextBoundary;
         }
 
@@ -3647,7 +3651,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
             diag_entry.set_flag(1);
             diag_entry.set_last_hit(s_last_off - (wordsize - 1) + *diag_offset);
         } else {
-            diag_entry.set_last_hit(subject_offset.wrapping_add(*diag_offset as u32) as i32);
+            diag_entry.set_last_hit(subject_plus_offset as i32);
         }
 
         // Save the initial HSP (as `BlastSaveInitHsp`) whenever `score` meets or exceeds the context cutoff.

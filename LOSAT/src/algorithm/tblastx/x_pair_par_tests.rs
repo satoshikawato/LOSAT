@@ -253,7 +253,8 @@ fn masked_reference<M: TbxScore>(
                     let outcome = x_hit::<_, _, _, 0>(
                         &mut diag_array[cell],
                         pair.q_off,
-                        pair.s_off,
+                        // As the unit path's scan writes it.
+                        pair.s_off.wrapping_add(h.bias()),
                         &h,
                         &mut init_hsps,
                         &mut XNoProbe,

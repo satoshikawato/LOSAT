@@ -17,8 +17,10 @@
 //! # Safety
 //!
 //! Why the result is that of the reference loop. Let L be a cell's `last_hit` (the 31-bit field,
-//! sign-extended) and s the hit's subject offset plus the unit's `bias`, its `diag_offset` minus the
-//! window (`XScratch::table`; 0 for a table's first unit), so in the flag-0 branch
+//! sign-extended) and s the subject offset the scan wrote: the hit's own plus the unit's `diag_offset`
+//! minus the window (`XHitCtx::bias`; 0 for a table's first unit), which the scan adds once a block
+//! (`XGroup::scan`). The unit's cells are set lower by the same number, so q - s names the hit's cell
+//! and no hit pays for the growing offset. In the flag-0 branch
 //! `diff = s - L + window`, and in exact integers
 //! - too far: `diff >= window` <=> `s - L >= 0`;
 //! - overlap: `diff < wordsize` <=> `s - L < wordsize - window`;
@@ -67,9 +69,9 @@
 //! `s >= raw` (unsigned) is d >= 0, so the value is `s + window` (too far) or the word read; a
 //! candidate has d in [-k, 0), so its cell gets back the word it held before it goes to the per-hit
 //! body as above (a flag-1 cell goes there before any write). An unmasked cell's address comes
-//! from 64-bit offsets: `lo` is q_min - (s_len - 1) of the unit for its lowest query offset q_min,
-//! below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len is below 2^29 (`fits`), so as an
-//! i32 `lo` is that exact value, and q - s - lo in exact integers is the cell the 32-bit wrapping
+//! from 64-bit offsets: `lo` is q_min - (s_len - 1) - bias of the unit for its lowest query offset
+//! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
+//! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact integers is the cell the 32-bit wrapping
 //! gives, in [0, width); the table's address minus `lo` cells, plus q - s, is the cell's address
 //! (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap and the address wraps to the same
 //! place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
@@ -156,8 +158,8 @@ const X_HIT_STEP: usize = 2;
 ///
 /// SAFETY: `pairs` points to `n` entries, and with `PF` to `X_PREFETCH_AHEAD` initialized entries
 /// after them; every hit's cell is below `width`, the length of the table `diag_ptr` points into;
-/// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length and
-/// every flag-0 cell holds a value the unit stored (module doc); with `XUnmasked`, every hit's
+/// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length plus
+/// the unit's bias (module doc: the pairs and `cells` both carry it) and every flag-0 cell holds a value the unit stored (module doc); with `XUnmasked`, every hit's
 /// q - s - `cells.lowest_diagonal()` in exact integers is its cell (so it is for a unit's hits:
 /// module doc); `rare` writes only cells of the table, values the unit's per-hit body stores (the
 /// loop keeps no cell value across a call).
@@ -171,23 +173,14 @@ pub(super) unsafe fn x_hits_bf<C: XCells, const PF: bool, const STEP: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     rare: impl FnMut(usize, u32, u32),
 ) {
     if STEP {
         // SAFETY: the caller's bounds, passed on.
-        unsafe {
-            x_hits_steps::<C, PF>(
-                diag_ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-            )
-        }
+        unsafe { x_hits_steps::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
     } else {
         // SAFETY: as above.
-        unsafe {
-            x_hits_before::<C, PF>(
-                diag_ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-            )
-        }
+        unsafe { x_hits_before::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
     }
 }
 
@@ -207,15 +200,10 @@ unsafe fn x_hits_before<C: XCells, const PF: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     rare: impl FnMut(usize, u32, u32),
 ) {
     // SAFETY: the caller's bounds, passed on.
-    unsafe {
-        x_hits_one::<C, PF>(
-            diag_ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-        )
-    }
+    unsafe { x_hits_one::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
 }
 
 // No NCBI counterpart (scheduling only): the loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP
@@ -234,15 +222,10 @@ unsafe fn x_hits_before<C: XCells, const PF: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     rare: impl FnMut(usize, u32, u32),
 ) {
     // SAFETY: the caller's bounds, passed on.
-    unsafe {
-        x_hits_bf_split(
-            diag_ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-        )
-    }
+    unsafe { x_hits_bf_split(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
@@ -265,7 +248,6 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     mut rare: impl FnMut(usize, u32, u32),
 ) {
     let window_u = window as u32;
@@ -309,8 +291,7 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
         let raw = unsafe { (*entry).raw_bits() };
         // s - L and diff - wordsize for a flag-0 cell (module doc); any values for a flag-1 cell,
         // which goes to `rare` below.
-        let biased = subject_offset.wrapping_add(bias);
-        let d = biased.wrapping_sub(raw) as i32;
+        let d = subject_offset.wrapping_sub(raw) as i32;
         let candidate = (d as u32).wrapping_add(k) < k;
         // Dispatch flagged cells or hits passing both distance tests to `rare`.
         if ((raw as i32) < 0) | candidate {
@@ -319,7 +300,7 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
         }
         // Update `last_hit` when outside the window, or keep the existing entry on an overlapping hit.
         let next = if d >= 0 {
-            biased.wrapping_add(window_u)
+            subject_offset.wrapping_add(window_u)
         } else {
             raw
         };
@@ -346,24 +327,19 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     mut rare: impl FnMut(usize, u32, u32),
 ) {
     let window_u = window as u32;
     // window - wordsize, at least 1 (`fits`), as in the loop before.
     let k = window.wrapping_sub(wordsize) as u32;
     // The table's address minus the unit's lowest diagonal, in cells (`x_entry`).
-    // `x_hit_step` reads a hit at (q, s + bias), whose cell in the shifted cells is that of (q, s).
-    let shifted = cells.shifted(bias);
-    let base = diag_ptr.wrapping_offset(shifted.lowest_diagonal().wrapping_neg());
+    let base = diag_ptr.wrapping_offset(cells.lowest_diagonal().wrapping_neg());
     // SAFETY: the caller's bound (n entries).
     let end = unsafe { pairs.add(n) };
     let mut p = pairs;
     loop {
         // SAFETY: pairs <= p <= end (the bounds `x_hits_run` keeps).
-        p = unsafe {
-            x_hits_run::<C, PF>(diag_ptr, base, p, end, shifted, width, window_u, k, bias)
-        };
+        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, end, cells, width, window_u, k) };
         if p == end {
             break;
         }
@@ -403,7 +379,6 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
     width: usize,
     window_u: u32,
     k: u32,
-    bias: u32,
 ) -> *const OffsetPair {
     // SAFETY: p and end are in the batch (or one past it), p <= end.
     let mut steps = unsafe { end.offset_from(p) } as usize / X_HIT_STEP;
@@ -412,8 +387,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
             // SAFETY: steps >= 1, so the X_HIT_STEP entries from p are below end.
             let at = unsafe { p.add(j) };
             // SAFETY: at < end.
-            if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, at, cells, width, window_u, k, bias) }
-            {
+            if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, at, cells, width, window_u, k) } {
                 return at;
             }
         }
@@ -423,7 +397,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
     }
     while p < end {
         // SAFETY: p < end.
-        if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, p, cells, width, window_u, k, bias) } {
+        if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, p, cells, width, window_u, k) } {
             return p;
         }
         // SAFETY: p < end, so p + 1 <= end.
@@ -452,7 +426,6 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
     width: usize,
     window_u: u32,
     k: u32,
-    bias: u32,
 ) -> bool {
     // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead, as in
     // the loop before (a stale entry past the batch is only prefetched).
@@ -460,13 +433,7 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
     if PF {
         // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the batch).
         let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
-        let at = x_entry(
-            diag_ptr,
-            base,
-            cells,
-            ahead.q_off,
-            ahead.s_off.wrapping_add(bias),
-        );
+        let at = x_entry(diag_ptr, base, cells, ahead.q_off, ahead.s_off);
         // SAFETY: a prefetch never faults.
         unsafe {
             core::arch::x86_64::_mm_prefetch(at as *const i8, core::arch::x86_64::_MM_HINT_T0)
@@ -477,7 +444,6 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
         q_off: query_offset,
         s_off: subject_offset,
     } = unsafe { p.read() };
-    let subject_offset = subject_offset.wrapping_add(bias);
     // Map the hit diagonal (`query_offset` minus `subject_offset`) into the unit table.
     let entry = x_entry(diag_ptr, base, cells, query_offset, subject_offset);
     debug_assert!(
@@ -545,7 +511,6 @@ unsafe fn x_hits_bf_split<C: XCells>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     mut rare: impl FnMut(usize, u32, u32),
 ) {
     let window_u = window as u32;
@@ -556,7 +521,7 @@ unsafe fn x_hits_bf_split<C: XCells>(
     let mut p = pairs;
     loop {
         // SAFETY: pairs <= p <= end (the bounds `x_hits_bf_run` keeps).
-        p = unsafe { x_hits_bf_run(diag_ptr, p, end, cells, width, window_u, k, bias) };
+        p = unsafe { x_hits_bf_run(diag_ptr, p, end, cells, width, window_u, k) };
         if p == end {
             break;
         }
@@ -595,7 +560,6 @@ unsafe fn x_hits_bf_run<C: XCells>(
     width: usize,
     window_u: u32,
     k: u32,
-    bias: u32,
 ) -> *const OffsetPair {
     while p < end {
         // SAFETY: p < end.
@@ -611,8 +575,7 @@ unsafe fn x_hits_bf_run<C: XCells>(
         // SAFETY: as above.
         let raw = unsafe { (*entry).raw_bits() };
         // s - L and diff - wordsize for a flag-0 cell (module doc).
-        let biased = subject_offset.wrapping_add(bias);
-        let d = biased.wrapping_sub(raw) as i32;
+        let d = subject_offset.wrapping_sub(raw) as i32;
         let candidate = (d as u32).wrapping_add(k) < k;
         // Return to the caller (`rare`) on flagged cells or hits passing both distance tests.
         if ((raw as i32) < 0) | candidate {
@@ -620,7 +583,7 @@ unsafe fn x_hits_bf_run<C: XCells>(
         }
         // Update `last_hit` when outside the window, or keep the existing entry on an overlapping hit.
         let next = if d >= 0 {
-            biased.wrapping_add(window_u)
+            subject_offset.wrapping_add(window_u)
         } else {
             raw
         };

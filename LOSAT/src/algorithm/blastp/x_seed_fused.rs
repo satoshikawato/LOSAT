@@ -313,6 +313,7 @@
 //! With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints `[X_STATS] BPHITBF subjects=N` at
 //! exit when N is not zero, N the subjects the loop with the test scanned.
 
+use crate::algorithm::tblastx::blast_aascan::XNoBase;
 use crate::algorithm::tblastx::blast_aascan::XScanCells;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::{
@@ -2129,6 +2130,7 @@ fn x_scan_cells_bf<K: XCell, C>(
                 (block_first, block_last),
                 &mut index,
                 &mut cand,
+                XNoBase,
             )
         };
         for c in &cand[..n] {

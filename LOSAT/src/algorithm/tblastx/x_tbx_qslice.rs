@@ -595,7 +595,6 @@ impl<M: TbxScore> XPairPar<M> {
         // item 3); LOSAT_X_SEEDUNMAP as there.
         let span = group.span();
         let width = span + chunk.length;
-        let lo = group.q_min.wrapping_sub(chunk.length as u32 - 1);
         let mapped = x_unit_mapped(scratch.unmap, span, chunk.length);
         let diag_offset = scratch.table(width, chunk.length, window, mapped);
 
@@ -619,6 +618,8 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        // The unit's lowest diagonal, as in `scan_unit_cells`.
+        let lo = h.x_unit_lo(group.q_min);
         let mut b = XPendBatch::new(BATCH);
 
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
@@ -663,6 +664,7 @@ impl<M: TbxScore> XPairPar<M> {
                         &mut scratch.offset_pairs[..],
                         offset_array_size,
                         &mut scan_range,
+                        h.bias(),
                     );
                     if hits == 0 && scan_range[1] == prev_scan_left {
                         // The reference's safety guard (`word_finder::scan_next_hits`).
@@ -686,7 +688,6 @@ impl<M: TbxScore> XPairPar<M> {
                                 width,
                                 window,
                                 wordsize,
-                                h.bias(),
                                 |cell, query_offset, subject_offset| {
                                     if B {
                                         x_tbx_extbatch::x_hit_batched::<S, _, SENT>(
@@ -739,7 +740,7 @@ impl<M: TbxScore> XPairPar<M> {
                         debug_assert!(diag_coord < width, "unit diagonal outside its table");
                         if B {
                             // SAFETY: the slice's entries lie between the group's q_min and q_max
-                            // and subject_offset < s_len, so diag_coord < width =
+                            // and subject_offset - bias < s_len, so diag_coord < width =
                             // scratch.diag.len(); every candidate's cell is such a cell.
                             unsafe {
                                 x_tbx_extbatch::x_hit_batched::<S, _, SENT>(

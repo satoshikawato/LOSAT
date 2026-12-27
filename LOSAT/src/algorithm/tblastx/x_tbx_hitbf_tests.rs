@@ -122,7 +122,6 @@ unsafe fn run_form<C: XCells>(
     width: usize,
     window: i32,
     wordsize: i32,
-    bias: u32,
     rare: impl FnMut(usize, u32, u32),
 ) {
     assert!(pairs.len() >= n + X_PREFETCH_AHEAD);
@@ -130,23 +129,13 @@ unsafe fn run_form<C: XCells>(
     // SAFETY: the caller's bounds, passed on.
     unsafe {
         match form {
-            0 => {
-                x_hits_before::<C, false>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
-            }
-            1 => {
-                x_hits_before::<C, true>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
-            }
-            2 => x_hits_bf_split(ptr, pairs, n, cells, width, window, wordsize, bias, rare),
-            3 => {
-                x_hits_steps::<C, false>(ptr, pairs, n, cells, width, window, wordsize, bias, rare)
-            }
-            4 => x_hits_steps::<C, true>(ptr, pairs, n, cells, width, window, wordsize, bias, rare),
-            5 => x_hits_bf::<C, true, true>(
-                ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-            ),
-            _ => x_hits_bf::<C, false, false>(
-                ptr, pairs, n, cells, width, window, wordsize, bias, rare,
-            ),
+            0 => x_hits_before::<C, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
+            1 => x_hits_before::<C, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
+            2 => x_hits_bf_split(ptr, pairs, n, cells, width, window, wordsize, rare),
+            3 => x_hits_steps::<C, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
+            4 => x_hits_steps::<C, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
+            5 => x_hits_bf::<C, true, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
+            _ => x_hits_bf::<C, false, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
         }
     }
 }
@@ -194,7 +183,8 @@ fn x_hits_bf_takes_the_reference_outcomes() {
         };
         // The unit's lowest query offset q_min (below 2^31, as a frame's offsets are; every fifth
         // round below the chunk length, so that lo is negative) and lo = q_min - (chunk_len - 1),
-        // as `scan_unit` sets it; `lo_exact` is the value `XCells::lowest_diagonal` takes.
+        // as `scan_unit` sets it before the bias; the loops get the pairs and the cells with the bias,
+        // as the scan and `XHitCtx::x_unit_lo` give them.
         let q_min: i64 = if round % 5 == 3 {
             rng.below(chunk_len as u64) as i64
         } else {
@@ -202,7 +192,11 @@ fn x_hits_bf_takes_the_reference_outcomes() {
         };
         let lo_exact = q_min - (chunk_len as i64 - 1);
         let lo = lo_exact as u32;
-        assert_eq!(XUnmasked { lo }.lowest_diagonal() as i64, lo_exact);
+        let lo_biased = lo.wrapping_sub(bias);
+        assert_eq!(
+            XUnmasked { lo: lo_biased }.lowest_diagonal() as i64,
+            lo_exact - bias as i64
+        );
         let n = rng.below(400) as usize;
         let mut table = vec![DiagStruct::default(); width];
         let mut touched = vec![false; width];
@@ -248,8 +242,11 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             let q = cell as i64 + s as i64 + lo_exact;
             assert!((0..1 << 31).contains(&q), "a query offset in [0, 2^31)");
             let q = q as u32;
-            assert_eq!(XUnmasked { lo }.cell(q, s), cell);
-            pairs.push(OffsetPair { q_off: q, s_off: s });
+            assert_eq!(XUnmasked { lo: lo_biased }.cell(q, s + bias), cell);
+            pairs.push(OffsetPair {
+                q_off: q,
+                s_off: s + bias,
+            });
         }
         // Stale entries after the batch, as the vector keeps them.
         for _ in 0..X_PREFETCH_AHEAD {
@@ -270,13 +267,13 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             last_rare = Some(i);
         };
         for (i, pair) in pairs[..n].iter().enumerate() {
-            let (q, s) = (pair.q_off, pair.s_off);
+            let (q, s) = (pair.q_off, pair.s_off - bias);
             let cell = q.wrapping_sub(s).wrapping_sub(lo) as usize;
             let c = &mut reference[cell];
             if c.flag() != 0 {
                 taken[2] += 1;
                 to_rare(i);
-                reference_log.push((cell, q, s));
+                reference_log.push((cell, q, s + bias));
                 // SAFETY: cell < width, the table's length.
                 unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s + bias, window) };
                 continue;
@@ -307,7 +304,7 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             }
             taken[3] += 1;
             to_rare(i);
-            reference_log.push((cell, q, s));
+            reference_log.push((cell, q, s + bias));
             // SAFETY: cell < width, the table's length.
             unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s + bias, window) };
         }
@@ -324,22 +321,21 @@ fn x_hits_bf_takes_the_reference_outcomes() {
                 let rare = |cell: usize, q: u32, s: u32| {
                     log.push((cell, q, s));
                     // SAFETY: cell < width, the table's length (the loop's bound).
-                    unsafe { rare_and_other(ptr, width, cell, s + bias, window) };
+                    unsafe { rare_and_other(ptr, width, cell, s, window) };
                 };
                 // SAFETY: n entries and X_PREFETCH_AHEAD more; every cell is below width; `fits`
                 // holds, every flag-0 value is below bias + chunk_len + window, and every hit's q - s -
-                // lo_exact in exact integers is its cell.
+                // `lo_biased` (s with the bias) in exact integers is its cell.
                 unsafe {
                     if masked {
-                        let all = XMasked { lo, mask: u32::MAX };
-                        run_form(
-                            form, ptr, &pairs, n, all, width, window, wordsize, bias, rare,
-                        )
+                        let all = XMasked {
+                            lo: lo_biased,
+                            mask: u32::MAX,
+                        };
+                        run_form(form, ptr, &pairs, n, all, width, window, wordsize, rare)
                     } else {
-                        let cells = XUnmasked { lo };
-                        run_form(
-                            form, ptr, &pairs, n, cells, width, window, wordsize, bias, rare,
-                        )
+                        let cells = XUnmasked { lo: lo_biased };
+                        run_form(form, ptr, &pairs, n, cells, width, window, wordsize, rare)
                     }
                 };
                 assert_eq!(

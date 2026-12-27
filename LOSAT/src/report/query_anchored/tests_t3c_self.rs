@@ -1329,14 +1329,9 @@ txself  343  CISCAIMQTRSADHSGALV  287
     );
 }
 
-/// The section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`: subject, query
-/// and subject start and end, their frames and BTOP, in NCBI's order), on which NCBI's merge throws: not
-/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
-fn thrown(
-    probe: &Probe,
-    own: u32,
-    rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
-) -> NcbiException {
+/// The HSPs of the section of a TBLASTX query whose own record is subject `own` of `probe` (`rows`:
+/// subject, query and subject start and end, their frames and BTOP, in NCBI's order).
+fn self_section(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)]) -> Hsps {
     let mut hsps = Hsps::of_translated_nucleotides(probe.query.0.len());
     hsps.set_query_bioseq(own);
     let mut segments = Segments::default();
@@ -1365,6 +1360,17 @@ fn thrown(
             strands,
         );
     }
+    hsps
+}
+
+/// The section of `self_section` on which NCBI's merge throws: its exception. Not
+/// an abort (`merge_stop`), and `write_section` writes nothing of it and fails with NCBI's exception.
+fn thrown(
+    probe: &Probe,
+    own: u32,
+    rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)],
+) -> NcbiException {
+    let hsps = self_section(probe, own, rows);
     assert_ne!(
         merge_stop(&hsps).expect("the merge"),
         Some(MergeStop::Aborts)
@@ -1495,4 +1501,90 @@ fn tblastx_self_record_build_throws() {
         exception.get_msg(),
         b"CAlnMixSegments::Build(): Internal error: Infinite loop detected."
     );
+}
+
+/// The refusal of `merge_stop` for a section with the query's own Bioseq, which the writer gives too,
+/// and where NCBI's merge ends (`UnreadableMergeRefusal::failure`).
+fn refused(probe: &Probe, own: u32, rows: &[(u32, u32, u32, u32, u32, i8, i8, &str)]) -> String {
+    let hsps = self_section(probe, own, rows);
+    let early = merge_stop(&hsps).expect_err("a merge without a checkable result");
+    assert!(
+        early
+            .get_ref()
+            .is_some_and(|inner| inner.is::<UnreadableMergeRefusal>()),
+        "{early}"
+    );
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let mut out = Vec::new();
+    let writer = write_section(&mut out, view, 60, &hsps, probe).expect_err("the same merge");
+    assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+    assert_eq!(writer.to_string(), early.to_string());
+    early.to_string()
+}
+
+/// Line WQA item D63-sh1 (#2271): a merge of TBLASTX's rows with the query's own Bioseq, whose row
+/// holds starts of two frames, can fail as the merges that mix the widths do (`MergeFailure`), and
+/// never at a LOSAT internal error: ungapped HSPs of random places in the frames of one group.
+#[test]
+fn tblastx_self_record_merge_never_ends_at_an_internal_error() {
+    let letters = sequence("rep2/rep2");
+    let probe = Probe {
+        query: (letters, "rep2"),
+        subjects: vec![(letters, "rep2")],
+        query_masks: vec![],
+    };
+    let mut seed = 0x5eed_d63a_2027_0001u64;
+    let mut below = |n: u32| {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        ((seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) % u64::from(n)) as u32
+    };
+    let mut ends = std::collections::BTreeMap::<String, usize>::new();
+    let mut shortest = std::collections::BTreeMap::<String, String>::new();
+    for _ in 0..60_000 {
+        let rows: Vec<(u32, u32, u32, u32, u32, i8, i8, String)> = (0..2 + below(4))
+            .map(|_| {
+                let len = 4 + below(30);
+                let (query, frame, subject) = (below(50), below(3), below(50));
+                let (qstart, sstart) = (1 + 3 * query, 1 + frame + 3 * subject);
+                let (qend, send) = (qstart + 3 * len - 1, sstart + 3 * len - 1);
+                (
+                    0,
+                    qstart,
+                    qend,
+                    sstart,
+                    send,
+                    1,
+                    1 + frame as i8,
+                    len.to_string(),
+                )
+            })
+            .collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7.as_str()))
+            .collect();
+        let end = match merge_stop(&self_section(&probe, 0, &rows)) {
+            Ok(stop) => format!("{stop:?}"),
+            Err(error) => {
+                let refusal = error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+                    .unwrap_or_else(|| panic!("{rows:?}: {error}"));
+                format!("{:?}", refusal.failure)
+            }
+        };
+        let row = format!("{rows:?}");
+        let kept = shortest.entry(end.clone()).or_insert_with(|| row.clone());
+        if row.len() < kept.len() {
+            *kept = row;
+        }
+        *ends.entry(end).or_default() += 1;
+    }
+    println!("{ends:?}\n{shortest:#?}");
 }

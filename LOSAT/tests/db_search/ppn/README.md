@@ -118,6 +118,11 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
 - 2026-12-27, review RVPPON: of random letters and types mixed `typesafter` (`qn_typesafter.fna`, `stypesafter.fna`)
   and `typesrep` (`qp_typesrep.faa`, `stypesrep.faa`; `.fna` the same proteins back-translated);
   `gipairafter` (`qp_gipairafter.faa`) `lcl|third` with `gipairapart`'s letters, then `gipairapart`.
+- 2026-12-28, fact check RVPPNDOC and the fuzz: `subsam` (`qn_subsam.fna`) `dbnameoff` with `gi|5|` before the
+  second Seq-id; `subsamgi` (`qn_subsamgi.fna`) `gi|5|gb|KCW91010.1|KCNA` and `gi|5|gb|KCW91010.1|`, the letters of
+  `dbnameoff`'s record 2 and the first 400 of its record 1; `subtpg` (`qn_subtpg.fna`) `dbnameoff` as
+  `tpg|KCW91010.1|` and `emb|KCW91010.1|`; `subsame` (`qp_subsame.faa`) `typesub` as `emb|KCW91010.1|` and
+  `dbj|KCW91010.1|`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

@@ -1369,6 +1369,39 @@ fn block_subject<'a>(
     })
 }
 
+/// Reads the block `range` into the buffer `bytes` (`x_read_block`) and searches its sequences in
+/// order with `scratch`: the results that `search` keeps go to `found` with their ordinal ids.
+/// Whether the block stopped at a negative length is returned; the first read error ends the block.
+/// The one loop over a block's sequences, for one thread, the rounds and the window
+/// (`x_db_stream.rs`): a function of its own keeps the registers of its callers out of the loop.
+fn search_block<T, R>(
+    database: &BlastnDatabase,
+    range: BlockRange,
+    bytes: &mut Vec<u8>,
+    scratch: &mut T,
+    search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+    mut found: impl FnMut(u32, R),
+) -> Result<bool> {
+    let read_error = |error| search_read_error(error, database.program);
+    let sequences = x_read_block(&database.db, range, bytes).map_err(read_error)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    let stopped = sequences.stopped_at_negative();
+    let block = PrelimBlock { range, sequences };
+    for i in 0..block.sequences.len() {
+        let ordinal = block.range.first_ordinal + i as u32;
+        let subject = block_subject(&block, i).map_err(read_error)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+        if subject.length == 0 {
+            continue;
+        }
+        if let Some(result) = search(scratch, ordinal, subject) {
+            found(ordinal, result);
+        }
+    }
+    x_done_kept_block(block.sequences, bytes);
+    Ok(stopped)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
 /// The preliminary stage of a database search: every sequence, in the order of its
@@ -1484,7 +1517,7 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R),
 {
-    let (db, program) = (&database.db, database.program);
+    let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
     let mut next_ordinal = 0u32;
     loop {
@@ -1505,25 +1538,18 @@ where
                 .map_init(
                     || XWorker::new(new_scratch()),
                     |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
-                        let sequences = x_read_block(db, range, &mut worker.bytes)
-                            .map_err(|error| search_read_error(error, program))?;
-                        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                        let stopped = sequences.stopped_at_negative();
-                        let block = PrelimBlock { range, sequences };
+                        let XWorker { scratch, bytes } = worker;
                         let mut kept = Vec::new();
-                        for i in 0..block.sequences.len() {
-                            let ordinal = block.range.first_ordinal + i as u32;
-                            let subject = block_subject(&block, i)
-                                .map_err(|error| search_read_error(error, program))?;
-                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-                            if subject.length == 0 {
-                                continue;
-                            }
-                            if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
+                        let stopped = search_block(
+                            database,
+                            range,
+                            bytes,
+                            scratch,
+                            search,
+                            |ordinal, result| {
                                 kept.push((ordinal, result));
-                            }
-                        }
-                        x_done_kept_block(block.sequences, &mut worker.bytes);
+                            },
+                        )?;
                         Ok((kept, stopped))
                     },
                 )
@@ -1565,7 +1591,7 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
-    let (db, program) = (&database.db, database.program);
+    let db = &database.db;
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1612,24 +1638,14 @@ where
     let mut bytes = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
-        let sequences = x_read_block(db, range, &mut bytes)
-            .map_err(|error| search_read_error(error, program))?;
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        let stopped = sequences.stopped_at_negative();
-        let block = PrelimBlock { range, sequences };
-        for i in 0..block.sequences.len() {
-            let ordinal = block.range.first_ordinal + i as u32;
-            let subject =
-                block_subject(&block, i).map_err(|error| search_read_error(error, program))?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
-            if subject.length == 0 {
-                continue;
-            }
-            if let Some(result) = search(&mut scratch, ordinal, subject) {
-                merge(ordinal, result);
-            }
-        }
-        x_done_kept_block(block.sequences, &mut bytes);
+        let stopped = search_block(
+            database,
+            range,
+            &mut bytes,
+            &mut scratch,
+            search,
+            &mut *merge,
+        )?;
         if stopped {
             break;
         }

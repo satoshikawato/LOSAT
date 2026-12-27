@@ -62,7 +62,7 @@ fn each_subject_shows_its_best_hsp_and_what_its_hsps_cover_together() {
     assert_eq!(pairs, [(0, 7), (0, 3), (2, 7)]);
     let row = scores[0].row.expect("a row");
     assert_eq!((row.max_score, row.total_score), (60.5, 110.5));
-    assert_eq!((row.query_cover, row.e_value), (75, 1e-7));
+    assert_eq!((row.query_cover, row.e_value), (Some(75), 1e-7));
     let text = row.text();
     assert_eq!(
         (&*text.max_score, &*text.total_score, &*text.query_cover),
@@ -126,7 +126,15 @@ fn a_phi_blast_occurrence_has_the_values_of_its_own_hsps() {
         hsp((0, 7), (11, 40), 20.0, 4.0, 15),
         hsp((2, 7), (1, 200), 400.0, 0.0, 200),
     ];
-    let occurrences = [1, 1, 1, 2, 2, 1];
+    let occurrences: Vec<PhiOccurrence> = hits
+        .iter()
+        .zip([1, 1, 1, 2, 2, 1])
+        .map(|(hit, number)| PhiOccurrence {
+            query: hit.hit.q_idx,
+            query_length: 200,
+            number,
+        })
+        .collect();
     let report = TableReport {
         sort: ReportSort::default(),
         tblastx: false,
@@ -163,8 +171,68 @@ fn a_phi_blast_occurrence_has_the_values_of_its_own_hsps() {
     );
     let second = scores[3].row.expect("a row");
     assert_eq!((second.max_score, second.total_score), (20.0, 20.0));
-    assert_eq!((second.query_cover, second.e_value), (15, 4.0));
+    assert_eq!((second.query_cover, second.e_value), (Some(15), 4.0));
     assert!(of_hits(&hits, false, RowReads::All)
         .iter()
         .all(|row| row.occurrence.is_none()));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:596-610
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:450-456
+#[test]
+fn a_phi_blast_batch_has_its_tables_under_its_first_query() {
+    // A record without letters (query 0, length 0) before query 1 joins its batch: the HSPs of
+    // query 1's search are reported in results of query 0, each occurrence's table under it.
+    let hits = [
+        hsp((1, 7), (1, 100), 50.0, 1e-9, 90),
+        hsp((1, 3), (1, 20), 40.1, 0.5, 20),
+        hsp((1, 3), (101, 160), 30.2, 2.0, 30),
+    ];
+    let occurrences: Vec<PhiOccurrence> = [1, 1, 2]
+        .into_iter()
+        .map(|number| PhiOccurrence {
+            query: 0,
+            query_length: 0,
+            number,
+        })
+        .collect();
+    let report = TableReport {
+        sort: ReportSort::default(),
+        tblastx: false,
+        reads: RowReads::All,
+        parsed: &[],
+    };
+    let lengths = [0, 200];
+    let scores = SubjectScores::of_occurrences(&hits, &occurrences, &report, |q| lengths[q]);
+    let keys: Vec<_> = scores
+        .iter()
+        .map(|s| (s.q_idx, s.occurrence, s.s_idx))
+        .collect();
+    assert_eq!(keys, [(0, Some(1), 7), (0, Some(1), 3), (0, Some(2), 3)]);
+    // The values of the searched query's HSPs, without a cover: the first query has no letters,
+    // and NCBI's tabular writes `qcovs` of these subjects as `N/A` (decision D-78-Q2).
+    let searched: Vec<SubjectScores> = [(&hits[..2], 1), (&hits[2..], 2)]
+        .into_iter()
+        .flat_map(|(table, occurrence)| {
+            of_hits(table, false, RowReads::All)
+                .into_iter()
+                .map(move |row| (row, occurrence))
+        })
+        .map(|(row, occurrence)| SubjectScores {
+            q_idx: 0,
+            occurrence: Some(occurrence),
+            row: row.row.map(|values| TableRow {
+                query_cover: None,
+                ..values
+            }),
+            ..row
+        })
+        .collect();
+    assert_eq!(scores, searched);
+    for row in scores.iter().map(|s| s.row.expect("a row")) {
+        assert_eq!(row.query_cover, None);
+        assert_eq!(row.text().query_cover, "N/A");
+        assert!(row.max_score > 0.0 && row.percent_identity > 0.0);
+    }
 }

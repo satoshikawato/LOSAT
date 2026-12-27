@@ -8627,9 +8627,11 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of one
         // with parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
         // `FoundRecords`).
-        let parsed =
-            self.found
-                .parsed_at(&self.report.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self.found.parsed_at(
+            &self.report.parsed_subjects,
+            || group_query(group),
+            group.heading_subject(key),
+        );
         let (parsed, sources) = (&parsed[..], &self.report.subject_sources[..]);
         let database = self.database.is_some();
         write_subject_part(
@@ -9063,9 +9065,11 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
         // parsed Seq-ids; a found query's record in its subject's place (line RG item X7-3,
         // `FoundRecords`).
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self.found.parsed_at(
+            self.parsed_subjects,
+            || group_query(group),
+            group.heading_subject(key),
+        );
         let (parsed, sources) = (&parsed[..], self.subject_sources);
         let database = self.database.is_some();
         let hits = &group.subject_hits[&key];
@@ -9618,7 +9622,8 @@ impl BlastxSections<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
-    /// The description lines of the subjects `described` in the report of the query `q_idx`
+    /// The description lines of the subjects `described` (those of the table's lines,
+    /// `QueryGroup::description_subject`) in the report of the query `q_idx`
     /// (`subject_labels`, by subject index): borrowed where the scope of that query finds none of
     /// them, else a copy with the line of each found query's record (`FoundRecords`; the Bioseq
     /// NCBI's scope finds is the nucleotide query, whose molecule the record carries,
@@ -9630,13 +9635,13 @@ impl BlastxSections<'_> {
     fn labels_of(
         &self,
         q_idx: usize,
-        described: &[u32],
+        described: impl IntoIterator<Item = u32>,
     ) -> std::borrow::Cow<'_, [DescriptionLabel]> {
         let mut labels = std::borrow::Cow::Borrowed(self.subject_labels);
         if self.found.is_empty() {
             return labels;
         }
-        for &s_idx in described {
+        for s_idx in described {
             let Some(record) = self.found.record(q_idx, s_idx) else {
                 continue;
             };
@@ -9734,7 +9739,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             .map(EmptyRowsStop::RowRange);
         // The lines and records of the subjects as this query's report reads them, a found
         // query's in its subject's place (line RG item X7-3, `FoundRecords`).
-        let labels = self.labels_of(q_idx, descriptions);
+        let labels = self.labels_of(
+            q_idx,
+            descriptions
+                .iter()
+                .map(|&key| group.description_subject(key)),
+        );
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
         write_subject_summary_table_with_sum_n(
             writer,

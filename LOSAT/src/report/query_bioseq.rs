@@ -2353,6 +2353,20 @@ impl FoundWriters<'_> {
             .fold(searched, RecordParts::with)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-450
+    /// Whether the run looks no `-subject` record that it shows up in NCBI's scope: reports of the
+    /// Seq-align id alone (outfmt 8, 9 and 12), and no PSSM of the subjects' letters
+    /// (`search_reads`).
+    pub(crate) fn looks_no_record_up(&self) -> bool {
+        self.search_reads == SearchReads::None && self.shows_seq_aligns_alone()
+    }
+
+    /// Whether every report writes the Seq-align id alone (outfmt 8, 9 and 12, and 11 of a
+    /// database search), so that a call looks a subject up only for its PSSM.
+    pub(crate) fn shows_seq_aligns_alone(&self) -> bool {
+        (self.writers.iter()).all(|writer| matches!(writer, FoundWriter::Annots))
+    }
+
     /// Whether a report of the run reads whether a found query is the reporting query's own Bioseq
     /// ([`FoundFrom::of_with_own`]): the query-anchored formats (outfmt 1 to 4).
     fn reads_own_bioseq(&self) -> bool {

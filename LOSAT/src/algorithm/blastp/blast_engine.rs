@@ -2409,6 +2409,15 @@ impl BlastpReport {
             || round.is_some_and(crate::algorithm::psiblast::rounds::PsiRoundIo::may_make_next)
     }
 
+    /// The reads of a PSSM that a call of `app` makes (`FoundWriters::search_reads`).
+    fn pssm_reads_of(app: BlastpApp) -> crate::report::query_bioseq::SearchReads {
+        use crate::report::query_bioseq::SearchReads;
+        match app {
+            BlastpApp::Deltablast => SearchReads::Deltablast,
+            _ => SearchReads::Psiblast,
+        }
+    }
+
     /// The call's reports `formats` of the round `round` as line RG item X7 sorts them
     /// (`report::query_bioseq::FoundWriters`). A call that makes a PSSM (`psi_reads`: a psiblast
     /// or deltablast round that makes the next round's or the saved one) reads the found query's
@@ -2455,10 +2464,7 @@ impl BlastpReport {
                 })
                 .collect(),
             search_reads: if Self::psi_reads(args, round) {
-                match args.app {
-                    BlastpApp::Deltablast => crate::report::query_bioseq::SearchReads::Deltablast,
-                    _ => crate::report::query_bioseq::SearchReads::Psiblast,
-                }
+                Self::pssm_reads_of(args.app)
             } else {
                 crate::report::query_bioseq::SearchReads::None
             },
@@ -7944,7 +7950,12 @@ fn resolve_subject_finds(
     let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
     // The reports' requests fail the run in its call where they fail; no find is resolved then.
     let (formats, _) = call_setup::requested_reports(args, outputs).ok()?;
-    let writers = BlastpReport::found_writers_of(args, &formats, None, true);
+    let mut writers = BlastpReport::found_writers_of(args, &formats, None, true);
+    // A run with rounds may make a PSSM in any of them (`PsiRoundIo::may_make_next`); each round's
+    // check asks its own (`check_subject_finds`).
+    if args.psi_rounds.is_some() {
+        writers.search_reads = BlastpReport::pssm_reads_of(args.app);
+    }
     let parsed = crate::report::db_subject::parsed_records(
         subjects
             .iter()
@@ -8009,6 +8020,10 @@ fn blastp_query_scopes(
         args.psi_search.is_some(),
         query_records,
     );
+    let rounds = args.psi_rounds.is_some() || args.delta.is_some();
+    let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
+    let looks_up = crate::blastinput::query_batch::outfmts_look_records_up(outfmts());
+    let looks_none_up = crate::blastinput::query_batch::outfmts_look_no_record_up(outfmts());
     crate::blastinput::query_batch::QueryScopes::of_search(
         believed_queries,
         database.is_none(),
@@ -8026,15 +8041,11 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
-            // Not psiblast's or deltablast's rounds, nor a library call of one batch of a run.
+            // Not a library call of one batch of a run. psiblast's and deltablast's rounds are
+            // followed only in the reports that look no record up, while no PSSM takes it.
             .with_record_finds(
-                database.is_none()
-                    && args.psi_rounds.is_none()
-                    && args.delta.is_none()
-                    && args.psi_search.is_none(),
-                crate::blastinput::query_batch::outfmts_look_records_up(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
+                database.is_none() && args.psi_search.is_none() && (!rounds || looks_none_up),
+                !rounds && (looks_up || (looks_none_up && args.psi_pssm.is_some())),
                 args.report_counts().describes_every_hit()
                     && outputs.formats.iter().all(|format| {
                         crate::blastinput::app::parse_formatting_string(format.outfmt)
@@ -13118,6 +13129,22 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:241-272, 409-450
+/// Whether a call of the reports `writers` looks the `-subject` record of `hsp_list` up in NCBI's
+/// scope: any report but those of the Seq-align id alone (outfmt 8, 9 and 12), and the PSSM that the
+/// call makes, which reads the letters of a record with a Seq-align below `inclusion_ethresh`
+/// (`psi_round::included`).
+fn looks_record_up(
+    writers: &crate::report::query_bioseq::FoundWriters<'_>,
+    inclusion_ethresh: f64,
+    hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList,
+) -> bool {
+    !writers.shows_seq_aligns_alone()
+        || (!writers.looks_no_record_up()
+            && (hsp_list.hsps.iter())
+                .any(|hsp| psi_round::included(hsp.e_value, inclusion_ethresh)))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 /// The check of line RG item X7 (`report::query_bioseq::check` with `Named::Record`) of the
 /// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
@@ -13178,8 +13205,14 @@ fn check_subject_finds(
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         &hit_list.hsplist_array[..count]
     });
+    // Reports of the Seq-align id alone show no record that they look up: only the call's PSSM
+    // tells a find. The id's type is theirs too where an info has two (`resolve`).
+    let types_apart = scopes.run().has_unfollowed_ids();
+    let looked_up = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+        types_apart || looks_record_up(&writers, args.inclusion_ethresh, hsp_list)
+    };
     // The hits of every batch of the call are at hand.
-    let shown = lists.map(|hsp_list| hsp_list.oid);
+    let shown = (lists.filter(|&hsp_list| looked_up(hsp_list))).map(|hsp_list| hsp_list.oid);
     if let Some(refusal) = finds.unfollowed(shown, |_| false, args.app.name()) {
         return Err(refusal);
     }
@@ -13215,7 +13248,9 @@ fn check_subject_finds(
                     continue;
                 };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                for hsp_list in &hit_list.hsplist_array[..count] {
+                for hsp_list in
+                    (hit_list.hsplist_array[..count].iter()).filter(|&list| looked_up(list))
+                {
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
                         (finds.named(index), records_parsed.get(index as usize))

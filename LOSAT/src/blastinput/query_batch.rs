@@ -195,6 +195,14 @@ pub(crate) fn outfmts_look_records_up<O: AsRef<[u8]>>(
     })
 }
 
+/// Whether no report of the `-outfmt` values `outfmts` of a `-subject` search looks a record that it
+/// shows up in NCBI's scope (`outfmts_look_records_up`; the archive, outfmt 11, writes every record).
+pub(crate) fn outfmts_look_no_record_up<O: AsRef<[u8]>>(
+    outfmts: impl IntoIterator<Item = O>,
+) -> bool {
+    !(outfmts.into_iter()).any(|outfmt| outfmts_look_records_up([outfmt]))
+}
+
 /// Whether the `-outfmt` values `outfmts` of one call of a database search have both spans
 /// (`QueryScopes::with_batch_starts`): outfmt 5, whose scope is the run's, beside another format,
 /// whose scope is one batch's (`QueryScopeSpan::of`, `report::query_bioseq::FoundWriters::span_of`).
@@ -2205,8 +2213,7 @@ impl SubjectFinds {
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         let looks_display_id_up =
             reports(&|writer| pairwise(writer) || matches!(writer, FoundWriter::Sam { .. }));
-        let looks_none_up =
-            !mapper && (writers.writers.iter()).all(|writer| matches!(writer, FoundWriter::Annots));
+        let looks_none_up = !mapper && writers.looks_no_record_up();
         // The Seq-ids of each query at hand, and its Seq-loc id.
         let ids_of = |item: usize| record(item).and_then(|query| query.own_ids());
         let best_of = |item: usize| Some(&ids_of(item)?.best);
@@ -2253,11 +2260,13 @@ impl SubjectFinds {
                 first_with(subject.alignment_id()),
                 display.and_then(first_with),
             );
-            // SAM's target lines that LOSAT does not follow: refused, the first query's.
+            // SAM's lines that LOSAT does not follow: followed only where no report shows the record,
+            // else refused, the first query's.
             let sam = sam && scopes.is_some_and(|scopes| scopes.sam_unsure(subject, &ids_of));
-            // Reports of the Seq-align id alone look no record up: each query is itself, but for
-            // its type where an info has two: followed only where no report shows the record, as
-            // by the own keys alone the later query finds it again.
+            // Reports of the Seq-align id alone look no record up, where no PSSM of the run reads its
+            // letters: each query is itself, but for its type where an info has two: followed only
+            // where no report shows the record, as by the own keys alone the later query finds it
+            // again.
             if looks_none_up && bound.is_none() && (later.is_some() || display.is_some()) {
                 if scopes.is_some_and(QueryScopes::has_unfollowed_ids) {
                     resolved.finds.push(index);
@@ -2268,7 +2277,8 @@ impl SubjectFinds {
             }
             // A run that no report shows the record in has each query as itself (the archive
             // writes every record), but for a record found as one query past the first batch: a
-            // report before that query's batch may have shown it.
+            // report before that query's batch may have shown it. Psiblast's and deltablast's runs,
+            // where a PSSM alone looks records up, resolve their finds once for every batch.
             let checked = scopes.is_some_and(|scopes| scopes.shown_checked);
             let found_later = found.is_some_and(
                 |find| matches!(find.found, Found::Query { item, .. } if item >= read.start),
@@ -2276,8 +2286,9 @@ impl SubjectFinds {
             let display_followed =
                 display.is_none() || scopes.is_some_and(|scopes| scopes.display_finds);
             // A call after others of one run does not know what their reports showed.
-            let follows = checked && !archive && !sam && !found_later && read.start > 0;
-            if (later.is_some() || display.is_some())
+            let by_pssm = !mapper && writers.shows_seq_aligns_alone();
+            let follows = checked && !archive && (!found_later || by_pssm) && read.start > 0;
+            if (later.is_some() || display.is_some() || sam)
                 && follows
                 && display_followed
                 && bound.is_none()
@@ -2423,7 +2434,8 @@ impl SubjectFinds {
     /// The finds of a set of the one record `subject` (its subject index here) alone, whose subject
     /// index there is 0: deltablast's round 1 reports each record of a `-subject` set as a call of
     /// its own, whose HSP lists name the record as subject 0 (`psi_round::subject_results`). It
-    /// holds no found query (`queries`, which BLASTN's batch reads alone).
+    /// holds no found query (`queries`, which BLASTN's batch reads alone); a record that LOSAT
+    /// follows only unshown stays one (`unfollowed`).
     pub(crate) fn of_one(&self, subject: usize) -> Self {
         let named = u32::try_from(subject)
             .ok()
@@ -2432,6 +2444,10 @@ impl SubjectFinds {
             Some(named) => Self {
                 finds: vec![0],
                 named: vec![named.clone()],
+                unshown: (self.unshown.iter())
+                    .filter(|&&unshown| unshown as usize == subject)
+                    .map(|_| 0)
+                    .collect(),
                 ..Self::default()
             },
             None => Self::default(),
@@ -3973,13 +3989,15 @@ impl QueryScopes {
     /// With `follows` and the run's span: the program reads each batch as the finds of the `-subject`
     /// records that the reports before it told have it (`record_find_to_keep`): BLASTN's, whose
     /// loop reads a batch after the reports' checks of the one before, and blastp's and one-round
-    /// psiblast's, which read all batches so before the search (`record_finds_to_expect`). Without
-    /// `looked_up`, where a report writes the Seq-align id alone (outfmt 8, 9 and 12), which looks
-    /// no record up, the later query is itself to NCBI (review RVPPOE E1).
+    /// psiblast's, which read all batches so before the search (`record_finds_to_expect`), and
+    /// TBLASTX's. Without `looked_up`, where a report writes the Seq-align id alone (outfmt 8, 9 and
+    /// 12), which looks no record up, the later query is itself to NCBI (review RVPPOE E1), but
+    /// where psiblast's one round saves its PSSM, which looks up the records that it takes.
     /// `described`: every report looks up the display id too of each record that it shows (outfmt 0
     /// to 4, whose description lines are not fewer than the hits), whose find the program follows
-    /// alike (`display_find_to_keep`). tblastn's and tblastx's batches are read by no such find
-    /// (`looked_up` false): they write a run whose reports do not show the record
+    /// alike (`display_find_to_keep`). tblastn's batches, and those of psiblast's and deltablast's
+    /// rounds in outfmt 8, 9 and 12, are read by no such find (`looked_up` false): they write a run
+    /// whose reports do not show the record, or whose PSSMs do not take it
     /// (`SubjectFinds::unfollowed`).
     pub(crate) fn with_record_finds(
         mut self,
@@ -4859,17 +4877,33 @@ impl QueryScopes {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-142, 440-452
     /// Whether LOSAT does not follow NCBI's SAM of the `-subject` record `subject`, whose accession
     /// a query has (`ids`: the Seq-ids of each query at hand): its target lines take the Bioseq
     /// that the scope finds by either id of the record, and one line for the queries that a
     /// repeated id joins though their other ids differ, where one of them has an id of the record
-    /// (a query that is not at hand has none). dev refused such queries.
+    /// (a query that is not at hand has none). A record that a report before showed as a query
+    /// (`record_kept`) is that query in every line, whose Bioseq NCBI looks up again by its best
+    /// text id, as it does each query of the batch: followed where each of these finds itself.
     fn sam_unsure<'r>(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
         ids: &dyn Fn(usize) -> Option<&'r BelievedIds>,
     ) -> bool {
         use crate::seqid::relation::OwnKeys;
+        if let Some(kept) = self.record_kept(subject.alignment_id()) {
+            // The scope keeps another query for an id of the query `item`.
+            let hidden = |item: usize| {
+                ids(item).is_some_and(|query| {
+                    (query.ids.iter()).any(|id| self.record_kept(id).is_some_and(|by| by != item))
+                })
+            };
+            let batch = self.batch_starts.last().map_or(0, |&(_, first)| first);
+            return hidden(kept)
+                || (batch..self.input_records).any(|query| {
+                    hidden(find_repeat(&self.repeats, query).map_or(query, |by| by.first_input))
+                });
+        }
         let display = subject.display_other_id();
         let looked_up = || std::iter::once(subject.alignment_id()).chain(display);
         let held = looked_up().any(|id| self.first_with_own_key(id).is_some());

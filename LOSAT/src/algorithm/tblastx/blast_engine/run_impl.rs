@@ -4776,7 +4776,8 @@ fn add_batch_to_scopes(
 /// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
 /// description lines look a display id up in their batch's scope alone
 /// (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the finds of the
-/// reports before it (`FoundShown::hand_finds_to`).
+/// reports before it (`FoundShown::hand_finds_to`), and so does a `-subject` search, by the finds of
+/// its records (`QueryScopes::with_record_finds`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
@@ -4786,6 +4787,7 @@ fn tblastx_query_scopes(
 ) -> Option<QueryScopes> {
     use crate::blastinput::query_batch::{
         outfmts_describe_beside_xml, outfmts_have_both_spans, outfmts_have_xml,
+        outfmts_look_records_up,
     };
     let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
     let xml = args.parse_deflines && outfmts_have_xml(outfmts());
@@ -4811,7 +4813,7 @@ fn tblastx_query_scopes(
         .with_batch_starts(!subject_records)
         .with_finds_kept(!subject_records && xml && !outfmts_have_both_spans(outfmts()))
         .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
-        .with_record_finds(subject_records, false, false)
+        .with_record_finds(subject_records, outfmts_look_records_up(outfmts()), false)
     })
 }
 

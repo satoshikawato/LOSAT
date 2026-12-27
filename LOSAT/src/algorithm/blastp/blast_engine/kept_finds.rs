@@ -24,10 +24,10 @@
 use rustc_hash::FxHashMap;
 
 use super::{
-    call_setup, database, resolve_seen_queries, search_call, seq_range, set_call_searched,
-    x_lookup_ahead, BlastpHitList, BlastpRanges, BlastpReports, BlastpSubjectSource, FastaRecord,
-    ReportOutputs, ResolvedBlastpArgs, Result, RunQueries, RunReader, RunRecords, SearchedCall,
-    SubjectSet,
+    call_setup, database, looks_record_up, resolve_seen_queries, search_call, seq_range,
+    set_call_searched, x_lookup_ahead, BlastpHitList, BlastpRanges, BlastpReport, BlastpReports,
+    BlastpSubjectSource, FastaRecord, ReportOutputs, ResolvedBlastpArgs, Result, RunQueries,
+    RunReader, RunRecords, SearchedCall, SubjectSet,
 };
 use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
 use crate::blastinput::query_batch::{KeptFind, RecordFind};
@@ -496,8 +496,9 @@ fn search_together(
 
 /// Of the finds `expected` of `-subject` records by which NCBI may read a later batch's query
 /// (`QueryScopes::record_finds_to_expect`), those that a report before that query's batch tells: the
-/// first that shows the record, where the scope holds the query found by then (that query's batch is
-/// not after it). The run `run`, read without a find, is searched for it once, without a report (the
+/// first that shows the record (in outfmt 8, 9 and 12 the first PSSM that takes it,
+/// `looks_record_up`), where the scope holds the query found by then (that query's batch is not after
+/// it). The run `run`, read without a find, is searched for it once, without a report (the
 /// queries before the later query's batch are the same in either reading). NCBI reads the later query
 /// of another as itself.
 pub(super) fn told_record_finds(
@@ -535,12 +536,15 @@ pub(super) fn told_record_finds(
         // The run's own search fails so, or its check refuses a find that no report tells.
         return Ok(settled(&|_, _| true));
     };
+    let writers = BlastpReport::found_writers_of(args, &call.requested_formats, None, true);
     // The first query whose report shows the record.
     let first_shown = |record: u32| {
         call.hit_lists.iter().position(|list| {
             list.as_ref().is_some_and(|list| {
                 let count = list.hsplist_count.min(list.hsplist_array.len());
-                (list.hsplist_array[..count].iter()).any(|hits| hits.oid == record)
+                (list.hsplist_array[..count].iter()).any(|hits| {
+                    hits.oid == record && looks_record_up(&writers, args.inclusion_ethresh, hits)
+                })
             })
         })
     };

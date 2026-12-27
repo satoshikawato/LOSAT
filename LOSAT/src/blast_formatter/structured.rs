@@ -1618,7 +1618,8 @@ impl Document {
                 inputs: &inputs,
                 scope_inputs: &scope_inputs,
                 query_scope: query_binds,
-                located: inputs.seq_loc_list,
+                // A database's location is no `-subject` Bioseq's (`StaleQuery::location` neither).
+                located: inputs.seq_loc_list && inputs.database.is_none(),
                 numbers: numbered.then(|| rows.report_rows(q)),
             };
             query_groups.push(group_set(
@@ -3210,7 +3211,9 @@ fn indexed_groups(
 
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
 /// and those of its lookups; XML2/JSON's scope of the queries (`query_scope`), whether the
-/// set's query is a location (`located`), and the numbers in the object's table of the two
+/// set's query is a `-subject` location (`located`: the copies of the `-subject` Bioseqs answer
+/// it, `QueryScope::query_lookup`; a database is one data source in every object, whose
+/// location no lookup finds twice), and the numbers in the object's table of the two
 /// Seq-ids of each row of the set (`numbers`, [`AlignRows::report_rows`]; `None` where the
 /// object's rows are not numbered: each lookup finds its Seq-id).
 struct GroupPlace<'p, 'b, 'r, 'db, 's, 'k> {

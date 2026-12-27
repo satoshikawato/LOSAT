@@ -4366,6 +4366,14 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `qnn_sam_vers.fna`: `gb|AAQ00004.1|` (200 random bases), `gb|AAQ00004.2|` (400) and `>lcl|rep reports minus` (bases
   61-150 of `sn_sevd.fa`, reverse complement): SAM's length and letters are version 2's (rows `db.qlo.bn.sam.vers.f17sq`,
   `db.qlo.bn.sub.sam.vers.*`).
+- `qnn_txss.fna`: `>lcl|rep reporter` and `>gb|AAQ00004.1| shorter` (the first 300 and 330 bases of `sn_sevd.fa`);
+  `txss.ss`: the strategy that NCBI BLAST+ 2.17.0's `tblastx -db tests/db_search/qlo/sn_sevd -query
+  tests/db_search/qlo/qnn_txss.fna -evalue 1e-10 -max_hsps 1 -strand plus -parse_deflines` exported (run from `LOSAT/`), which
+  `blastn -import_search_strategy` runs (rows `db.qlo.bn.txss.*`: SAM's length and letters are the second query's).
+- The rows `db.qlo.{bx,tn}.weak.{f0,f1}`, `db.qlo.bx.skiphit.*`, `db.qlo.tn.skipweak.*`, `db.qlo.tx.{own,skipown}.{f0,f1}`,
+  `db.qlo.tx.b2skip.f0`, `db.qlo.{bx,tn,tx}.rep.f1` and `db.qlo.rn.own.*` (BLASTX, TBLASTN, TBLASTX and RPSTBLASTN, `-db`,
+  `-query_loc`, `-outfmt` 0 to 4) take the files of the rows beside them, `../x76`, `../kbx73/rep_{bx,tbn,tbx}_s.*` and
+  `../kb12c/rq_gnl.fna`.
 - `sn_pirown.fa` (`>gi|5|pir|KCPIR7| own`, 480 random bases), `qnn_pirown.fna`: that record, then `pir||KCPIR7` (100 random
   bases) and `>lcl|rep reports` (bases 61-300 of the record), in two batches of `BATCH_SIZE=480` (row
   `db.qlo.bn.sub.sam.pirown.f17sq`): the record's own letters in both.

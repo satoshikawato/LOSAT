@@ -1,0 +1,128 @@
+//! The Bioseqs of an archive's request that blast_formatter adds to NCBI's scope one by one: the
+//! throw of a Bioseq that holds one Seq-id twice.
+
+use std::collections::HashSet;
+
+use crate::cli::NativeError;
+use crate::report::archive::read::queries::{duplicate_bioseq_id, REPR_VIRTUAL};
+use crate::report::archive::read::request::{Bioseq, Queries};
+use crate::report::serial::asn_types::table::member;
+use crate::seqid::label::fasta;
+use crate::seqid::mask_handle::{
+    handle_seq_id, handle_tree, mask_handle_key, mask_info_key, GiimTree,
+};
+use crate::seqid::ParsedSeqId;
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-218
+/// The query Bioseqs of `queries` that NCBI adds to the queries' scope, in order, each checked as
+/// it is added (`check_added`); none for query locations. The first query Bioseq of a run without
+/// letters of its own (`has_raw_sequence`) is not added: NCBI adds the data loaders in its place,
+/// once in the process (`loaders_added`).
+pub(super) fn add_queries<'a>(
+    queries: &'a Queries,
+    loaders_added: &mut bool,
+) -> anyhow::Result<Vec<Bioseq<'a>>> {
+    let mut added = Vec::new();
+    for bioseq in queries.bioseqs() {
+        if !*loaders_added && !has_raw_sequence(bioseq) {
+            *loaders_added = true;
+            continue;
+        }
+        check_added(bioseq, [&added, &[]])?;
+        added.push(bioseq);
+    }
+    Ok(added)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:884-904
+// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:1221-1230
+/// The add of `bioseq`, an entry of its own, after the Bioseqs `earlier` of the same archive
+/// object (its queries, then its `-subject` Bioseqs): NCBI's throw (exit status 255) where an
+/// earlier id of the Bioseq has the handle of a later one, as `lcl|SH` and `lcl|sh`, or one
+/// accession as GenBank's and as EMBL's. The message spells each id as its handle does, by the
+/// first id of the object that made the handle's record (`handle_seq_id`): the handles of an
+/// archive's earlier object are gone by then.
+pub(super) fn check_added<'a>(
+    bioseq: Bioseq<'a>,
+    earlier: [&[Bioseq<'a>]; 2],
+) -> anyhow::Result<()> {
+    let mut trees = 0u32;
+    let shares_tree = bioseq.ids().any(|id| {
+        let tree = 1u32 << handle_tree(id);
+        let met = trees & tree != 0;
+        trees |= tree;
+        met
+    });
+    if !shares_tree {
+        // Ids of different trees have different handles.
+        return Ok(());
+    }
+    let earlier = || earlier.into_iter().flatten().flat_map(|added| added.ids());
+    let Some(repeated) = repeated_id(bioseq, earlier()) else {
+        return Ok(());
+    };
+    let text = |id: &ParsedSeqId| {
+        let info = mask_info_key(id).ok().flatten();
+        let first = info.and_then(|info| {
+            earlier()
+                .chain(bioseq.ids())
+                .find(|first| mask_info_key(first).ok().flatten().as_ref() == Some(&info))
+        });
+        let mut text = Vec::new();
+        fasta(&handle_seq_id(first.unwrap_or(id), id), &mut text);
+        text
+    };
+    let ids = bioseq.ids().map(text).collect::<Vec<_>>().join(&b" | "[..]);
+    Err(NativeError::exception(&duplicate_bioseq_id(&text(repeated), &ids, &ids)).into())
+}
+
+/// The first id of `bioseq` whose handle an id before it in the Bioseq has. A `giim` id's handle
+/// depends on those made before it, of the ids `earlier` too (`GiimTree`).
+fn repeated_id<'a>(
+    bioseq: Bioseq<'a>,
+    earlier: impl Iterator<Item = &'a ParsedSeqId>,
+) -> Option<&'a ParsedSeqId> {
+    let mut giims = GiimTree::default();
+    for id in earlier {
+        if let ParsedSeqId::Giim(giim) = id {
+            giims.find_or_create(giim);
+        }
+    }
+    let mut keys = HashSet::new();
+    let mut giim_handles = HashSet::new();
+    bioseq.ids().find(|&id| match id {
+        ParsedSeqId::Giim(giim) => !giim_handles.insert(giims.find_or_create(giim).0),
+        _ => match mask_handle_key(id) {
+            Ok(Some(key)) => !keys.insert(key),
+            // A handle of its own.
+            _ => false,
+        },
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329
+/// Whether a Bioseq holds its letters itself (`HasRawSequenceData`): letters, a delta without a
+/// location, or a virtual Bioseq of length 0.
+fn has_raw_sequence(bioseq: Bioseq<'_>) -> bool {
+    let inst = bioseq.value().field(member::bioseq::INST);
+    if inst.get(member::seq_inst::SEQ_DATA).is_some() {
+        return true;
+    }
+    match inst.field(member::seq_inst::REPR).int() {
+        REPR_VIRTUAL => bioseq.length() == Some(0),
+        REPR_DELTA => inst
+            .get(member::seq_inst::EXT)
+            .is_some_and(|ext| match ext.choice() {
+                ("delta", delta) => delta.items().all(|item| item.choice().0 != "loc"),
+                _ => false,
+            }),
+        _ => false,
+    }
+}
+
+/// `Seq-inst.repr` `delta`.
+const REPR_DELTA: i64 = 8;
+
+#[cfg(test)]
+#[path = "scope_adds_tests.rs"]
+mod scope_adds_tests;

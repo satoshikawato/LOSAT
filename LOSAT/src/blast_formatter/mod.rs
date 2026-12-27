@@ -16,6 +16,7 @@ mod pairwise;
 pub(crate) use pairwise::check_bioseq_record_title;
 pub(crate) mod refusals;
 mod sam_archive;
+mod scope_adds;
 mod search_program;
 mod structured;
 mod tabular;

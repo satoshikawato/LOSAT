@@ -25,6 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal};
+use super::scope_adds::{add_queries, check_added};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
@@ -112,6 +113,7 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
+        query_loaders_added: false,
         taxdb: TaxdbRun::unprefixed(),
         loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
@@ -442,6 +444,9 @@ struct Run<'r, 'o> {
     /// object of the `psi` service read (`m_FormatOpts`; 0 without one), `Err` for a value that
     /// is no integer.
     psi_step: Result<u32, ()>,
+    /// Whether NCBI has added the data loaders to a queries' scope in the place of a query Bioseq
+    /// without letters (`scope_adds::add_queries`), once in a run.
+    query_loaders_added: bool,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
     /// What the objects before left in NCBI's database loaders (`tabular::ObjectInputs::loaders`).
@@ -1121,10 +1126,11 @@ impl<'r, 'o> Run<'r, 'o> {
 
     /// `PrintFormattedOutput` of one search object, in NCBI's order: `-out` opened, the
     /// formatting options of the object (`extract_formatting` with the kept hit list size, its
-    /// warnings), the check of SAM, the queries (`check_queries`), the database or the subject
-    /// sequences (`subject_database`), the formatter's constructor (`Output::begin_object`), the
-    /// check of the XInclude formats (13 and 14 without `-out`); the output formats that LOSAT
-    /// does not write are refused there, after NCBI's errors that come before any output. The
+    /// warnings), the check of SAM, the queries (`check_queries`, `add_queries`), the database or
+    /// the subject sequences (`subject_database`), the formatter's constructor
+    /// (`Output::begin_object`), the check of the XInclude formats (13 and 14 without `-out`); the
+    /// output formats that LOSAT does not write are refused there, after NCBI's errors that come
+    /// before any output. The
     /// kept options then take the object's hit list size and an RPS object's matrix
     /// (`SetMatrixName` of `GetResultSet`); the format 11 writes the archive of the object with
     /// them (`CBlastFormat::WriteArchive`, `archive_out::write_archive`); the others read the
@@ -1154,6 +1160,7 @@ impl<'r, 'o> Run<'r, 'o> {
         sam_check(&formatting.choice, program.blastn)?;
         let request = &search.request;
         check_queries(&request.queries)?;
+        let added = add_queries(&request.queries, &mut self.query_loaders_added)?;
         let database = match &self.database {
             Some((name, protein)) => Some(opened_database_checked(
                 &mut self.opened,
@@ -1163,7 +1170,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 self.settings,
             )),
             None => {
-                check_subjects(&request.subject)?;
+                check_subjects(&request.subject, &added)?;
                 None
             }
         };
@@ -1815,12 +1822,15 @@ const QUERY_WITHOUT_ID: &str = "the first id of a query that has no id";
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:234-246
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:390-392
 /// `s_ConvertSubjects2TSeqLocVector` of the object's subject sequences (no database object came
-/// before): a Bioseq without its length is NCBI's unset member (invalid input); one without an
-/// id NCBI ranks (`*seqid` of a null `CRef`) and no subject at all (`front()` of an empty vector;
-/// the archive reader makes a `seq-loc-list` subject an empty list) are refused.
-fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
+/// before), each added to the scope after the query Bioseqs `queries`, where one that holds a
+/// Seq-id twice throws (`check_added`): a Bioseq without its length is NCBI's unset member
+/// (invalid input); one without an id NCBI ranks (`*seqid` of a null `CRef`) and no subject at all
+/// (`front()` of an empty vector; the archive reader makes a `seq-loc-list` subject an empty list)
+/// are refused.
+fn check_subjects(subject: &Subject, queries: &[Bioseq<'_>]) -> anyhow::Result<()> {
     let bioseqs = subject.bioseqs();
-    for bioseq in &bioseqs {
+    for (at, bioseq) in bioseqs.iter().enumerate() {
+        check_added(*bioseq, [queries, &bioseqs[..at]])?;
         if bioseq.best_id().is_none() {
             return Err(Refusal::Undecided("the best id of a subject that has none").into());
         }

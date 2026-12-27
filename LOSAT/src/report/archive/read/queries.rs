@@ -628,14 +628,10 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
             }
             let mut text = Vec::new();
             fasta(id, &mut text);
-            return Err(RenderError::Exception(NcbiException::new(
-                DUPLICATE_BIOSEQ_ID,
-                format!(
-                    "duplicate Bioseq id {} present in\n  seq1: {}\n  seq2: {}",
-                    String::from_utf8_lossy(&text),
-                    id_string(first.ids()),
-                    id_string(query.bioseq.ids())
-                ),
+            return Err(RenderError::Exception(duplicate_bioseq_id(
+                &text,
+                &id_string(first.ids()),
+                &id_string(query.bioseq.ids()),
             )));
         }
     }
@@ -643,7 +639,7 @@ fn check_entry_ids(queries: &[QueryBioseq<'_>], role: &str) -> Result<(), Render
 }
 
 /// `CBioseq_Info::IdString` of ids whose handles spell them as they are.
-fn id_string<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> String {
+fn id_string<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> Vec<u8> {
     let mut text = Vec::new();
     for (n, id) in ids.enumerate() {
         if n > 0 {
@@ -651,7 +647,22 @@ fn id_string<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> String {
         }
         fasta(id, &mut text);
     }
-    String::from_utf8_lossy(&text).into_owned()
+    text
+}
+
+/// The throw of the id `id` that the Bioseqs of the ids `first` and `second` (each its
+/// `CBioseq_Info::IdString`) carry in one entry, or one Bioseq twice.
+pub(crate) fn duplicate_bioseq_id(id: &[u8], first: &[u8], second: &[u8]) -> NcbiException {
+    let message = [
+        &b"duplicate Bioseq id "[..],
+        id,
+        b" present in\n  seq1: ",
+        first,
+        b"\n  seq2: ",
+        second,
+    ]
+    .concat();
+    NcbiException::new(DUPLICATE_BIOSEQ_ID, message)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2757-2810
@@ -1271,7 +1282,7 @@ fn far_pointer() -> RenderError {
 
 /// `Seq-inst.repr` values.
 const REPR_NOT_SET: i64 = 0;
-const REPR_VIRTUAL: i64 = 1;
+pub(crate) const REPR_VIRTUAL: i64 = 1;
 const REPR_SEG: i64 = 3;
 const REPR_MAP: i64 = 7;
 

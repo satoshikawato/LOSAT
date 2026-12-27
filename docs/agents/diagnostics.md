@@ -3280,7 +3280,9 @@ Rebuilding less:
   (`x_kmerge.rs`), and the subjects' units (`x_pair_par.rs` `run_units`). A thread that takes from the
   whole board (one of the subject loop without a subject, or one that waits for a batch) takes groups,
   sorts and merges of any batch first, then units by batch and subject index (a batch without the unit
-  path has only groups, merges and sorts). A subject's thread puts its units on the board (a batch's only
+  path has only groups, merges and sorts). A subject's thread puts its units on its seat of the board,
+  one per thread and used again by its next subject without an allocation or a lock (with #2451), so
+  that threads which come to help take units at once, also while the owner is inside one (a batch's only
   subject also spawns up to threads - 1 helper jobs that take its units), takes its own units only, then
   blocks until the units others took have run (taking groups and earlier subjects' units first left it
   blocked on its own units that others had taken: slower than without the board on 18,838 subjects of

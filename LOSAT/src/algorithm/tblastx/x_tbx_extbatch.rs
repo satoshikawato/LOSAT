@@ -15,7 +15,7 @@
 //! with `flag = 1` holds `s_last_off - (wordsize - 1) + diag_offset`, and the unit's diag_offset
 //! is at least the window, so with `s_last_off >= 0` its `last_hit` is at least `window - wordsize + 1`;
 //! the module runs only where `window >= wordsize + BATCH` (`active`), so a real flag-1 cell
-//! never reads as a mark. The unit path's guard `last_hit_fits` keeps every stored value below
+//! never reads as a mark. `XScratch::table` keeps every stored value below
 //! 2^29, so no value wraps into the slot range either. The mark is tested only in the `flag = 1`
 //! branch of the per-hit body.
 //!

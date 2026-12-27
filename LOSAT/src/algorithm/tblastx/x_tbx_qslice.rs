@@ -28,9 +28,10 @@
 //!    j + 1, and each slice's scan emits its hits in ascending s. So each cell sees its hits in
 //!    ascending s, the order of `scan_unit`. Only hits of different cells change their order.
 //! 3. Same start. The table is set up once per unit, as `scan_unit` sets it up (the group's bounds,
-//!    hence the same `lo` and width); every cell starts fresh, and by 2 it then takes the same
-//!    updates. The table at the end of the unit is `scan_unit`'s, cell for cell.
-//! 4. Same list after the chunk's sort. The unit saves the same init HSPs (1-3), each where
+//!    hence the same `lo` and width); every cell acts as a fresh one at first (`XScratch::table`),
+//!    and by 2 it then takes the same updates. What the unit leaves in the table is what
+//!    `scan_unit` leaves, cell for cell. 4. Same list after the chunk's sort. The unit saves the
+//!    same init HSPs (1-3), each where
 //!    `scan_unit` saves it relative to the other init HSPs of its cell; init HSPs of different
 //!    cells may change order. The chunk's list is concatenated in unit order and sorted with the
 //!    stable `score_compare_match` (LOSAT_X_TBXKMERGE: each unit's list sorted alone, then merged

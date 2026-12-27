@@ -25,12 +25,13 @@
 //! - otherwise `0 <= diff - wordsize < window - wordsize`, the candidate.
 //!
 //! The rule `fits` (checked per unit): `1 <= wordsize < window` and chunk length + window < 2^29.
-//! `XScratch::table` keeps `diag_offset` plus the chunk length plus the window within 2^29, so every s
-//! is below 2^29. Every value a flag-0 cell holds is 0 (the fresh cell), what an earlier unit left
-//! (at most this unit's bias), or `s + window` (too far, the flag reset, the context check, an extension without a right
-//! extension), so a flag-0 cell holds L in [0, 2^29) as its raw word (bit 31 clear), with nothing
-//! cut by the 31-bit field. The values stored with flag 1 (a right extension; LOSAT_X_TBXEXTBATCH's
-//! pending marks) are never decoded here: the sign of the raw word sends them to the per-hit body
+//! `XScratch::table` keeps `diag_offset` plus the chunk length plus the window within 2^29, so
+//! every s is below 2^29. Every value a flag-0 cell holds is 0 (the fresh cell), what an earlier
+//! unit left (at most this unit's bias), or `s + window` (too far, the flag reset, the context
+//! check, an extension without a right extension), so a flag-0 cell holds L in [0, 2^29) as its
+//! raw word (bit 31 clear), with nothing cut by the 31-bit field. The values stored with flag 1 (a
+//! right extension; LOSAT_X_TBXEXTBATCH's pending marks) are never decoded here: the sign of the
+//! raw word sends them to the per-hit body
 //! first. So for a flag-0 cell `d = s - raw` (wrapping i32) is exactly s - L, |d| < 2^29, and with
 //! `k = window - wordsize` (in [1, 2^29)) `t = d + k` is exactly `diff - wordsize`, in
 //! (-2^29, 2^30):

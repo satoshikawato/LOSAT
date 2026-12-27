@@ -16,8 +16,9 @@
 //! without its trace, debug, diagnostics and HSP-saving statistics, which the gates send to the
 //! reference loop; the extension, sink and probe are its own) on units: for each (frame, chunk),
 //! one scan per query context with a lookup table that holds only that context's entries
-//! (`XGroup`), on a fresh diagonal table without masking. The
-//! unit lists are concatenated in context order and then go through the reference's own steps in
+//! (`XGroup`), on a diagonal table without masking where no cell acts on what other units left
+//! (item 3). The unit lists are concatenated in context order and then go through the reference's
+//! own steps in
 //! the reference's order: the stable init-HSP score sort (`Blast_InitHitListSortByScore`),
 //! `BLAST_GetUngappedHSPList`, the chunk offset adjustment and merge, and the per-frame append and
 //! sort (`frame_chunks::append_frame_hits`). Only the placement of work changes.
@@ -34,17 +35,19 @@
 //!    relative to D, and `flag`); cutoffs, x-drop and D are fixed during a chunk; the extension
 //!    reads only the two sequences (aa_ungapped.c:516-606; the doc of
 //!    `word_finder::two_hit_one_hit`). So a hit's decision depends only on the earlier hits of its
-//!    cell. All comparisons are of `last_hit - D` with `s`, so a unit starting at D = window and
-//!    the reference at any D agree whenever their cells hold the same `last_hit - D` and flag, and
-//!    `s + D` fits the 31-bit `last_hit` in the reference as it does in the unit (`last_hit_fits`;
-//!    it fails only for a `-window_size` near 2^29).
+//!    cell. All comparisons are of `last_hit - D` with `s`, so a unit at its own D (`XScratch::table`)
+//!    and the reference at any D agree whenever their cells hold the same `last_hit - D` and flag,
+//!    and `s + D` fits the 31-bit `last_hit` in the reference (`last_hit_fits`; it fails only for a
+//!    `-window_size` near 2^29) as it does in the unit (`XScratch::table`).
 //! 2. Same hits per context, same order. A sub-lookup chain is the reference chain filtered to
 //!    one context with the order kept (`build_groups`; NCBI blast_aalookup.c:337-360 layout), so a
 //!    unit's scan emits exactly the reference's hit stream restricted to that context, in the same
 //!    order (s ascending, chain order). Where scan calls end does not matter (per-hit state only).
-//! 3. Fresh start. Every reference cell, at the first hit that a unit cell would see first,
-//!    takes the same branch as a fresh cell (`DiagStruct::default()`, D = window: flag 0,
-//!    `last_hit - D = -window`, so "diff >= window", `last_hit = s + D`) or a branch that ends in
+//! 3. Fresh start. A unit's cell acts on its first hit as a fresh one, whatever the units before
+//!    left in it (`XScratch::table`). Every reference cell, at the first hit that a unit cell
+//!    would see first, takes the same branch as a fresh cell (`DiagStruct::default()`, D = window:
+//!    flag 0, `last_hit - D = -window`, so "diff >= window", `last_hit = s + D`) or a branch that
+//!    ends in
 //!    the same state (flag reset, `last_hit = s + D`, flag 0) without an extension:
 //!    - stale values of earlier frames or chunks: `Blast_ExtendWordExit` moves D past every old
 //!      value (`D += len + window`, blast_extend.c:162-173), so `last_hit - D <= -window - 1`
@@ -468,8 +471,9 @@ impl XCells for XUnmasked {
     // No NCBI counterpart: `lo` is q_min - (s_len - 1) of a unit (`scan_unit` and the batched and
     // sliced scans set it so). q_min is a query offset, below 2^31 (a frame's `frame_base` plus a
     // position, an i32), and s_len is below 2^29 (x_tbx_hitbf.rs `fits`), so as an i32 `lo` is
-    // that exact value; every hit (q, s) of the unit has q_min <= q and s < s_len, so q - s - lo,
-    // computed without a wrap, is its cell.
+    // that exact value, and so is `shifted`'s, lower by a bias that is with s_len below 2^29;
+    // every hit (q, s) of the unit has q_min <= q and s < s_len, so q - s - lo, computed without a
+    // wrap, is its cell.
     #[inline(always)]
     fn lowest_diagonal(self) -> isize {
         self.lo as i32 as isize
@@ -786,9 +790,9 @@ pub(super) fn guard(
 // this step and so at most INT4_MAX/4 - 1 + subject_length + window after it; with an `s` of up to
 // subject_length the stored value stays below 2^30, the first value the signed field cannot hold,
 // while `window + 2 * subject_length < 2^29`. Past that the field wraps and the later hits of the
-// diagonal are dropped. A unit starts every table at offset = window (module doc, item 1), so it
-// equals the reference only where the reference does not wrap. The window is at most `slack`
-// (the table has at least query_length + window cells), which keeps this test on the safe side
+// diagonal are dropped. A unit's values never wrap (`XScratch::table`), so it equals the reference
+// only where the reference does not wrap. The window is at most `slack` (the table has at least
+// query_length + window cells), which keeps this test on the safe side
 // without the window; `X_LAST_HIT_MARGIN` covers what a frame adds to a chunk's letters
 // (sentinels, the chunk overlap).
 /// The second exactness guard: the reference's `last_hit` cannot wrap,
@@ -1641,7 +1645,11 @@ impl<T> XSlots<T> {
 ))]
 unsafe impl<T: Send> Sync for XSlots<T> {}
 
-/// Per-thread scratch of the units: the offset pairs and the unit diagonal table.
+/// What a thread keeps between the units it runs: the offset pairs, the unit diagonal table (whose
+/// offset grows from unit to unit, `table`) and the lists of its last subject. A taker holds it
+/// (`XTaker`): a helper until it stops, a worker of the subject loop also from subject to subject
+/// while they save no init HSP (`blast_engine/subject_prep.rs` drops it before a subject's merge),
+/// and never while the thread waits for units that others took.
 #[derive(Default)]
 struct XScratch {
     offset_pairs: XKeptPairs,
@@ -1734,8 +1742,8 @@ impl XScratch {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:336-341
 // No NCBI counterpart for the capacities: NCBI allocates one diagonal table and one init hit list
 // per search thread (`BlastExtendWordNew`, `BLAST_InitHitListNew`, blast_engine.c:1043) and keeps
-// them for the thread's subjects. The unit path holds, per rayon split of a subject's units
-// (`run_units`, `map_init`), a unit diagonal table (`XScratch::diag`) and a record vector
+// them for the thread's subjects. The unit path holds, per thread that runs a subject's units
+// (`run_units`: a taker of the board, or a rayon split), a unit diagonal table (`XScratch::diag`) and a record vector
 // (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its records that lives until
 // the subject's merge. glibc maps a block of at least its mmap threshold and unmaps it when it is
 // freed, but it raises the threshold to the size of each mapped block that is freed (up to
@@ -1780,8 +1788,8 @@ impl XScratch {
 //    the scratches of the search pool (`pool.enabled()`, two or more threads) carry the switch; the
 //    serial scratch keeps today's capacities.
 //
-// Why no value changes: (1) `scan_unit` still clears the table and resizes it to the unit's width,
-// writing every cell it reads, and reads no capacity; (2) the record vector is still cleared at the
+// Why no value changes: (1) `XScratch::table` still writes every cell of a table that it makes or
+// that grows, and reads no capacity but to choose the block; (2) the record vector is still cleared at the
 // start of the unit and filled by the same pushes; (3) the copy is the records in their order
 // (`extend_from_slice` instead of `to_vec`), and the merge (`merge_subject_compact`,
 // `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
@@ -2547,8 +2555,8 @@ impl<M: TbxScore> XPairPar<M> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-516
     // The scan loop of `scan_unit` (no prefetch, no branch-free loop, no sentinel walks, no probe)
     // for the units of one chunk (`chunk_units`, in group order), each group's tables (its whole
-    // table, or LOSAT_X_TBXQSLICE's slices in slice order) one after the other, on one fresh table
-    // whose cells are the raw diagonals of all the groups (`XUnmasked` from the lowest group's
+    // table, or LOSAT_X_TBXQSLICE's slices in slice order) one after the other, on one table
+    // (`XScratch::table`) whose cells are the raw diagonals of all the groups (`XUnmasked` from the lowest group's
     // bound, the width of `x_unit_width` over the groups' span). The hits of one diagonal come
     // from the groups in query order, so in ascending subject offset: each cell sees the
     // reference's hits in the reference's order (module doc, items 1-3; x_tbx_qslice.rs item 2),
@@ -3114,8 +3122,8 @@ impl<M: TbxScore> XPairPar<M> {
     }
 
     // The scan loop of the reference (`scan_chunk_plain` with `word_finder::scan_next_hits`) on one
-    // unit: the group's sub-lookup, the frame chunk, a fresh table (`DiagStruct::default()`,
-    // diag_offset = window, as `process_subject` resets its table per subject) indexed by the raw
+    // unit: the group's sub-lookup, the frame chunk, the thread's table at the offset that
+    // makes its cells act as fresh ones (`XScratch::table`), indexed by the raw
     // diagonal minus the group's lowest one, without the mask (module doc, item 3). The body of
     // what was `run_unit`; the list it saves into is the caller's (`XInitSink`).
     // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): with `PF`, on x86-64, each hit of a batch
@@ -3292,8 +3300,8 @@ impl<M: TbxScore> XPairPar<M> {
         };
         probe.unit_begin(width);
         // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a table too small for a
-        // unit where `x_unit_mapped` holds is replaced by an empty one of the mapped capacity; the
-        // clear and resize below write every cell of the unit's width as before.
+        // unit where `x_unit_mapped` holds is replaced by an empty one of the mapped capacity;
+        // `XScratch::table` writes every cell of it.
         let mapped = x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length);
         let diag_offset = scratch.table(width, chunk.length, window, mapped);
 

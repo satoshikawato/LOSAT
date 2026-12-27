@@ -41,8 +41,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// What a taker lends the items it runs: the unit path keeps its scratch here, made by the first
-/// unit the taker runs. A helper's goes when it stops; a subject loop's worker keeps its own from
-/// subject to subject (`tblastx/x_pair_par.rs` `XScratch`).
+/// unit the taker runs. A helper's goes when it stops; a subject loop's worker keeps its own
+/// for its next subject, but not while it waits or after a subject with init HSPs
+/// (`tblastx/x_pair_par.rs` `XScratch`).
 #[derive(Default)]
 pub(crate) struct XTaker {
     pub(crate) scratch: Option<Box<dyn Any>>,

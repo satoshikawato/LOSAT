@@ -5742,7 +5742,7 @@ fn a_scope_gives_the_first_load_of_an_id() {
     let of = DbSequence::of_unrestricted;
     let keys = IdKeys::of(&gb_unversioned("AAA00001"));
     let best = |places: &ScopePlaces, recorded| {
-        IdMatch::best(&places.matches(&keys, false, recorded)).expect("a match")
+        IdMatch::best(&places.matches(&keys, false, recorded), &keys).expect("a match")
     };
     let mut places = ScopePlaces::default();
     places.add_ids(of(7), 1, &[gb("AAA00001", 2)]);
@@ -5791,6 +5791,22 @@ fn a_scope_gives_the_first_load_of_an_id() {
     assert_eq!(
         best(&places, None),
         (Resolved::Blob(of(9), ShownBy::Weak, 0), true)
+    );
+    // An accession that does not pack: the two handles of one version are both unpacked, and the
+    // addresses of their records order them.
+    let keys = IdKeys::of(&gb_unversioned("LOCUSW"));
+    let named = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(b"LOCUSW".to_vec()),
+        version: Some(1),
+        name: Some(b"NAMEQ".to_vec()),
+        ..Default::default()
+    });
+    let mut places = ScopePlaces::default();
+    places.add_ids(of(6), 0, &[gb("LOCUSW", 1)]);
+    places.add_ids(of(8), 0, &[named]);
+    assert_eq!(
+        IdMatch::best(&places.matches(&keys, false, None), &keys),
+        Some((Resolved::Unknown(Some(of(6)), ShownBy::Order, None), true))
     );
 }
 

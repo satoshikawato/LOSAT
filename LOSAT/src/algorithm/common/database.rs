@@ -6123,9 +6123,11 @@ fn refuse_joined_hits<'a>(
             crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
         })
     };
-    // The first subject of the hit that the formats of `by_first` show.
+    // The first subject of the hit that the formats of `by_first` show, and whether it is
+    // `previous`: then one comparison answers for both.
     let mut first: Hit<'_> = None;
     let mut previous: Hit<'_> = None;
+    let mut one = true;
     let mut matched = false;
     // The number of the hit of `previous`, from 1 (0 before the first).
     let mut hit = 0;
@@ -6133,10 +6135,14 @@ fn refuse_joined_hits<'a>(
         if hit > hits && !joined.by_first {
             break;
         }
-        let matches = hit <= hits && ids_match(previous, subject);
+        let read = hit <= hits;
+        let matches = read && ids_match(previous, subject);
         matched |= matches;
         hit += usize::from(!matches);
-        let in_hit = ids_match(first, subject);
+        let in_hit = match read && one {
+            true => matches,
+            false => ids_match(first, subject),
+        };
         let before = previous.filter(|_| matches && joined.by_previous);
         let shown_by = first.filter(|_| in_hit && joined.by_first);
         let apart = joined_apart(before, subject).or_else(|| joined_apart(shown_by, subject));
@@ -6156,7 +6162,8 @@ fn refuse_joined_hits<'a>(
             ))));
         }
         previous = subject;
-        if !in_hit {
+        one = !in_hit;
+        if one {
             first = subject;
         }
     }

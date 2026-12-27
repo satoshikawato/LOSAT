@@ -24,7 +24,7 @@ use crate::seqid::defline_set::{
     alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
     TabularId,
 };
-use crate::seqid::mask_handle::mask_handle_order;
+use crate::seqid::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::relation::{weak_match_ends_of, HandleRank};
@@ -767,13 +767,15 @@ struct HeldId<'k> {
     handle: Option<HandleKey>,
     /// Its place among the handles (`HandleRank::order`) is that of every packed handle or of every
     /// unpacked one: the packed ones that one id matches have its number (an accession's digits).
+    /// An accession alone stands here as packed; whether it is, [`IdKeys::packs`] tells.
     rank: HandleRank,
     keys: &'k [u64],
 }
 
 impl<'k> HeldId<'k> {
     /// The bits of an id's head after its version (32 bits): whether it has a version, whether it
-    /// has a handle, whether that is packed, its tree (8 bits) and the number of its keys.
+    /// has a handle, whether that is packed (of a text id: whether it is an accession alone, the
+    /// only form that packs), its tree (8 bits) and the number of its keys.
     const VERSIONED: u64 = 1 << 32;
     const HANDLE: u64 = 1 << 33;
     const PACKED: u64 = 1 << 34;
@@ -789,12 +791,17 @@ impl<'k> HeldId<'k> {
         ids.push(0);
         crate::seqid::defline_set::scope_keys(id, ids);
         crate::seqid::id_scope::kind_keys(id, ids);
-        let rank = HandleRank::of(id);
+        let text = id.textseq();
+        let packed = match text {
+            Some(text) => text.accession.is_some() && text.name.is_none() && text.release.is_none(),
+            None => mask_handle_packed(id) != 0,
+        };
+        let version = text.and_then(|text| text.version);
         let versioned = |version| Self::VERSIONED | u64::from(version as u32);
-        ids[head] = rank.version.map_or(0, versioned)
+        ids[head] = version.map_or(0, versioned)
             | handle.map_or(0, |_| Self::HANDLE)
-            | (u64::from(rank.order != mask_handle_order(0)) * Self::PACKED)
-            | (u64::from(rank.tree) << Self::TREE)
+            | (u64::from(packed) * Self::PACKED)
+            | (u64::from(handle_tree(id)) << Self::TREE)
             | (((ids.len() - head - 1) as u64) << Self::COUNT);
     }
 
@@ -825,13 +832,16 @@ impl<'k> HeldId<'k> {
 /// NCBI's scope takes for it (`defline_set::scope_keys`) and matches weakly
 /// (`id_scope::weak_keys`), and its place in `CSeq_id_Handle`'s order (`order`,
 /// `mask_handle_order` of `mask_handle_packed`; handles of the same place but different keys are
-/// ordered by their info's address, which LOSAT does not know).
+/// ordered by their info's address, which LOSAT does not know). `packs`: whether an accession alone
+/// that it finds is packed. It finds one by the accession only (a name finds ids with a name), so
+/// this is whether its own accession packs, asked here once and not of each id that a scope holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdKeys {
     handle: Option<HandleKey>,
     scope: Vec<u64>,
     weak: Vec<u64>,
     order: u64,
+    packs: bool,
 }
 
 impl IdKeys {
@@ -845,9 +855,12 @@ impl IdKeys {
             handle: handle_key(id),
             scope,
             weak,
-            order: crate::seqid::mask_handle::mask_handle_order(
-                crate::seqid::mask_handle::mask_handle_packed(id),
-            ),
+            order: mask_handle_order(mask_handle_packed(id)),
+            packs: id.textseq().is_none_or(|text| {
+                (text.accession.as_ref()).is_some_and(|accession| {
+                    crate::seqid::mask_handle::textseq_packed_split(accession).is_some()
+                })
+            }),
         }
     }
 }
@@ -1593,18 +1606,26 @@ struct IdMatch {
 
 impl IdMatch {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:858-880 (`x_GetSeqMatch`)
-    /// What the scope gives of the ids `ids` that match one Seq-align id, and whether it surely
+    /// What the scope gives of the ids `ids` that match one Seq-align id (`keys`), and whether it surely
     /// holds one of them (not only a failed prefetch's load): the sequence of the id at which its
     /// walk of the matching ids ends (`relation::weak_match_ends_of`: the highest version of one
     /// tree, an unpacked id, as one with a name, after a packed one). `Unknown` where the walk may
     /// end at ids that give other sequences: where the addresses of the ids' records order them
     /// (`gb|X.1|` and `ref|X.1|`), or as the failed prefetch loaded.
-    fn best(ids: &[IdMatch]) -> Option<(Resolved, bool)> {
+    fn best(ids: &[IdMatch], keys: &IdKeys) -> Option<(Resolved, bool)> {
         let definite = ids.iter().any(|id| id.definite);
         if let [only] = ids {
             return Some((only.resolved, definite));
         }
-        let ranks: Vec<HandleRank> = ids.iter().map(|id| id.rank).collect();
+        let ranks: Vec<HandleRank> = (ids.iter())
+            .map(|id| HandleRank {
+                order: match keys.packs {
+                    true => id.rank.order,
+                    false => mask_handle_order(0),
+                },
+                ..id.rank
+            })
+            .collect();
         let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite)
             .into_iter()
             .flatten()
@@ -3525,7 +3546,7 @@ impl ScopeWalk {
                 ids.push(id);
             }
         }
-        IdMatch::best(&ids)
+        IdMatch::best(&ids, keys)
     }
 
     /// Loads `subject`'s own blob (as `sequence`) by `line` and `requested`: registers its handles

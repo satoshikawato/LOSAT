@@ -132,11 +132,19 @@ fn line_feed() -> Result<Vec<u8>, MergeFailure> {
 /// The widths of the merged Dense-seg of `hsps` with one gapless HSP of 10 letters added, whose
 /// subject's Bioseq NCBI's scope finds a protein or not (`found`, `Hsps::set_subject_proteins`;
 /// `None`: the program's). None: empty.
-fn merged_widths(mut hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+fn merged_widths(hsps: Hsps, found: Option<bool>) -> Vec<u32> {
+    let molecules = FoundMolecules {
+        subjects: found.as_ref().map(std::slice::from_ref),
+        ..FoundMolecules::default()
+    };
+    merged_widths_of(hsps, molecules)
+}
+
+/// `merged_widths` with the molecules `found`, set after the HSP is added, as the sections do
+/// (`Hsps::set_found`).
+fn merged_widths_of(mut hsps: Hsps, found: FoundMolecules<'_>) -> Vec<u32> {
     push_btop(&mut hsps, 0, 1, 1, "10");
-    if let Some(found) = found {
-        hsps.set_subject_proteins(&[found]);
-    }
+    hsps.set_found(found);
     aln_mix::merge(&hsps, &[0])
         .ok()
         .flatten()
@@ -522,30 +530,30 @@ fn widths_follow_the_found_query_molecule() {
     // database sequence (line RG item X7-3, review8 probe n1/n2): NCBI's scope finds a nucleotide
     // query, so the mix holds nucleotides only and its rows have no widths (NCBI shows the
     // subjects' rows as untranslated nucleotides).
-    let mut found = Hsps::of_translated_subjects();
-    found.set_found(FoundMolecules {
+    let found = FoundMolecules {
         other_rows: &[(SeqKey::Query, false)],
         ..FoundMolecules::default()
-    });
-    assert_eq!(merged_widths(found, None), Vec::<u32>::new());
+    };
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), found);
+    assert_eq!(widths, Vec::<u32>::new());
     // The searches' sequences tell nothing (`None`): the program's protein query, 1 and 3.
-    let mut program = Hsps::of_translated_subjects();
-    program.set_found(FoundMolecules::default());
-    assert_eq!(merged_widths(program, None), [1, 3]);
+    let program = FoundMolecules::default();
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), program);
+    assert_eq!(widths, [1, 3]);
     // A found query of the program's molecule changes nothing.
-    let mut same = Hsps::of_translated_subjects();
-    same.set_found(FoundMolecules {
+    let same = FoundMolecules {
         other_rows: &[(SeqKey::Query, true)],
         ..FoundMolecules::default()
-    });
-    assert_eq!(merged_widths(same, None), [1, 3]);
+    };
+    let widths = merged_widths_of(Hsps::of_translated_subjects(), same);
+    assert_eq!(widths, [1, 3]);
     // BLASTX's archive whose query location names a protein database sequence: proteins only.
-    let mut blastx = Hsps::of_translated_query(30);
-    blastx.set_found(FoundMolecules {
+    let blastx = FoundMolecules {
         other_rows: &[(SeqKey::Query, true)],
         ..FoundMolecules::default()
-    });
-    assert_eq!(merged_widths(blastx, None), Vec::<u32>::new());
+    };
+    let widths = merged_widths_of(Hsps::of_translated_query(30), blastx);
+    assert_eq!(widths, Vec::<u32>::new());
 }
 
 #[test]

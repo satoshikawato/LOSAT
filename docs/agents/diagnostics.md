@@ -3813,8 +3813,9 @@ Rebuilding less:
   form against dev 8800cad38b (workstation, 2026-12-27, 16 cores alone, medians of 3 or 5 rounds, output unchanged; 1 / 8 /
   16 threads): that genome x one cDNA, native wall 0.44 -> 0.43, 0.41 -> 0.34, 0.41 -> 0.35 s, Wasm 1.22 -> 1.20,
   1.08 -> 1.00, 1.07 -> 1.00 s, Encode in Wasm 130 -> 108, 129 -> 33, 128 -> 34 ms, peak RSS in Wasm 319 -> 322,
-  414 -> 419, 494 -> 513 MiB; 300,000 records of 120 nt, Wasm wall 1.12 -> 1.12, 1.06 -> 0.97, 1.15 -> 1.04 s (part of it
-  from the window's change at `LOSAT_X_BNSTREAM`).
+  414 -> 419, 494 -> 513 MiB; 300,000 records of 120 nt, Wasm wall 1.12 -> 1.12, 1.06 -> 0.97, 1.15 -> 1.04 s (with
+  `=0` 1.12, 0.98 and 1.05 s: most of it comes from the window's change at `LOSAT_X_BNSTREAM` and from the pieces'
+  buffers, not from packing on the threads).
 - SEEDRELEASE (graduated 2026-10-22, in the set since 2026-10-13; no variable; always on) (TBLASTX, memory)
   the tables that only the scan reads are freed before the HSP list of the batch's last subject is merged
   and linked, which is where the heap of a large search peaks

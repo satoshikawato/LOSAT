@@ -11179,6 +11179,30 @@ fn run_in_pool(
         // The posts of the batch's prefetch loads or LOSAT's refusal of them (`batch_titles`),
         // which follow its Seq-aligns' posts where the prefetch does not stop (`prefetch_posts`).
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
+        // NCBI's scope of the batch's queries, the one producer for the check of line RG item
+        // X7, the batch's titles, whose subjects that it finds no load reads
+        // (`BlastnDatabase::batch_titles`), and the prefetch (`shared::PrefetchQueries`; review 1 of
+        // X7-1, S1): the batch's input records (those that `-query_loc` drops included, each with
+        // its `Query_N` of the run, `FastaRecord::local_id`), in outfmt 5, whose scope the
+        // formatter keeps, the records
+        // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
+        // reports: every record of the run, so that a later batch's query, which NCBI's kept
+        // scope searches as the sequence, is found; or the scope kept of the batches read,
+        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
+        // records of the batches before that the database may hold and the batch's,
+        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
+        // records are read batch by batch, the scope numbers them by their input records of the
+        // run.
+        let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
+            (x_query_stream::Queries::Records { input, .. }, _) if xml => {
+                crate::blastinput::query_batch::index_of_shown_records(
+                    &input[..xml_end.min(input.len())],
+                )
+            }
+            (_, Some(kept)) => kept.clone(),
+            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
+            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
+        };
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
             let sorts_results = database.sorts_results();
@@ -11206,7 +11230,7 @@ fn run_in_pool(
                 &mut title_loads,
                 title_reads,
                 args.hits_only,
-                &|| crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
+                &|| batch_scope(input_end),
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {
@@ -11255,28 +11279,6 @@ fn run_in_pool(
         // for a refusal of a title (above). A generated id's refusal is held (`found_refusal`)
         // until after the batch's prefetch (`BatchQueries::held`).
         let mut found_refusal = None;
-        // NCBI's scope of the batch's queries, the one producer for the check of line RG item X7
-        // and the prefetch (`shared::PrefetchQueries`; review 1 of X7-1, S1): the batch's input
-        // records (those that `-query_loc` drops included, each with its `Query_N` of the run,
-        // `FastaRecord::local_id`), in outfmt 5, whose scope the formatter keeps, the records
-        // read before them too, up to the record `xml_end` (the prefetch: the batch's last; the
-        // reports: every record of the run, so that a later batch's query, which NCBI's kept
-        // scope searches as the sequence, is found; or the scope kept of the batches read,
-        // `xml_scope`, where the records are read batch by batch; or where it is not kept, the
-        // records of the batches before that the database may hold and the batch's,
-        // `EarlierQueries::scope_with`, line RG item X7-2c, decision XT-X7-2c-3). Where the
-        // records are read batch by batch, the scope numbers them by their input records of the
-        // run.
-        let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
-            (x_query_stream::Queries::Records { input, .. }, _) if xml => {
-                crate::blastinput::query_batch::index_of_shown_records(
-                    &input[..xml_end.min(input.len())],
-                )
-            }
-            (_, Some(kept)) => kept.clone(),
-            _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
-            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
-        };
         let found_check = found_check_database(
             source,
             &args,

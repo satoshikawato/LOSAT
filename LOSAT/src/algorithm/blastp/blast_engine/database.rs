@@ -3396,6 +3396,10 @@ struct DescribedHolders<'d> {
     main: DescribedDatabase<'d>,
 }
 
+/// What [`DescribedHolders::shown_beside`] finds: the OID of the `-db` sequence, the id of its
+/// description line and the holder of that id.
+type HeldBeside = (Option<u32>, crate::seqid::ParsedSeqId, HolderBeside);
+
 /// A database of [`DescribedHolders`] and its lookups.
 type DescribedDatabase<'d> = (
     &'d BlastpDatabase,
@@ -3403,14 +3407,14 @@ type DescribedDatabase<'d> = (
 );
 
 impl DescribedHolders<'_> {
-    /// Whether a sequence of `-db` (`main`), or of the domain database, other than its OID `own`
-    /// holds the id (`ScopeDatabase::holder_beside`), and the database's name in the refusal.
-    fn beside(
+    /// `-db` (`main`) or the domain database, and its name in the refusal.
+    fn database(
         &self,
-        id: &crate::seqid::ParsedSeqId,
         main: bool,
-        own: Option<u32>,
-    ) -> (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str) {
+    ) -> (
+        crate::report::query_bioseq::ScopeDatabase<'_, '_>,
+        &'static str,
+    ) {
         use crate::report::query_bioseq::{
             ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
         };
@@ -3423,11 +3427,57 @@ impl DescribedHolders<'_> {
                 "the domain database (-rpsdb)",
             ),
         };
-        let holder = lookups
+        let database = lookups
             .get_or_init(|| ScopeLookups::of(database.seqdb()))
-            .database(sequence, Some(other.seqdb()))
-            .holder_beside(id, own);
-        (holder, place)
+            .database(sequence, Some(other.seqdb()));
+        (database, place)
+    }
+
+    /// Whether a sequence of `-db` (`main`), or of the domain database, other than its OID `own`
+    /// holds the id (`ScopeDatabase::holder_beside`), and the database's name in the refusal.
+    fn beside(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        main: bool,
+        own: Option<u32>,
+    ) -> (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str) {
+        let (database, place) = self.database(main);
+        (database.holder_beside(id, own), place)
+    }
+
+    /// The first sequence of `-db` other than the OID `own` of `subject`, which `-db` serves, that
+    /// holds its Seq-align id and whose description line for it shows an id that the domain
+    /// database holds, with that id: a load of the sequence by another of its ids registers the
+    /// Seq-align id for it, and the report then shows it in the subject's place. Without an OID and
+    /// with the Seq-align id where `-db`'s lookup fails.
+    fn shown_beside(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+        own: u32,
+    ) -> Result<Option<HeldBeside>, crate::seqdb::SeqDbError> {
+        let mut found = None;
+        let (main, _) = self.database(true);
+        let looked = main.visit_holders(subject.alignment_id(), Some(own), |oid, header| {
+            let crate::seqdb::SequenceHeader::Parsed(set) = header else {
+                return Ok(false);
+            };
+            let Some(id) = subject.display_other_id_in(set) else {
+                return Ok(false);
+            };
+            let holder = self.beside(id, false, None).0?;
+            if holder != HolderBeside::None {
+                found = Some((Some(oid), id.clone(), holder));
+            }
+            Ok(found.is_some())
+        })?;
+        if !looked {
+            return Ok(Some((
+                None,
+                subject.alignment_id().clone(),
+                HolderBeside::Unsure,
+            )));
+        }
+        Ok(found)
     }
 }
 
@@ -4620,7 +4670,8 @@ impl ListedTitles<'_> {
     /// title. Where another sequence holds it (`ScopeDatabase::holder_beside`; of the domain
     /// database alone for a main report's that `-db` serves, whose walk answers among `-db`'s), the
     /// loads before decide which one NCBI finds, and the load can change what later reports show:
-    /// LOSAT refuses. A query of the batch that holds it is refused by
+    /// LOSAT refuses. A main report's that `-db` serves can be shown as any `-db` sequence of its
+    /// Seq-align id (`DescribedHolders::shown_beside`). A query of the batch that holds it is refused by
     /// `refuse_display_ids_of_queries`; the scope of the lookup holds no other batch's.
     pub(super) fn describe_shown(
         &self,
@@ -4677,19 +4728,19 @@ impl ListedTitles<'_> {
             if Self::unloaded(subject).is_some() {
                 continue;
             }
-            let held;
-            let id = match subject.lookup_holder() {
-                None => subject.display_other_id(),
-                // The report shows the sequence that the lookup gives.
-                Some(holder) => {
-                    held = (main.seqdb())
-                        .defline_set(holder.ordinal())
-                        .map_err(|error| shared::database_error(error, self.program))?;
-                    subject.display_other_id_in(&held)
-                }
-            };
-            if let Some(id) = id {
+            if let Some(id) = subject.display_other_id() {
                 self.refuse_other_holder((rank, id), holders.beside(id, false, None))?;
+            }
+            // Another sequence of the Seq-align id, which the lookup or a load before can give.
+            let beside = (holders.shown_beside(subject, self.oid(rank).get()))
+                .map_err(|error| shared::database_error(error, self.program))?;
+            if let Some((oid, id, holder)) = beside {
+                let (shown, main) = match oid {
+                    Some(oid) => (format!("can be shown as sequence {oid} of -db,"), false),
+                    None => ("is looked up".to_owned(), true),
+                };
+                let holder = (Ok(holder), holders.database(main).1);
+                self.refuse_display_holder((rank, &id), &shown, holder)?;
             }
         }
         Ok(())
@@ -4700,6 +4751,16 @@ impl ListedTitles<'_> {
     fn refuse_other_holder(
         &self,
         (rank, id): (usize, &crate::seqid::ParsedSeqId),
+        holder: (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str),
+    ) -> Result<()> {
+        self.refuse_display_holder((rank, id), "is shown", holder)
+    }
+
+    /// [`ListedTitles::refuse_other_holder`] in the words `shown` for the sequence of the line.
+    fn refuse_display_holder(
+        &self,
+        (rank, id): (usize, &crate::seqid::ParsedSeqId),
+        shown: &str,
         (holder, place): (Result<HolderBeside, crate::seqdb::SeqDbError>, &'static str),
     ) -> Result<()> {
         let holder = match holder.map_err(|error| shared::database_error(error, self.program))? {
@@ -4714,7 +4775,7 @@ impl ListedTitles<'_> {
         Err(shared::parsed_refusal(
             self.oid(rank),
             &format!(
-                "is shown in the description lines by the id {}, which {holder} (deltablast \
+                "{shown} in the description lines by the id {}, which {holder} (deltablast \
                  -show_domain_hits: NCBI BLAST+ looks the title of that line up by the id, and can \
                  load that sequence for it, which then shows there and in later reports)",
                 String::from_utf8_lossy(&text),

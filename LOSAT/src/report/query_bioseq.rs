@@ -6186,18 +6186,39 @@ impl ScopeDatabase<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
-    /// Whether a sequence of this database other than `shown` holds the Seq-id `id`: an id of its
-    /// handle, or one that NCBI's scope matches with it (`CSeq_id::Match`: the same accession and
-    /// version with another name or none), of those that the lookup gives for `id` and for its
-    /// keys in another letter case (`case_holders`). `Err`: the read of a header fails.
+    /// Whether a sequence of this database other than `shown` holds the Seq-id `id`
+    /// ([`ScopeDatabase::visit_holders`]). `Err`: the read of a header fails.
     pub(crate) fn holder_beside(
         &self,
         id: &crate::seqid::ParsedSeqId,
         shown: Option<u32>,
     ) -> Result<HolderBeside, crate::seqdb::SeqDbError> {
+        let mut found = HolderBeside::None;
+        let looked = self.visit_holders(id, shown, |oid, _| {
+            found = HolderBeside::Sequence(oid);
+            Ok(true)
+        })?;
+        Ok(if looked { found } else { HolderBeside::Unsure })
+    }
+
+    /// Calls `visit` with the OID and the header of each sequence of this database other than
+    /// `shown` that holds the Seq-id `id`: an id of its handle, or one that NCBI's scope matches
+    /// with it (`CSeq_id::Match`: the same accession and version with another name or none), of
+    /// those that the lookup gives for `id` and for its keys in another letter case
+    /// (`case_holders`), until `visit` gives `true`. `false` where the lookup does not open or
+    /// fails. `Err`: the read of a header fails, or `visit`'s.
+    pub(crate) fn visit_holders(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        shown: Option<u32>,
+        mut visit: impl FnMut(
+            u32,
+            &crate::seqdb::SequenceHeader,
+        ) -> Result<bool, crate::seqdb::SeqDbError>,
+    ) -> Result<bool, crate::seqdb::SeqDbError> {
         use crate::algorithm::common::database::{header_holds_handle, header_holds_match};
         let Some(lookup) = self.lookup else {
-            return Ok(HolderBeside::Unsure);
+            return Ok(false);
         };
         let oids = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
             oids.extend(case_holders(lookup, id)?);
@@ -6206,7 +6227,7 @@ impl ScopeDatabase<'_, '_> {
         // LOSAT's own lookup: its notes are no post of NCBI's (as in `serves_loading`).
         let _ = lookup.take_utf8();
         let Ok(oids) = oids else {
-            return Ok(HolderBeside::Unsure);
+            return Ok(false);
         };
         let key = crate::seqid::mask_handle::mask_handle_key(id);
         for oid in oids.into_iter().filter(|&oid| Some(oid) != shown) {
@@ -6217,11 +6238,11 @@ impl ScopeDatabase<'_, '_> {
                 }
                 _ => true,
             };
-            if holds {
-                return Ok(HolderBeside::Sequence(oid));
+            if holds && visit(oid, &header)? {
+                break;
             }
         }
-        Ok(HolderBeside::None)
+        Ok(true)
     }
 
     /// The first of `oids`, other than `served`, whose header holds an id of the handle whose key

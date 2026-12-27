@@ -5657,7 +5657,8 @@ impl ParsedSubject {
     }
 
     /// [`ParsedSubject::display_other_id`] of the record of the definition lines `set` in this
-    /// one's place, which the lookup of the Seq-align id gives ([`ParsedSubject::lookup_holder`]).
+    /// one's place, which a load can give for the Seq-align id
+    /// (`DescribedHolders::shown_beside` of `algorithm::blastp`).
     pub fn display_other_id_in<'a>(
         &self,
         set: &'a crate::seqid::DeflineSet,

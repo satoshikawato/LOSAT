@@ -4671,8 +4671,10 @@ impl ListedTitles<'_> {
     /// database alone for a main report's that `-db` serves, whose walk answers among `-db`'s), the
     /// loads before decide which one NCBI finds, and the load can change what later reports show:
     /// LOSAT refuses. A main report's that `-db` serves can be shown as any `-db` sequence of its
-    /// Seq-align id (`DescribedHolders::shown_beside`). A query of the batch that holds it is refused by
-    /// `refuse_display_ids_of_queries`; the scope of the lookup holds no other batch's.
+    /// Seq-align id, whose shown id is looked up the same way (`DescribedHolders::shown_beside`). A
+    /// query of the batch that holds the shown id is refused by `refuse_display_ids_of_queries`; the
+    /// scope of the lookup holds no other batch's. All reported subjects are checked, also those
+    /// that `-num_descriptions` leaves without a line.
     pub(super) fn describe_shown(
         &self,
         (shown, section): (

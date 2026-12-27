@@ -413,6 +413,13 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
     }
 }
 
+/// PSIBLAST's search, whose query batches hold one query each (no padding).
+const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
+    program: "psiblast",
+    nucleotide: (false, false),
+    pad: (b'X', 0),
+};
+
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
 // than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
 // that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
@@ -429,11 +436,6 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
 // found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well.
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
-    const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
-        program: "psiblast",
-        nucleotide: (false, false),
-        pad: (b'X', 0),
-    };
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
         eprintln!("{}", search.program);
         let others: [&str; 2] = match search.program {
@@ -593,6 +595,51 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             });
         }
     }
+}
+
+// The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search
+// with outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and
+// the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and
+// LOSAT one for the call, so a round that makes a PSSM refuses the sequence
+// (`query_bioseq::scopes_pssm_refusal`, which `FoundWriters::search_reads` tells of the PSSM); a
+// round that makes none writes each format as its run alone.
+#[test]
+fn a_psiblast_round_refuses_a_sequence_whose_pssm_letters_two_scopes_take_apart() {
+    const QUERIES: [(&str, bool, bool); 3] = [
+        ("gb|AAQ00001.1| one", false, true),
+        ("gb|AAQ00001.2| two", false, true),
+        ("lcl|qh", true, true),
+    ];
+    fn search(iterations: &str, judge: impl FnOnce(&[&str])) {
+        let options = ["-parse_deflines", "-num_iterations", iterations];
+        PSIBLAST.judged_with("gb|AAQ00001|", &QUERIES, &options, judge);
+    }
+    let orders = [["5", "15"], ["15", "5"]].map(|order| order.map(|outfmt| (outfmt, false)));
+    search("1", |argv| {
+        for formats in &orders {
+            assert_formats_as_alone(argv, formats);
+        }
+    });
+    search("2", |argv| {
+        for (outfmt, hit) in [("5", "gb|AAQ00001.2|"), ("15", "gb|AAQ00001|")] {
+            let (alone, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            assert_eq!(alone, Ok(()), "outfmt {outfmt} alone");
+            assert!(
+                String::from_utf8_lossy(&sinks[0]).contains(hit),
+                "outfmt {outfmt} alone finds {hit}"
+            );
+        }
+        for formats in &orders {
+            let refusal = search_refusing(argv, formats)
+                .0
+                .expect_err("one PSSM for two scopes");
+            assert!(
+                refusal.contains("which the run's scope (outfmt 5) and the scope of")
+                    && refusal.contains("(psiblast)"),
+                "{formats:?}: {refusal}"
+            );
+        }
+    });
 }
 
 // TBLASTX's rows of a found query that ends inside a plus-strand HSP's subject row

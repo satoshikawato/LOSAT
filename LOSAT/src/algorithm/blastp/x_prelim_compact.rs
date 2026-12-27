@@ -78,7 +78,7 @@ impl XPrelimHsp {
     /// in `subject_frame`, the set size in `query_context`) so `XPrelimHsp` stays 64 bytes. Safe
     /// for PHI-BLAST because:
     /// - `HitListHsp`, `BlastpHitList`, `PrelimCulling`, `PrelimBestHit`, `exclude_fetched`,
-    ///   `listed_ordinals`, `rename_to_ranks`, and `x_db_keep` read none of the three fields.
+    ///   `listed_ordinals`, `rename_to_ranks`, and `x_db_window` read none of the three fields.
     /// - Preliminary endpoint purges (`preliminary_hits_share_*_endpoint`), the split of a
     ///   subject's hits by query (`blastp_query_index_from_preliminary_context`), and
     ///   `move_to_query` / `query_split::merge_two_hsps` never run for PHI-BLAST.

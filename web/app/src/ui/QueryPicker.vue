@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // The queries of the run (its query records, in order), with their subject and HSP counts.
 // A run of many queries is drawn a screenful at a time, and is one Tab stop (VirtualRows).
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import { runInputRecords } from '../domain/run';
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted } from './format';
+import { usePreferredPlace } from './keep-in-place';
 import VirtualRows from './VirtualRows.vue';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
@@ -13,6 +14,11 @@ const ROW_PX = 30;
 const selectedPosition = computed(() => props.state.queries.findIndex((query) => query.qIdx === props.state.qIdx));
 const unit = computed(() => props.state.loaded?.units.query ?? '');
 const total = computed(() => (props.state.loaded === undefined ? 0 : runInputRecords(props.state.loaded.run, 'query').length));
+
+// The list keeps its place, not the row that a key is pressed on: a row that the list scrolls back into view as it is chosen
+// moves in the list, and the page stays.
+const picker = ref<HTMLElement>();
+usePreferredPlace({ region: () => picker.value, anchor: () => picker.value });
 
 function setText(event: Event): void {
   const queryText = (event.target as HTMLInputElement).value;
@@ -25,7 +31,7 @@ function setHitsOnly(event: Event): void {
 </script>
 
 <template>
-  <div class="query-picker">
+  <div ref="picker" class="query-picker">
     <h3>Results for</h3>
     <div class="record-tools">
       <label>

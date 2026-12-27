@@ -53,10 +53,10 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
 # Bioconda (Linux and macOS; also mamba or pixi with bioconda + conda-forge)
 conda install -c bioconda -c conda-forge losat
 
-# crates.io (Rust 1.92+)
+# crates.io (Rust 1.92+, not 1.97.0)
 cargo install --locked losat
 
-# From source (Rust 1.92+; builds target/release/losat)
+# From source (Rust 1.92+, not 1.97.0; builds target/release/losat)
 git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo build --release
 ```
 

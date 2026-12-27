@@ -1,0 +1,147 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: npig1
+           1 sequences; 360 total letters
+
+
+
+Query= qb query B
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+PIG:x001 other query                                                  326     1e-94  1
+
+
+
+For reading frame +1 of query sequence:
+
+qb    1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+x001  1    ............................................................  180
+
+qb    181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+x001  181  ............................................................  360
+
+For reading frame +2 of query sequence:
+
+qb    113  MIAPLVIFRggv*ngmngmk*agvWLGILAMVRPVLILLACLKKWLSIPFV*FIGKPRPL  292
+x001  185                          ...........................*........  292
+x001  113  .........                                                     139
+
+qb    293  ISRKIMCIFLVNLLKVLWLIFV  358
+x001  293  ......................  358
+
+For reading frame +3 of query sequence:
+
+qb    39   CC**KRSEYPSDER*Q*RTEPEISS**HHW*YSVVGSEMV*MG*SELVSGLVF*LWSDRF  218
+x001  39   ..**..........*.*........**...*.........*..*.........*......  218
+
+qb    219  *FY*RV*RSGSVYHSYDSLENPDR*SAGKSCAYFW*IC*RCSG*FLC  359
+x001  219  *..*..*.................*..........*..*....*...  359
+
+For reading frame -1 of query sequence:
+
+qb    360  HTKISQSTFSKFTKNMHMIFLLISGRGFPMNHTNGILSHFFKHANKIKTGLTIAKIPSQT  181
+x001  360  ............................................................  181
+
+qb    180  PAHFIPFIPFQTPPRNITNGAIMTIFRALFAIATAHRTGIQIFFISSTPLTIPIPMFTTT  1
+x001  180  ............................................................  1
+
+For reading frame -2 of query sequence:
+
+qb    359  TQKSARAPLANLPKICT*FSC*LAVGVFQ*IIRMVY*ATSSNTLIKSKPV*P*LKYQARH  180
+x001  359  .................*...*.......*......*.............*.*.......  180
+
+qb    179  QLTSSHSYHFRPHHGISPMVLS*RYFGLCSLLLPLIGRVFRSFLSAAHH*RYQSQCLRQ  3
+x001  179  ......................*..........................*.........  3
+
+For reading frame -3 of query sequence:
+
+qb    358  HKNQPEHL*QIYQKYAHDFPAD*RSGFSNESYEWYTEPLLQTR**NQNRSDHS*NTKPDT  179
+x001  358  ........*.............*....................**........*......  179
+
+qb    178  SSLHPIHTISDPTTEYHQWCYHDDISGSVRYCYRSSDGYSDLFYQQHTTDDTNPNVYDN  2
+x001  178  ...........................................................  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 11236
+
+
+Query= PIG:x001 other query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+PIG:x001 other query                                                  326     1e-94  1
+
+
+
+For reading frame +1 of query sequence:
+
+x001  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+
+x001  181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+
+For reading frame +2 of query sequence:
+
+x001  113  MIAPLVIFRggv*ngmngmk*agvWLGILAMVRPVLILLACLKKWLSIPFV*FIGKPRPL  292
+x001  113  .........                                                     139
+
+x001  293  ISRKIMCIFLVNLLKVLWLIFV  358
+
+For reading frame +3 of query sequence:
+
+x001  39   CC**KRSEYPSDER*Q*RTEPEISS**HHW*YSVVGSEMV*MG*SELVSGLVF*LWSDRF  218
+
+x001  219  *FY*RV*RSGSVYHSYDSLENPDR*SAGKSCAYFW*IC*RCSG*FLC  359
+
+For reading frame -1 of query sequence:
+
+x001  360  HTKISQSTFSKFTKNMHMIFLLISGRGFPMNHTNGILSHFFKHANKIKTGLTIAKIPSQT  181
+
+x001  180  PAHFIPFIPFQTPPRNITNGAIMTIFRALFAIATAHRTGIQIFFISSTPLTIPIPMFTTT  1
+
+For reading frame -2 of query sequence:
+
+x001  359  TQKSARAPLANLPKICT*FSC*LAVGVFQ*IIRMVY*ATSSNTLIKSKPV*P*LKYQARH  180
+
+x001  179  QLTSSHSYHFRPHHGISPMVLS*RYFGLCSLLLPLIGRVFRSFLSAAHH*RYQSQCLRQ  3
+
+For reading frame -3 of query sequence:
+
+x001  358  HKNQPEHL*QIYQKYAHDFPAD*RSGFSNESYEWYTEPLLQTR**NQNRSDHS*NTKPDT  179
+
+x001  178  SSLHPIHTISDPTTEYHQWCYHDDISGSVRYCYRSSDGYSDLFYQQHTTDDTNPNVYDN  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 11236
+
+
+  Database: npig1
+    Posted date:  Nov 17, 2026  10:55 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

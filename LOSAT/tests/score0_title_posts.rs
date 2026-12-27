@@ -853,17 +853,19 @@ fn a_title_that_no_load_reads_is_not_refused() {
     let none = (0, 17, "zeroQ?QZP");
     check_two_volumes("archive", &archive, &second, &[], none, None);
 
+    // Longer than the next subject, so its `Hit` comes first.
+    const FIRST: &str = "TTGACCGTAAGCTCTGACGGCATTGC";
     let thrown = Case {
         program: "blastn",
         options: BLASTN,
         outfmt: "15",
         environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
         subjects: subjects(),
-        queries: vec![format!("{Z}NNNNNGATTACAGGCTCAATGCCTG")],
+        queries: vec![format!("{FIRST}NNNNNGATTACAGGCTCAATGCCTG")],
     };
     let second = [
         own("y0 f", "GG"),
-        own("gnl|PIG|abc thr", Z),
+        own("gnl|PIG|abc thr", FIRST),
         own("dup cleanD", "GATTACAGGCTCAATGCCTG"),
     ];
     let dir = std::env::temp_dir().join(format!("losat-thrown-title-{}", std::process::id()));

@@ -2572,9 +2572,11 @@ fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged
 
 /// `reads_lines` is true for each report of which `shown_lines` gives a read of some source, and
 /// false for the merged view whose description table does not run, without `-html` or where no row
-/// has a local id, with a sort and without one.
+/// has a local id, with a sort and without one. It asks for the lines only where they decide: not
+/// where a subject is a database sequence.
 #[test]
 fn a_report_reads_lines_where_a_part_of_it_reads_a_subject_s() {
+    const GENBANK: &str = "genbank { accession \"A00001\", version 1 }";
     let merged = ReportFormat::from_number(3)
         .and_then(PairwiseView::of)
         .expect("outfmt 3's view");
@@ -2585,18 +2587,28 @@ fn a_report_reads_lines_where_a_part_of_it_reads_a_subject_s() {
         ]
     };
     let local = hits_of(["local str \"s\"", "local str \"t\""]);
-    let genbank = hits_of([
-        "genbank { accession \"A00001\", version 1 }",
-        "genbank { accession \"A00002\", version 1 }",
-    ]);
+    let genbank = hits_of([GENBANK, "genbank { accession \"A00002\", version 1 }"]);
+    let mixed = hits_of([GENBANK, "local str \"t\""]);
+    let bioseqs = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
+    let database = [
+        SubjectSource::Bioseq(0),
+        SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(kcd8_gi_subject()),
+        },
+    ];
     for sort in [ReportSort::default(), BY_TOTAL_SCORE] {
-        for (hits, descriptions, view, html, expected) in [
-            (&local, 0, PairwiseView::Pairwise, false, true),
-            (&local, 0, merged, true, true),
-            (&local, 1, merged, false, true),
-            (&local, 0, merged, false, false),
-            (&genbank, 0, merged, true, false),
-            (&genbank, 1, merged, true, true),
+        // `asks`: whether the lines of request Bioseqs decide.
+        for (hits, descriptions, view, html, asks, expected) in [
+            (&local, 0, PairwiseView::Pairwise, false, false, true),
+            (&local, 0, PairwiseView::Pairwise, true, false, true),
+            (&local, 0, merged, true, true, true),
+            (&local, 1, merged, false, false, true),
+            (&local, 0, merged, false, false, false),
+            (&genbank, 0, merged, true, true, false),
+            (&genbank, 1, merged, true, false, true),
+            (&mixed, 0, merged, true, true, true),
         ] {
             // Only the second query has a table, where `descriptions` is not 0.
             let planned = [
@@ -2604,11 +2616,17 @@ fn a_report_reads_lines_where_a_part_of_it_reads_a_subject_s() {
                 plan_of_hits(hits, sort, descriptions),
             ];
             let display = (2, view, html);
-            let row = format!("{descriptions} {html} {} {expected}", sort.sorts());
+            let row = format!("{descriptions} {html} {} {asks} {expected}", sort.sorts());
+            let loaded = reads_lines(&planned, &database, display, || unreachable!("{row}"));
+            assert_eq!(loaded, asks || expected, "{row}");
             for every_hit in [false, true] {
                 let table = (sort, false, descriptions);
                 let (lines, _) = shown_lines(&planned, hits.len(), (table, display), every_hit);
-                assert_eq!(reads_lines(&planned, display, || &lines), expected, "{row}");
+                let reads = reads_lines(&planned, &bioseqs, display, || {
+                    assert!(asks, "{row}");
+                    &lines
+                });
+                assert_eq!(reads, expected, "{row}");
                 let read = lines.iter().any(|read| *read != LinesRead::default());
                 assert_eq!(read, expected, "{row} {every_hit}");
             }

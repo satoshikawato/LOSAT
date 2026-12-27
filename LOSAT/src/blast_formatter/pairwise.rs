@@ -732,8 +732,9 @@ fn shown_sources<'a>(
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let count = subjects.sources.len();
     // What the report reads of each shown subject's definition lines, found at the first ask
-    // (of the merged view under `-html` without a table, `reads_lines`; else only of a Bioseq
-    // with lines of its own: none for a report without one).
+    // (of the merged view under `-html` without a table, where no subject is a database
+    // sequence, `reads_lines`; else only of a Bioseq with lines of its own: none for a report
+    // without one, such as that of a database search).
     let lines = std::cell::OnceCell::new();
     let all_lines = || {
         let (lines, _) =
@@ -750,7 +751,7 @@ fn shown_sources<'a>(
         inputs.formats(),
         TitlesRead::Shown {
             shown: &shown_subjects(planned, count, psi_task),
-            reads_lines: reads_lines(planned, display, all_lines),
+            reads_lines: reads_lines(planned, &subjects.sources, display, all_lines),
             lines: &lines_read,
             ids: ShownIds { links, show_gis },
         },
@@ -2601,15 +2602,23 @@ fn shown_lines<'a>(
 /// definition lines (`display` as for `shown_lines`): the pairwise view's headings, a description
 /// table, or the merged view's local row ids under `-html`, for which alone `lines`, those of
 /// `shown_lines`, are asked. Where it has none, `shown_lines` gives no read of any source, and no
-/// Bioseq is looked at for lines of its own.
+/// Bioseq is looked at for lines of its own. With a database sequence among the subjects
+/// (`sources`) the merged view under `-html` counts as one that may, and `lines` is not asked:
+/// `note_shown_subjects_read` then needs no model, or only those up to the first query that shows
+/// one, and few subjects, if any, are Bioseqs to look at.
 fn reads_lines<'l>(
     planned: &[PlannedQuery<'_>],
+    sources: &[SubjectSource],
     (_, view, html): (usize, PairwiseView, bool),
     lines: impl FnOnce() -> &'l [LinesRead],
 ) -> bool {
     view == PairwiseView::Pairwise
         || planned.iter().any(PlannedQuery::shows_table)
-        || (html && lines().iter().any(|read| read.merged))
+        || (html
+            && (sources
+                .iter()
+                .any(|source| source.builds_deflines(SubjectRead::Loads))
+                || lines().iter().any(|read| read.merged)))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

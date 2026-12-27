@@ -597,14 +597,15 @@ impl TranslatedRpsSearch {
             };
             drop(run);
             drop(masks);
+            let moved_lengths = traced.moved_lengths();
+            // The run's queries of the batches before.
+            let mut before = 0;
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
             // volume's refusal before the cutoffs, which the first batch that searches it meets
             // (`searching` holds only batches with a valid frame), the first refusal of its
             // queries' cutoffs, then the first error of its queries' searches in query order. The
             // batches before a failing one (without a valid frame) still set up the later
             // volumes, whose NCBI errors they meet first (review of PS12s, B1).
-            let moved_lengths = traced.moved_lengths();
-            let mut searched = 0;
             for (&batch, lists) in searching.iter().zip(traced.batches(&spans)) {
                 let lists = match lists {
                     Ok(lists) => lists,
@@ -616,9 +617,11 @@ impl TranslatedRpsSearch {
                 let k_marks: Vec<Option<u32>> = lists.iter().map(|traced| traced.k_mark).collect();
                 // The query with the effective lengths of the batch's traceback set-up at the moved
                 // Lambda (`RpsVolumeResults::moved_lengths`).
-                let queries = searched..searched + lists.len();
-                searched = queries.end;
-                let moved = (moved_lengths.iter()).find(|moved| queries.contains(&moved.query));
+                let queries = before..before + lists.len();
+                before = queries.end;
+                let moved = (moved_lengths.iter())
+                    .find(|moved| queries.contains(&moved.query))
+                    .map(|moved| (moved.query - queries.start, moved));
                 let mut lists: Vec<Option<BlastpHitList>> = lists
                     .into_iter()
                     .map(|traced| {
@@ -636,13 +639,12 @@ impl TranslatedRpsSearch {
                     std::mem::swap(&mut state.hit_lists, &mut lists);
                     // The reports print those of the first unit; `parameters` stay as the later
                     // units' searches read them.
-                    if let Some(moved) = moved {
+                    if let Some((query, moved)) = moved {
                         let mut reported = state
                             .parameters
                             .clone()
                             .expect("a searching batch has its score blocks");
-                        let context = &mut reported
-                            [(moved.query - queries.start) * NUM_FRAMES + moved.context];
+                        let context = &mut reported[query * NUM_FRAMES + moved.context];
                         context.search_space = moved.lengths.eff_searchsp;
                         context.length_adjustment = moved.lengths.length_adjustment;
                         state.reported = Some(reported);

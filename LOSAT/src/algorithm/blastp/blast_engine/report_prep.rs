@@ -4974,7 +4974,7 @@ impl HeldLetters {
     /// reports of some query batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with
     /// the call's queries of a scope, `HitLoads::scope_reports`) join the found queries' by the pair
     /// of each query of those batches and the subject's rank, with their letters (`batch_pairs`,
-    /// line DBID hlb). A found query's letters that are the subject's own (`own`: the subjects'
+    /// line DBID hlb). A found query's letters that are the subject's own (`subjects`: the subjects'
     /// letters as the reports read them, and their places in their records) are not copied
     /// (`PairLetters::of_found`).
     #[allow(clippy::type_complexity)]

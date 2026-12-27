@@ -421,17 +421,11 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
     if keyed.len() <= PASS_ONE_PIECE_IDS {
         return;
     }
-    let sortable = |a: &BulkEntry<'_>, b: &BulkEntry<'_>| {
-        crate::seqid::defline_set::compare_sortable(&a.3.alignment_id, &b.3.alignment_id)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    };
-    // In place (no copy of the batch's ids): the subjects in `CSortableSeq_id` order, those of one
-    // handle together.
-    keyed.sort_unstable_by(|a, b| sortable(a, b).then(a.1.cmp(&b.1)));
-    let distinct = 1 + keyed
-        .windows(2)
-        .filter(|pair| pair[0].1 != pair[1].1)
-        .count();
+    let (order, distinct) = pass_order(
+        keyed.len(),
+        |at| &keyed[at].3.alignment_id,
+        |at| keyed[at].1,
+    );
     if distinct <= PASS_ONE_PIECE_IDS {
         return;
     }
@@ -439,25 +433,58 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
     let piece_ids = |at: usize| pass_piece_ids(distinct - at);
     let (mut piece, mut piece_start, mut ordered) = (0u32, 0usize, true);
     let (mut id, mut next_piece) = (0usize, piece_ids(0));
-    for at in 0..keyed.len() {
-        if at > 0 && keyed[at].1 != keyed[at - 1].1 {
+    let mut before = order[0].1;
+    for (place, &(_, at)) in order.iter().enumerate() {
+        if keyed[at].1 != keyed[before].1 {
             id += 1;
             if id == next_piece {
                 next_piece += piece_ids(id);
-                if sortable(&keyed[at - 1], &keyed[at]) == std::cmp::Ordering::Less {
-                    (piece, piece_start, ordered) = (piece.saturating_add(1), at, true);
+                let (last, first) = (keyed[before].3, keyed[at].3);
+                if sortable(&last.alignment_id, &first.alignment_id) == std::cmp::Ordering::Less {
+                    (piece, piece_start, ordered) = (piece.saturating_add(1), place, true);
                 } else if ordered {
                     // A tie at the piece's end: this piece joins the one before, unordered.
                     ordered = false;
-                    for entry in &mut keyed[piece_start..at] {
-                        entry.0 .1 = 0;
+                    for &(_, of_piece) in &order[piece_start..place] {
+                        keyed[of_piece].0 .1 = 0;
                     }
                 }
             }
         }
-        let order = if ordered { keyed[at].0 .1 } else { 0 };
-        keyed[at].0 = (piece, order);
+        let in_piece = if ordered { keyed[at].0 .1 } else { 0 };
+        keyed[at].0 = (piece, in_piece);
+        before = at;
     }
+}
+
+/// The order of two Seq-align ids in a pass's sort (`seqid::defline_set::compare_sortable`; ids
+/// that NCBI tells apart by address alone are equal).
+fn sortable(a: &ParsedSeqId, b: &ParsedSeqId) -> std::cmp::Ordering {
+    crate::seqid::defline_set::compare_sortable(a, b).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// The Seq-align ids of a pass (`count` of them: `id` and its handle `handle` by index) in
+/// `CSortableSeq_id` order ([`sortable`]), those of one handle together: each one's index, beside
+/// the start of its place in that order (`seqid::defline_set::sortable_prefix`, which decides most
+/// of the sort's comparisons without a read of the ids); with the number of distinct handles.
+fn pass_order<'i, H: Ord>(
+    count: usize,
+    id: impl Fn(usize) -> &'i ParsedSeqId,
+    handle: impl Fn(usize) -> H,
+) -> (Vec<(u128, usize)>, usize) {
+    let mut order: Vec<(u128, usize)> = (0..count)
+        .map(|at| (crate::seqid::defline_set::sortable_prefix(id(at)), at))
+        .collect();
+    order.sort_unstable_by(|&(a_start, a), &(b_start, b)| {
+        (a_start.cmp(&b_start))
+            .then_with(|| sortable(id(a), id(b)))
+            .then_with(|| handle(a).cmp(&handle(b)))
+    });
+    let distinct = 1 + order
+        .windows(2)
+        .filter(|pair| handle(pair[0].1) != handle(pair[1].1))
+        .count();
+    (order, distinct)
 }
 
 /// The ids of the piece of a pass of more than [`PASS_ONE_PIECE_IDS`] distinct handles that starts
@@ -484,36 +511,28 @@ pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
     if ids.len() <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
-    let mut keyed = ids
-        .iter()
-        .enumerate()
-        .map(|(at, &id)| handle_key(id).map(|key| (key, at)))
-        .collect::<Option<Vec<_>>>()?;
-    let sortable = |a: usize, b: usize| {
-        crate::seqid::defline_set::compare_sortable(ids[a], ids[b])
-            .unwrap_or(std::cmp::Ordering::Equal)
-    };
-    keyed.sort_unstable_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
-    let distinct = 1 + keyed
-        .windows(2)
-        .filter(|pair| pair[0].0 != pair[1].0)
-        .count();
+    let handles = (ids.iter())
+        .map(|&id| handle_key(id))
+        .collect::<Option<Vec<HandleKey>>>()?;
+    let (order, distinct) = pass_order(ids.len(), |at| ids[at], |at| handles[at]);
     if distinct <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
     let (mut piece, mut id, mut next_piece) = (0u32, 0usize, pass_piece_ids(distinct));
-    for at in 0..keyed.len() {
-        if at > 0 && keyed[at].0 != keyed[at - 1].0 {
+    let mut before = order[0].1;
+    for (_, at) in order {
+        if handles[before] != handles[at] {
             id += 1;
             if id == next_piece {
                 next_piece += pass_piece_ids(distinct - id);
-                if sortable(keyed[at - 1].1, keyed[at].1) != std::cmp::Ordering::Less {
+                if sortable(ids[before], ids[at]) != std::cmp::Ordering::Less {
                     return None;
                 }
                 piece += 1;
             }
         }
-        pieces[keyed[at].1] = piece;
+        pieces[at] = piece;
+        before = at;
     }
     Some(pieces)
 }
@@ -10872,7 +10891,7 @@ struct CallScopes {
 /// nothing: such a subject is not among them (`HitLoads::note_unwritten`). So one walk knows
 /// whether a holder that a later scope gives first comes after an own load of the same scope
 /// (`HitLoads::note_shown`; line DBID hlb, 2a's open point O-6) or of one before. Keys are ranks or
-/// ordinal ids, 32 bits, so that an entry is as small as a set's.
+/// ordinal ids, 32 bits: in the 64-bit builds an entry is as small as a set's.
 #[derive(Debug, Default)]
 struct LoadedKeys(rustc_hash::FxHashMap<u32, u32>);
 

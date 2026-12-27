@@ -1607,14 +1607,7 @@ fn write_ordered_key<S: OrderedKeySink>(id: &ParsedSeqId, key: &mut S) {
         }
         ParsedSeqId::Pdb(pdb) => {
             text(key, &pdb.mol, true);
-            // `s_GetEffectiveChain_id`: the chain id, else the chain as one letter, else nothing.
-            let chain = pdb.chain.map(|chain| [chain as u8]);
-            let effective: &[u8] = match (&pdb.chain_id, &chain) {
-                (Some(chain_id), _) => chain_id,
-                (None, Some(chain)) => chain,
-                (None, None) => &[],
-            };
-            text(key, effective, false);
+            text(key, effective_chain(pdb, &chain_letter(pdb)), false);
         }
         _ => {
             if let Some(textseq) = id.textseq() {
@@ -1749,6 +1742,131 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
         )
 }
 
+/// The first 16 bytes of a Seq-id written so that their order is the ids' ([`sortable_prefix`]);
+/// zeros after the end.
+struct SortableStart {
+    bytes: [u8; 16],
+    len: usize,
+}
+
+impl SortableStart {
+    fn full(&self) -> bool {
+        self.len == self.bytes.len()
+    }
+
+    fn byte(&mut self, byte: u8) {
+        if let Some(place) = self.bytes.get_mut(self.len) {
+            *place = byte;
+            self.len += 1;
+        }
+    }
+
+    fn unsigned(&mut self, value: u64) {
+        value.to_be_bytes().into_iter().for_each(|b| self.byte(b));
+    }
+
+    /// `value` by its order among signed numbers.
+    fn signed(&mut self, value: i64) {
+        self.unsigned((value as u64) ^ (1 << 63));
+    }
+
+    /// `text`, its letters in lower case where `nocase`, and a zero, after which the next member
+    /// may follow: a text that ends sorts before a longer one. A zero in the text looks like its
+    /// end, so nothing of the id after one is told: the start ends there with the highest bytes,
+    /// after every text that does end there.
+    fn text(&mut self, text: &[u8], nocase: bool) {
+        for &byte in text {
+            if self.full() {
+                return;
+            }
+            self.byte(if nocase {
+                byte.to_ascii_lowercase()
+            } else {
+                byte
+            });
+            if byte == 0 {
+                self.bytes[self.len..].fill(u8::MAX);
+                self.len = self.bytes.len();
+            }
+        }
+        self.byte(0);
+    }
+
+    /// A text that may be missing, before every text then.
+    fn optional_text(&mut self, text: Option<&Vec<u8>>) {
+        self.byte(u8::from(text.is_some()));
+        if let Some(text) = text {
+            self.text(text, true);
+        }
+    }
+
+    /// An Object-id: numbers before texts ([`cmp_object_id_ordered`]).
+    fn object_id(&mut self, tag: &ObjectId) {
+        match (object_id_number(tag), tag) {
+            (None, ObjectId::Str(text)) => {
+                self.byte(1);
+                self.text(text, true);
+            }
+            (number, _) => {
+                self.byte(0);
+                self.signed(number.unwrap_or(0));
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+/// The start of the place of `id` in [`compare_sortable`]'s order, as one number: of two ids with
+/// different numbers the one with the lower number comes first; equal numbers tell nothing (the
+/// ids are equal, or differ after the members' first bytes). A sort of a prefetch's ids compares
+/// the numbers first. The members in the order in which that comparison reads them: the
+/// alternative, then the numbers, texts and parts of each.
+pub(crate) fn sortable_prefix(id: &ParsedSeqId) -> u128 {
+    let mut start = SortableStart {
+        bytes: [0; 16],
+        len: 0,
+    };
+    start.byte(id.alternative());
+    match id {
+        ParsedSeqId::Local(tag) => start.object_id(tag),
+        ParsedSeqId::Gibbsq(value) | ParsedSeqId::Gibbmt(value) => start.signed(i64::from(*value)),
+        ParsedSeqId::Giim(giim) => start.signed(i64::from(giim.id)),
+        ParsedSeqId::Gi(gi) => start.signed(*gi),
+        ParsedSeqId::General(tag) => {
+            for part in sortable_parts(tag) {
+                match part {
+                    SortablePart::Number(value) => {
+                        start.byte(1);
+                        start.unsigned(value);
+                    }
+                    SortablePart::Text(text) => {
+                        start.byte(2);
+                        start.text(text, false);
+                    }
+                }
+            }
+        }
+        ParsedSeqId::Pdb(pdb) => {
+            start.text(&pdb.mol, true);
+            start.text(effective_chain(pdb, &chain_letter(pdb)), false);
+        }
+        ParsedSeqId::Patent(patent) => start.signed(i64::from(patent.seqid)),
+        _ => {
+            if let Some(text) = id.textseq() {
+                start.optional_text(text.accession.as_ref());
+                start.byte(u8::from(text.version.is_some()));
+                if let Some(version) = text.version {
+                    start.signed(i64::from(version));
+                }
+                if text.accession.is_none() || text.version.is_none() {
+                    start.optional_text(text.name.as_ref());
+                }
+            }
+        }
+    }
+    u128::from_be_bytes(start.bytes)
+}
+
 /// The bytes A to Z of `word` in lower case, all eight at once, every other byte as it is
 /// (`u8::to_ascii_lowercase`).
 #[inline(always)]
@@ -1781,7 +1899,7 @@ fn first_word(text: &[u8]) -> u64 {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:198-216
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`): only A to Z in either case are
 /// the same letter, a text that starts another comes first. Eight bytes at a time, inlined: a
-/// prefetch sorts its batch's accessions by it ([`compare_sortable`]), most of which are that
+/// prefetch sorts its batch's accessions by it ([`compare_sortable`]), many of which are that
 /// short.
 #[inline]
 pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
@@ -1854,19 +1972,21 @@ fn cmp_pdb_ordered(a: &PdbSeqId, b: &PdbSeqId) -> std::cmp::Ordering {
     if mol != Ordering::Equal {
         return mol;
     }
-    let a_byte = a.chain.map(|chain| [chain as u8]);
-    let b_byte = b.chain.map(|chain| [chain as u8]);
-    let a_chain: &[u8] = match (&a.chain_id, &a_byte) {
+    effective_chain(a, &chain_letter(a)).cmp(effective_chain(b, &chain_letter(b)))
+}
+
+/// The chain of `pdb` as one letter ([`effective_chain`]).
+fn chain_letter(pdb: &PdbSeqId) -> Option<[u8; 1]> {
+    pdb.chain.map(|chain| [chain as u8])
+}
+
+/// `s_GetEffectiveChain_id`: the chain id, else the chain as one letter (`letter`), else nothing.
+fn effective_chain<'a>(pdb: &'a PdbSeqId, letter: &'a Option<[u8; 1]>) -> &'a [u8] {
+    match (&pdb.chain_id, letter) {
         (Some(id), _) => id,
-        (None, Some(byte)) => byte,
+        (None, Some(letter)) => letter,
         (None, None) => &[],
-    };
-    let b_chain: &[u8] = match (&b.chain_id, &b_byte) {
-        (Some(id), _) => id,
-        (None, Some(byte)) => byte,
-        (None, None) => &[],
-    };
-    a_chain.cmp(b_chain)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67

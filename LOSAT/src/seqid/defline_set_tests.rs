@@ -186,6 +186,78 @@ fn compare_sortable_orders_general_ids_by_parts() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+// Every pair of ids of all kinds whose members meet the edges of the 16 bytes: texts that start
+// one another, hold a zero, differ in case or past the end, missing members, signs of numbers.
+#[test]
+fn a_sortable_prefix_never_contradicts_the_sort() {
+    use std::cmp::Ordering;
+    let texts: [&[u8]; 14] = [
+        b"",
+        b"a",
+        b"A",
+        b"a\0",
+        b"a\0b",
+        b"ab",
+        b"b",
+        b"5",
+        b"05",
+        b"-5",
+        b"a.1",
+        b"\xff",
+        b"NP_0000000000001",
+        b"np_0000000000002",
+    ];
+    let numbers = [i32::MIN, -1, 0, 1, 5, i32::MAX];
+    let tags: Vec<ObjectId> = (texts.iter().map(|text| ObjectId::Str(text.to_vec())))
+        .chain(numbers.iter().map(|&number| ObjectId::Id(number)))
+        .collect();
+    let mut ids: Vec<ParsedSeqId> = tags.iter().cloned().map(ParsedSeqId::Local).collect();
+    for &number in &numbers {
+        ids.push(ParsedSeqId::Gibbsq(number));
+        ids.push(ParsedSeqId::Gi(i64::from(number) * 3));
+    }
+    for text in texts {
+        ids.extend(tags.iter().map(|tag| {
+            ParsedSeqId::General(Dbtag {
+                db: text.to_vec(),
+                tag: tag.clone(),
+            })
+        }));
+        for other in [None, Some(&b""[..]), Some(b"a"), Some(b"A"), Some(b"b")] {
+            let other = other.map(<[u8]>::to_vec);
+            ids.push(ParsedSeqId::Pdb(PdbSeqId {
+                mol: text.to_vec(),
+                chain: other.is_none().then_some(65),
+                rel: None,
+                chain_id: other.clone(),
+            }));
+            for version in [None, Some(-1), Some(1), Some(2)] {
+                for accession in [None, Some(text.to_vec())] {
+                    ids.push(ParsedSeqId::Genbank(TextseqId {
+                        name: other.clone(),
+                        accession,
+                        release: None,
+                        version,
+                    }));
+                }
+            }
+        }
+    }
+    let mut decided = 0;
+    for a in &ids {
+        for b in &ids {
+            let by_prefix = sortable_prefix(a).cmp(&sortable_prefix(b));
+            if by_prefix != Ordering::Equal {
+                assert_eq!(Some(by_prefix), compare_sortable(a, b), "{a:?} {b:?}");
+                decided += 1;
+            }
+        }
+    }
+    // It tells nearly every pair apart, not only the kinds.
+    assert!(decided * 10 > ids.len() * ids.len() * 9, "{decided}");
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161

@@ -11,6 +11,7 @@ import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { focused, forget, listen, told } from './support/live';
 import { chooseRun, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
@@ -157,8 +158,7 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   expect.soft(await focused(page), 'Shift+Tab after the heading clicked').toBe('tab-results');
 });
 
-test('a run that waits for another run says so when its page opens', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a run that waits for another run says so when its page opens', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await listen(page);
   await page.clock.install();
   await openSearch(page);
@@ -212,10 +212,9 @@ async function holdMadeJob(page: Page): Promise<void> {
 // of why it is not shown, the line of its making, or its outfmt 0 heading fill. Tab goes on from there to the button
 // that came in place of the one pressed. The clock holds the job; each check is soft, so that every case is seen.
 for (const place of ['notice', 'alignments'] as const) {
-  test(`the made text's Cancel and Try again in the ${place} leave the focus on it as they go, pressed or as the job ends (WA2-AX-04)`, async ({
+  test(`the made text's Cancel and Try again in the ${place} leave the focus on it as they go, pressed or as the job ends (WA2-AX-04)`, fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({
     page,
   }) => {
-    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
     await holdMadeJob(page);
     const notice = madeNotice(page);
     // The holder, pinned by its kind among the notices; after it, Tab goes to the first control of the Hits view, or of
@@ -288,10 +287,9 @@ for (const place of ['notice', 'alignments'] as const) {
 // they hold the focus, and Shift+Tab after it goes to the control before it (Firefox went to the page's body while a
 // click focused them); from the focus that they hold after a button pressed, Shift+Tab goes there too. Each check is
 // soft, so that every case is seen.
-test('a click on the made text, in the notice or in the Alignments, focuses nothing, and Shift+Tab goes to the control before it (WA2-AX-04)', async ({
+test('a click on the made text, in the notice or in the Alignments, focuses nothing, and Shift+Tab goes to the control before it (WA2-AX-04)', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({
   page,
 }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
   await holdMadeJob(page);
   // The third subject in the Alignments: its text is the job's.
   const next = page.getByTestId('alignments-next-subject');
@@ -367,10 +365,9 @@ test('"Clear the filters" leaves with its notice: the focus goes to the tab show
 // on from "Download All" to the control after it; the Outputs' Download is the page's last control, so Shift+Tab goes to
 // the one before it. The clock holds the job.
 for (const place of ['Download All', 'Outputs'] as const) {
-  test(`the Cancel of an output being made, ${place === 'Download All' ? 'under "Download All"' : "in the Outputs view"}, leaves the focus on the button that made it, pressed or as the output is made (WA2-AX-04)`, async ({
+  test(`the Cancel of an output being made, ${place === 'Download All' ? 'under "Download All"' : "in the Outputs view"}, leaves the focus on the button that made it, pressed or as the output is made (WA2-AX-04)`, fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({
     page,
   }) => {
-    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
     await page.clock.install();
     await openSearch(page);
     await program(page, 'blastp');

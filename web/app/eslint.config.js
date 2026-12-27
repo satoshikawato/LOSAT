@@ -27,6 +27,20 @@ const restrict = (files, forbidden) => ({
   },
 });
 
+// In the e2e tests: a condition that holds where the build has the engine, and a statement that leaves the test out.
+const ENGINE_BUILD =
+  ":matches(Identifier[name='BUILD_HAS_ENGINE']:not(UnaryExpression[operator='!'] > Identifier), BinaryExpression[operator=/^!==?$/][left.name='ENGINE'])";
+const LEAVES_OUT = ':matches(ReturnStatement:not([argument]), ExpressionStatement[expression.callee.property.name=/^(skip|fixme)$/])';
+
+// CodeQL's js/incomplete-multi-character-sanitization and js/bad-tag-filter flag a `replace` that takes tags or comments
+// out of HTML, in tests too. It scans this folder on dev each night, not on pull requests: dev's nightly run failed on
+// alerts #56-#60, and on #61-#69, which another pull request brought three hours after their repair (2026-12-27).
+const tagReplace = {
+  selector: "CallExpression[callee.property.name=/^replace(All)?$/][arguments.0.regex.pattern=/^<.|<!--|<\\[\\^/]",
+  message:
+    'CodeQL flags a regular expression that takes tags or comments out of HTML: use htmlShownText (src/domain/outfmt0-html.ts) for the text that a page shows, withoutTags (src/domain/made-outfmt0.ts), or withoutComments (tests/unit/results.test.ts) for HTML that keeps its tags.',
+};
+
 export default tseslint.config(
   { ignores: ['dist/**', 'node_modules/**', 'test-results/**', 'playwright-report/**'] },
   ...tseslint.configs.recommended,
@@ -45,6 +59,7 @@ export default tseslint.config(
   restrict(['src/application/**'], ['infra', 'ui', 'vue']),
   restrict(['src/infra/**'], ['application', 'ui', 'vue']),
   restrict(['src/ui/**'], ['infra']),
+  { files: ['**/*.{ts,mjs,js,vue}'], rules: { 'no-restricted-syntax': ['error', tagReplace] } },
   // Firefox refuses `new BroadcastChannel()` where the site's data is blocked, and the page did not start (line WQA's
   // sweep, D5, 2026-11-19): the application opens its channels with siteChannel, which tells no other tab then.
   {
@@ -53,6 +68,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-syntax': [
         'error',
+        tagReplace,
         {
           selector: "NewExpression[callee.name='BroadcastChannel']",
           message: "The browser refuses a BroadcastChannel where the site's data is blocked: open it with siteChannel (src/infra/browser/site-channel.ts).",
@@ -98,6 +114,24 @@ export default tseslint.config(
             },
           ],
         },
+      ],
+      // web.yml runs on the FakeEngine build only the tests tagged for it: a test that leaves itself out where the build
+      // has the engine, without the tag, would run nowhere in CI. The usual forms: a skip under that condition (but one
+      // that asks for the native CLI too, which those jobs have), an `if` with a return or a skip, and a test that a
+      // file has only without the engine. This list replaces the one above for these files, so it holds tagReplace too.
+      'no-restricted-syntax': [
+        'error',
+        tagReplace,
+        ...[
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE']))${ENGINE_BUILD}`,
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE'])) ${ENGINE_BUILD}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > .consequent${LEAVES_OUT}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > BlockStatement.consequent > ${LEAVES_OUT}:first-child`,
+          "Program > IfStatement[test.operator='!'][test.argument.name='BUILD_HAS_ENGINE']",
+        ].map((selector) => ({
+          selector,
+          message: 'Tag the test with fakeEngineOnly(reason) (tests/e2e/support/fake-engine.ts): CI runs no other test on the FakeEngine build.',
+        })),
       ],
     },
   },

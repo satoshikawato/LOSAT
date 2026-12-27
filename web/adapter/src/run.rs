@@ -1556,11 +1556,13 @@ struct RecordedPart {
     /// The values of NCBI's description table of the hit list's subjects
     /// (`FormatObserver::subject_scores`).
     subject_scores: Vec<losat::web_adapter::SubjectScores>,
-    /// psiblast's PHI-BLAST call (`-phi_pattern`): the pattern occurrence (1-based) of each HSP of
-    /// the hit list, by its index there (`FormatObserver::phi_occurrences`); `None` otherwise.
-    occurrences: Option<Vec<u32>>,
+    /// psiblast's PHI-BLAST call (`-phi_pattern`): the result that reports each HSP of the hit
+    /// list, its query and pattern occurrence (1-based), by its index there
+    /// (`FormatObserver::phi_occurrences`); `None` otherwise.
+    occurrences: Option<Vec<losat::web_adapter::PhiOccurrence>>,
     /// psiblast's PHI-BLAST call: the 1-based positions of every occurrence of the pattern in
-    /// each searched query, by the engine's query index (`FormatObserver::phi_pattern_positions`).
+    /// each searched query batch, by the engine's index of the query that heads the batch's
+    /// report (`FormatObserver::phi_pattern_positions`).
     pattern_positions: Vec<(usize, Vec<u64>)>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
@@ -1586,7 +1588,7 @@ impl RecordedPart {
     /// The pattern occurrence (1-based) of the HSP `index` of the hit list; `None` outside a
     /// PHI-BLAST round.
     fn occurrence(&self, index: HspIndex) -> Option<u32> {
-        self.occurrences.as_ref()?.get(index).copied()
+        Some(self.occurrences.as_ref()?.get(index)?.number)
     }
 
     fn subject_index(&self, hit_s_idx: u32) -> u32 {
@@ -1613,6 +1615,9 @@ struct RangeRecorder {
     positions: Vec<Arc<AtomicU64>>,
     open: Vec<Option<(HspIndex, u64)>>,
     parts: Vec<RecordedPart>,
+    /// The part that the events now fill: the last, or the part of a round that began again
+    /// (`round_again`: a format's run alone, the library's `ReportOutputs::search_formats_alone`).
+    current: usize,
     rounds: bool,
     /// The start of the heading being written, and the last complete heading.
     subject_start: Option<u64>,
@@ -1629,6 +1634,7 @@ impl RangeRecorder {
             positions,
             open: vec![None; len],
             parts: vec![RecordedPart::new(0, None)],
+            current: 0,
             rounds: false,
             subject_start: None,
             subject: None,
@@ -1641,9 +1647,7 @@ impl RangeRecorder {
     }
 
     fn current_mut(&mut self) -> &mut RecordedPart {
-        self.parts
-            .last_mut()
-            .expect("recorder has at least one part")
+        &mut self.parts[self.current]
     }
 
     /// Checks that the collected hit lists match the recorded parts (one per call / round), as
@@ -1701,9 +1705,20 @@ impl FormatObserver for RangeRecorder {
     fn round_begin(&mut self, query: usize, round: u32) {
         if self.rounds {
             self.parts.push(RecordedPart::new(query, Some(round)));
+            self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
             self.parts[0] = RecordedPart::new(query, Some(round));
+        }
+        self.subject_start = None;
+        self.subject = None;
+    }
+
+    // A format's run alone gives the events of its rows in a round that the search gave before
+    // (`FormatObserver::round_again`): they fill that round's part.
+    fn round_again(&mut self, nth: usize) {
+        if nth < self.parts.len() {
+            self.current = nth;
         }
         self.subject_start = None;
         self.subject = None;
@@ -1729,7 +1744,7 @@ impl FormatObserver for RangeRecorder {
 
     // The records name each PHI-BLAST HSP's occurrence (`emit_hit_records`), as the library's
     // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<losat::web_adapter::PhiOccurrence>) {
         self.current_mut().occurrences = Some(occurrences);
     }
 
@@ -2096,7 +2111,10 @@ fn search(
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
-    settings: &ApplicationSettings,
+    (settings, again): (
+        &ApplicationSettings,
+        &dyn Fn(bool) -> Result<Commands, String>,
+    ),
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
     let RunInputs {
@@ -2113,15 +2131,14 @@ fn search(
     // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
     // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
-    // command of that run (the search takes the call's).
+    // run alone writes it whole after the search (`api::alone`). Its position in `formats`; the
+    // command of that run is made only where it stopped (`again`, below).
     let joined = match &command {
         Commands::Blastp(args) => {
             let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
             losat::web_adapter::joined_archives_of(args, &numbers)
                 .into_iter()
                 .find(|&position| !formats[position].requested)
-                .map(|position| (position, command.clone()))
         }
         _ => None,
     };
@@ -2274,7 +2291,30 @@ fn search(
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
         // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let (result, searched) = run_search(command, &mut outputs);
+        // Each format that the search cannot serve takes its run alone (the library's
+        // `ReportOutputs::search_formats_alone`, as `api::run`'s searches), of the argv parsed
+        // again for it (`again`: the run's PSSM files for the first format of the argv's own
+        // search, which writes them, else kept by no one) as that run's command (`alone_command`).
+        let mut command = Some(command);
+        let mut searched = None;
+        let result = outputs.search_formats_alone(&mut |place, outputs| match place {
+            None => {
+                let (result, ordinals) =
+                    run_search(command.take().expect("the search runs once"), outputs);
+                searched = ordinals;
+                result
+            }
+            Some(place) => {
+                let mut alone =
+                    again(place == 0).map_err(losat::web_adapter::alone_command_error)?;
+                set_id_scope(&mut alone, id_scope);
+                run_search(
+                    losat::web_adapter::alone_command(alone, place == 0),
+                    outputs,
+                )
+                .0
+            }
+        });
         ordinals = searched;
         // The refusals of the formats that failed alone, by format.
         let refusals: Vec<_> = outputs
@@ -2292,31 +2332,43 @@ fn search(
     // writes the rest of it to the same stream. The standard error of that run is the archive's run
     // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
     // (`Searched::later`). An error of that run fails the archive alone.
-    if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
+    if let (Ok(()), Some(position)) = (&outcome, joined) {
         let written = writers[position]
             .position()
             .load(std::sync::atomic::Ordering::SeqCst);
         let refused = refusals[position].take().map(|error| (0, error));
+        // The command of the archive's run alone, made only where it stopped (the argv parsed
+        // again, `again`; PLAN_X72H rule 4).
+        let rerun = || -> Result<Commands, String> {
+            let mut rerun = again(false)?;
+            set_id_scope(&mut rerun, id_scope);
+            Ok(rerun)
+        };
         match losat::web_adapter::joined_ends([(position, refused, written)]) {
             Err(error) => refusals[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
-            Ok(_) => {
-                let mut own = Vec::new();
-                let archive = (
-                    formats[position].outfmt.as_bytes(),
-                    &mut writers[position],
-                    written,
-                );
-                let result = losat::web_adapter::rerun_archives(
-                    rerun,
-                    vec![archive],
-                    &mut own,
-                    None,
-                    |command, outputs| run_search(command, outputs).0,
-                );
-                later[position] = own;
-                refusals[position] = result.err();
-            }
+            Ok(_) => match rerun() {
+                Err(error) => {
+                    refusals[position] = Some(losat::web_adapter::alone_command_error(error))
+                }
+                Ok(rerun) => {
+                    let mut own = Vec::new();
+                    let archive = (
+                        formats[position].outfmt.as_bytes(),
+                        &mut writers[position],
+                        written,
+                    );
+                    let result = losat::web_adapter::rerun_archives(
+                        rerun,
+                        vec![archive],
+                        &mut own,
+                        None,
+                        |command, outputs| run_search(command, outputs).0,
+                    );
+                    later[position] = own;
+                    refusals[position] = result.err();
+                }
+            },
         }
     }
     // The archives: the master file after the side files and the central directory, on the
@@ -2994,6 +3046,50 @@ fn search_all(
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
     let mut command = Some(command);
+    // The command of a search of the run (`groups`) or of a format's run alone in one (`search`,
+    // the library's `ReportOutputs::search_formats_alone`): `command` where given (the argv's, for
+    // the run's first search), else the argv parsed again, as the run's later searches take it;
+    // psiblast's as BLASTP's arguments, its PSSM files the run's where `files` (the argv's own
+    // search, and the run alone of its first format, which write them), else kept by no one; and its
+    // search strategy file `strategy` where given (the argv's own search's), else one kept by no one
+    // (whose refusal it keeps; the engine writes a run alone's strategy nowhere, `alone_command`).
+    let made = |command: Option<Commands>,
+                files: bool,
+                strategy: Option<Option<StrategyFile>>|
+     -> Result<Commands, String> {
+        let mut command = match command {
+            Some(command) => command,
+            None => parse(words)?.1,
+        };
+        if let Commands::Psiblast(psi) = command {
+            let mut blastp = psi
+                .into_blastp_args()
+                .map_err(|error| format!("{error:#}"))?;
+            let pssm_files = match files {
+                true => run_files.clone(),
+                false => kept_by_no_one(run_files),
+            };
+            losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
+            command = Commands::Blastp(blastp);
+        }
+        give_run_resources(&mut command, counts.as_ref(), settings);
+        let file = match strategy {
+            Some(file) => file,
+            None => losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
+                .map_err(|error| format!("{error:#}"))?,
+        };
+        if let Some(file) = file {
+            losat::web_adapter::give_strategy(
+                &mut command,
+                file,
+                requested.number.map(|number| number as i32),
+            );
+        }
+        Ok(command)
+    };
+    // The command of a format's run alone: the argv parsed again, its PSSM files the run's where
+    // `files` (`made`).
+    let again = |files: bool| made(None, files, None);
     // The warnings of the argv's own search go to `diagnostics` whatever the outcome: as the first
     // search it writes them as it goes (with a copy, whose lines the other formats' repeat,
     // `Diagnostics`), else they are held until the searches end. Those of the other search are
@@ -3010,50 +3106,27 @@ fn search_all(
     // the next pool starts, so each pool of its own needed thread workers of its own.
     losat::web_adapter::with_run_pool(threads, program.name(), || -> Result<(), String> {
         for (position, group) in groups.iter().enumerate() {
-            let mut command = match command.take() {
-                Some(command) => command,
-                None => parse(words)?.1,
-            };
-            if let Commands::Psiblast(psi) = command {
-                let mut blastp = psi
-                    .into_blastp_args()
-                    .map_err(|error| format!("{error:#}"))?;
-                let pssm_files = if position == own {
-                    run_files.clone()
-                } else {
-                    kept_by_no_one(run_files)
-                };
-                losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
-                command = Commands::Blastp(blastp);
-            }
-            give_run_resources(&mut command, counts.as_ref(), settings);
-            let file = match position == own {
-                true => strategy.take(),
-                false => {
-                    losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
-                        .map_err(|error| format!("{error:#}"))?
-                }
-            };
-            if let Some(file) = file {
-                losat::web_adapter::give_strategy(
-                    &mut command,
-                    file,
-                    requested.number.map(|number| number as i32),
-                );
-            }
+            let command = made(
+                command.take(),
+                position == own,
+                (position == own).then(|| strategy.take()),
+            )?;
             let mut warnings = Vec::new();
+            // The run alone of a format of this search: the run's PSSM files are the argv's own
+            // search's first format's (`again`).
+            let again = |first: bool| again(first && position == own);
             let result = match streamed && position == 0 {
                 true => search(
                     command,
                     group,
                     inputs,
-                    settings,
+                    (settings, &again),
                     &mut Kept {
                         sink: &mut *diagnostics,
                         copy: &mut warnings,
                     },
                 ),
-                false => search(command, group, inputs, settings, &mut warnings),
+                false => search(command, group, inputs, (settings, &again), &mut warnings),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -3349,7 +3422,18 @@ fn emit_hit_records(
     for (part, hits) in recorder.parts.iter().zip(parts_hits) {
         for (local_index, record) in hits.iter().enumerate() {
             let hit = &record.hit;
-            let q_idx = part.registered_query(hit.q_idx, ordinals);
+            // A PHI-BLAST HSP is the record of the query whose result reports it, with that
+            // query's length (`PhiOccurrence`: with `-query_loc` the interval's as given, which
+            // `hit.query_length` is in the other searches), as the library's `HspRecord`
+            // (decision D-78-Q1). Null: a query without letters, searched without `-query_loc`.
+            let phi = part
+                .occurrences
+                .as_ref()
+                .and_then(|occurrences| occurrences.get(local_index));
+            let (reported, query_length) = phi.map_or((hit.q_idx, hit.query_length), |phi| {
+                (phi.query, phi.query_length)
+            });
+            let q_idx = part.registered_query(reported, ordinals);
             let rank = ranks.entry((q_idx, part.round)).or_default();
             let s_idx = part.subject_index(hit.s_idx);
             let _ = write!(
@@ -3371,10 +3455,7 @@ fn emit_hit_records(
             lines.push_str(",\"subject_frame\":");
             json::optional(&mut lines, record.subject_frame);
             lines.push_str(",\"query_length\":");
-            json::optional(
-                &mut lines,
-                (hit.query_length > 0).then_some(hit.query_length),
-            );
+            json::optional(&mut lines, (query_length > 0).then_some(query_length));
             lines.push_str(",\"subject_length\":");
             json::optional(&mut lines, record.subject_length);
             lines.push_str(",\"query_aligned\":");
@@ -3393,12 +3474,12 @@ fn emit_hit_records(
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
             }
-            if let Some(occurrence) = part.occurrence(local_index) {
-                let _ = write!(lines, ",\"occurrence\":{occurrence}");
+            if let Some(phi) = phi {
+                let _ = write!(lines, ",\"occurrence\":{}", phi.number);
                 if let Some((_, positions)) = part
                     .pattern_positions
                     .iter()
-                    .find(|(query, _)| *query == hit.q_idx as usize)
+                    .find(|(query, _)| *query == phi.query as usize)
                 {
                     lines.push_str(",\"occurrences\":[");
                     for (at, position) in positions.iter().enumerate() {
@@ -3459,8 +3540,10 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
                     None => lines.push_str("null"),
                 }
             }
+            // Null also for a query without letters (`TableRow::query_cover`), whose text is
+            // `N/A`.
             lines.push_str(",\"query_cover\":");
-            json::optional(&mut lines, row.map(|row| row.query_cover));
+            json::optional(&mut lines, row.and_then(|row| row.query_cover));
             lines.push_str(",\"text\":");
             match row.map(|row| row.text()) {
                 Some(text) => {
@@ -3511,6 +3594,9 @@ mod subject_scores_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    // The record columns of an answer (stream 16), and `register` and `register_inputs` with their
+    // records as version 20 gave them on stream 2.
+    use crate::columns::captured;
 
     /// NCBI's text in LOSAT's words (`losat::web_adapter::losat_text`): the tests state what NCBI
     /// writes and compare it with what LOSAT writes.
@@ -4132,7 +4218,7 @@ pub(crate) mod tests {
                 continue;
             }
             let (query_handle, subject_handle, response) =
-                crate::store::register_inputs(&words, &query, &subject).unwrap();
+                captured::register_inputs(&words, &query, &subject).unwrap();
             crate::store::release(query_handle).unwrap();
             crate::store::release(subject_handle).unwrap();
             let split = response.find(",\"subject\":").unwrap();
@@ -4247,7 +4333,7 @@ pub(crate) mod tests {
                 words.extend(["-outfmt", "6"]);
                 let (query, subject) = (read(query), read(subject));
                 let (query_handle, subject_handle, inputs) =
-                    crate::store::register_inputs(&words, &query, &subject).unwrap();
+                    captured::register_inputs(&words, &query, &subject).unwrap();
                 crate::store::release(query_handle).unwrap();
                 crate::store::release(subject_handle).unwrap();
                 let split = inputs.find(",\"subject\":").unwrap();
@@ -4431,7 +4517,7 @@ pub(crate) mod tests {
         let streams = registered_streams(&words("6"), good, ranged);
         assert!(text(&streams[&6]).starts_with("s1\tranged\t100.000\t48\t"));
         let (query, subject, response) =
-            crate::store::register_inputs(&words("6"), good, ranged).unwrap();
+            captured::register_inputs(&words("6"), good, ranged).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject).unwrap();
         assert_eq!(shown_ids(&response), ["s1", "ranged"]);
@@ -4475,7 +4561,7 @@ pub(crate) mod tests {
         bad.extend_from_slice(b">bad\nMKVL%%%%\n");
         let line = bad.iter().filter(|&&b| b == b'\n').count();
         let cli = ncbi_in_losat_words(&format!("BLAST query error: CFastaReader: Near line {line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment."));
-        let (handle, response) = crate::store::register("blastp", 0, true, false, &bad).unwrap();
+        let (handle, response) = captured::register("blastp", 0, true, false, &bad).unwrap();
         crate::store::release(handle).unwrap();
         assert!(
             response.contains(r#"{"index":10,"id":"q11","length":1100}],"reader_error":""#),
@@ -4492,10 +4578,18 @@ pub(crate) mod tests {
         let (result, _) = registered_run(&parse, &other, &subject).unwrap();
         let error = result.unwrap_err();
         assert!(error.contains("names a database ordinal"), "{error}");
-        let (query, subject_handle, response) =
+        captured::take_frames();
+        let (query, subject_handle, answer) =
             crate::store::register_inputs(&parse, &other, &subject).unwrap();
         crate::store::release(query).unwrap();
         crate::store::release(subject_handle).unwrap();
+        // The answer gives a shown ID for each of the 11 records that the reader read, of the
+        // scan's 13 (column 8 of input 0).
+        let columns = captured::take();
+        assert_eq!(columns.ids(0, crate::columns::IDS).len(), 13);
+        let shown = columns.ids(0, crate::columns::SHOWN_IDS);
+        assert_eq!(shown, names);
+        let response = columns.inputs_json(&answer);
         let split = response.find(",\"subject\":").unwrap();
         let listed = &response[..split];
         assert!(
@@ -4698,7 +4792,7 @@ pub(crate) mod tests {
         let parsed = ["blastp", "-db", "d", "-query", "q", "-parse_deflines"];
         assert!(inputs_together(&parsed));
         let (query, subject, response) =
-            crate::store::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
+            captured::register_inputs(&parsed, b">sp|P1|X q\nMKTAYIAKQ\n", b"").unwrap();
         assert_eq!(subject, 0);
         assert!(response.ends_with(",\"subject\":null}"), "{response}");
         crate::store::with_inputs(
@@ -4738,7 +4832,7 @@ pub(crate) mod tests {
         assert_eq!(data_loaders(&on), Ok(true));
         let seq_id = b"2HHB\nMKTAYIAKQR\n";
         // The host registers the query with the data loaders of each argv's `validate`.
-        let (query, response) = crate::store::register("blastp", 0, false, false, seq_id).unwrap();
+        let (query, response) = captured::register("blastp", 0, false, false, seq_id).unwrap();
         assert!(response.contains(r#""length":13"#), "{response}");
         let error = crate::store::register("blastp", 0, true, false, seq_id).unwrap_err();
         assert!(
@@ -4781,8 +4875,7 @@ pub(crate) mod tests {
             .map(|&word| if word == "d" { paja.as_str() } else { word })
             .collect();
         for words in [&parsed[..], &in_paja[..]] {
-            let (query, subject, response) =
-                crate::store::register_inputs(words, seq_id, b"").unwrap();
+            let (query, subject, response) = captured::register_inputs(words, seq_id, b"").unwrap();
             assert_eq!(subject, 0);
             assert!(
                 response.ends_with(&format!(r#","reader_error":"{cli}"}},"subject":null}}"#)),

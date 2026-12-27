@@ -75,6 +75,7 @@ pub(super) fn search_rounds(
     subject_source: BlastpSubjectSource<'_>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     let mut batches = batches;
     // deltablast's batch that its PSSM engine stops, which runs its steps up to the failing query
@@ -173,6 +174,7 @@ pub(super) fn search_rounds(
                                     xml2_carries: &xml2_carries,
                                     record_hits: &record_hits,
                                     apart: &[],
+                                    pssm_scope,
                                 };
                                 search_stop_batch(
                                     &run, delta, stop, span, &mut files, &mut None, &mut 0, outputs,
@@ -254,6 +256,7 @@ pub(super) fn search_rounds(
                 requests.as_ref(),
                 &mut files,
                 stop_set_up,
+                pssm_scope,
             )
         })?;
         // Where every format has failed alone (`formats_all_failed`: at a call, where
@@ -306,6 +309,9 @@ fn start_round_documents(
     xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        if format.refusal.refused() {
+            continue;
+        }
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
             xml2_carries.xml2.start(format_index, kind, &mut start);
@@ -496,6 +502,8 @@ struct RoundsRun<'r> {
     record_hits: &'r super::RunRecords,
     /// Each format's rounds apart from the run's counts (`BlastpReports::x_queries_apart`).
     apart: &'r [isize],
+    /// The queries that the check of the run's PSSM files counts (`check_psiblast_pssm_files`).
+    pssm_scope: &'r crate::algorithm::psiblast::pssm::PssmCheckScope,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -1493,6 +1501,8 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// The query's moved effective lengths of that search (`DeltaRun::cdd_domains`).
+    moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
     /// the two loaders (`DomainResults::scope_next`).
     scope_next: Option<(
@@ -1630,6 +1640,7 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
                 db_walk,
@@ -1682,7 +1693,7 @@ fn round_one_scope<'r>(
 /// query's first result's (`RoundOne`). `calls` counts the result sets formatted in the run.
 ///
 /// A batch whose PSSM engine fails (`stop`, `QueryBatches::stop_set_up`) runs the same steps up to
-/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::stop_set_up`),
+/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::batch_set_up`),
 /// the domain search, then each query before the failing one, and the failing query's profile
 /// input (`DeltaRun::cdd_stop`); `None` then, and the caller returns the engine's error (NCBI
 /// 2.17.0 probes of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows
@@ -1715,6 +1726,7 @@ fn search_delta_batch(
         xml2_carries,
         record_hits,
         apart,
+        pssm_scope,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1759,27 +1771,23 @@ fn search_delta_batch(
             outputs,
         )
     };
-    // The set-up of a stopping batch's domain search, with the run's scopes
-    // (`DeltaRun::stop_set_up`).
-    let stop_at = match stop {
-        Some(stop) => {
-            delta.stop_set_up(
-                args,
-                (
-                    &searched_queries[batch_queries.clone()],
-                    crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
-                    batch_queries.start,
-                ),
-                &mut *outputs.diagnostics,
-            )?;
-            Some(stop.at)
-        }
-        None => None,
-    };
+    // The set-up of the batch's domain search that its search does not run, with the run's scopes
+    // (`DeltaRun::batch_set_up`: a stopping batch's, a domain database of several volumes').
+    delta.batch_set_up(
+        args,
+        (
+            &searched_queries[batch_queries.clone()],
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            batch_queries.start,
+        ),
+        stop.is_some(),
+        &mut *outputs.diagnostics,
+    )?;
+    let stop_at = stop.map(|stop| stop.at);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
-    let domains = delta.cdd_domains(
+    let (domains, moved_lengths) = delta.cdd_domains(
         &cdd_queries,
         query_input.range_length,
         pool,
@@ -1962,6 +1970,21 @@ fn search_delta_batch(
         {
             return Err(failure.error(args.app.name()));
         }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
+        // NCBI saves the first batch's PSSM once `CDeltaBlast::Run` has returned, so its errors of
+        // the first query's domain stage (`NULL alignments` of a query of X alone) and PSSM, of
+        // `-db` and of round 1's set-up for the subjects (`first_batch_fails_set_up`) come before
+        // LOSAT's refusals of the files; a batch that stops saves none. (The refusals come before
+        // an error of a later query's PSSM or of round 1's search after its set-up.)
+        if index == 0 && *calls == 0 && stop_at.is_none() {
+            super::check_psiblast_pssm_files(
+                args,
+                (query_records, searched_queries),
+                batches,
+                (subject_source.database(), &subjects.records),
+                pssm_scope,
+            )?;
+        }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // A batch that stops makes no report, which writes the posts of the search's first
         // request of `-db`'s OIDs (`search_start_posts`) where the batch's search made it: the
@@ -2086,6 +2109,8 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                moved_lengths: (moved_lengths.iter())
+                    .find_map(|&(moved, lengths)| (moved == index).then_some(lengths)),
                 scope_next,
                 xml2_carries,
                 record_hits,
@@ -2533,6 +2558,7 @@ fn run_queries(
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
     files: &mut RoundFiles,
     stop: Option<crate::blastinput::query_batch::SetUpStop>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -2679,6 +2705,7 @@ fn run_queries(
                     xml2_carries: &xml2_carries,
                     record_hits: &record_hits,
                     apart: &apart_rounds,
+                    pssm_scope,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -2951,16 +2978,28 @@ fn run_queries(
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );
-                            mask.restore(outputs);
-                            if let Err(error) = result {
-                                return Err(round_call_error(
+                            // What NCBI writes before the error of a failed call: a line apart's
+                            // goes where its diagnostics do.
+                            let ended = result.map_err(|error| {
+                                let warnings = &batches.warnings[query];
+                                round_call_error(
                                     error,
                                     args,
                                     round,
-                                    &batches.warnings[query],
+                                    warnings,
                                     subject_source,
                                     outputs,
-                                )?);
+                                )
+                                .unwrap_or_else(|error| error)
+                            });
+                            mask.restore(outputs);
+                            if let Err(error) = ended {
+                                // The formats of this line have all failed alone, in this call: the
+                                // line ends; the other lines' formats go on.
+                                if LineMask::line_ended(outputs, &error) {
+                                    break;
+                                }
+                                return Err(error);
                             }
                             calls += 1;
                             if round > 1 || args.phi.is_none() {
@@ -3075,8 +3114,10 @@ fn run_queries(
                 // later round without them it saves the PSSM of the alignments before with round 1's
                 // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
                 // round searched). One round saves it after the batch (`batch_last`).
-                if branch.is_some() {
-                    // A line apart saves no PSSM: the run's files are its first line's.
+                if branch.is_some() || (!masked.is_empty() && LineMask::none_live(outputs, &masked))
+                {
+                    // A line apart saves no PSSM: the run's files are its first line's, whose run
+                    // ended before its last PSSM where its formats have all failed alone.
                 } else if plan.save_last && group_first && delta.is_some() {
                     if plan.num_iterations != 1 && first_round_alignments {
                         match (last_candidate, &pssm) {
@@ -3263,6 +3304,7 @@ fn run_queries(
             xml2_carries: &xml2_carries,
             record_hits: &record_hits,
             apart: &apart_rounds,
+            pssm_scope,
         };
         return search_stop_batch(
             &run,
@@ -3332,8 +3374,10 @@ struct RoundLine {
 }
 
 /// The formats of a call that the running line of a query's rounds does not write
-/// (`RoundLine`), each refused for the line's calls (`FormatRefusal::Refused`, which every writer
-/// skips), and for a line apart its diagnostics and the library's records of the call (its hit
+/// (`RoundLine`), each marked for the line's calls (`FormatRefusal::OtherLine`, which every writer
+/// skips and which keeps the format's place: the first format of the call decides who writes the
+/// queries' warnings, `ReportOutputs::first_writes_query_warnings`, in every line), and for a line
+/// apart its diagnostics and the library's records of the call (its hit
 /// list, `ReportOutputs::hits`, and the rounds, HSP numbers, places and statistics of
 /// `ReportOutputs::observer`), which are the first line's run's, as the records of a call are
 /// those of its first format's run (`api::run_collect`; the archive's own search, which runs
@@ -3360,12 +3404,8 @@ impl<'o> LineMask<'o> {
             .iter()
             .filter_map(|&format| {
                 let refusal = &mut outputs.formats[format].refusal;
-                (!refusal.refused()).then(|| {
-                    let other = FormatRefusal::Refused(anyhow::anyhow!(
-                        "LOSAT internal error: a format of another line of the query's rounds"
-                    ));
-                    (format, std::mem::replace(refusal, other))
-                })
+                (!refusal.refused())
+                    .then(|| (format, std::mem::replace(refusal, FormatRefusal::OtherLine)))
             })
             .collect();
         let diagnostics = apart.then(|| {
@@ -3398,6 +3438,15 @@ impl<'o> LineMask<'o> {
     fn none_live(outputs: &ReportOutputs<'_>, masked: &[usize]) -> bool {
         (outputs.formats.iter().enumerate())
             .all(|(format, output)| masked.contains(&format) || output.refusal.refused())
+    }
+
+    /// Whether `error`, with which a call of the running line ended, ends that line only, after
+    /// `restore`: every format that the line writes has failed alone (`FormatsAllFailed`, to which
+    /// a masked format is one that writes nothing), and one of another line has not. The line
+    /// searches no more, as each of its formats' runs alone ended there.
+    fn line_ended(outputs: &ReportOutputs<'_>, error: &anyhow::Error) -> bool {
+        error.is::<crate::api::local_blast::FormatsAllFailed>()
+            && !super::formats_all_failed(&outputs.formats)
     }
 }
 

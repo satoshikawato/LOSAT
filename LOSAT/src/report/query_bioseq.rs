@@ -3398,32 +3398,6 @@ impl SeenRun<'_, '_> {
     }
 }
 
-impl SeenRun<'static, 'static> {
-    /// A run whose reports keep LOSAT's refusal of every such sequence (a function, not a
-    /// `const`: [`SeenRun::shown`] is a cell).
-    pub(crate) fn refused() -> Self {
-        SeenRun {
-            can_show: false,
-            known: 0..0,
-            record: &no_record,
-            skipped: &no_skipped,
-            protein: false,
-            writers: None,
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: true,
-            load_texts: true,
-            found: NOT_COMPARED,
-            other_batches: None,
-        }
-    }
-}
-
-/// No query record (`SeenRun::refused`).
-fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
-    None
-}
-
 /// The sequence that `check` names in LOSAT's refusals.
 #[derive(Clone, Copy)]
 pub(crate) enum Named<'a> {

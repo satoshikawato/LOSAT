@@ -12805,13 +12805,6 @@ impl<'a> PrefetchQueries<'a> {
         Self { warning, ..self }
     }
 
-    /// The maker of the batch's scope of queries (`new`), which the check of line RG item X7 asks
-    /// too (`query_batch::GeneratedQueries`): one producer of a batch's scope (review 1 of X7-1,
-    /// S1).
-    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::seqid::relation::QueryIndex {
-        self.scope
-    }
-
     /// The same batch of a run whose formats write the same where every load of a subject with a
     /// positive taxid throws (`unchanged`: `report::db_subject::unchanged_by_load_throws` of each
     /// format). Where a file of the taxonomy database does not open, such a load throws at the

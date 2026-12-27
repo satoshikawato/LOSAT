@@ -5,7 +5,7 @@
 import { effectScope, shallowRef, watch } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
-import type { DirectoryFile } from 'losat/domain';
+import { recordKeyAt, recordKeys, type DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type LettersRequest, type RecordLetterReader, type RecordLetters, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
 import { openRunResidues, type RunResidues } from '../../src/application/residues';
@@ -219,7 +219,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: fasta }, parameters: [], requestedThreads: 'auto' });
     const { records } = find(coordinator, runId)!.snapshot.subject;
     const open = vi.spyOn(data, 'openResidues');
-    const requests = records.map(({ length }, position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length, intervals: [{ from: 1, to: length }] }));
+    const requests = Array.from(records.lengths, (length, position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length, intervals: [{ from: 1, to: length }] }));
     await text(read()(requests));
     expect(reader.given.map(({ request, bytes }) => [recordsOf(request), bytes])).toEqual([[[0, 1, 2], fasta.length]]);
     // A step back starts another pass, over the same Blob: the caller's order is what makes it one (`extractionFasta`).
@@ -237,12 +237,12 @@ describe('the letters of the records of a run\'s inputs', () => {
     const texts = { query: ['>a\nAC\n', 'GGGG\n', '>c\nTTTT\n', '>d\nCCCC\n'], subject: ['>x\nTT\n', 'AAA\n', '>y\nGGG\n'] };
     const runId = await search(coordinator, { program: 'blastn', query: await joined(data, texts.query), subject: await joined(data, texts.subject), parameters: [], requestedThreads: 'auto' });
     const { snapshot, record } = find(coordinator, runId)!;
-    expect([snapshot.query, snapshot.subject].map(({ records }) => records.map(({ length }) => length))).toEqual([[2, 4, 4, 4], [2, 3, 3]]);
+    expect([snapshot.query, snapshot.subject].map(({ records }) => [...records.lengths])).toEqual([[2, 4, 4, 4], [2, 3, 3]]);
     const engineRead = {
       query: [{ id: 'a', length: 6 }, { id: 'c', length: 4 }, { id: 'd', length: 4 }],
       subject: [{ id: 'x', length: 5 }, { id: 'y', length: 3 }],
     };
-    expect(record.readRecords).toEqual(engineRead);
+    expect(record.readRecords).toEqual({ query: recordKeys(engineRead.query), subject: recordKeys(engineRead.subject) });
     const letters = { query: ['ACGGGG', 'TTTT', 'CCCC'], subject: ['TTAAA', 'GGG'] };
     /** The bytes of the engine's records: `>a\nAC\nGGGG\n`, … */
     const sizes = { query: [11, 8, 8], subject: [10, 7] };
@@ -264,8 +264,8 @@ describe('the letters of the records of a run\'s inputs', () => {
     const { coordinator, read, reader, data } = setup();
     const texts = ['>a\nAC\n', 'GG\rGG\n', '>c\nTTT\n'];
     const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: await joined(data, texts), parameters: [], requestedThreads: 'auto' });
-    const lengths = find(coordinator, runId)!.record.readRecords!.subject!.map(({ length }) => length);
-    expect(lengths).toEqual([6, 3]);
+    const lengths = find(coordinator, runId)!.record.readRecords!.subject!.lengths;
+    expect([...lengths]).toEqual([6, 3]);
     expect(await text(read()([0, 1].map((position) => ({ runId, source: 'subject', position, id: '', length: lengths[position]!, intervals: [{ from: 1, to: lengths[position]! }] }))))).toBe('ACGGGGTTT');
     expect(reader.given.map(({ request, bytes }) => [recordsOf(request), bytes])).toEqual([[[0, 1], texts.join('').length]]);
   });
@@ -277,7 +277,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const scan = vi.spyOn(data, 'indexInput');
     scan.mockRejectedValueOnce(new Error('the worker is gone'));
     await expect(text(read()([request]))).rejects.toThrow('the worker is gone');
-    scan.mockResolvedValueOnce({ records: [{ id: 'a', length: 4 }, { id: 'c', length: 2 }], recordStarts: Float64Array.of(0, 9), recordEnds: Float64Array.of(9, 16) });
+    scan.mockResolvedValueOnce({ records: recordKeys([{ id: 'a', length: 4 }, { id: 'c', length: 2 }]), recordStarts: Float64Array.of(0, 9), recordEnds: Float64Array.of(9, 16) });
     await expect(text(read()([request]))).rejects.toThrow('the input of a sequence to extract is not read as the run read it: record 2 is "c" (length 3)');
     expect(await text(read()([request, request]))).toBe('TTTTTT');
     expect(scan).toHaveBeenCalledTimes(3);
@@ -314,7 +314,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const opened = vi.spyOn(data, 'openResidues');
     const run = { runId, number: 1, program: 'blastn' } as const;
     const targets = [2, 0, 1, 0].map((s, rank) =>
-      extractionTarget(run, { q_idx: 0, s_idx: s, rank, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', records[s]!),
+      extractionTarget(run, { q_idx: 0, s_idx: s, rank, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', recordKeyAt(records, s)),
     );
     // The third HSP is of the second record; with a bound of two records the last two HSPs are read together.
     for (const [maxRecords, passes] of [[undefined, [[0, 1, 2]]], [2, [[0, 2], [1]]]] as const) {
@@ -350,7 +350,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: fasta }, parameters: [], requestedThreads: 'auto' });
     const { records } = find(coordinator, runId)!.snapshot.subject;
     const open = vi.spyOn(data, 'openResidues');
-    const requests = [0, 2].map((position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length: records[position]!.length, intervals: [{ from: 1, to: 2 }] }));
+    const requests = [0, 2].map((position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length: records.lengths[position]!, intervals: [{ from: 1, to: 2 }] }));
     expect(await text(read()(requests))).toBe('ACTT');
     expect(open).toHaveBeenCalledTimes(1);
     const [bytes, reads] = open.mock.calls[0]!;

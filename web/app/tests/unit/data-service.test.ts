@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
-import type { DatasetRevision } from '../../src/domain/dataset';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
-import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
+import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
+import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
@@ -39,6 +39,8 @@ function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStor
   return { data, store };
 }
 
+const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));
+
 const THREE = '>a one\nACGT\nAC\n>b\nGG\n>c three\nTTT';
 /** The engine's readers of kinds 1 and 2: BLASTN's query and BLASTP's query, with NCBI's data loaders on. */
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
@@ -54,12 +56,24 @@ describe('DataService sources and record tables', () => {
     expect(Object.isFrozen(revision)).toBe(true);
     expect(Object.isFrozen(revision.records)).toBe(true);
     expect(revision.excluded).toEqual([]);
-    expect(revision.records).toEqual([
+    expect(rows(revision.records)).toEqual([
       { index: 0, id: 'a', header_offset: 0, sequence_offset: 7, end_offset: 15, length: 6, kind: 'nucleotide' },
       { index: 1, id: 'b', header_offset: 15, sequence_offset: 18, end_offset: 21, length: 2, kind: 'nucleotide' },
       { index: 2, id: 'c', header_offset: 21, sequence_offset: 30, end_offset: 33, length: 3, kind: 'nucleotide' },
     ]);
-    for (const record of revision.records) expect(Object.isFrozen(record)).toBe(true);
+    for (const record of rows(revision.records)) expect(Object.isFrozen(record)).toBe(true);
+  });
+
+  it('gives each record the kind of its own letter counts', async () => {
+    const { data } = service({ readChunkBytes: 7 });
+    const source = await data.addSource(new File(['>a\nACGT\n>b\nMKLV\n>c\n*\n>d\nACGTN\n'], 'mixed.fa'));
+    const revision = await data.indexSource(source.sourceId, PROTEIN);
+    expect(rows(revision.records)).toEqual([
+      { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 8, length: 4, kind: 'nucleotide' },
+      { index: 1, id: 'b', header_offset: 8, sequence_offset: 11, end_offset: 16, length: 4, kind: 'protein' },
+      { index: 2, id: 'c', header_offset: 16, sequence_offset: 19, end_offset: 21, length: 1 },
+      { index: 3, id: 'd', header_offset: 21, sequence_offset: 24, end_offset: 30, length: 5, kind: 'nucleotide' },
+    ]);
   });
 
   // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
@@ -79,9 +93,9 @@ describe('DataService sources and record tables', () => {
     const reads: Array<readonly [number, number]> = [];
     const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
     expect(digested).toEqual([]);
-    expect(revision.records).toHaveLength(count);
-    expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
-    for (const record of revision.records) {
+    expect(revision.records.count).toBe(count);
+    expect(tableRecord(revision.records, 7).id).toBe(long.slice(0, long.indexOf(' ')));
+    for (const record of rows(revision.records)) {
       expect(Object.keys(record).sort()).toEqual(
         record.index === 3
           ? ['end_offset', 'header_offset', 'id', 'index', 'length', 'sequence_offset']
@@ -100,12 +114,12 @@ describe('DataService sources and record tables', () => {
     const text = '>dup First Header\nacgtACGT\n>dup second\nGGCC\n';
     const source = await data.addSource(new File([text], 'dup.fa'));
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    expect(revision.records.map((r) => [r.index, r.id, r.length])).toEqual([
+    expect(rows(revision.records).map((r) => [r.index, r.id, r.length])).toEqual([
       [0, 'dup', 8],
       [1, 'dup', 4],
     ]);
     // The reader stores residues upper case; the extracted record keeps the original bytes.
-    expect(revision.records[0]!.kind).toBe('nucleotide');
+    expect(tableRecord(revision.records, 0).kind).toBe('nucleotide');
     const second = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([second.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>dup second\nGGCC\n');
@@ -119,8 +133,8 @@ describe('DataService sources and record tables', () => {
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     const excluded = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([excluded.revisionId]);
-    expect(input.records).toHaveLength(count - 1);
-    expect(input.records[0]).toEqual({ id: 'r1', length: 1 });
+    expect(input.records.count).toBe(count - 1);
+    expect(recordKeyAt(input.records, 0)).toEqual({ id: 'r1', length: 1 });
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toMatchObject({ ok: true });
   }, 60_000);
 
@@ -131,7 +145,7 @@ describe('DataService sources and record tables', () => {
     const text = '>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n';
     const source = await data.addSource(new File([text], 'stop.fa'));
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    expect(revision.records.map((record) => record.id)).toEqual(['a', 'b']);
+    expect(rows(revision.records).map((record) => record.id)).toEqual(['a', 'b']);
     expect(revision.readerError).toEqual({
       offset: 14,
       defline: true,
@@ -139,7 +153,7 @@ describe('DataService sources and record tables', () => {
     });
     const whole = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(whole.bytes)).toBe(text);
-    expect(whole.records).toEqual([
+    expect(recordKeyList(whole.records)).toEqual([
       { id: 'a', length: 4 },
       { id: 'b', length: 2 },
     ]);
@@ -147,15 +161,15 @@ describe('DataService sources and record tables', () => {
     expect(excluded.readerError).toEqual(revision.readerError);
     const input = await data.buildRunInput([excluded.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
-    expect(input.records).toEqual([{ id: 'b', length: 2 }]);
+    expect(recordKeyList(input.records)).toEqual([{ id: 'b', length: 2 }]);
     const later = await data.addSource(new File(['>e\nACGT\n'], 'later.fa'));
     const laterRevision = await data.indexSource(later.sourceId, NUCLEOTIDE);
     const joined = await data.buildRunInput([revision.revisionId, laterRevision.revisionId]);
     expect(decoder.decode(joined.bytes)).toBe(text);
-    expect(joined.records).toHaveLength(2);
+    expect(joined.records.count).toBe(2);
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
-      records: [{ id: 'b', length: 2 }],
+      records: 1,
       readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
@@ -188,7 +202,7 @@ describe('DataService sources and record tables', () => {
           length: 1,
           residue_counts: { A: 1 },
         };
-        return { records: [record] };
+        return { records: recordColumns([record]) };
       },
     };
     const { data } = service({ scanner: broken });
@@ -215,7 +229,7 @@ describe('DataService sources and record tables', () => {
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe(text);
     expect(input.sha256).toBe(sha256(text));
-    expect(input.records).toEqual([
+    expect(recordKeyList(input.records)).toEqual([
       { id: 'a', length: 6 },
       { id: 'b', length: 2 },
       { id: 'c', length: 3 },
@@ -228,7 +242,7 @@ describe('DataService sources and record tables', () => {
     const revision = await data.reviseDataset((await data.indexSource(source.sourceId, NUCLEOTIDE)).revisionId, [1]);
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>a one\nACGT\nAC\n>c three\nTTT');
-    expect(input.records).toEqual([
+    expect(recordKeyList(input.records)).toEqual([
       { id: 'a', length: 6 },
       { id: 'c', length: 3 },
     ]);
@@ -240,7 +254,7 @@ describe('DataService sources and record tables', () => {
     const second = await data.indexSource((await data.addSource(new File(['>y\nGG\n'], 'y.fa'))).sourceId, NUCLEOTIDE);
     const input = await data.buildRunInput([first.revisionId, second.revisionId, first.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>x\nAC\n>y\nGG\n>x\nAC');
-    expect(input.records.map((r) => r.id)).toEqual(['x', 'y', 'x']);
+    expect(recordKeyList(input.records).map((r) => r.id)).toEqual(['x', 'y', 'x']);
     // A source whose records are all left out adds nothing, not even the newline.
     const none = await data.reviseDataset(second.revisionId, [0]);
     expect(decoder.decode((await data.buildRunInput([first.revisionId, none.revisionId])).bytes)).toBe('>x\nAC');
@@ -269,13 +283,13 @@ describe('DataService sources and record tables', () => {
     // Single unmodified source: not assembled, no rescan.
     const single = await data.buildRunInput([crFinal.revisionId]);
     expect(single.assembled).toBeUndefined();
-    expect(single.records).toEqual([{ id: 'c', length: 4 }]);
+    expect(recordKeyList(single.records)).toEqual([{ id: 'c', length: 4 }]);
 
     // Pure-CR without trailing CR + pure-CR gets a CR separator (not LF) and is marked assembled.
     const crJoined = await data.buildRunInput([crNoFinal.revisionId, crFinal.revisionId]);
     expect(decoder.decode(crJoined.bytes)).toBe('>a\rACGT\r>b\rGGCC\r>c\rTTTT\r');
     expect(crJoined.assembled).toBe(true);
-    expect(crJoined.records.map((r) => [r.id, r.length])).toEqual([
+    expect(recordKeyList(crJoined.records).map((r) => [r.id, r.length])).toEqual([
       ['a', 4],
       ['b', 4],
       ['c', 4],
@@ -298,10 +312,41 @@ describe('DataService sources and record tables', () => {
     const selected = await data.reviseDataset(crNoFinal.revisionId, [0]);
     const selectedInput = await data.buildRunInput([selected.revisionId]);
     expect(selectedInput.assembled).toBe(true);
-    expect(selectedInput.records).toEqual([{ id: 'b', length: 4 }]);
+    expect(recordKeyList(selectedInput.records)).toEqual([{ id: 'b', length: 4 }]);
 
     // buildRunInput never calls the scanner again.
     expect(scans).toBe(5);
+  });
+});
+
+describe('runInputRanges', () => {
+  // Records of 10 bytes that touch, except the last: 5 bytes that belong to no record lie before it.
+  const starts = [0, 10, 20, 30, 45];
+  const records = recordTableOf(
+    starts.map((at, index) => ({ index, id: `r${index}`, header_offset: at, sequence_offset: at + 4, end_offset: at + 10, length: 5 })),
+  );
+  const revision = (excluded: number[], stop?: number): DatasetRevision => ({
+    revisionId: 'r',
+    sourceId: 's',
+    parser: 1,
+    records,
+    excluded,
+    ...(stop === undefined ? {} : { readerError: { offset: stop, defline: true, message: 'x' } }),
+  });
+
+  it('is the whole source where no record is left out', () => {
+    expect(runInputRanges(revision([]), 60)).toEqual([[0, 60]]);
+  });
+
+  it('is one range for included records that touch, and a new one after a hole', () => {
+    expect(runInputRanges(revision([0]), 60)).toEqual([[10, 40], [45, 55]]);
+    expect(runInputRanges(revision([1]), 60)).toEqual([[0, 10], [20, 40], [45, 55]]);
+    expect(runInputRanges(revision([4]), 60)).toEqual([[0, 40]]);
+    expect(runInputRanges(revision([0, 1, 2, 3, 4]), 60)).toEqual([]);
+  });
+
+  it("ends with the bytes from the reader's error on", () => {
+    expect(runInputRanges(revision([0, 4], 55), 60)).toEqual([[10, 40], [55, 60]]);
   });
 });
 
@@ -1030,14 +1075,14 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(scans).toBe(1);
     const inOnePass = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(scans).toBe(1);
-    expect(inOnePass.records.map((record) => record.id)).toEqual(['first', 'late', 'last']);
+    expect(rows(inOnePass.records).map((record) => record.id)).toEqual(['first', 'late', 'last']);
     // The same table as a scan of the inflated file, which every later index of the source makes; the file is not inflated again.
     const again = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(scans).toBe(2);
-    expect(again.records).toEqual(inOnePass.records);
+    expect(rows(again.records)).toEqual(rows(inOnePass.records));
     expect(calls.filter((call) => call.startsWith('open'))).toEqual(['open x.fa.gz']);
     // The inflated bytes stay readable by their place: the letters of a late record.
-    const late = inOnePass.records[1]!;
+    const late = tableRecord(inOnePass.records, 1);
     const { bytes } = await data.buildRunInput([(await data.reviseDataset(inOnePass.revisionId, [0, 2])).revisionId]);
     expect(decoder.decode(bytes)).toBe(LARGE.slice(late.header_offset, late.end_offset));
     expect(decoder.decode(bytes)).toBe('>late one\nGGCCTTAA\n');
@@ -1048,7 +1093,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data } = service({ inflater });
     const source = await data.addSource(new File([THREE], 'x.fa.gz'), PROTEIN);
     expect((await data.indexSource(source.sourceId, NUCLEOTIDE)).parser).toBe(1);
-    expect((await data.indexSource(source.sourceId, PROTEIN)).records).toHaveLength(3);
+    expect((await data.indexSource(source.sourceId, PROTEIN)).records.count).toBe(3);
   });
 
   it("keeps a source whose scan failed, with the scan's error for its index, unless the file itself is damaged", async () => {
@@ -1098,7 +1143,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       },
     };
     let scans = 0;
-    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: [] }) } });
+    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: recordColumns([]) }) } });
     await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(scans).toBe(0);
     expect(calls).toEqual(['open x.fa.gz', 'cancel']);
@@ -1212,13 +1257,212 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
         return part;
       }
     }
-    const { data } = service({ scanner: { scan: async () => ({ records: [] }) } });
+    const { data } = service({ scanner: { scan: async () => ({ records: recordColumns([]) }) } });
     const source = await data.addSource(new Unheld([THREE], 'x.fa'));
     const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
     await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
     const reading = service();
     const read = await reading.data.addSource(new Unheld([THREE], 'x.fa'));
     await expect(reading.data.indexSource(read.sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
+  });
+
+  // What a browser throws where it has no memory for a buffer: a RangeError, or in Firefox the string "out of memory".
+  describe.each([
+    ['a RangeError', new RangeError('Array buffer allocation failed')],
+    ["Firefox's string", 'out of memory'],
+  ])('without the memory for an input (%s)', (_, refusal) => {
+    const MEMORY = { name: 'InputMemoryError', message: 'This input needs more memory than the browser can give.', cause: refusal };
+    const refuse = (): never => {
+      throw refusal;
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    /** Refuses every new array of `type` with this many elements. */
+    function refuseNew(type: 'Uint8Array' | 'Float64Array', length: number): void {
+      const Real = globalThis[type] as typeof Uint8Array;
+      vi.stubGlobal(
+        type,
+        class extends Real {
+          constructor(...given: unknown[]) {
+            if (given[0] === length) refuse();
+            super(...(given as [number]));
+          }
+        },
+      );
+    }
+
+    /** Two sources, of three records and of one, 33 and 6 bytes, and their revisions, each read by the fake scanner. */
+    async function indexed(File_ = File, deps: Partial<DataServiceDeps> = {}) {
+      const { data } = service(deps);
+      const ids: string[] = [];
+      for (const text of [THREE, '>d\nTT\n']) {
+        const { sourceId } = await data.addSource(new File_([text], 'x.fa'));
+        ids.push((await data.indexSource(sourceId, NUCLEOTIDE)).revisionId);
+      }
+      return { data, ids };
+    }
+
+    it.each<[string, () => void]>([
+      ['the kinds', () => refuseNew('Uint8Array', 3)],
+      ["the bytes of the IDs in the page's copy", () => vi.spyOn(Uint8Array.prototype, 'slice').mockImplementation(refuse)],
+      ["a column of numbers in the page's copy", () => vi.spyOn(Float64Array.prototype, 'slice').mockImplementation(refuse)],
+    ])('says so for a record table without %s, and keeps no revision of it', async (_what, run) => {
+      const scanner: RecordScanner = {
+        scan: async (reader, chunks) => {
+          const answer = await new FakeScanner().scan(reader, chunks);
+          run();
+          return answer;
+        },
+      };
+      const { data } = service({ scanner });
+      const { sourceId } = await data.addSource(new File([THREE], 'x.fa'));
+      await expect(data.indexSource(sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
+      expect((data as unknown as { revisions: Map<string, DatasetRevision> }).revisions.size).toBe(0);
+    });
+
+    it.each<[string, () => void]>([
+      ['its joined bytes', () => refuseNew('Uint8Array', THREE.length + 1 + '>d\nTT\n'.length)],
+      ['the bytes of its IDs', () => refuseNew('Uint8Array', 'a\nb\nc\nd\n'.length)],
+      ['the ends of its IDs', () => refuseNew('Float64Array', 4)],
+    ])('says so for a run input without %s', async (_, run) => {
+      const records = recordKeys(['a', 'b', 'c', 'd'].map((id) => ({ id, length: 1 })));
+      const checker: DataServiceDeps['checker'] = {
+        check: async (_reader, input) => {
+          if (!(input instanceof Uint8Array)) for await (const piece of input.pieces) void piece;
+          return { ok: true, records };
+        },
+      };
+      const { data, ids } = await indexed(File, { checker });
+      run();
+      await expect(data.buildRunInput(ids)).rejects.toMatchObject(MEMORY);
+      // A check reads its input in pieces: it neither joins the bytes nor makes the IDs and lengths of the records.
+      await expect(data.checkInput(NUCLEOTIDE, ids)).resolves.toMatchObject({ ok: true, records: 4 });
+    });
+
+    it('says so for a run input and for a check without the list of the ranges to read', async () => {
+      const { data, ids } = await indexed();
+      const { revisionId } = await data.reviseDataset(ids[0]!, [1]);
+      const push = Array.prototype.push;
+      vi.spyOn(Array.prototype, 'push').mockImplementation(function (this: unknown[], ...items: unknown[]) {
+        const [range] = items;
+        // The range of record c, after the one left out.
+        if (Array.isArray(range) && range.length === 2 && range[0] === 21 && range[1] === 33) refuse();
+        return push.apply(this, items);
+      });
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(MEMORY);
+    });
+
+    it("says so for the bytes of a file's range, and for the digest's copy of a run input", async () => {
+      class Unheld extends File {
+        held = true;
+        override slice(...range: Parameters<File['slice']>): Blob {
+          const part = super.slice(...range);
+          if (!this.held) part.arrayBuffer = () => Promise.reject(refusal);
+          return part;
+        }
+      }
+      const { data } = service();
+      const file = new Unheld([THREE], 'x.fa');
+      const { sourceId } = await data.addSource(file);
+      const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+      file.held = false;
+      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+      await expect(data.previewSource(sourceId, 9)).rejects.toMatchObject(MEMORY);
+      await expect(data.previewFile(file, 9)).rejects.toMatchObject(MEMORY);
+      const compressed = new Unheld([gzipSync(THREE)], 'x.fa.gz');
+      compressed.held = false;
+      await expect(data.addSource(compressed)).rejects.toMatchObject(MEMORY);
+
+      const digesting = await indexed(File, { digest: () => Promise.reject(refusal) });
+      await expect(digesting.data.buildRunInput(digesting.ids)).rejects.toMatchObject(MEMORY);
+    });
+
+    it('says so for the records that a revision leaves out, and names an index of no record as what it is', async () => {
+      const { data, ids } = await indexed();
+      const failure = (call: Promise<unknown>) => call.then(() => 'revised', (error: unknown) => error);
+      vi.stubGlobal(
+        'Set',
+        class {
+          constructor() {
+            refuse();
+          }
+        },
+      );
+      const failed = [await failure(data.reviseDataset(ids[0]!, [0])), await failure(data.reviseDataset(ids[0]!, [3]))];
+      // The test runner makes Sets as well.
+      vi.unstubAllGlobals();
+      expect(failed[0]).toMatchObject(MEMORY);
+      const noRecord = { name: 'RangeError', message: 'record index 3 is not in the record table (3 records)' };
+      expect(failed[1]).toMatchObject(noRecord);
+      expect(await failure(data.reviseDataset(ids[0]!, [3]))).toMatchObject(noRecord);
+      expect((data as unknown as { revisions: Map<string, DatasetRevision> }).revisions.size).toBe(2);
+    });
+
+    // The engine gives the inflated bytes within its call, which an error of the page would stop.
+    it.each<[string, readonly string[]]>([
+      ['the first', ['>a\nACGT\n']],
+      ['the last, which comes at the end of the file', ['>c\nTTT\n']],
+      ['only one in the middle', ['>b\nGG\n']],
+    ])('says so for a compressed file of which it cannot keep %s part, with or without a scan, and throws nothing into the engine', async (_what, refused) => {
+      const real = Uint8Array.prototype.slice;
+      vi.spyOn(Uint8Array.prototype, 'slice').mockImplementation(function (this: Uint8Array<ArrayBuffer>, ...range) {
+        return refused.includes(decoder.decode(this)) ? refuse() : real.apply(this, range);
+      });
+      const intoEngine: unknown[] = [];
+      const inflater: FileInflater = {
+        open: async (_name, sink) => {
+          const give = (text: string) => {
+            try {
+              sink(encoder.encode(text));
+            } catch (error) {
+              intoEngine.push(error);
+            }
+          };
+          return {
+            compression: 'gzip',
+            plainName: 'x.fa',
+            push: async () => {
+              give('>a\nACGT\n');
+              give('>b\nGG\n');
+            },
+            end: async () => give('>c\nTTT\n'),
+            cancel: async () => undefined,
+          };
+        },
+      };
+      for (const reader of [undefined, NUCLEOTIDE]) {
+        const { data } = service({ inflater });
+        await expect(data.addSource(new File(['z'], 'x.fa.gz'), reader)).rejects.toMatchObject(MEMORY);
+        expect((data as unknown as { sources: Map<string, File> }).sources.size).toBe(0);
+      }
+      expect(intoEngine).toEqual([]);
+    });
+
+    it('says so for a compressed file whose inflated parts it cannot join', async () => {
+      const { data } = service();
+      const file = new File([gzipSync(THREE)], 'x.fa.gz');
+      for (const type of ['Blob', 'File'] as const) {
+        const Real = globalThis[type];
+        // `instanceof` stays that of the real one.
+        vi.stubGlobal(type, new Proxy(Real, { construct: refuse }));
+        await expect(data.addSource(file)).rejects.toMatchObject(MEMORY);
+        vi.unstubAllGlobals();
+      }
+      expect(await data.addSource(file)).toMatchObject({ name: 'x.fa', size: THREE.length });
+    });
+  });
+
+  it('says that a compressed file needs more memory than there is when the engine runs out of it as it inflates', async () => {
+    const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
+    const inflater: FileInflater = {
+      open: async () => ({ compression: 'gzip', plainName: 'x.fa', push: () => Promise.reject(full), end: async () => undefined, cancel: async () => undefined }),
+    };
+    await expect(service({ inflater }).data.addSource(new File(['z'], 'x.fa.gz'))).rejects.toMatchObject({ name: 'InputMemoryError', cause: full });
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {
@@ -1300,7 +1544,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
             readsAt.push(reads.length);
           }
           given.push({ reader, size: input.size, pieces, readsAt });
-          return { ok: true, records: [] };
+          return { ok: true, records: recordKeys([]) };
         },
       },
       ...overrides,
@@ -1308,7 +1552,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     const addFile = async (file: File, excluded: readonly number[] = []) => {
       const { sourceId } = await data.addSource(file);
       const revision = await data.indexSource(sourceId, NUCLEOTIDE);
-      return excluded.length === 0 ? revision : data.reviseDataset(revision.revisionId, excluded);
+      return excluded.length === 0 ? revision : { ...revision, ...(await data.reviseDataset(revision.revisionId, excluded)) };
     };
     const add = (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => addFile(new File(parts, name), excluded);
     /**
@@ -1318,7 +1562,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     const check = async (ids: readonly string[], reader = NUCLEOTIDE) => {
       const { bytes } = await data.buildRunInput(ids);
       reads.length = 0;
-      expect(await data.checkInput(reader, ids)).toEqual({ ok: true, records: [] });
+      expect(await data.checkInput(reader, ids)).toEqual({ ok: true, records: 0 });
       const { pieces, size, readsAt } = given.pop()!;
       expect(new Uint8Array(Buffer.concat(pieces))).toEqual(bytes);
       expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE)).toBe(true);
@@ -1392,7 +1636,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     const { add, check, reads } = checking();
     // Records at 0-12, 12-18 and 18-31; the File's parts end at 9, 18, 26 and 31.
     const revision = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [1]);
-    const [a, , c] = revision.records;
+    const [a, , c] = rows(revision.records);
     const { bytes } = await check([revision.revisionId]);
     expect(decoder.decode(bytes)).toBe('>a one\nACGT\n>c three\nTTT\n');
     const ranges = reads.map(([, start, end]) => [start, end] as const);
@@ -1516,7 +1760,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
           log.push(`${name} read`);
           await new Promise<void>((resolve, reject) => ends.set(name, (error) => (error === undefined ? resolve() : reject(error))));
           log.push(`${name} ends`);
-          return { ok: true, records: [{ id: name, length: 4 }] };
+          return { ok: true, records: recordKeys([{ id: name, length: 4 }]) };
         },
       },
     }, sizes);
@@ -1587,7 +1831,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     const a = ask('a');
     await until('a read');
     end('a');
-    await expect(a).resolves.toEqual({ ok: true, records: [{ id: 'a', length: 4 }] });
+    await expect(a).resolves.toEqual({ ok: true, records: 1 });
     await expect((data as unknown as { largeCheck: Promise<unknown> }).largeCheck).resolves.toBeUndefined();
   });
 });

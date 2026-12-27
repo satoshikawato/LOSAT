@@ -146,3 +146,18 @@ fn preliminary_option_spaces_follow_ncbis_split_query_setup() {
         calc_eff_lengths(142, 100_000, 1, &ka, 0, "BLASTP").unwrap()
     );
 }
+
+// blast_setup.c:982-987 (cited at `subject_length_error`): the length first, then the hit-saving
+// parameters of a gapped search with sum statistics.
+#[test]
+fn the_setups_subject_length_errors_come_in_ncbis_order() {
+    let hit_saving = Some(HIT_SAVING_PARAMETERS_ERROR);
+    assert_eq!(
+        subject_length_error(None, true, true),
+        Some(SUBJECT_LENGTH_TOO_SHORT)
+    );
+    assert_eq!(subject_length_error(Some(-652), true, true), hit_saving);
+    assert_eq!(subject_length_error(Some(-652), false, true), None);
+    assert_eq!(subject_length_error(Some(-652), true, false), None);
+    assert_eq!(subject_length_error(Some(652), true, true), None);
+}

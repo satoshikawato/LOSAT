@@ -22,7 +22,7 @@
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
     alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id,
-    BioseqLines, Sic, TabularId,
+    BioseqLines, OwnLines, Sic, TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -699,8 +699,7 @@ impl BlobKeys {
         let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
-        let bioseq_lines = BioseqLines::new(deflines);
-        let mut other_lines = Vec::new();
+        let mut own_lines = OwnLines::default();
         // One scope key and at most two kind keys for standard ids (`kind_keys`: an accession's
         // kind and one name key; an ASN.1 id with a custom release can add one more) after the two
         // words of its record, after the end of each line.
@@ -708,16 +707,11 @@ impl BlobKeys {
         keys.resize(lines, 0);
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
+            own_lines.next_line();
             for id in &defline.ids {
                 let handle = handle_key(id);
-                if let Some(handle) = handle {
-                    let line = bioseq_lines.of(&loader_seq_id(id));
-                    if line != Some(line_idx) {
-                        let line = line.map_or(NO_LINE, line_number);
-                        other_lines.push((handles.len() as u32, line));
-                    }
-                    handles.push(handle);
-                }
+                handles.extend(handle);
+                own_lines.add(id, handle_changes(id).is_some());
                 IndexedId::push(id, handle, &mut keys);
             }
             keys[line_idx] = keys.len() as u64;
@@ -735,15 +729,39 @@ impl BlobKeys {
                 }
             }
         }
+        let other_lines = match own_lines.hold(ids, IndexedId::scope_keys_of(&keys[lines..])) {
+            true => Box::default(),
+            false => Self::other_lines(deflines),
+        };
         BlobKeys {
             sequence,
             target,
             handles: handles.into_boxed_slice(),
             handle_lines: handle_lines.into_boxed_slice(),
-            other_lines: other_lines.into_boxed_slice(),
+            other_lines,
             keys: keys.into_boxed_slice(),
             lines,
         }
+    }
+
+    /// [`BlobKeys::other_lines`] of the definition lines `deflines`.
+    fn other_lines(deflines: &[BlastDefline]) -> Box<[(u32, u32)]> {
+        let bioseq_lines = BioseqLines::new(deflines);
+        let mut other_lines = Vec::new();
+        let mut at = 0;
+        for (line_idx, defline) in deflines.iter().enumerate() {
+            for id in &defline.ids {
+                if handle_key(id).is_none() {
+                    continue;
+                }
+                let line = bioseq_lines.of(&loader_seq_id(id));
+                if line != Some(line_idx) {
+                    other_lines.push((at, line.map_or(NO_LINE, line_number)));
+                }
+                at += 1;
+            }
+        }
+        other_lines.into_boxed_slice()
     }
 
     /// The [`IndexedId`] records of definition line `line`.
@@ -845,6 +863,22 @@ impl IndexedId {
                 | u64::from(crate::seqid::mask_handle::handle_tree(id)) << 40;
         }
         words[start + 1] = word;
+    }
+
+    /// The scope keys of the records `words` (at most one each).
+    fn scope_keys_of(words: &[u64]) -> impl Iterator<Item = u64> + '_ {
+        let mut rest = words;
+        std::iter::from_fn(move || {
+            while !rest.is_empty() {
+                let id = IndexedId::at(rest, 0);
+                let (keys, next) = rest[2..].split_at(id.scope + id.kinds);
+                rest = next;
+                if id.scope != 0 {
+                    return Some(keys[0]);
+                }
+            }
+            None
+        })
     }
 
     /// The record at `at` of `words`.

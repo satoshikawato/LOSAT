@@ -1243,11 +1243,11 @@ fn masked_table_sizes_and_rule() {
         x_unit_mask_for(&rule(0, None), 24, 40, 1 << 20, 1 << 20),
         None
     );
-    // The size limit by thread count: 8,192 cells at one, 4,096 at 2-7, the switch's KiB at 8+.
+    // The size limit by thread count: 8,192 cells below 8 threads, the switch's KiB from there.
     assert_eq!(x_mask_max_cells(256, 1), 8192);
     assert_eq!(x_mask_max_cells(2, 1), 512);
-    assert_eq!(x_mask_max_cells(256, 2), 4096);
-    assert_eq!(x_mask_max_cells(256, 7), 4096);
+    assert_eq!(x_mask_max_cells(256, 2), 8192);
+    assert_eq!(x_mask_max_cells(256, 7), 8192);
     assert_eq!(x_mask_max_cells(256, 8), 65536);
     assert_eq!(x_mask_max_cells(2, 4), 512);
     assert_eq!(x_mask_max_cells(2, 16), 512);
@@ -1889,8 +1889,8 @@ fn list_units(
     pp: &XPairPar,
     inp: &XSubject<'_>,
     max_dbseq_len: usize,
-) -> (Vec<Vec<SubjectChunk>>, Vec<XUnit>) {
-    let mut frame_chunks = Vec::new();
+) -> (XFrameChunks, Vec<XUnit>) {
+    let mut frame_chunks = XFrameChunks::default();
     let mut units = Vec::new();
     for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
         let mut split_state = SubjectSplitState::new(s_frame.aa_len);
@@ -1911,7 +1911,8 @@ fn list_units(
                 }
             }
         }
-        frame_chunks.push(chunks);
+        frame_chunks.chunks.extend(chunks);
+        frame_chunks.end_frame();
     }
     (frame_chunks, units)
 }
@@ -3302,4 +3303,51 @@ fn groups_never_cut_keep_the_masked_rule() {
 fn groups_of_4_letter_words_are_not_cut() {
     assert!(x_tbx_qslice::x_slices_fit(2) && x_tbx_qslice::x_slices_fit(3));
     assert!(!x_tbx_qslice::x_slices_fit(4));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
+// NCBI's thread has one array of offset pairs for all its subjects (`XKeptPairs`).
+#[test]
+fn a_scratch_takes_the_offset_pairs_the_last_one_left() {
+    std::thread::spawn(|| {
+        let mut first = XScratch::new(false);
+        assert!(first.offset_pairs.is_empty());
+        first.offset_pairs.resize(5_000, OffsetPair::default());
+        let array = first.offset_pairs.as_ptr();
+        // Two scratches at once on one thread have an array each.
+        assert!(XScratch::new(true).offset_pairs.is_empty());
+        drop(first);
+        let next = XScratch::new(true);
+        assert_eq!(
+            (next.offset_pairs.len(), next.offset_pairs.as_ptr()),
+            (5_000, array)
+        );
+        assert!(next.unmap && next.diag.is_empty() && next.records.is_empty());
+    })
+    .join()
+    .expect("the thread's asserts");
+}
+
+// No NCBI counterpart: the frames' chunks in one list (`XFrameChunks`).
+#[test]
+fn frame_chunks_give_each_frame_its_chunks() {
+    let chunk = |offset: usize| SubjectChunk {
+        offset,
+        length: 10,
+        overlap: 0,
+        ncbi_length: 10,
+        overlap_past_list: false,
+    };
+    let mut frames = XFrameChunks::with_capacity(3);
+    frames.chunks.extend([chunk(0), chunk(7)]);
+    frames.end_frame();
+    frames.end_frame();
+    frames.chunks.push(chunk(3));
+    frames.end_frame();
+    assert_eq!(frames.len(), 3);
+    let lists: Vec<Vec<usize>> = frames
+        .iter()
+        .map(|chunks| chunks.iter().map(|c| c.offset).collect())
+        .collect();
+    assert_eq!(lists, [vec![0, 7], vec![], vec![3]]);
 }

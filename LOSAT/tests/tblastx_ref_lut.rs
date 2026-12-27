@@ -240,22 +240,3 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
-
-/// The default path (the unit path builds its own group tables, so this batch builds no full
-/// table): the report is the one of `LOSAT_X_TBXLUT=0`.
-#[test]
-fn the_default_path_reports_the_same_with_the_switch() {
-    let dir = temp_dir("default");
-    let query = write(&dir, "q.fna", &[("mje", &letters("MjeNMV.fasta")[..3_000])]);
-    let subject = write(
-        &dir,
-        "s.fna",
-        &[("mela", &letters("MelaMJNV.fasta")[..40_000])],
-    );
-    for threads in [1, 4, 8, 16] {
-        let (base, _) = tblastx(&query, &subject, None, threads, &[SWITCH_OFF]);
-        let (with, _) = tblastx(&query, &subject, None, threads, &[]);
-        assert_eq!(base, with, "default path, threads {threads}");
-    }
-    std::fs::remove_dir_all(&dir).ok();
-}

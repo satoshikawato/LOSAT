@@ -164,11 +164,7 @@ fn a_short_query_takes_the_units() {
         for extra in [&[][..], &["-threshold", "11"], &["-matrix", "BLOSUM45"]] {
             for subject in [&set, &genome] {
                 let report = units_give_the_reference_report(&q, subject, &[1, 2, 8], extra);
-                // The first piece holds the query.
-                assert!(
-                    !report.is_empty() || subject == &genome,
-                    "{length}: no hits"
-                );
+                assert!(!report.is_empty(), "{length} {extra:?}: no hits");
             }
         }
     }
@@ -215,6 +211,11 @@ fn a_batch_with_nothing_to_search_ends_as_on_the_reference_loop() {
     for head in ["ACGTACG", "AC", &"N".repeat(200), &"N".repeat(5)] {
         for tail in ["", &long] {
             std::fs::write(&q, format!(">head\n{head}\n{tail}")).unwrap();
+            if !tail.is_empty() {
+                // The units take the batch, not the frame loop.
+                let (_, units, gate) = tblastx(&q, &set, 1, &[], &[]);
+                assert_eq!((units > 0, gate), (true, 0), "{} letters", head.len());
+            }
             for subject in [&set, &tiny] {
                 let reference = run(&q, subject, "1", &[REFERENCE]);
                 for threads in ["1", "2", "8"] {
@@ -248,5 +249,42 @@ fn the_gates_keep_the_reference_loop() {
             assert!(!report.is_empty(), "{extra:?} threads {threads}: no hits");
             assert_eq!((units, gate), (0, 1), "{extra:?} threads {threads}");
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443
+// A database whose alias file says LENGTH 0 has the word cutoffs of each subject. The rows
+// db.cnt.l0txr.tx and .tx.e1 of the database manifest hold NCBI's reports, which the units give now;
+// the two-hit word finder of the frame loop reads the same cutoffs.
+#[test]
+fn the_frame_loop_reads_each_subjects_cutoffs() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let run = |evalue: &str, switches: &[(&str, &str)]| {
+        let output = losat(&[&[("LOSAT_X_STATS", "1")], switches].concat())
+            .arg("tblastx")
+            .arg("-query")
+            .arg(tests.join("taxfilter/q.fna"))
+            .arg("-db")
+            .arg(tests.join("dbcounts/l0txr"))
+            .args(["-evalue", evalue, "-num_threads", "1"])
+            .args(["-outfmt", "6 std score"])
+            .output()
+            .expect("run LOSAT");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        let line = stderr
+            .lines()
+            .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
+            .unwrap_or_else(|| panic!("no PAIRPAR counters:\n{stderr}"));
+        (output.stdout, line.contains(" units=0 "))
+    };
+    for evalue in ["10", "1"] {
+        let (report, frame_loop) = run(evalue, &[]);
+        assert!(!report.is_empty() && !frame_loop, "-evalue {evalue}");
+        assert_eq!(
+            run(evalue, &[REFERENCE]),
+            (report, true),
+            "-evalue {evalue}"
+        );
     }
 }

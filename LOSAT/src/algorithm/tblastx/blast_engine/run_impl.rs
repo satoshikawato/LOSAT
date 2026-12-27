@@ -6975,6 +6975,8 @@ fn search_query_batch<S: TbxScore>(
         lookup,
         x_pair_par_batch,
     );
+    // The workers' offset pairs, read by the reference frame loop only, as their diagonal tables.
+    let x_worker_offset_pairs = x_seed_batch.worker_table_cells(offset_pairs_len);
 
     let contexts_ref = &contexts;
 
@@ -7585,7 +7587,7 @@ fn search_query_batch<S: TbxScore>(
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             parallel_pool,
-            offset_pairs_len,
+            offset_pairs_len: x_worker_offset_pairs,
             x_worker_diag_cells,
             window,
             sc,

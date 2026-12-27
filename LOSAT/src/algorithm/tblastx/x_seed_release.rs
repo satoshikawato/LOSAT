@@ -169,7 +169,8 @@ impl<M: TbxScore> XSeedBatch<M> {
     // LOSAT the unit path scans on tables of its own, so a worker of a batch that never runs the
     // reference frame loop holds a table nobody reads; it is not allocated.
     /// The number of cells a worker's diagonal table is created with: `cells`, or 0 when no
-    /// worker of the batch runs the reference frame loop.
+    /// worker of the batch runs the reference frame loop. The entries of its offset pairs too (the
+    /// units scan with arrays of their own threads, x_pair_par.rs `XKeptPairs`).
     pub(super) fn worker_table_cells(&self, cells: usize) -> usize {
         worker_table_cells(self.units_only, cells)
     }

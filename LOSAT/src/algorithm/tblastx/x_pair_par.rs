@@ -192,8 +192,8 @@
 //! offsets from the group's first context to the next group's, the last group to the end of its
 //! last context, `x_group_extents`) plus the window, and the cell of hit (q, s) is
 //! (q - s - lo) & (P - 1) (`XMasked`), where its unmasked table (`x_unit_width`) has at least four
-//! times P cells and P is at most the switch's KiB at eight threads or more, at most 4,096 cells at
-//! two to seven, at most 8,192 at one (`x_mask_max_cells`), or, in a batch that `guard` rejects
+//! times P cells and P is at most the switch's KiB at eight threads or more, at most 8,192 cells
+//! below (`x_mask_max_cells`), or, in a batch that `guard` rejects
 //! (LOSAT_X_TBXBAND), where its subject chunk is longer than the reference table has cells
 //! (`x_unit_mask_for`). Measured (workstation node 1): a unit's hit loop
 //! does one more instruction per hit on a masked table and saves the clearing of the unmasked
@@ -232,6 +232,7 @@ use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use crate::utils::x_regions::XRegions;
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 // Diagnostic (LOSAT_TIMING, LOSAT_X_STATS): what the scan of a unit records besides its init
@@ -393,24 +394,20 @@ const X_UNITMASK_RATIO: usize = 4;
 /// of up to the switch's KiB; below it, of up to `X_UNITMASK_FEW_THREADS_CELLS` (module doc).
 const X_UNITMASK_MANY_THREADS: usize = 8;
 
-/// No NCBI counterpart: the largest masked table, in cells (16 KiB), of LOSAT_X_TBXUNITMASK's size
-/// rule at 2 to `X_UNITMASK_MANY_THREADS - 1` threads (module doc).
-const X_UNITMASK_FEW_THREADS_CELLS: usize = 1 << 12;
-
 /// No NCBI counterpart: the largest masked table, in cells (32 KiB), of LOSAT_X_TBXUNITMASK's size
-/// rule at one thread (module doc).
-const X_UNITMASK_ONE_THREAD_CELLS: usize = 1 << 13;
+/// rule below `X_UNITMASK_MANY_THREADS` threads (module doc).
+const X_UNITMASK_FEW_THREADS_CELLS: usize = 1 << 13;
 
 // No NCBI counterpart: the size limit of LOSAT_X_TBXUNITMASK's rule (module doc).
 /// The largest masked table, in cells, that a unit takes for its size at `threads` threads, for
-/// the switch's `kib`: at most `X_UNITMASK_ONE_THREAD_CELLS` at one thread,
-/// `X_UNITMASK_FEW_THREADS_CELLS` below `X_UNITMASK_MANY_THREADS`, the switch's KiB from there.
+/// the switch's `kib`: at most `X_UNITMASK_FEW_THREADS_CELLS` below `X_UNITMASK_MANY_THREADS`, the
+/// switch's KiB from there.
 fn x_mask_max_cells(kib: usize, threads: usize) -> usize {
     let cells = kib.saturating_mul(1024) / std::mem::size_of::<DiagStruct>();
-    match threads {
-        0 | 1 => cells.min(X_UNITMASK_ONE_THREAD_CELLS),
-        t if t < X_UNITMASK_MANY_THREADS => cells.min(X_UNITMASK_FEW_THREADS_CELLS),
-        _ => cells,
+    if threads < X_UNITMASK_MANY_THREADS {
+        cells.min(X_UNITMASK_FEW_THREADS_CELLS)
+    } else {
+        cells
     }
 }
 
@@ -1238,6 +1235,47 @@ fn lut_on_pool() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_PAIRLUT_POOL").is_some())
 }
 
+// No NCBI counterpart: NCBI walks the chunks one at a time (`s_GetNextSubjectChunk`,
+// blast_engine.c:478); the units of all chunks are listed before they run. One list for all
+// frames, so that a short subject costs two allocations here, not one per frame.
+/// The chunks of a subject's frames: frame `f` has `chunks[ends[f - 1]..ends[f]]`.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct XFrameChunks {
+    chunks: Vec<SubjectChunk>,
+    ends: Vec<usize>,
+}
+
+impl XFrameChunks {
+    /// No frame yet, with room for `frames` frames of one chunk.
+    fn with_capacity(frames: usize) -> Self {
+        Self {
+            chunks: Vec::with_capacity(frames),
+            ends: Vec::with_capacity(frames),
+        }
+    }
+
+    /// The number of frames.
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// The chunks of frame `f`.
+    fn frame(&self, f: usize) -> &[SubjectChunk] {
+        let start = if f == 0 { 0 } else { self.ends[f - 1] };
+        &self.chunks[start..self.ends[f]]
+    }
+
+    /// The chunks of each frame, in frame order.
+    fn iter(&self) -> impl Iterator<Item = &[SubjectChunk]> {
+        (0..self.len()).map(|f| self.frame(f))
+    }
+
+    /// Ends the next frame: its chunks are those pushed since the last call.
+    fn end_frame(&mut self) {
+        self.ends.push(self.chunks.len());
+    }
+}
+
 // No NCBI counterpart: NCBI's word finder hands its init-HSP list straight to
 // `BLAST_GetUngappedHSPList` (blast_engine.c:561-562). Here the lists of a subject's units are
 // carried from `XPairPar::run_subject_units` to `XPairPar::merge_subject` as a value, so that
@@ -1245,7 +1283,7 @@ fn lut_on_pool() -> bool {
 /// The units of one subject after they ran: the chunks of each frame, the units in their order,
 /// and each unit's saved init HSPs. It owns its lists and holds no reference to a group table.
 pub(super) struct XSubjectUnits {
-    frame_chunks: Vec<Vec<SubjectChunk>>,
+    frame_chunks: XFrameChunks,
     units: Vec<XUnit>,
     outputs: XUnitOutputs,
 }
@@ -1476,10 +1514,54 @@ pub(super) struct XUnit {
     sent_frame: bool,
 }
 
+thread_local! {
+    /// The offset pairs of this thread's last unit scratch (`XKeptPairs`).
+    static X_KEPT_PAIRS: Cell<Vec<OffsetPair>> = const { Cell::new(Vec::new()) };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1064
+// Each search thread of NCBI allocates its offset pairs once and scans every subject with them. A
+// scratch lives for one subject's units on one thread; without this each made and filled the array
+// (33 KB at least) again, more time than the scan of a subject of a few hundred bases takes. A
+// scan's result is the array's first entries, written by that scan, so what an earlier one left
+// is never read.
+/// The offset pairs of a unit scratch: made from the array the thread's last scratch left, and
+/// left for the next one when the scratch is dropped.
+struct XKeptPairs(Vec<OffsetPair>);
+
+impl Default for XKeptPairs {
+    fn default() -> Self {
+        Self(X_KEPT_PAIRS.try_with(Cell::take).unwrap_or_default())
+    }
+}
+
+impl Drop for XKeptPairs {
+    fn drop(&mut self) {
+        let pairs = std::mem::take(&mut self.0);
+        // A thread that ends has no array left to keep.
+        let _ = X_KEPT_PAIRS.try_with(|kept| kept.set(pairs));
+    }
+}
+
+impl std::ops::Deref for XKeptPairs {
+    type Target = Vec<OffsetPair>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XKeptPairs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Per-thread scratch of the units: the offset pairs and the unit diagonal table.
 #[derive(Default)]
 struct XScratch {
-    offset_pairs: Vec<OffsetPair>,
+    offset_pairs: XKeptPairs,
     diag: Vec<DiagStruct>,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
@@ -2158,19 +2240,19 @@ impl<M: TbxScore> XPairPar<M> {
         pool: &crate::utils::threading::SearchPool<'_>,
     ) -> XSubjectUnits {
         let max_dbseq_len = tblastx_max_dbseq_len_for_run();
-        let mut frame_chunks: Vec<Vec<SubjectChunk>> =
-            Vec::with_capacity(inp.s_frames_preliminary.len());
-        let mut units: Vec<XUnit> = Vec::new();
+        let frames = inp.s_frames_preliminary.len();
+        let mut frame_chunks = XFrameChunks::with_capacity(frames);
+        let mut units: Vec<XUnit> = Vec::with_capacity(frames * self.x_group_count());
         for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
             let mut split_state = SubjectSplitState::new(s_frame.aa_len);
-            let mut chunks = Vec::new();
             loop {
                 match split_state.next_chunk(max_dbseq_len, DBSEQ_CHUNK_OVERLAP) {
                     SubjectChunkStatus::Done => break,
-                    SubjectChunkStatus::Ok(chunk) => chunks.push(chunk),
+                    SubjectChunkStatus::Ok(chunk) => frame_chunks.chunks.push(chunk),
                 }
             }
-            for (k, chunk) in chunks.iter().enumerate() {
+            frame_chunks.end_frame();
+            for (k, chunk) in frame_chunks.frame(f).iter().enumerate() {
                 // The reference finds no hits in a chunk shorter than a word
                 // (`word_finder::begin_chunk_scan`).
                 if chunk.length < inp.wordsize as usize {
@@ -2183,7 +2265,6 @@ impl<M: TbxScore> XPairPar<M> {
                     }
                 }
             }
-            frame_chunks.push(chunks);
         }
 
         let t_units = timing().then(Instant::now);
@@ -2521,7 +2602,7 @@ impl<M: TbxScore> XPairPar<M> {
     // dropped once they are expanded.
     /// `combined_ungapped_hits` of one subject, from its units' compact records.
     fn merge_subject_compact(
-        frame_chunks: Vec<Vec<SubjectChunk>>,
+        frame_chunks: XFrameChunks,
         units: Vec<XUnit>,
         records: Vec<Vec<XUnitHsp>>,
         inp: &XSubject<'_>,

@@ -364,11 +364,17 @@ fn x_merge_frame(combined: &mut Vec<UngappedHit>, mut frame: Vec<UngappedHit>) {
 /// `combined_ungapped_hits` of one subject from its units' sorted lists (items 2-4); adds the init
 /// HSPs to the `[X_STATS] PAIRPAR` counter.
 fn x_merge<R: XRecord + Send>(
-    frame_chunks: &[Vec<SubjectChunk>],
+    frame_chunks: &XFrameChunks,
     units: &[XUnit],
     lists: Vec<Vec<R>>,
     inp: &XSubject<'_>,
 ) -> Vec<UngappedHit> {
+    // No NCBI counterpart: a subject without an init HSP has an empty list. Most short subjects end
+    // here, without the frames' lists and without a visit to the board.
+    if lists.iter().all(Vec::is_empty) {
+        KM_CHUNKS.fetch_add(frame_chunks.chunks.len() as u64, AtomicOrdering::Relaxed);
+        return Vec::new();
+    }
     // The lists of each frame's units, in unit order (the units are listed frame by frame).
     let mut per_frame: Vec<Vec<Vec<R>>> = (0..frame_chunks.len()).map(|_| Vec::new()).collect();
     let mut lists = lists.into_iter();
@@ -411,7 +417,7 @@ fn x_merge<R: XRecord + Send>(
                     .expect("a frame is merged once");
                 let frame = x_merge_one_frame(
                     f,
-                    &frame_chunks[f],
+                    frame_chunks.frame(f),
                     &units[first_unit[f]..first_unit[f] + frame_lists.len()],
                     frame_lists,
                     inp,
@@ -436,7 +442,7 @@ fn x_merge<R: XRecord + Send>(
         let n = frame_lists.len();
         let frame = x_merge_one_frame(
             f,
-            &frame_chunks[f],
+            frame_chunks.frame(f),
             &units[first_unit[f]..first_unit[f] + n],
             frame_lists,
             inp,

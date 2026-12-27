@@ -123,7 +123,7 @@ fn a_band_batch_takes_the_units_at_several_threads_with_the_same_report() {
         );
         assert_eq!(
             counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS),
-            [0, 1, 0, 0],
+            [0, 1, 0],
             "threads {threads}: without the switch the guard sends the batch to the reference loop"
         );
         let (report, on) = tblastx(&q, &s, threads, &[STATS]);
@@ -131,11 +131,11 @@ fn a_band_batch_takes_the_units_at_several_threads_with_the_same_report() {
             report == reference,
             "threads {threads}: the report differs with the switch"
         );
-        let [units, guard, cost, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
+        let [units, guard, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
         assert!(units > 0, "threads {threads}: the units run\n{on}");
         assert_eq!(
-            (guard, cost, band),
-            (0, 0, 1),
+            (guard, band),
+            (0, 1),
             "threads {threads}: the batch of the band"
         );
     }
@@ -173,25 +173,22 @@ fn a_subject_longer_than_the_table_takes_masked_units() {
         reference.iter().filter(|&&b| b == b'\n').count() > 5,
         "the search finds hits"
     );
-    assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0, 0]);
+    assert_eq!(counters(&off, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     let (report, unmasked) = tblastx(&q, &genome, 2, &[STATS, MASK_OFF]);
     assert!(
         report == reference,
         "the report differs without the masked tables"
     );
-    assert_eq!(
-        counters(&unmasked, PAIRPAR_LINE, PAIRPAR_FIELDS),
-        [0, 1, 0, 0]
-    );
+    assert_eq!(counters(&unmasked, PAIRPAR_LINE, PAIRPAR_FIELDS), [0, 1, 0]);
     for threads in [2, 4] {
         let (report, on) = tblastx(&q, &genome, threads, &[STATS]);
         assert!(
             report == reference,
             "threads {threads}: the report differs with the masked tables"
         );
-        let [units, guard, cost, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
+        let [units, guard, band] = counters(&on, PAIRPAR_LINE, PAIRPAR_FIELDS);
         assert!(units > 0, "threads {threads}: the units run\n{on}");
-        assert_eq!((guard, cost, band), (0, 0, 1), "threads {threads}");
+        assert_eq!((guard, band), (0, 1), "threads {threads}");
         assert_eq!(
             counters(&on, "[X_STATS] TBXUNITMASK ", ["units_masked"]),
             [units],

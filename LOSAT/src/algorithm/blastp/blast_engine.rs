@@ -13270,9 +13270,10 @@ fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
     (prefetched, readers, scopes): (&report_prep::ReportedPrefetch, &[usize], &[QueryScopeSpan]),
     found_in: impl Fn(QueryScopeSpan) -> Option<F>,
-    databases: (
+    (database, next, own_ordinals): (
         Option<&database::BlastpDatabase>,
         Option<&database::BlastpDatabase>,
+        &[u32],
     ),
     phi_call: &mut Option<phi_hooks::PhiCall>,
     (query_records, args, shown_subjects): (&[FastaRecord], &ResolvedBlastpArgs, ShownSubjects<'_>),
@@ -13304,7 +13305,7 @@ where
                 std::mem::take(&mut set.described),
             ),
             &ranges.query_input.placements,
-            (databases.0, prefetched.domain.as_ref(), databases.1),
+            (database, prefetched.domain.as_ref(), next, own_ordinals),
             (&mut set.hit_lists, &mut set.engine_counts),
             phi_call.as_mut(),
             (query_records, args, shown_subjects),
@@ -15028,6 +15029,9 @@ fn prefetch_call<'a>(
     // And the holders' records that the reports of some query batches only write, by the pair of
     // a query of those batches and the subject (line DBID hlb, `ReportedPrefetch::scoped_records`).
     let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
+    let own_ordinals = listed_titles
+        .as_ref()
+        .map_or(&[][..], database::ListedTitles::ordinals);
     let held = report_prep::HeldLetters::recounted(
         (
             &prefetched.shown_records,
@@ -15043,6 +15047,7 @@ fn prefetch_call<'a>(
                 .domain_results
                 .and_then(|results| results.scope_next)
                 .map(|(main, _)| main),
+            own_ordinals,
         ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
@@ -15082,6 +15087,7 @@ fn prefetch_call<'a>(
                     .domain_results
                     .and_then(|results| results.scope_next)
                     .map(|(main, _)| main),
+                own_ordinals,
             ),
             &mut phi_call,
             (query_records, &args, shown_subjects),

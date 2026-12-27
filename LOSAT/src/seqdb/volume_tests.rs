@@ -2116,7 +2116,7 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
         let mut offsets: Vec<usize> = (0..40).map(|_| rng.next(length as u64) as usize).collect();
         offsets.extend([EDGE - 2, 2 * EDGE - 3].iter().filter(|&&at| at < length));
         offsets.sort_unstable();
-        nsq.extend((0x8000_0000 | 2 * offsets.len() as u32).to_be_bytes());
+        nsq.extend((0x8000_0000 | (2 * offsets.len() as u32)).to_be_bytes());
         for at in offsets {
             let run = (1 + rng.next(6) as usize).min(length - at) as u32;
             let entry = new_entry(1 + rng.next(15) as u32, run, at as i32);

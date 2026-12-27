@@ -1850,7 +1850,7 @@ impl RepeatsRead<'_> {
             let first = record(repeat.first);
             let another =
                 query.is_apart() || first.is_none_or(|first| is_another_bioseq(query, first));
-            another.then(|| (query, first))
+            another.then_some((query, first))
         });
         crate::seqid::relation::QueryIndex::of_shown(pairs.enumerate().flat_map(
             |(pair, (query, first))| {

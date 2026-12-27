@@ -1495,7 +1495,7 @@ fn x_find_num_identical_on_residues(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
 pub fn test_near_identical(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,
@@ -1555,7 +1555,7 @@ pub(crate) fn x_test_near_identical_on_residues(
     ))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
 /// `test_near_identical` with the query's copy and words of an RPS-BLAST redo (`NearIdenticalCopy`:
 /// the profile's letters, which can be fewer than the columns of its preliminary alignments): the
 /// same walk, its reads past the copy or the words reported by `copy` instead of panicking.
@@ -1606,12 +1606,12 @@ impl<Q> NearIdenticalMiddle<'_, Q> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1320
 /// The statements of `s_TestNearIdentical` before its call of `s_FindNumIdentical`, on the query
 /// letters `query` (NCBI's query data pointer, from its first letter): its answer when it ends
 /// there, else the middle.
-// Always inlined, so that each caller is one function: a closure for the call was inlined in some
-// builds and not in others.
+// Always inlined, as are its find functions: each caller then holds the walk but its two
+// extensions. A closure for the call was inlined in some builds and not in others.
 #[inline(always)]
 fn near_identical_ends<'s, Q: WalkLetters>(
     seq_data: &'s BlastCompoSequenceData,

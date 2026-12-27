@@ -562,10 +562,10 @@ fn run_inner(
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
     query_stream.hold_skipped =
         query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
-    query_stream.keep_whole |= query_range.is_some()
-        && args.parse_deflines
-        && args.db.is_some()
-        && keeps_found_letters(std::slice::from_ref(&options));
+    // So does it the letters outside the interval, which the rows of a query found for a database
+    // sequence show; else they are read again for such a query (`BatchTake::read_found_letters`).
+    let shows_letters = args.db.is_some() && shows_found_letters(std::slice::from_ref(&options));
+    query_stream.keep_whole |= query_stream.hold_skipped && shows_letters;
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`): NCBI reads the subjects first.
     if args.db.is_none() {
@@ -836,7 +836,7 @@ fn run_inner(
     let earlier = batch_views::run_earlier_records(
         args,
         &query_settings,
-        (batch_size, query_stream.around),
+        query_stream.around,
         files,
         query_scopes.borrow().as_ref(),
     );
@@ -1002,6 +1002,9 @@ fn run_inner(
                     &mut posts,
                 )
                 .inspect_err(drop_held)?;
+                if shows_letters {
+                    batch_take.read_found_letters(&reported, queries, queries_before)?;
+                }
                 batch_scopes.reported(queries);
                 report::render_queries(
                     writer,
@@ -2662,10 +2665,8 @@ impl<'a> SubjectRecords<'a> {
 /// ascending: a record that the batch keeps, as it is (`FastaRecord::archive_letters`: the whole
 /// record, also where a range cut it); one that `-query_loc` skipped, whose whole Bioseq NCBI
 /// writes in the record's slot (fix round 1 of #2096, probe cell c), as a query that repeats its
-/// ids reads it (`batch_views::earlier_in_batch`, `Delivered::earlier_records`): held by the
-/// reader where the query input cannot be read again (`SkippedRecord::held`), else read again
-/// (`earlier`, `batch_views::run_earlier_records`). An earlier batch's record is the first
-/// batch's, kept already (`SubjectRecords::archived`).
+/// ids reads it (`whole_records`; `earlier`). An earlier batch's record is the first batch's, kept
+/// already (`SubjectRecords::archived`).
 #[cold]
 #[inline(never)]
 fn archived_records(
@@ -2676,7 +2677,7 @@ fn archived_records(
     program: &str,
 ) -> Result<Vec<(usize, FastaRecord)>> {
     let mut records: Vec<(usize, FastaRecord)> = Vec::new();
-    let mut again: Vec<(usize, &str)> = Vec::new();
+    let mut skips: Vec<(usize, &str)> = Vec::new();
     for &(_, item) in archived {
         let Some(&(_, _, place)) = item
             .checked_sub(input_before)
@@ -2688,35 +2689,59 @@ fn archived_records(
             super::input::ScopePlace::Kept(at) => {
                 records.extend(queries.get(at).map(|record| (item, record.clone())));
             }
-            super::input::ScopePlace::Skipped(skipped) => match skipped.held.as_deref() {
-                Some(held) => records.push((item, held.found_query(&skipped.internal_id))),
-                None => again.push((item, &skipped.internal_id)),
-            },
+            super::input::ScopePlace::Skipped(skipped) => {
+                skips.push((item, &skipped.internal_id));
+            }
         }
     }
-    if !again.is_empty() {
-        again.sort_unstable();
-        again.dedup_by_key(|&mut (item, _)| item);
-        let wanted: Vec<usize> = again.iter().map(|&(item, _)| item).collect();
-        let read = match earlier {
-            Some(earlier) => earlier.records(&wanted)?,
-            None => Vec::new(),
-        };
-        for (at, (item, internal_id)) in again.into_iter().enumerate() {
-            let Some(held) = read.get(at).and_then(Option::as_ref) else {
-                bail!(
-                    "a -subject record under -parse_deflines is found as a query record that \
-                     -query_loc skips, whose Bioseq NCBI BLAST+ writes in the archive; LOSAT's \
-                     {program} read the query input again for that record, which no longer holds \
-                     it (the file changed during the search)"
-                );
-            };
-            records.push((item, held.found_query(internal_id)));
-        }
-    }
+    skips.sort_unstable();
+    skips.dedup_by_key(|&mut (item, _)| item);
+    let items: Vec<usize> = skips.iter().map(|&(item, _)| item).collect();
+    let whole = whole_records(&items, (ordered, input_before), earlier, program)?;
+    let found = |((item, internal_id), record): ((usize, &str), super::held_record::HeldRecord)| {
+        (item, record.found_query(internal_id))
+    };
+    records.extend(skips.into_iter().zip(whole).map(found));
     records.sort_unstable_by_key(|&(item, _)| item);
     records.dedup_by_key(|(item, _)| *item);
     Ok(records)
+}
+
+/// The whole records of the input records `items` (ascending and distinct) of the batch read as
+/// `ordered` (its input records from `input_before`), whose Bioseqs a report writes since NCBI's
+/// scope finds them as queries, as a query that repeats their ids reads them
+/// (`batch_views::earlier_in_batch`, `Delivered::earlier_records`): held by the reader where the
+/// query input cannot be read again (`SkippedRecord::held`), else read again (`earlier`,
+/// `batch_views::run_earlier_records`), which the run asks once for each.
+#[cold]
+#[inline(never)]
+fn whole_records(
+    items: &[usize],
+    (ordered, input_before): (&[ScopeRecord<'_>], usize),
+    earlier: Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
+    program: &str,
+) -> Result<Vec<super::held_record::HeldRecord>> {
+    let held = |item: usize| match ordered.get(item.checked_sub(input_before)?)?.2 {
+        super::input::ScopePlace::Skipped(skipped) => skipped.held.as_deref().cloned(),
+        super::input::ScopePlace::Kept(_) => None,
+    };
+    let mut records: Vec<_> = items.iter().map(|&item| held(item)).collect();
+    let mut again: Vec<(usize, &mut Option<_>)> = (items.iter().copied().zip(&mut records))
+        .filter(|(_, record)| record.is_none())
+        .collect();
+    if let Some(earlier) = earlier.filter(|_| !again.is_empty()) {
+        let wanted: Vec<usize> = again.iter().map(|&(item, _)| item).collect();
+        for ((_, record), read) in again.iter_mut().zip(earlier.records_once(&wanted)?) {
+            **record = read;
+        }
+    }
+    (records.into_iter().collect::<Option<Vec<_>>>()).ok_or_else(|| {
+        anyhow::anyhow!(
+            "a sequence is found as a query record under -parse_deflines that -query_loc cuts or \
+             skips, whose whole Bioseq NCBI BLAST+ writes; LOSAT's {program} read the query input \
+             again for that record, which no longer holds it (the file changed during the search)"
+        )
+    })
 }
 
 /// A searched query record as `SubjectFinds::resolve` and the checks of the reported pairs read it
@@ -2724,7 +2749,8 @@ fn archived_records(
 /// them), local id, title and the length of the whole record (`FastaRecord::placement`, also
 /// where `-query_loc` cut it, as NCBI's scope holds it: line RG-XT item qloc-ownid) and its whole
 /// letters, which outfmt 0 to 4 read of a found query (`report::pairwise_hits`, line RG item
-/// X7-3): none where the reader dropped those that `-query_loc` cut (`keeps_found_letters`).
+/// X7-3): none where the reader dropped those that `-query_loc` cut, which are read again for a
+/// query found (`BatchTake::read_found_letters`).
 fn query_record_ref(
     record: &FastaRecord,
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
@@ -2741,13 +2767,13 @@ fn query_record_ref(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-/// Whether the reader of a `-db` search under `-parse_deflines` and `-query_loc` keeps the whole
-/// letters of the records that the range cuts or skips (`QueryStream::keep_whole`,
-/// `SkippedRecord::letters`): a format of the run (`options`, one of each) is outfmt 0 to 4, whose
-/// rows show the whole Bioseq of a query that NCBI's scope finds for a database sequence
-/// (`query_record_ref`, `batch_skipped`). The other formats read none of its letters
-/// (`query_bioseq::rows_read_found`).
-pub(super) fn keeps_found_letters(options: &[super::args::ResolvedOptions]) -> bool {
+/// Whether a format of a `-db` search (`options`, one of each) is outfmt 0 to 4, whose rows show the
+/// letters of the whole Bioseq of a query that NCBI's scope finds for a database sequence. The other
+/// formats read none of them (`query_bioseq::rows_read_found`). Of a record that `-query_loc` cuts
+/// or skips they are read again where such a query is found (`BatchTake::read_found_letters`); where
+/// the run cannot read the query input again, its reader keeps them (`QueryStream::keep_whole`,
+/// `QueryStream::hold_skipped`).
+pub(super) fn shows_found_letters(options: &[super::args::ResolvedOptions]) -> bool {
     options
         .iter()
         .any(|options| options.pairwise_view().is_some())
@@ -2764,8 +2790,9 @@ pub(super) fn keeps_found_letters(options: &[super::args::ResolvedOptions]) -> b
 /// `SeenRun::known`). Each is numbered by its place among the batch's input records
 /// (`kept_before` and the skipped records before it, `input::scope_records`), unique in the batch's
 /// check, below `batch_input_len`; it holds its Seq-ids, local id, title and the length of the
-/// whole record, with its letters where the reader keeps them (`keeps_found_letters`). A batch
-/// without a skipped record has an empty list, and nothing is walked.
+/// whole record, without its letters, which are read for a record found
+/// (`BatchTake::read_found_letters`). A batch without a skipped record has an empty list, and
+/// nothing is walked.
 fn batch_skipped(
     (first, read): (bool, std::ops::Range<usize>),
     queries: &[FastaRecord],
@@ -2791,7 +2818,7 @@ fn batch_skipped(
                     local_id: &record.internal_id,
                     title: record.title(),
                     length: record.length,
-                    letters: &record.letters,
+                    letters: &[],
                     source: None,
                 },
             })
@@ -3113,6 +3140,7 @@ impl<'a> BatchTake<'a> {
         results: &[BatchResults],
         queries_before: usize,
     ) -> Result<()> {
+        self.delivered.reported(queries_before);
         if let Some(strategy) = self.strategy {
             strategy.note_searched(
                 queries_before..queries_before + queries.len(),

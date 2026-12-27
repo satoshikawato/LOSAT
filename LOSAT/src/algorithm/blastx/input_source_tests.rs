@@ -811,3 +811,101 @@ fn blastx_other_molecule_accession_follows_ncbis_reading() {
         "{warnings}"
     );
 }
+
+// Line RG-XT item qloc-ownid, review RVQLZ S1: what a batch holds of the records that `-query_loc`
+// skips, and of the letters outside the interval of one that it cuts, does not depend on those
+// letters: it holds none of them. A report that shows them reads the record again.
+#[test]
+fn a_batch_holds_no_letter_outside_the_intervals() {
+    let range = SequenceRange { from: 4, to: 7 };
+    let held = |skipped: &str, before: &str, after: &str| {
+        let data = format!(">pir||A1 a\n{skipped}\n>pir||B1 b\n{before}ACGT{after}\n");
+        let config = ReaderConfig::query("BLASTX", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(data.as_bytes(), config);
+        let mut batches = Vec::new();
+        let settings = CutSettings {
+            range: Some(&range),
+            keep_whole: false,
+            around: 0,
+            keep_skipped: true,
+            hold_skipped: false,
+            batch_size: 100,
+            count: None,
+            blank_batch: true,
+        };
+        let mut deliver = |records: &[FastaRecord]| -> Result<()> {
+            batches.push(records.to_vec());
+            Ok(())
+        };
+        let error = ReadError::into_app_error;
+        read_source_batches(
+            &mut source,
+            false,
+            settings,
+            &mut deliver,
+            &mut |_| Ok(()),
+            &mut no_wait,
+            error,
+        )
+        .unwrap();
+        assert_eq!(batches.len(), 1);
+        let skipped = batches[0][0].skipped.as_deref().unwrap();
+        assert_eq!((skipped.len(), skipped[0].length), (1, 3));
+        assert_eq!(batches[0][0].placement().length, 12);
+        format!("{batches:?}")
+    };
+    assert_eq!(held("AAA", "CCCC", "GGGG"), held("TGC", "TTTT", "TCAG"));
+}
+
+// The records that a report reads again (`RecordsAgain`): each reading goes on where the last one
+// stopped, so that the finds of many batches read the input once more, not once more each.
+#[test]
+fn records_asked_in_order_read_the_input_once_more() {
+    struct Counted<'a>(&'a [u8], &'a std::cell::Cell<usize>);
+    impl Read for Counted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.0.read(buf)?;
+            self.1.set(self.1.get() + read);
+            Ok(read)
+        }
+    }
+    const RECORDS: usize = 300;
+    let letters = |n: usize| -> String {
+        let letter = |at: usize| char::from(b"ACGT"[(at * at + n) % 4]);
+        (0..1000 + n).map(letter).collect()
+    };
+    let data: String = (0..RECORDS)
+        .map(|n| format!(">pir||P{n} t{n}\n{}\n", letters(n)))
+        .collect();
+    let bytes = std::cell::Cell::new(0);
+    let config = ReaderConfig::query("BLASTX", false, false).with_parse_deflines(true);
+    let mut again = RecordsAgain::new(QueryStream {
+        source: FastaInputSource::x_from_reader(Counted(data.as_bytes(), &bytes), config),
+        keep_whole: false,
+        around: 0,
+        keep_skipped: true,
+        hold_skipped: false,
+        batch_count: None,
+    });
+    for first in (0..RECORDS).step_by(10) {
+        let asked = [first, first + 3];
+        assert!(again.reaches(&asked));
+        let records = again.records(&asked, false, false);
+        let read: Vec<usize> = records.iter().map(|&(input, _)| input).collect();
+        assert_eq!(read, asked);
+        for (input, record) in &records {
+            assert_eq!(record.title(), format!("t{input}").as_bytes());
+            assert_eq!(record.whole_letters(), letters(*input).as_bytes());
+        }
+        // What was read is not read again: the caller starts at the input's start for it.
+        assert!(!again.reaches(&[first + 3, RECORDS]));
+    }
+    assert!(
+        bytes.get() <= data.len(),
+        "{} of {}",
+        bytes.get(),
+        data.len()
+    );
+    // A record that the input does not hold is left out.
+    assert!(again.records(&[RECORDS], false, false).is_empty());
+}

@@ -498,7 +498,8 @@ fn scan_xml_titles(
 /// those that `-query_loc` skips among them, in the case of `lowercase`), as the command line's
 /// reader rereads the query file (`batch_views::reread_query_records`): a query whose ids repeat
 /// those of an earlier record that the batches no longer hold reads that record whole, and the
-/// `-subject` archive a found record that `-query_loc` skipped (`SubjectRecords::resolve`);
+/// `-subject` archive a found record that `-query_loc` skipped (`SubjectRecords::resolve`), and the
+/// rows of a database sequence found as a query (`BatchTake::read_found_letters`);
 /// `around`: the letters on each side of a `-query_loc` interval that the reader keeps.
 fn read_records_again(
     query_records: &[fasta_reader::FastaRecord],
@@ -908,14 +909,8 @@ fn write_run(
     let search_options = &resolved[0];
     // The Bioseq of a cut record in the archive and the search strategy's request holds its whole
     // letters (`FastaRecord::cut_in_place`), as the command line's reader keeps them
-    // (`native::run_inner`); so do the rows of a query that the scope finds for a database sequence,
-    // in outfmt 0 to 4 (`native::keeps_found_letters`) and in the caller's hit records.
-    let keep_whole = archive.is_some()
-        || strategy.is_some()
-        || query_range.is_some()
-            && parse_deflines
-            && database.is_some()
-            && (wants_hits || super::native::keeps_found_letters(resolved));
+    // (`native::run_inner`).
+    let keep_whole = archive.is_some() || strategy.is_some();
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`), as the command line's reader.
     let around = match database {
@@ -1082,6 +1077,13 @@ fn write_run(
             )?),
             None => None,
         };
+        // The rows of a query that the scope finds for a database sequence show its whole letters,
+        // in outfmt 0 to 4 and in the caller's hit records.
+        if let Some(reported) = &reported {
+            if wants_hits || super::native::shows_found_letters(resolved) {
+                batch_take.read_found_letters(reported, queries, queries_before)?;
+            }
+        }
         if let Some(handle) = archive {
             handle.set_muted(false);
         }

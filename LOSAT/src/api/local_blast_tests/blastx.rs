@@ -1131,8 +1131,10 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
 
 // Line RG-XT item qloc-ownid, review RVQLY B2: a database sequence that the scope finds as a query
 // that `-query_loc` cuts (rows db.qlo.bx.weak.*) or skips (rows db.qlo.bx.skiphit.*). The caller's
-// hit records read that query's whole letters, as outfmt 0's rows do (`native::keeps_found_letters`),
-// whatever format the call writes: outfmt 8 reads none of them.
+// hit records read that query's whole letters, as outfmt 0's rows do (`BatchTake::
+// read_found_letters`), whatever format of the call looks the sequence up: outfmt 18 and a table of
+// ids read none of them. Outfmt 8 writes the Seq-aligns as they are and looks no sequence up, so its
+// call finds none: its records are the sequence's own, as without `-parse_deflines`.
 #[test]
 fn hit_records_of_a_found_query_under_a_range_hold_its_letters_in_every_format() {
     for (query, range, evalue) in [
@@ -1148,12 +1150,12 @@ fn hit_records_of_a_found_query_under_a_range_hold_its_letters_in_every_format()
             query,
             "-evalue",
             evalue,
-            "-parse_deflines",
             "-query_loc",
             range,
+            "-parse_deflines",
         ];
-        let records = |outfmt: &str| -> Vec<(usize, usize, usize, String)> {
-            let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
+        let called = |argv: &[&str], outfmt: &str| -> Vec<(usize, usize, usize, String)> {
+            let called = super::support::search_called(argv, &[(outfmt, false)], true, None, None);
             assert_eq!(called.result, Ok(()), "{query} outfmt {outfmt}");
             (called.hit_records.iter())
                 .map(|record| {
@@ -1163,12 +1165,18 @@ fn hit_records_of_a_found_query_under_a_range_hold_its_letters_in_every_format()
                 })
                 .collect()
         };
+        let records = |outfmt: &str| called(&argv, outfmt);
         let shown = records("0");
         assert!(!shown.is_empty(), "{query}");
         for (.., row) in &shown {
             assert!(row.bytes().any(|letter| letter != b'-'), "{query}: {row}");
         }
-        assert_eq!(records("8"), shown, "{query}");
+        for outfmt in ["18", "6 qseqid sseqid"] {
+            assert_eq!(records(outfmt), shown, "{query} {outfmt}");
+        }
+        let own = called(&argv[..argv.len() - 1], "0");
+        assert_eq!(records("8"), own, "{query}");
+        assert_ne!(own, shown, "{query}");
     }
 }
 

@@ -7,11 +7,11 @@
 //! This module is a child of `native` for the parts of `BatchTake` and `add_batch_scope` that the
 //! delivery shares with the loop's take of a batch.
 
-use super::{add_batch_scope, BatchTake, SetUpStop};
+use super::{add_batch_scope, whole_records, BatchTake, SetUpStop};
 use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::held_record::HeldRecord;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround, ScopePlace};
-use crate::algorithm::blastx::input_source::QueryStreamSettings;
+use crate::algorithm::blastx::input_source::{QueryStreamSettings, RecordsAgain};
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
@@ -23,6 +23,10 @@ pub(super) struct Delivered<'a> {
     /// The run's searched queries and its input records (every record read, those that
     /// `-query_loc` skips among them: `input::scope_records`) of the batches delivered so far.
     pub(super) counts: std::cell::Cell<(usize, usize)>,
+    /// `counts` before each batch delivered and not yet reported (`reported`), under `-query_loc`:
+    /// where the input records of a batch start (`BatchTake::read_found_letters`). BLASTX reports a
+    /// batch before the next is delivered; RPSTBLASTN's window delivers some before.
+    unreported: std::cell::RefCell<Vec<(usize, usize)>>,
     /// NCBI's error of a delivered batch (by the run's searched query of its first query), which
     /// the loop's take of the batch raises after its search strategy request (`BatchTake::take`):
     /// the set-up of a batch whose score block cannot load the `-matrix` of an ungapped search,
@@ -67,6 +71,10 @@ impl BatchTake<'_> {
             return deliver(queries);
         }
         let (queries_before, input_before) = self.delivered.counts.get();
+        if self.options.query_range.is_some() {
+            let mut unreported = self.delivered.unreported.borrow_mut();
+            unreported.push((queries_before, input_before));
+        }
         let stop = add_batch_scope(
             self.query_scopes,
             &self.scope_taken,
@@ -198,6 +206,53 @@ impl BatchTake<'_> {
         }
         Ok(views)
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+    /// Gives the queries found for the reported sequences `reported` of the batch `queries` (after
+    /// `queries_before` queries) the letters of their whole records, which the rows of the batch's
+    /// reports show (`shows_found_letters`): under `-query_loc` the batch holds the interval of a
+    /// record that the range cuts, and nothing of one that it skips, so their letters are those of
+    /// the records read again (`whole_records`). A batch without such a find reads nothing.
+    pub(in crate::algorithm::blastx) fn read_found_letters(
+        &self,
+        reported: &crate::algorithm::blastx::database::ReportedSubjects,
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
+        use crate::report::query_bioseq::HolderRecord;
+        let Some(input_before) = self.delivered.input_before(queries_before) else {
+            return Ok(());
+        };
+        let lacking = reported.lacking_letters();
+        if lacking.is_empty() {
+            return Ok(());
+        }
+        let ordered = scope_records(queries);
+        // The input records of the batch's queries, which `ordered` holds in their order; a skipped
+        // record's number is its input record.
+        let searched: Vec<usize> = (ordered.iter().enumerate())
+            .filter_map(|(input, (_, _, place))| place.kept().map(|_| input))
+            .collect();
+        let mut found: Vec<_> = (lacking.into_iter())
+            .map(|(record, bioseq)| match record {
+                HolderRecord::Searched(query) => (input_before + searched[query], bioseq),
+                HolderRecord::Skipped(number) => (input_before + number, bioseq),
+            })
+            .collect();
+        found.sort_unstable_by_key(|&(item, _)| item);
+        let items: Vec<usize> = found.iter().map(|&(item, _)| item).collect();
+        let program = self.options.program().upper;
+        let whole = whole_records(
+            &items,
+            (&ordered, input_before),
+            self.delivered.earlier.as_ref(),
+            program,
+        )?;
+        for ((_, bioseq), record) in found.into_iter().zip(whole) {
+            bioseq.give_letters(&record.whole_letters());
+        }
+        Ok(())
+    }
 }
 
 /// The searched record `view` of a query whose ids repeat those of the earlier record `first`
@@ -273,6 +328,23 @@ fn set_up_around(view: &mut FastaRecord, first: &HeldRecord, around: usize) {
 }
 
 impl Delivered<'_> {
+    /// The batch after the run's first `queries_before` searched queries is being reported: those
+    /// before it are done.
+    pub(super) fn reported(&self, queries_before: usize) {
+        let mut unreported = self.unreported.borrow_mut();
+        unreported.retain(|&(before, _)| before >= queries_before);
+    }
+
+    /// The run's input records before the batch being reported, which comes after `queries_before`
+    /// searched queries; `None` without `-query_loc`, where the two are the same number.
+    fn input_before(&self, queries_before: usize) -> Option<usize> {
+        let unreported = self.unreported.borrow();
+        let batch = unreported
+            .iter()
+            .find(|&&(before, _)| before == queries_before);
+        batch.map(|&(_, input_before)| input_before)
+    }
+
     /// Keeps the input records of the batch `queries` (from `input_before`) that the repeats
     /// `later` of later batches read (`RepeatQuery::first_input`), and those that the run's
     /// `EarlierRecords` keeps of its own (`Keep::Every`); nothing where there is none.
@@ -397,7 +469,7 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
 // batch at a time.
 /// The earlier records of the run that its repeats read (`BatchTake::with_earlier_records`): a
 /// query read past an earlier record that the batches no longer hold is read again
-/// (`reread_query_records`, in batches of `batch_size` letters with `around` letters on each side
+/// (`reread_query_records`, with `around` letters on each side
 /// of a `-query_loc` interval, keeping each defline line where the search keeps them,
 /// `files`) from a query file that can be read again (`query_read_again`); else the
 /// delivery keeps the records: every one where a later batch's repeat cannot be known ahead
@@ -407,13 +479,15 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
 pub(super) fn run_earlier_records<'a>(
     args: &'a BlastxArgs,
     settings: &'a QueryStreamSettings,
-    (batch_size, around): (usize, usize),
+    around: usize,
     files: crate::api::input::RecordFiles,
     scopes: Option<&QueryScopes>,
 ) -> EarlierRecords<'a, HeldRecord> {
     if scopes.is_some() && query_read_again(args) {
+        let reading = std::sync::Mutex::new(None);
         EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
-            reread_query_records(args, settings, batch_size, files, inputs, around)
+            let mut reading = (reading.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+            reread_query_records(&mut reading, args, settings, files, inputs, around)
         }))
     } else if scopes.is_some_and(QueryScopes::repeats_unknown_ahead) {
         EarlierRecords::held(Keep::Every)
@@ -426,50 +500,37 @@ pub(super) fn run_earlier_records<'a>(
 // batch at a time.
 /// The input records `inputs` (ascending; `RepeatQuery::first_input`: the records of the query
 /// input in the order read, those that `-query_loc` skips among them) of the command line's query
-/// file `args.query`, read again from its start, whole, as the read before the search reads it
-/// (`QueryStreamSettings::stream_before_search` of `settings`, in batches of `batch_size`
-/// letters, keeping each defline line where the search keeps them, `files`): earlier
-/// records that the batches no longer hold, which a repeat reads (`BatchTake::deliver_views`),
-/// where the input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`;
-/// `around`: the letters on each side of a `-query_loc` interval that the reader keeps).
+/// file `args.query`, read again, whole, as the read before the search reads it
+/// (`QueryStreamSettings::stream_before_search` of `settings`, keeping each defline line where the
+/// search keeps them, `files`): earlier records that the batches no longer hold, which a repeat
+/// reads (`BatchTake::deliver_views`), and records found as queries (`whole_records`), where the
+/// input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`; `around`: the
+/// letters on each side of a `-query_loc` interval that the reader keeps). The file is read on from
+/// where the last reading stopped (`reading`), from its start only where a record asked lies before:
+/// the batches ask for ever later records, and the file is not read again for each.
 #[cold]
 #[inline(never)]
-pub(super) fn reread_query_records(
+fn reread_query_records(
+    reading: &mut Option<RecordsAgain<crate::blastinput::input_files::InputFile>>,
     args: &BlastxArgs,
     settings: &QueryStreamSettings,
-    batch_size: usize,
     files: crate::api::input::RecordFiles,
     inputs: &[usize],
     around: usize,
 ) -> Result<Vec<(usize, HeldRecord)>> {
-    let Ok(file) =
-        crate::blastinput::input_files::open_input(&args.query, "query", settings.program.upper)
-    else {
-        return Ok(Vec::new());
+    let mut again = match reading.take().filter(|again| again.reaches(inputs)) {
+        Some(again) => again,
+        None => {
+            let program = settings.program.upper;
+            let Ok(file) =
+                crate::blastinput::input_files::open_input(&args.query, "query", program)
+            else {
+                return Ok(Vec::new());
+            };
+            RecordsAgain::new(settings.stream_before_search(file, files))
+        }
     };
-    let mut stream = settings.stream_before_search(file, files);
-    let (mut read, mut records) = (0usize, Vec::with_capacity(inputs.len()));
-    // No range: every record is read whole. The read ends at the last record asked, with an error
-    // of its own that is dropped.
-    let _ = stream.read_batches(
-        args.lcase_masking,
-        batch_size.max(1),
-        None,
-        &mut |batch| {
-            for (at, record) in batch.iter().enumerate() {
-                if inputs.binary_search(&(read + at)).is_ok() {
-                    records.push((read + at, HeldRecord::of(record, around > 0)));
-                }
-            }
-            read += batch.len();
-            if records.len() == inputs.len() {
-                anyhow::bail!("the records are read");
-            }
-            Ok(())
-        },
-        &mut |_| Ok(()),
-        // The file is read again by its path, after the read of the search: nothing waits.
-        &mut crate::algorithm::blastx::input_source::no_wait,
-    );
+    let records = again.records(inputs, args.lcase_masking, around > 0);
+    *reading = Some(again);
     Ok(records)
 }

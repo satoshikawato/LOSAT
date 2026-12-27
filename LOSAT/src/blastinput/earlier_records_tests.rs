@@ -67,6 +67,24 @@ fn an_input_read_again_reads_each_record_once_and_leaves_out_what_it_no_longer_h
     assert_eq!(reads.load(Ordering::Relaxed), 2);
 }
 
+// The records found as queries are asked once, each by its own batch's report: a run keeps none of
+// those that it reads again, and what it keeps for a repeat stays.
+#[test]
+fn a_record_asked_once_is_not_kept() {
+    let reads = AtomicUsize::new(0);
+    let earlier = EarlierRecords::read_again(Box::new(|wanted: &[usize]| {
+        reads.fetch_add(wanted.len(), Ordering::Relaxed);
+        Ok(wanted.iter().map(|&input| (input, input * 10)).collect())
+    }));
+    assert_eq!(earlier.records(&[2]).unwrap(), vec![Some(20)]);
+    assert_eq!(
+        earlier.records_once(&[1, 2, 5]).unwrap(),
+        vec![Some(10), Some(20), Some(50)]
+    );
+    assert_eq!(reads.load(Ordering::Relaxed), 3);
+    assert_eq!(*earlier.held.lock().unwrap(), vec![(2, 20)]);
+}
+
 #[test]
 fn a_reader_error_is_the_callers() {
     let earlier = EarlierRecords::<String>::read_again(Box::new(|_: &[usize]| {

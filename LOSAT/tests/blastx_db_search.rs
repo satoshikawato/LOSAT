@@ -478,3 +478,61 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A query found for a database sequence (by its Seq-id, `-parse_deflines`) shows its whole record
+/// under `-query_loc`, whose letters outside the interval no batch holds: from a query file they are
+/// read again, in every batch that finds one (`BATCH_SIZE=1`: two batches, the second read on from the
+/// first), and from the standard input, which cannot be read again, they are kept. Both reports are
+/// one: rows db.qlo.bx.weak.f0 (cut), db.qlo.bx.skiphit.f0 (skipped) and db.qlo.bx.emptyhit.f0 (cut to
+/// nothing) hold NCBI BLAST+'s bytes of the file.
+#[test]
+fn a_found_query_under_query_loc_shows_its_letters_from_a_file_and_from_standard_input() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let dir = temp_dir("found-letters");
+    let found = [
+        "x76/qpn_weak_pir_1.fna",
+        "qlo/skiphit.fna",
+        "x76/qpn_own_lcl_1.fna",
+    ];
+    let [weak, skip, own] = found.map(|name| std::fs::read(here.join(name)).unwrap());
+    let (skip_file, two_file) = (dir.join("skip.fna"), dir.join("two.fna"));
+    std::fs::write(&skip_file, skip).unwrap();
+    std::fs::write(&two_file, [&weak[..], b"\n", &own[..]].concat()).unwrap();
+    for (query, range, evalue, finds) in [
+        (&skip_file, "362-480", "10", 1),
+        (&skip_file, "361-480", "10", 1),
+        (&two_file, "31-450", "1e-10", 2),
+    ] {
+        for outfmt in ["0", "3"] {
+            let run = |standard_input: bool| {
+                let mut command = losat();
+                command.args(["blastx", "-parse_deflines", "-query_loc", range]);
+                command.args(["-evalue", evalue, "-outfmt", outfmt]);
+                command.arg("-db").arg(here.join("kb12c/kcp"));
+                command.env("BATCH_SIZE", if finds == 2 { "1" } else { "10002" });
+                if standard_input {
+                    command.args(["-query", "-"]);
+                    command.stdin(std::fs::File::open(query).unwrap());
+                } else {
+                    command.arg("-query").arg(query);
+                }
+                let output = command.output().expect("run LOSAT");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(0), "{range} {outfmt}: {stderr}");
+                output.stdout
+            };
+            let file = run(false);
+            if outfmt == "0" {
+                let text = String::from_utf8_lossy(&file);
+                // The found query's nucleotides in the subject's rows.
+                let rows = text.lines().filter(|line| line.starts_with("Sbjct"));
+                let letters = |row: &str| row.split_whitespace().nth(2).map(str::to_owned);
+                let shown = rows.filter_map(letters);
+                let nucleotides = shown.filter(|row| row.bytes().all(|b| b"ACGT".contains(&b)));
+                assert!(nucleotides.count() >= finds, "{range}: {text}");
+            }
+            assert_eq!(run(true), file, "{range} {outfmt}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

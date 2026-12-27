@@ -6,6 +6,7 @@
 use anyhow::Result;
 use std::io::{Read, Seek};
 
+use super::held_record::HeldRecord;
 use super::input::{attach_skipped, FastaRecord, SkippedRecord};
 use crate::blastinput::fasta_reader::{
     self, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig,
@@ -193,7 +194,7 @@ impl<'r> BatchCutter<'r> {
                     self.skipped.push(SkippedRecord::of(
                         &record,
                         self.batch.len(),
-                        (settings.hold_skipped, settings.keep_whole),
+                        settings.hold_skipped,
                     ));
                 }
             }
@@ -317,9 +318,9 @@ impl QueryStreamSettings {
 /// (`read_batches`).
 pub(crate) struct QueryStream<R: Read> {
     source: FastaInputSource<R>,
-    /// Whether a cut record, and a skipped one that the reader keeps, keeps its whole letters
-    /// (`CutSettings::keep_whole`): the archive's and the strategy's, and the found queries' of
-    /// `native::keeps_found_letters`.
+    /// Whether a cut record keeps its whole letters (`CutSettings::keep_whole`): the archive's and
+    /// the strategy's, and the found queries' where the run cannot read the query input again
+    /// (`native::shows_found_letters`).
     pub(crate) keep_whole: bool,
     /// The letters on each side of its `-query_loc` interval that each record cut to it keeps
     /// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`); 0 for none.
@@ -399,6 +400,63 @@ impl<R: Read> QueryStream<R> {
             wait,
             ReadError::into_app_error,
         )
+    }
+}
+
+// No NCBI counterpart: NCBI's scope holds every query record of the run.
+/// A reading again of the records of a query input that the search reads or has read
+/// (`native::batch_views::reread_query_records`), which goes on where it stopped.
+pub(crate) struct RecordsAgain<R: Read> {
+    stream: QueryStream<R>,
+    /// The input records read so far.
+    read: usize,
+}
+
+impl<R: Read> RecordsAgain<R> {
+    /// The reading of `stream`, whose input is at its start.
+    pub(crate) fn new(stream: QueryStream<R>) -> Self {
+        Self { stream, read: 0 }
+    }
+
+    /// Whether the input records `inputs` (ascending) all lie after those read so far.
+    pub(crate) fn reaches(&self, inputs: &[usize]) -> bool {
+        inputs.first().is_none_or(|&first| first >= self.read)
+    }
+
+    /// The input records `inputs` (ascending, `reaches`), each whole, as a repeat reads it
+    /// (`HeldRecord::of`, `around`), with its number; one that the input does not hold (any more), or
+    /// that a reader error comes before, is left out.
+    pub(crate) fn records(
+        &mut self,
+        inputs: &[usize],
+        lowercase: bool,
+        around: bool,
+    ) -> Vec<(usize, HeldRecord)> {
+        let Self { stream, read } = self;
+        let mut records = Vec::with_capacity(inputs.len());
+        // Batches of one record, so that the reading stops right after the last record asked, with an
+        // error of its own that is dropped, as the reader's. No range: every record is read whole.
+        let _ = stream.read_batches(
+            lowercase,
+            1,
+            None,
+            &mut |batch| {
+                for record in batch {
+                    if inputs.binary_search(read).is_ok() {
+                        records.push((*read, HeldRecord::of(record, around)));
+                    }
+                    *read += 1;
+                }
+                if records.len() == inputs.len() {
+                    anyhow::bail!("the records are read");
+                }
+                Ok(())
+            },
+            &mut |_| Ok(()),
+            // The input is read again after the read of the search: nothing waits.
+            &mut no_wait,
+        );
+        records
     }
 }
 

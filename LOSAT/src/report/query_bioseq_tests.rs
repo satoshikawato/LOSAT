@@ -8026,7 +8026,7 @@ fn a_find_of_several_queries_reads_only_the_queries_that_it_is_of() {
 }
 
 /// The resolutions of the finds of the `-subject` records `subjects` (ids; `=`: with the contents of
-/// the queries) after each batch of `batches` (the ids of its queries) of a table of BLASTN's, and
+/// the queries) after each batch of `batches` (the ids of its queries) of a table of BLASTP's, and
 /// with `ahead` again as a search that follows a read of every batch: for each resolution, how many
 /// records it finds and how many query records it reads.
 fn reads_by_batch(
@@ -8043,8 +8043,8 @@ fn reads_by_batch(
         .map(|id| format!(">{id} q\nACGTACGT\n"))
         .collect();
     let read = parsed_queries(fasta.as_bytes());
-    let writers = blastn_writers(FoundWriter::Table(None));
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let writers = blastp_writers(vec![FoundWriter::Table(None)]);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     let mut reads = Vec::new();
     for search in 0..1 + usize::from(ahead) {
         if search == 1 {
@@ -8081,7 +8081,7 @@ fn reads_by_batch(
                 (0..).zip(&sequences),
                 &record,
                 &writers,
-                "BLASTN",
+                "BLASTP",
             )
             .unwrap();
             reads.push((finds.finds().len(), asked.get()));
@@ -8115,18 +8115,25 @@ fn a_repeat_of_a_query_is_read_at_its_own_batch_alone() {
     }
 }
 
-// Line RG-XT item qloc-ownid, P4: the queries that a find of several is of, but whose id LOSAT's
-// refusal of it does not name (each is a `-subject` record itself), are passed over once for the run,
-// not at every batch after them.
+// Line RG-XT item qloc-ownid, P4: a `-subject` record that queries repeat and that another query
+// matches weakly (a twin) is found for that other query; the repeats, which hold the keys of the find
+// too, are passed over once for the run, not at every batch after them.
 #[test]
 fn a_query_that_a_find_does_not_name_is_passed_over_once() {
-    let subjects = ["gi|1|gb|KCW91004|", "=gb|KCW91004.1|"].map(String::from);
-    let batches = vec![vec!["gb|KCW91004.1|".to_string()]; 12];
+    const BEFORE: usize = 6;
+    let subjects = ["=gb|KCW91004|".to_string()];
+    let mut batches = vec![vec!["gb|KCW91004|".to_string()]; 2 * BEFORE];
+    batches[BEFORE] = vec!["gb|KCW91004.1|".to_string()];
     let reads = reads_by_batch(&subjects, &batches, false);
-    // The first batch: a find of one query. The second: both queries for their keys, both passed
-    // over, the repeat and the query that it repeats. Each later one: its one query alike.
-    assert_eq!(reads[..2], [(1, 1), (1, 6)]);
-    assert!(reads[2..].iter().all(|&read| read == (1, 4)), "{reads:?}");
+    // Before the other query, every query is the record itself: nothing is found or read.
+    assert_eq!(reads[..BEFORE], [(0, 0); BEFORE]);
+    // At its batch: every query for its keys, the repeats passed over, and it.
+    assert_eq!(reads[BEFORE], (1, (BEFORE + 1) + BEFORE + 1));
+    // Each later batch: its query for its keys, and the other query, from which the walk starts.
+    assert!(
+        reads[BEFORE + 1..].iter().all(|&read| read == (1, 2)),
+        "{reads:?}"
+    );
 }
 
 // Line RG-XT item qloc-ownid, P4 of the finds: what the first lookup of a display id found is read

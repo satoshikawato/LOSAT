@@ -18,7 +18,7 @@
 //!   (`Keep::Every`: a streamed input, which cannot know them before).
 //!
 //! Records asked of the input read again are kept once read, so a second repeat of one record
-//! reads it once.
+//! reads it once; but those that the run asks for once (`EarlierRecords::records_once`).
 
 use anyhow::Result;
 use std::sync::Mutex;
@@ -105,17 +105,26 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
     /// read again where the input allows it (then kept); `None` for a record neither holds (the
     /// input changed during the search, or a record the rule did not keep): the caller's error.
     pub(crate) fn records(&self, wanted: &[usize]) -> Result<Vec<Option<R>>> {
+        self.read(wanted, true)
+    }
+
+    /// `records` that the run asks for once (the records found as queries, each at its own batch's
+    /// report): what the input gives again is not kept.
+    pub(crate) fn records_once(&self, wanted: &[usize]) -> Result<Vec<Option<R>>> {
+        self.read(wanted, false)
+    }
+
+    /// `records`; `keep`: those read again are kept.
+    fn read(&self, wanted: &[usize], keep: bool) -> Result<Vec<Option<R>>> {
         debug_assert!(wanted.windows(2).all(|pair| pair[0] < pair[1]));
         let mut held = self
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut missing: Vec<usize> = Vec::new();
         if let Some(again) = &self.again {
-            let missing: Vec<usize> = wanted
-                .iter()
-                .copied()
-                .filter(|&input| vacant(&held, input).is_some())
-                .collect();
+            missing
+                .extend((wanted.iter().copied()).filter(|&input| vacant(&held, input).is_some()));
             if !missing.is_empty() {
                 for (input, record) in again(&missing)? {
                     if let Some(at) = vacant(&held, input) {
@@ -124,14 +133,18 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
                 }
             }
         }
-        Ok(wanted
+        let records = wanted
             .iter()
             .map(|&input| {
                 held.binary_search_by_key(&input, |(held, _)| *held)
                     .ok()
                     .map(|at| held[at].1.clone())
             })
-            .collect())
+            .collect();
+        if !keep && !missing.is_empty() {
+            held.retain(|(input, _)| missing.binary_search(input).is_err());
+        }
+        Ok(records)
     }
 }
 

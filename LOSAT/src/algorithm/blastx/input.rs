@@ -59,8 +59,9 @@ impl Drop for FastaRecord {
 pub struct SkippedRecord {
     pub internal_id: String,
     pub believed: Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
-    /// The letters of the whole record, by which NCBI's reader counts a later record with its id
-    /// (`query_batch::BatchCount`).
+    /// The number of the whole record's letters, by which NCBI's reader counts a later record with
+    /// its id (`query_batch::BatchCount`). The letters are not kept: a report that writes them reads
+    /// the record again (`native::whole_records`).
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,
@@ -68,10 +69,6 @@ pub struct SkippedRecord {
     /// the line's display id: of a record with Seq-ids that is not `held` (whose title that one
     /// holds, `SkippedRecord::title`), else empty.
     title: Vec<u8>,
-    /// The letters of the whole record, which the rows of outfmt 0 to 4 write where NCBI's scope
-    /// finds the record for a database sequence: of a record with Seq-ids in a run that keeps the
-    /// whole letters of the records it cuts (`input_source::CutSettings::keep_whole`), else empty.
-    pub letters: Vec<u8>,
     /// The record as a later record with its ids reads it (past its end: the range starts past
     /// it), where the run cannot read the query input again for it (`QueryStream::hold_skipped`):
     /// the title, the defline and the Seq-ids of the Bioseq that NCBI's scope finds for the id,
@@ -81,10 +78,10 @@ pub struct SkippedRecord {
 
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
-    /// its batch; `hold`: the record itself too (`held`); `keep_whole`: its letters (`letters`).
+    /// its batch; `hold`: the record itself too (`held`).
     #[cold]
     #[inline(never)]
-    pub fn of(record: &FastaRecord, kept_before: usize, (hold, keep_whole): (bool, bool)) -> Self {
+    pub fn of(record: &FastaRecord, kept_before: usize, hold: bool) -> Self {
         let believed = record
             .source
             .as_ref()
@@ -93,11 +90,6 @@ impl SkippedRecord {
             internal_id: record.internal_id.clone(),
             title: if believed.is_some() && !hold {
                 record.title.clone()
-            } else {
-                Vec::new()
-            },
-            letters: if believed.is_some() && keep_whole {
-                record.sequence.clone()
             } else {
                 Vec::new()
             },

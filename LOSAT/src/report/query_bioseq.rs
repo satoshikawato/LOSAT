@@ -1807,6 +1807,21 @@ impl FoundShown {
             .ok_or_else(not_made)
     }
 
+    /// The query Bioseqs that the rows of a report read ([`FoundFrom::of`]) and that were made of
+    /// records without their letters (`FoundBioseq::lacks_letters`), each with the record that it is
+    /// of, for the caller to read those records again.
+    pub(crate) fn lacking_letters(&self) -> Vec<(HolderRecord, &FoundBioseq)> {
+        let notes = [Some(&self.notes), self.run_notes.as_deref()];
+        let pairs = notes.into_iter().flatten().flat_map(|notes| &notes.pairs);
+        let read: rustc_hash::FxHashSet<*const FoundBioseq> =
+            pairs.map(|(_, bioseq)| Arc::as_ptr(bioseq)).collect();
+        (self.made.iter())
+            .filter_map(|(&holder, bioseq)| Some((HolderRecord::of(holder), bioseq.as_ref()?)))
+            .filter(|(_, bioseq)| bioseq.lacks_letters() && read.contains(&Arc::as_ptr(bioseq)))
+            .map(|(record, bioseq)| (record, &**bioseq))
+            .collect()
+    }
+
     /// Before a walk that reads the call's batches again from its first (`per_format`'s walks
     /// after the first, in a call of several batches): the scopes' queries are read again from
     /// each span's first ([`SpanHolders`]), as far as that walk's batch gives them, so that a walk
@@ -1931,6 +1946,26 @@ pub(crate) fn holder_taken(
 /// holder `SKIPPED_HOLDER + n`, past every searched query's number and unique in the run, which
 /// `FoundShown::made` keys (`SpanHolders` numbers its index by place, not by holder).
 const SKIPPED_HOLDER: usize = usize::MAX / 4;
+
+/// The query record that a Bioseq of [`FoundShown`] was made of
+/// ([`FoundShown::lacking_letters`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HolderRecord {
+    /// The run's searched query of this number.
+    Searched(usize),
+    /// A record that a `-query_loc` range skips, by the number that its caller gave it
+    /// ([`SkippedRecord::number`]).
+    Skipped(usize),
+}
+
+impl HolderRecord {
+    fn of(holder: usize) -> Self {
+        match holder.checked_sub(SKIPPED_HOLDER) {
+            None => HolderRecord::Searched(holder),
+            Some(number) => HolderRecord::Skipped(number),
+        }
+    }
+}
 
 /// The queries of a scope's span as NCBI's scope finds them (`seqid::relation::QueryIndex`),
 /// numbered by their place in the order that NCBI's reader adds them to the scope (`index`;

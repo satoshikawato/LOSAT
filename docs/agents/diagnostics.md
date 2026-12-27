@@ -4261,8 +4261,8 @@ Scheduling (each value computed by one thread with the original function; order 
   Until #2290 that count decided whether the round ran at all, and the round touched every page of the first chunk's
   words: on 300 kb of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the table's 12,289 pages)
   it raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b). The forms tried and not taken are in
-  `docs/decisions/OWNER_DECISIONS.d/2290.md`. The form of #2290 against dev cf7d7630fb (ws A/B pfab7, with and without
-  huge pages, 10 runs per cell): PFAB7_PLACEHOLDER
+  `docs/decisions/OWNER_DECISIONS.d/2290.md`. Its form against dev cf7d7630fb (ws A/B
+  pfab7, 23 rows with and without huge pages, 10 runs per cell) is in the text of #2290.
   Memory: the readers' marks, one bit per page per reader on whole cache lines (for a 4^12 table 1,600 bytes per reader
   with cells of 3 bytes, 25 KiB at 16 threads, and 2,112 with cells of 4 bytes), and their OR (one row); two rows more
   in a table that a later build may take; freed with the fill. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds

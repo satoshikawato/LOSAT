@@ -1723,8 +1723,8 @@ fn build_mb_lookup(
         // What the keep does with the table (`x_mb_lookup_once::Kept`), which decides the
         // read-once fill's prefault round (LOSAT_X_MBLUTPREFAULT): none on the kept table, no
         // advice on a fresh one that the keep may give a later build of the loop (`x_kept_later`).
-        // Made here, not beside the table: held over the serial fill's loop, which does not read
-        // it, it costs that loop 2 instructions per query.
+        // Made here, not beside the table, because the serial fill does not read it: made there, it
+        // cost this function 2 instructions per query at one thread.
         let x_kept = if x_resident {
             x_mb_lookup_once::Kept::Resident
         } else if x_kept_later && x_keep.is_some() {

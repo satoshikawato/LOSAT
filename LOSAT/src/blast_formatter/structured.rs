@@ -1296,13 +1296,13 @@ impl Document {
                 let resolved = best
                     .filter(|_| query_sources.is_some())
                     .and_then(|id| query_scope.obj1_finds(&table.own_keys(id), id))
-                    .and_then(|at| obj1_bioseqs.get(at).copied());
+                    .and_then(|at| Some((at, *obj1_bioseqs.get(at)?)));
                 let own = QueryEntry::new(bioseq, self.head.believe);
                 entries.push(match resolved {
                     // Of object 1's query data source (`QueryEntry::in_obj1_source`).
-                    Some(obj1) => {
+                    Some((at, obj1)) => {
                         unshown.push(own);
-                        QueryEntry::new(obj1, self.head.believe).in_obj1_source()
+                        QueryEntry::new(obj1, self.head.believe).in_obj1_source(at)
                     }
                     None => own,
                 });
@@ -3943,7 +3943,7 @@ impl<'v> EarlierQueries<'v> {
     fn entry(&self, at: usize, believe: bool) -> Option<QueryEntry<'v>> {
         let entry = QueryEntry::new(self.get(at)?, believe);
         Some(if at < self.obj1 {
-            entry.in_obj1_source()
+            entry.in_obj1_source(at)
         } else {
             entry
         })

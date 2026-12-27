@@ -307,16 +307,99 @@ fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
         version: Some(version),
         ..Default::default()
     };
-    let gb = FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
+    let gb = ScopeHandle::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
     // One handle without case, and one for GenBank, EMBL and DDBJ where the accession packs.
     assert!(gb.is_some());
-    assert!(gb == FoundKey::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
-    assert!(gb == FoundKey::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
-    assert!(gb != FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
-    assert!(gb != FoundKey::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
+    assert!(gb == ScopeHandle::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
+    assert!(gb == ScopeHandle::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
+    assert!(gb != ScopeHandle::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
+    assert!(gb != ScopeHandle::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
     // No record: a Textseq-id with neither accession nor name gets a new handle on every call.
     let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
-    assert!(FoundKey::of(&nameless).is_none());
+    assert!(ScopeHandle::of(&nameless).is_none());
+    // A local tag's number and its string are two handles; a string's case is not told. The key of
+    // an id that no place holds takes the two forms for one.
+    let number = ParsedSeqId::Local(ObjectId::Id(5));
+    let string = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    assert!(ScopeHandle::of(&number) != ScopeHandle::of(&string(b"5")));
+    assert!(ScopeHandle::of(&string(b"Q5")) == ScopeHandle::of(&string(b"q5")));
+    assert!(UnresolvedKey::of(&number).is_some());
+    assert!(UnresolvedKey::of(&number) == UnresolvedKey::of(&string(b"5")));
+    assert!(UnresolvedKey::of(&nameless).is_none());
+}
+
+/// Review round 9 M-5 of line RG-F3 item WKF-L3 (cell `c10`): what the scope found for a row's
+/// query id is kept by the id's handle, so of the query Bioseqs `lcl|5` and `lcl|"5"` the rows of
+/// each id find its own, whichever a row asked before; and a database loader's map keeps the OID
+/// of a load for the handles that it registered alone.
+#[test]
+fn a_local_number_and_its_string_are_two_handles_of_the_memos() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str| {
+        format!(
+            "seq {{ id {{ local {id} }}, inst {{ repr raw, mol aa, length 3, \
+             seq-data ncbieaa \"MKV\" }} }}"
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+        seq("id 5"),
+        seq("str \"5\"")
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries = [0, 1].map(|at| {
+        let bioseq = set
+            .field(member::bioseq_set::SEQ_SET)
+            .item(at)
+            .unwrap()
+            .choice()
+            .1;
+        QueryEntry::new(Bioseq::of(bioseq), true)
+    });
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: true,
+        format,
+    };
+    let number = ParsedSeqId::Local(ObjectId::Id(5));
+    let string = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
+    let scope = ScopeBioseqs::new(&queries, &[], &loaders, false);
+    for (rows, found) in [
+        ([&number, &string, &number], [0, 1, 0]),
+        ([&string, &number, &string], [1, 0, 1]),
+    ] {
+        let mut lookups = QueryLookups::new();
+        let mut subjects = Subjects::default();
+        assert_eq!(
+            rows.map(|id| {
+                scope
+                    .row_query(id, &mut lookups, &inputs, &mut subjects)
+                    .unwrap()
+            }),
+            found
+        );
+    }
+
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    loaders.note_load_in(&database, 4, [&string]);
+    loaders.next_object();
+    assert_eq!(
+        loaders.resolve_in(&database, &string, Some(3), format).ok(),
+        Some(Some(4))
+    );
+    assert_eq!(
+        loaders.resolve_in(&database, &number, Some(3), format).ok(),
+        Some(None)
+    );
 }
 
 #[test]
@@ -1079,6 +1162,60 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     // The fourth has the second's id with other letters: the first added of the two.
     assert_eq!(scope.queries_holding(id(1)), Ok(Some(Finds::One(1))));
     assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1438-1470
+/// Object 1's query data source in the scope of an XML2/JSON object 2..N ([`Obj1Source`], review
+/// round 9 H-2 of line RG-F3 item WKF-L3): of two of its Bioseqs that hold one id a lookup finds
+/// the first that object 1 added, whatever the order of the later object's queries, and gives
+/// the query of that Bioseq (of one Bioseq given as two queries the earlier query); also where
+/// the keys find several (`lcl|5` and `lcl|"5"`, two handles of one own key).
+#[test]
+fn object_1_s_source_finds_the_first_added_whatever_the_queries_order() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ local {id} }}, inst {{ repr raw, mol aa, length {}, \
+             seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("str \"a\"", "MKVL"),
+        seq("str \"a\"", "MKV"),
+        seq("id 5", "MKL"),
+        seq("str \"5\"", "MKW"),
+        seq("str \"5\"", "MKA"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    // The queries' Bioseqs by their positions in object 1.
+    let queries: Vec<QueryEntry<'_>> = [4, 1, 3, 0, 2, 0]
+        .into_iter()
+        .map(|at| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(at)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true).in_obj1_source(at)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|q| scope.query_bioseq_of(id(q))),
+        [2, 3, 2, 3, 4, 3].map(Some)
+    );
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|q| scope.bioseq_found(q, 0)),
+        [2, 3, 2, 3, 4, 3].map(Some)
+    );
 }
 
 /// What `ScopeBioseqs::new` records for each query Bioseq (`bioseq_found`, asked once with the

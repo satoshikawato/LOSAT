@@ -3278,6 +3278,128 @@ fn an_id_of_which_nothing_is_shown_is_no_refusal() {
     });
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Review 16 of PR #2182, H4: without the prefetch NCBI's scope takes a loaded Bioseq that an id
+/// matches before the one that holds the id itself and is not loaded: refused where a read loaded
+/// one, in either order; not where nothing did, where the Bioseq of the id itself is loaded too,
+/// or for a hit that the report does not read.
+#[test]
+fn an_id_that_a_loaded_subject_bioseq_matches_is_refused() {
+    let name = "genbank { name \"LOCN\" }";
+    let seqs = [
+        seq_text(
+            "local str \"a\", genbank { name \"LOCN\", accession \"AB000013\", version 2 }",
+            "MKVL",
+        ),
+        seq_text(name, "MKVA"),
+        seq_text("genbank { accession \"AB000099\", version 1 }", "MKVC"),
+    ];
+    let (own, named, apart) = ("gb|AB000013.2|LOCN", "gb||LOCN", "gb|AB000099.1|");
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            // The Bioseq of the last of the ids `reads`, read in turn (`None`: refused).
+            let last = |reads: &[&str]| {
+                let mut subjects = Subjects::default();
+                let mut found = None;
+                for (n, text) in reads.iter().enumerate() {
+                    match subjects.index_of(inputs, scope, &seq_id(text)) {
+                        Ok(at) => match subjects.sources[at] {
+                            SubjectSource::Bioseq(at) => found = Some(at),
+                            _ => unreachable!("every id is a Bioseq's"),
+                        },
+                        Err(_) => {
+                            assert_eq!(n + 1, reads.len(), "{reads:?}");
+                            found = None;
+                        }
+                    }
+                }
+                found
+            };
+            assert_eq!(last(&[own]), Some(0));
+            assert_eq!(last(&[apart, own]), Some(0));
+            assert_eq!(last(&[named, apart, own]), None);
+            assert_eq!(last(&[own, apart, named]), None);
+            assert_eq!(last(&["lcl|a", named]), None);
+            assert_eq!(last(&[named, "lcl|a", own]), Some(0));
+            let mut subjects = Subjects::default();
+            subjects
+                .index_unread(inputs, scope, &seq_id(named))
+                .unwrap();
+            assert!(subjects.index_of(inputs, scope, &seq_id(own)).is_ok());
+            assert!(subjects.index_of(inputs, scope, &seq_id(named)).is_err());
+        });
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 760-786
+/// Review 16 of PR #2182, M2: an id that no Bioseq holds and that NCBI asks its servers for ends
+/// the prefetch before the scope keeps an answer. The object is refused where the order of the
+/// reads then decides which Bioseq a Seq-align id finds and the report shows the subject; not
+/// without such an id, nor where every id finds one Bioseq in any order (rows `d75_tte_0`,
+/// `d75_app1_0`).
+#[test]
+fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let shared = "genbank { accession \"AB000013\", version 2 }";
+    let seqs = [
+        seq_text(shared, "MKVL"),
+        seq_text(&format!("local str \"one\", {shared}"), "MKVA"),
+        seq_text("local str \"two\"", "MKVC"),
+    ];
+    let servers = "genbank { accession \"AB000077\", version 1 }";
+    let (one, two) = ("local str \"one\"", "local str \"two\"");
+    let nowhere = "local str \"nowhere\"";
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, _| {
+            // The prefetch of Seq-aligns of the subject ids `ids`, on the query's minus strand
+            // where `flipped`: whether it threw (`None`: refused).
+            let threw = |ids: &[&str], flipped: bool, shown: Shown| {
+                let strand = if flipped { "minus" } else { "plus" };
+                let values: Vec<_> = ids
+                    .iter()
+                    .map(|id| {
+                        let text = format!(
+                            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, \
+                             numseg 1, ids {{ local str \"q\", {id} }}, starts {{ 0, 0 }}, \
+                             lens {{ 4 }}, strands {{ {strand}, plus }} }} }}"
+                        );
+                        let read = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+                        assert!(read.1.is_empty(), "{:?}", read.1);
+                        read.0.unwrap()
+                    })
+                    .collect();
+                let aligns: Vec<_> = values
+                    .iter()
+                    .map(|value| V::new(named::SEQ_ALIGN, value))
+                    .collect();
+                let index = scope_index(bioseqs, |_, _, _| {});
+                let mut scope = ScopeBioseqs::new(&[], bioseqs, index, inputs.loaders, false);
+                let whole = 0..aligns.len();
+                let sets = std::slice::from_ref(&whole);
+                assert!(prefetches(&mut scope, None, sets));
+                let mut subjects = Subjects::default();
+                prefetch_object(sets, &aligns, &mut subjects, inputs, &scope, None, shown)
+                    .ok()
+                    .map(|run| run.threw)
+            };
+            let subject = Shown::Subject;
+            assert_eq!(threw(&[one, shared], false, subject), Some(false));
+            assert_eq!(threw(&[one, shared, nowhere], false, subject), Some(false));
+            assert_eq!(threw(&[one, shared, servers], false, subject), None);
+            assert_eq!(threw(&[servers, one, shared], false, subject), None);
+            let nothing = Shown::Nothing;
+            assert_eq!(threw(&[one, shared, servers], false, nothing), Some(false));
+            assert_eq!(threw(&[one, two, servers], false, subject), Some(false));
+            // The lookups come before the length of a flipped range, whose throw ends the pass.
+            assert_eq!(threw(&[one, shared, nowhere], true, subject), Some(true));
+            let after = [nowhere, one, shared, servers];
+            assert_eq!(threw(&after, true, subject), None);
+            assert_eq!(threw(&[one, two, servers], true, subject), Some(true));
+        });
+    });
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// In a request whose queries are locations on its `-subject` Bioseqs, an id that two unequal
 /// Bioseqs hold names several (refused by name): the order of all lookups decides there. Without
@@ -3285,18 +3407,9 @@ fn an_id_of_which_nothing_is_shown_is_no_refusal() {
 #[test]
 fn a_shared_id_names_several_with_query_locations() {
     let seqs = [
-        seq_text(
-            ", genbank { accession \"AB000013\", version 1 }",
-            "ACGTACGT",
-        ),
-        seq_text(
-            ", genbank { accession \"AB000013\", version 1 }",
-            "TTTTACGT",
-        ),
-        seq_text(
-            ", genbank { accession \"AB000099\", version 1 }",
-            "GGGGACGT",
-        ),
+        seq_text("genbank { accession \"AB000013\", version 1 }", "ACGTACGT"),
+        seq_text("genbank { accession \"AB000013\", version 1 }", "TTTTACGT"),
+        seq_text("genbank { accession \"AB000099\", version 1 }", "GGGGACGT"),
     ];
     with_bioseqs(&seqs, |bioseqs| {
         let index = scope_index(bioseqs, |_, _, _| {});

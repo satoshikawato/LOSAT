@@ -30,7 +30,8 @@ use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
     prefetches, row_keys, BioseqKey, BioseqRecords, Described, DisplayFinds, LetterCache,
     LetterEnd, LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink,
-    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead, SEVERAL_QUERIES,
+    ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead,
+    SEVERAL_QUERIES,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1169,7 +1170,10 @@ pub(super) fn print_object(
         .as_ref()
         .is_ok_and(|limit| prefetches(&mut scope, *limit, sets));
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .then(|| {
+            let (subjects, shown) = (&mut subjects, Shown::Subject);
+            prefetch_object(sets, alignments, subjects, inputs, &scope, None, shown)
+        })
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

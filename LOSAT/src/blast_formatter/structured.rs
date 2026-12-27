@@ -29,7 +29,7 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     asks_no_server, object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of,
     BioseqKey, LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
-    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    ScopeBioseqs, ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1018,6 +1018,7 @@ impl Document {
                     &inputs,
                     &scope,
                     Some(&mut made),
+                    Shown::Subject,
                 )
             })
             .transpose()?

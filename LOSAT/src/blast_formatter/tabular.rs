@@ -20,7 +20,7 @@
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
 use std::borrow::{Borrow, Cow};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 
@@ -2058,6 +2058,50 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         })
     }
 
+    /// The `-subject` Bioseq or Bioseqs that hold an id that `id` matches weakly, as far as the
+    /// keys tell it ([`ScopeIndex::found_weakly`]), whether one holds `id` itself or not.
+    fn subjects_matched_weakly(&self, id: &ParsedSeqId) -> Option<Finds> {
+        self.with_blockers(|blockers| self.subject_ids.found_weakly(id, blockers))
+    }
+
+    /// Whether the order of the report's reads, which LOSAT does not model, can decide which
+    /// `-subject` Bioseq NCBI's scope finds for one of the Seq-align subject ids `ids` where the
+    /// prefetch keeps no answer: of the copies of the id another id can find a later one first
+    /// (`subject_finds` of a report without the prefetch, `OwnHandleFinds::at_reads`), or the id
+    /// matches another Bioseq weakly, which an earlier read can have loaded
+    /// (`Subjects::refuse_loaded_match`). Not for query locations, whose shared ids name several
+    /// (`OwnHandleFinds::locations`), nor for an id that a query Bioseq holds, found first.
+    fn reads_decide(&self, ids: &[&ParsedSeqId]) -> bool {
+        if self.own_finds.locations {
+            return false;
+        }
+        let at_reads = OwnHandleFinds {
+            at_reads: true,
+            ..OwnHandleFinds::default()
+        };
+        let mut asked: FxHashSet<&ParsedSeqId> = FxHashSet::default();
+        ids.iter().filter(|&&id| asked.insert(id)).any(|&id| {
+            let own = OwnKeys::of(id);
+            if self.queries_holding_own(&own, id).is_some() {
+                return false;
+            }
+            let found = self.with_blockers(|blockers| {
+                let (index, subjects) = (&self.subject_ids, self.subjects);
+                subject_finds(index, subjects, &at_reads, &own, id, blockers)
+            });
+            match found {
+                Ok(Some(Finds::One(at))) => match self.subjects_matched_weakly(id) {
+                    None => false,
+                    Some(Finds::One(other)) => other != at,
+                    Some(Finds::Several) => true,
+                },
+                Ok(Some(Finds::Several)) => true,
+                // None holds it, or its lookup is refused in its own words.
+                Ok(None) | Err(_) => false,
+            }
+        })
+    }
+
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it; refused in the
     /// formats `formats` where the other handles of the run decide (`subject_finds`). The id's own
@@ -3654,7 +3698,7 @@ enum Asked<'a, 'r> {
 
 /// What a report shows of the subject of an id (`Subjects::source_for`).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shown {
+pub(super) enum Shown {
     /// The subject, or something that depends on it.
     Subject,
     /// Nothing (`TabularSpec::shows_no_subject`).
@@ -4332,7 +4376,12 @@ impl<'db> Subjects<'db> {
                         .subjects_holding(&own, id)
                         .map_err(|what| refused_in(inputs.formats(), &what))?
                     {
-                        Some(Finds::One(at)) => SubjectSource::Bioseq(at),
+                        Some(Finds::One(at)) => {
+                            if shown == Shown::Subject {
+                                self.refuse_loaded_match(inputs.formats(), scope, id, at)?;
+                            }
+                            SubjectSource::Bioseq(at)
+                        }
                         // Built on the miss path alone.
                         None if shown == Shown::Subject => {
                             SubjectSource::no_bioseq(id).ok_or_else(unheld)?
@@ -4357,6 +4406,52 @@ impl<'db> Subjects<'db> {
             },
         };
         Ok((source, true))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// Refuses, in a report without the prefetch, a Seq-align subject id `id` for which LOSAT takes
+    /// the `-subject` Bioseq `at`, not loaded yet, where an earlier read loaded another one that
+    /// `id` matches (`gb|AB000013.2|LOCN` after `gb||LOCN`): NCBI's scope asks the loaded Bioseqs
+    /// for the id and for its weak matches before it loads one. The loaded one is not taken in its
+    /// place, as under a sort the reads come here in the archive's order, not in the report's. A
+    /// hit that the report does not read is not loaded (`unnoted`). The loaded Bioseqs are walked
+    /// only where the ids of the `-subject` Bioseqs hold a weak match of `id` that can be loaded.
+    fn refuse_loaded_match(
+        &self,
+        formats: FormatsName,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        at: usize,
+    ) -> Result<()> {
+        if !scope.own_finds.at_reads || scope.own_finds.locations {
+            return Ok(());
+        }
+        let sequence = |at: usize| ScopeSequence::Bioseq(scope.subjects[at].place());
+        let is_loaded = |index: &usize| !self.unnoted.contains(index);
+        let loaded = |at: usize| {
+            let index = self.by_sequence.get(&sequence(at));
+            index.is_some_and(is_loaded)
+        };
+        let before: FxHashSet<ScopeSequence> = match scope.subjects_matched_weakly(id) {
+            None => return Ok(()),
+            Some(_) if loaded(at) => return Ok(()),
+            Some(Finds::One(other)) if !loaded(other) => return Ok(()),
+            Some(Finds::One(other)) => std::iter::once(sequence(other)).collect(),
+            Some(Finds::Several) => {
+                let subjects = self.by_sequence.iter();
+                let subjects = subjects.filter(|&(_, index)| is_loaded(index));
+                subjects.map(|(sequence, _)| sequence.clone()).collect()
+            }
+        };
+        let value = |at: usize| scope.subjects[at].value().value;
+        match found_bioseq(scope, &before, id) {
+            Ok(None) => Ok(()),
+            Ok(Some(other)) if value(other) == value(at) => Ok(()),
+            Ok(Some(_)) | Err(_) => Err(refused_in(
+                formats,
+                "a subject id that matches another -subject Bioseq, which an earlier hit loaded",
+            )),
+        }
     }
 
     /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a
@@ -5445,6 +5540,12 @@ pub(super) fn print_object(
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
     let prefetches = prefetches(&mut scope, prefetch_limit, sets);
+    // Of a table that shows nothing of the subjects even where a Std-seg is read.
+    let shown = if spec.shows_no_subject(blastn, true) {
+        Shown::Nothing
+    } else {
+        Shown::Subject
+    };
     let prefetch = prefetches
         .then(|| {
             prefetch_object(
@@ -5454,6 +5555,7 @@ pub(super) fn print_object(
                 inputs,
                 &scope,
                 Some(&mut made),
+                shown,
             )
         })
         .transpose()?
@@ -7161,6 +7263,12 @@ pub(super) fn prefetches(
 /// `Subjects::prefetch` in the order of NCBI's loads (an unheld id has none) and, where `made` is
 /// given, the sequence maps are made (`prefetch_maps`). Refusals name the run's formats
 /// (`ObjectInputs::formats`).
+///
+/// Without a database an id that no Bioseq holds and that NCBI asks its servers for (not
+/// `asks_no_server`) ends NCBI's prefetch in its lookups, before the scope keeps an answer of
+/// them: the report then looks each subject up at its reads, in their order. Where that order can
+/// decide which Bioseq an id finds (`ScopeBioseqs::reads_decide`) and the report shows the subject
+/// (`shown`), the object is refused.
 pub(super) fn prefetch_object<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
@@ -7168,6 +7276,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     inputs: &ObjectInputs<'db>,
     scope: &ScopeBioseqs<'_, 'r>,
     made: Option<&mut MadeMaps>,
+    shown: Shown,
 ) -> Result<PrefetchRun> {
     let formats = inputs.formats();
     let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
@@ -7184,15 +7293,32 @@ pub(super) fn prefetch_object<'db, 'r>(
     // Without a database the null handles throw before any load; with one every id is looked up
     // and loaded first (an id of `SubjectSource::NoBioseq` has no load), and the null handle of
     // such a subject throws after the loads.
-    if inputs.database.is_none()
-        && !keep_held(
-            &mut ids,
-            aligns(),
-            |id| scope.holds_none(id, formats),
-            flipped,
-        )?
-    {
-        return Ok(PrefetchRun::THREW);
+    if inputs.database.is_none() {
+        let asks_servers = Cell::new(false);
+        let unheld = |id: &ParsedSeqId| -> Result<bool> {
+            let unheld = scope.holds_none(id, formats)?;
+            if unheld && !asks_no_server(id) {
+                asks_servers.set(true);
+            }
+            Ok(unheld)
+        };
+        let held = keep_held(&mut ids, aligns(), unheld, flipped)?;
+        if shown == Shown::Subject {
+            // Every lookup comes before the first length: also those after the flipped range.
+            let asks = |id: &ParsedSeqId| {
+                !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true))
+            };
+            let asks_servers = asks_servers.get() || (!held && ids.iter().any(|&id| asks(id)));
+            if asks_servers && scope.reads_decide(&ids) {
+                return Err(refused_in(
+                    formats,
+                    "a subject id that finds several -subject Bioseqs, next to one that names none",
+                ));
+            }
+        }
+        if !held {
+            return Ok(PrefetchRun::THREW);
+        }
     }
     let finds_none = subjects.prefetch(inputs, scope, &ids)?;
     // Its loads read the database sequences among the subjects they took.

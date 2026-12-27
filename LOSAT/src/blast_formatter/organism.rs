@@ -16,7 +16,7 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     scope_index, BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    ScopeInputs, Shown, SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -210,7 +210,10 @@ pub(super) fn print_object(
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
     let prefetches = prefetches(&mut scope, prefetch_limit, sets);
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .then(|| {
+            let (subjects, shown) = (&mut subjects, Shown::Subject);
+            prefetch_object(sets, alignments, subjects, inputs, &scope, None, shown)
+        })
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

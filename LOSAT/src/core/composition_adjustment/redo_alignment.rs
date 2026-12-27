@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::c_void;
-use std::ops::Deref;
+use std::ops::{ControlFlow, Deref};
 use std::ptr::NonNull;
 
 use super::x_align_index::{x_add_distinct, x_contains, x_finish, XAlignIndexes};
@@ -1349,6 +1349,8 @@ fn extend_left<Q: WalkLetters>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1124-1204
+// Always inlined, as `near_identical_ends`.
+#[inline(always)]
 fn find_num_identical<Q: WalkLetters, W: WalkWords>(
     query_seq: Q,
     query_hashes: W,
@@ -1393,6 +1395,7 @@ fn find_num_identical<Q: WalkLetters, W: WalkWords>(
 /// The loop of `s_FindNumIdentical`, on `query_seq` and `subject_seq` of at least the word size.
 /// `find` gets the subject position, whether the hash loop must hash the word afresh, and the query
 /// positions to test in order; it returns the first of them whose word equals the subject's.
+#[inline(always)]
 fn num_identical_by<Q: WalkLetters>(
     query_seq: Q,
     subject_seq: &[u8],
@@ -1452,6 +1455,7 @@ fn num_identical_by<Q: WalkLetters>(
 /// table slice would start at. A hash is its word's letters in 5 bits each and residues are below
 /// 32, so two hashes are equal exactly where the 8 letters are; the table's last entry is the one
 /// its loop leaves 0 (`build_query_word_hashes`), equal only to a subject word of 8 letters 0.
+#[inline(always)]
 fn x_find_num_identical_on_residues(
     query_seq: &[u8],
     word_residues: &[u8],
@@ -1500,27 +1504,23 @@ pub fn test_near_identical(
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        query_data.data(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            let query_words = query_words.unwrap_or(&[]);
-            let query_word_slice = if query_word_start <= query_words.len() {
-                &query_words[query_word_start..]
-            } else {
-                &[]
-            };
-            find_num_identical(
-                query_seq,
-                query_word_slice,
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let query = query_data.data();
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    let query_words = query_words.unwrap_or(&[]);
+    let query_word_slice = if middle.query_word_start <= query_words.len() {
+        &query_words[middle.query_word_start..]
+    } else {
+        &[]
+    };
+    middle.near_identical(find_num_identical(
+        middle.query_seq,
+        query_word_slice,
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333 (see
@@ -1536,27 +1536,23 @@ pub(crate) fn x_test_near_identical_on_residues(
     query_context: &[u8],
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        query_data.data(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            // The table has `length - word size + 1` entries; a start past them leaves no slice.
-            let entries = (query_context.len() + 1).saturating_sub(NEAR_IDENTICAL_WORD_SIZE);
-            let table_entries = entries.saturating_sub(query_word_start);
-            x_find_num_identical_on_residues(
-                query_seq,
-                query_context.get(query_word_start..).unwrap_or(&[]),
-                table_entries,
-                // Entry 0 is hashed even in a table of one entry.
-                entries > 1,
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let query = query_data.data();
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    // The table has `length - word size + 1` entries; a start past them leaves no slice.
+    let entries = (query_context.len() + 1).saturating_sub(NEAR_IDENTICAL_WORD_SIZE);
+    let table_entries = entries.saturating_sub(middle.query_word_start);
+    middle.near_identical(x_find_num_identical_on_residues(
+        middle.query_seq,
+        query_context.get(middle.query_word_start..).unwrap_or(&[]),
+        table_entries,
+        // Entry 0 is hashed even in a table of one entry.
+        entries > 1,
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
@@ -1570,41 +1566,66 @@ pub(crate) fn test_near_identical_on_copy(
     query_offset: i32,
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        copy.letters(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            find_num_identical(
-                query_seq,
-                copy.words_from(query_word_start),
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let query = copy.letters();
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    middle.near_identical(find_num_identical(
+        middle.query_seq,
+        copy.words_from(middle.query_word_start),
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
+}
+
+/// What is left of `s_TestNearIdentical` between its two extensions (`near_identical_ends`): the
+/// arguments of its call of `s_FindNumIdentical`, and the counts of its answer.
+struct NearIdenticalMiddle<'s, Q> {
+    /// The first word of the query's middle part.
+    query_word_start: usize,
+    query_seq: Q,
+    subject_seq: &'s [u8],
+    /// The identities of the two extensions.
+    num_identical: usize,
+    align_len: usize,
+}
+
+impl<Q> NearIdenticalMiddle<'_, Q> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333
+    //
+    // If the remaining middle slice is shorter than the 8-mer word size,
+    // `s_FindNumIdentical` returns 0 and NCBI still evaluates the final
+    // identity fraction. Do not convert a missing or exhausted hash slice
+    // into an immediate `false`.
+    /// The answer of `s_TestNearIdentical` with `middle_identical` from `s_FindNumIdentical`.
+    #[inline(always)]
+    fn near_identical(&self, middle_identical: usize) -> bool {
+        let num_identical = self.num_identical + middle_identical;
+        (num_identical as f64) / (self.align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
-/// The statements of `s_TestNearIdentical` on the query letters `query` (NCBI's query data
-/// pointer, from its first letter); `find_identical` is its call of `s_FindNumIdentical` (the query words'
-/// start, the query's middle part, the subject's middle slice).
-fn near_identical_by<Q: WalkLetters>(
-    seq_data: &BlastCompoSequenceData,
+/// The statements of `s_TestNearIdentical` before its call of `s_FindNumIdentical`, on the query
+/// letters `query` (NCBI's query data pointer, from its first letter): its answer when it ends
+/// there, else the middle.
+// Always inlined, so that each caller is one function: a closure for the call was inlined in some
+// builds and not in others.
+#[inline(always)]
+fn near_identical_ends<'s, Q: WalkLetters>(
+    seq_data: &'s BlastCompoSequenceData,
     seq_offset: i32,
     query: Q,
     query_offset: i32,
     align: &BlastCompoAlignment,
-    find_identical: impl FnOnce(usize, Q, &[u8]) -> usize,
-) -> bool {
+) -> ControlFlow<bool, NearIdenticalMiddle<'s, Q>> {
     let q_start_i32 = align.query_start - query_offset;
     let q_end_i32 = align.query_end - query_offset - 1;
     let s_start_i32 = align.match_start - seq_offset;
     let s_end_i32 = align.match_end - seq_offset - 1;
     if q_start_i32 < 0 || q_end_i32 < q_start_i32 || s_start_i32 < 0 || s_end_i32 < s_start_i32 {
-        return false;
+        return ControlFlow::Break(false);
     }
 
     let q_start = q_start_i32 as usize;
@@ -1613,22 +1634,24 @@ fn near_identical_by<Q: WalkLetters>(
     let s_end = s_end_i32 as usize;
 
     if s_end >= seq_data.data().len() || q_start > q_end || s_start > s_end {
-        return false;
+        return ControlFlow::Break(false);
     }
     let Some(query_seq) = query.window(q_start, q_end) else {
-        return false;
+        return ControlFlow::Break(false);
     };
 
     let subject_seq = &seq_data.data()[s_start..=s_end];
     let align_len = query_seq.len().min(subject_seq.len());
     if align_len == 0 {
-        return false;
+        return ControlFlow::Break(false);
     }
 
     let (mut num_identical, query_right_len, subject_right_len, _) =
         extend_right(query_seq, subject_seq, NEAR_IDENTICAL_MAX_SHIFT);
     if query_right_len >= query_seq.len() || subject_right_len >= subject_seq.len() {
-        return (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL;
+        return ControlFlow::Break(
+            (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL,
+        );
     }
 
     let (left_identical, query_left_len, subject_left_len, _) = extend_left(
@@ -1640,22 +1663,18 @@ fn near_identical_by<Q: WalkLetters>(
     if query_left_len + query_right_len >= query_seq.len()
         || subject_left_len + subject_right_len >= subject_seq.len()
     {
-        return (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL;
+        return ControlFlow::Break(
+            (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL,
+        );
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333
-    //
-    // If the remaining middle slice is shorter than the 8-mer word size,
-    // `s_FindNumIdentical` returns 0 and NCBI still evaluates the final
-    // identity fraction. Do not convert a missing or exhausted hash slice
-    // into an immediate `false`.
-    num_identical += find_identical(
-        q_start + query_right_len,
-        query_seq.range(query_right_len, query_seq.len() - query_left_len),
-        &subject_seq[subject_right_len..subject_seq.len() - subject_left_len],
-    );
-
-    (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL
+    ControlFlow::Continue(NearIdenticalMiddle {
+        query_word_start: q_start + query_right_len,
+        query_seq: query_seq.range(query_right_len, query_seq.len() - query_left_len),
+        subject_seq: &subject_seq[subject_right_len..subject_seq.len() - subject_left_len],
+        num_identical,
+        align_len,
+    })
 }
 
 /// The query letters that the near-identical walk reads (`s_TestNearIdentical`,

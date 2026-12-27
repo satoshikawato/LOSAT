@@ -1091,7 +1091,7 @@ impl PlannedQuery<'_> {
                 let oid = shown[source].oid.expect("a database subject");
                 return refuse_ordinal_lists(oid, &heading, &description).map(|()| false);
             };
-            if subject.scope_finds_none() {
+            if subject.empty_handle() {
                 return Ok(false);
             }
             if !subject.list_reads(&heading) || !subject.list_reads(&description) {

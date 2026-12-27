@@ -10744,7 +10744,8 @@ impl TaxdbRun {
     /// the texts of opening to the run's first lookup: the run's own handle over the files of `db`
     /// (`SeqDb::taxdb`, opened once for the database's runs and readers), or the handle of the run
     /// that this one follows ([`TaxdbRun::sequential_after`], [`TaxdbRun::sequential_with`]) or
-    /// shares it with ([`TaxdbRun::share_taxdb_of`]). Each run is NCBI's process, whose first
+    /// shares it with ([`TaxdbRun::share_taxdb_of`]), or the one that a request without a database
+    /// made before in the run ([`TaxdbRun::request_taxdb`]). Each run is NCBI's process, whose first
     /// lookup writes the texts of opening, so another run of the same database writes them again
     /// at its own first lookup. `None` where `db` has no search path.
     fn taxdb(&self, db: &SeqDb) -> Option<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
@@ -10759,6 +10760,16 @@ impl TaxdbRun {
             self.lazy
                 .get_or_init(|| std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(path))),
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+    /// The run's taxonomy database ([`TaxdbRun::request_taxdb`]) for the organism report of a
+    /// request without a database (blast_formatter), where `taxdb.bti` is on the search path of
+    /// the run's settings `setting`: the objects of one archive read one handle, so that the texts
+    /// of opening come once, at the first lookup of any of them.
+    pub(crate) fn request_report_taxdb(&self, setting: &TaxdbSetting) -> Option<SubjectTaxdb> {
+        let path = setting.taxdb_search_path()?;
+        Some(SubjectTaxdb(self.request_taxdb(path)))
     }
 
     /// [`TaxdbRun::taxdb`], borrowed.
@@ -11818,7 +11829,8 @@ pub(crate) fn subject_taxonomy<'s>(
 /// The taxonomy database of a `-subject` search's organism report (outfmt 18): NCBI's
 /// `GetTaxNames` opens its static `CTaxDBFileInfo` through the search path of NCBI's databases at
 /// the report's first lookup. One per run, as a `-db` search's (`TaxdbRun`), made by
-/// `subject_taxonomy` (none where the search has no settings: every lookup fails).
+/// `subject_taxonomy` (none where the search has no settings: every lookup fails); for
+/// blast_formatter, whose run may print several requests, [`TaxdbRun::request_report_taxdb`].
 #[derive(Clone, Debug)]
 pub struct SubjectTaxdb(std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>);
 

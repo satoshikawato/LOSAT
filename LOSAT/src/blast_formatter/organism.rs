@@ -21,8 +21,8 @@ use super::tabular::{
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
-    check_reported_title, prefetch_warning_of, subject_taxonomy, tabular_names, ReportedHeader,
-    RowLookups, TaxdbRun, TaxdbSetting, TitleReads,
+    check_reported_title, prefetch_warning_of, tabular_names, ReportedHeader, RowLookups, TaxdbRun,
+    TaxdbSetting, TitleReads,
 };
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::Stop;
@@ -402,7 +402,9 @@ pub(super) fn print_object(
     };
     let subject_taxdb = match db {
         Some(_) => None,
-        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec]).taxdb,
+        None => inputs
+            .taxdb
+            .request_report_taxdb(&TaxdbSetting::of(inputs.settings)),
     };
     let records = BioseqRecords::of(
         &subjects.sources,

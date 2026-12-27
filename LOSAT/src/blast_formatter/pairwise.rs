@@ -1407,15 +1407,10 @@ pub(super) fn print_object(
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
                 sorted_hits_join(sort_inputs)
             });
-        // The hits that both the description table and the alignments read.
-        let both = num_descriptions.min(formatting.counts.num_alignments);
-        let twice = if table_runs { both } else { 0 };
-        let refusal = refusal
-            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting))
-            .and_then(|()| {
-                let (hits, reads) = ((&runs[..], sources_before), (twice, sort.sorts()));
-                subjects.refuse_registered_later(hits, reads, inputs.formats())
-            });
+        let refusal = refusal.and_then(|()| {
+            let (hits, reads) = ((&runs[..], &run_ids[..]), (table_runs, sort.sorts()));
+            refuse_hits(&subjects, hits, sources_before, reads, formatting, inputs)
+        });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -3158,7 +3153,7 @@ fn hits_of_one_subject(
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
-/// own Seq-align ids `run_ids`), which `print_object` asks after `hits_of_one_subject` refused
+/// own Seq-align ids `run_ids`), which `refuse_hits` asks after `hits_of_one_subject` refused
 /// nothing. It reads the hits only where an id found a subject made for another id
 /// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
 /// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`
@@ -3174,6 +3169,26 @@ fn refuse_another_line_in_hits(
     }
     let gi_shown = formatting.html || formatting.show_gis;
     refuse_hit_of_another_line(runs, run_ids, &subjects.sources, gi_shown)
+}
+
+/// The refusals of a query's hits by the loads of their subjects: a hit of another definition line
+/// (`refuse_another_line_in_hits`), then an id whose lookup throws and a load that registers it
+/// (`Subjects::refuse_registered_later`). `runs` and `run_ids`: the source and the Seq-align id of
+/// each hit; `before`: the sources of the queries before.
+fn refuse_hits(
+    subjects: &Subjects<'_>,
+    (runs, run_ids): (&[u32], &[&ParsedSeqId]),
+    before: usize,
+    (table_runs, sorted): (bool, bool),
+    formatting: &super::formatting::Formatting,
+    inputs: &ObjectInputs<'_>,
+) -> Result<()> {
+    refuse_another_line_in_hits(subjects, runs, run_ids, formatting)?;
+    // The hits that both the description table and the alignments read.
+    let counts = &formatting.counts;
+    let both = counts.num_descriptions.min(counts.num_alignments);
+    let twice = if table_runs { both } else { 0 };
+    subjects.refuse_registered_later((runs, before), (twice, sorted), inputs.formats())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433

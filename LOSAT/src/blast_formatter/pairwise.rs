@@ -858,7 +858,7 @@ fn described_by_others(
             if (pq.align_s_idx[i] as usize) < num_alignments {
                 if let Ok(id) = align.seq_id(1) {
                     let at = pq.runs[pq.subject_of(i) as usize];
-                    finds.read(scope, id, &subjects.sources[at as usize]);
+                    finds.read_further(scope, id, subjects, at as usize);
                 }
             }
         }
@@ -1393,15 +1393,9 @@ pub(super) fn print_object(
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
             let table = !same_hit && table_runs && hit < num_descriptions;
-            let when = if sort.sorts() {
-                When::Unordered
-            } else if table {
-                When::InTurn
-            } else if hit < formatting.counts.num_alignments {
-                When::Alignments
-            } else {
-                When::Never
-            };
+            let letters = same_hit && view == PairwiseView::Pairwise && !formatting.html;
+            let aligned = hit < formatting.counts.num_alignments;
+            let when = read_when(sort.sorts(), table, aligned, letters);
             let (hit, places) = ((hit, when), (inputs, &scope));
             let source = match read_hits.index(hit, &mut subjects, places, id) {
                 Ok(source) => source,
@@ -1476,7 +1470,10 @@ pub(super) fn print_object(
             row_ids.entry(row).or_insert(query_id);
             rows.push(row);
         }
-        subjects.end_query();
+        if let Err(error) = subjects.end_query(inputs.formats(), &scope) {
+            catch_up_tables!(runs.len());
+            return Err(error);
+        }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         let sort_inputs = SortInputs {
@@ -7642,6 +7639,20 @@ fn joined_line_differs(
         total = total.max(before.2.len());
     }
     one.2.len() > total && (shows_columns || one.2.len() != score)
+}
+
+/// When the pairwise report reads the subject id of a Seq-align: in an order that LOSAT does not
+/// model (`sorts`), in the description table (`table`: the first id of one of its hits), or in the
+/// alignments (`aligned`: the id of a hit that they show), where they may show only `letters` of it
+/// (a further id of the hit at `-outfmt 0`).
+fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
+    match (sorts, table, aligned) {
+        (true, ..) => When::Unordered,
+        (_, true, _) => When::InTurn,
+        (.., true) if letters => When::Letters,
+        (.., true) => When::Alignments,
+        _ => When::Never,
+    }
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

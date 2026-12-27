@@ -3405,24 +3405,33 @@ fn an_id_that_a_loaded_subject_bioseq_matches_is_refused() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Review 17 of PR #2182, M1: the Bioseqs loaded before a read are those that the report read
-/// before it. The description table reads the first id of each hit before the alignments read a
-/// further one, whatever the archive's order (row `d75_na_0_np`); no refusal where a sort or SAM
-/// gives the order (row `d75_nb_0sh1_np`), nor for an id that the report never reads.
+/// Reviews 17 and 18 of PR #2182, M1: the Bioseqs loaded before a read are those that the report
+/// read before it, not the archive. The description table reads the first id of each of the
+/// query's hits, also of the later ones, before the alignments read a further id of any (rows
+/// `d75_na_0_np`, `d75_oa_0_np`); no refusal where a sort or SAM gives the order (row
+/// `d75_nb_0sh1_np`), nor for an id that the report never reads, nor at `-outfmt 0` for a further
+/// id whose own Bioseq and the loaded one have equal letters (row `d75_cj_0_np`): the loaded one
+/// stays its answer.
 #[test]
 fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
     let seqs = [
         seq_text(
-            "genbank { name \"LOCN\", accession \"AB000013\", version 2 }",
+            "local str \"a\", genbank { name \"LOCN\", accession \"AB000013\", version 2 }",
             "MKVL",
         ),
         seq_text("genbank { name \"LOCN\" }", "MKVA"),
+        seq_text(
+            "local str \"b\", genbank { name \"LOCO\", accession \"AB000014\", version 2 }",
+            "MKVC",
+        ),
+        seq_text("genbank { name \"LOCO\" }", "MKVC"),
     ];
     let (own, named) = ("gb|AB000013.2|LOCN", "gb||LOCN");
+    let (twin, twin_named) = ("gb|AB000014.2|LOCO", "gb||LOCO");
     with_bioseqs(&seqs, |bioseqs| {
         without_prefetch(bioseqs, false, |inputs, scope| {
-            // Whether the last of the ids of `queries`, read in turn, finds its own Bioseq (else
-            // it is refused).
+            // Whether the ids of `queries`, looked up in turn, all find a Bioseq that LOSAT shows
+            // (else the last look-up, or the last query's end, is refused).
             let last = |queries: &[&[(&str, When)]]| {
                 let mut subjects = Subjects::default();
                 let mut found = true;
@@ -3433,14 +3442,20 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
                             .index_when(inputs, scope, &seq_id(text), when)
                             .is_ok();
                     }
-                    subjects.end_query();
+                    found &= subjects.end_query(inputs.formats(), scope).is_ok();
                 }
                 found
             };
             let (table, alignments) = (When::InTurn, When::Alignments);
             assert!(!last(&[&[(named, table), (own, table)]]));
             assert!(!last(&[&[(named, table), (own, alignments)]]));
-            assert!(last(&[&[(named, alignments), (own, table)]]));
+            // The table reads the later hit's id first.
+            assert!(!last(&[&[(named, alignments), (own, table)]]));
+            assert!(last(&[&[
+                (named, table),
+                (own, alignments),
+                ("lcl|a", table)
+            ]]));
             assert!(!last(&[&[(named, alignments), (own, alignments)]]));
             assert!(last(&[&[(named, When::Never), (own, alignments)]]));
             assert!(last(&[&[(named, table), (own, When::Never)]]));
@@ -3453,6 +3468,31 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&again]));
             let again = [(own, alignments), (named, table), (own, table)];
             assert!(!last(&[&again]));
+            // Only letters are shown: refused where they differ, and for a later read of the id
+            // that shows more, also when its own Bioseq is loaded by then.
+            let letters = When::Letters;
+            assert!(!last(&[&[(named, table), (own, letters)]]));
+            assert!(!last(&[&[(twin_named, table), (twin, alignments)]]));
+            let shown = [(twin_named, table), (twin, letters)];
+            assert!(last(&[&shown]));
+            assert!(last(&[&shown, &shown]));
+            assert!(last(&[&shown, &[("lcl|b", table), (twin, letters)]]));
+            assert!(!last(&[&shown, &[(twin, alignments)]]));
+            assert!(!last(&[&shown, &[(twin, table)]]));
+            assert!(!last(&[&shown, &[("lcl|b", table), (twin, table)]]));
+
+            // The scope's answer for the printed id of the Bioseq `b` is the loaded one.
+            let mut subjects = Subjects::default();
+            for (text, when) in shown {
+                let id = seq_id(text);
+                subjects.index_when(inputs, scope, &id, when).unwrap();
+            }
+            subjects.end_query(inputs.formats(), scope).unwrap();
+            let mut finds = DisplayFinds::of(scope, &subjects, Answers::NoneKept).unwrap();
+            finds.read(scope, &seq_id(twin_named), &subjects.sources[0]);
+            finds.read_further(scope, &seq_id(twin), &subjects, 1);
+            let described = finds.described(scope, &subjects.sources[1]).unwrap();
+            assert_eq!(described, Described::Unsure(vec![BioseqKey::Subject(3)]));
         });
     });
 }

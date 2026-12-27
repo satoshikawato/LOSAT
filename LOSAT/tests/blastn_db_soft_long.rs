@@ -19,8 +19,9 @@
 //! stage reads it in many blocks, split across the workers, and reads each block's masks once
 //! (`SeqDb::read_mask_block`); the rows are NCBI's (`dbmask_vols.<task>.6.out`).
 //!
-//! The third test searches the long sequence with masks whose first range ends past its chunk
-//! (`REACHING_MASKS`), with each chunk's bytes read on their own and with the sequence read whole
+//! The third test searches the long sequence with one mask whose start is after its end (a changed
+//! mask column, `invert_reaching_mask`), so that the first chunk's first range ends past the chunk,
+//! with each chunk's bytes read on their own and with the sequence read whole
 //! (`LOSAT_X_BNREAD=0`): the rows are the same.
 
 use std::fmt::Write as _;
@@ -61,10 +62,31 @@ const LONG: usize = 5_600_000;
 /// The stored masks of sequences: the local id and the ranges.
 type Masks = &'static [(u32, &'static [(usize, usize)])];
 
-/// Two masks of `long1` stored in descending order: the range before the first one, 0-5,199,999, is
-/// not the first chunk's last and so not clipped to it (blast_engine.c:279-307): the scan of that
-/// chunk, letters 0-4,999,999, goes on to its end.
-const REACHING_MASKS: Masks = &[(1, &[(5_200_000, 5_200_099), (4_900_000, 4_900_099)])];
+/// The one mask of `long1` that `invert_reaching_mask` turns around.
+const REACHING_MASK: Masks = &[(1, &[(4_900_000, 5_200_099)])];
+
+/// Swaps the two numbers of `REACHING_MASK` in the mask column of `db`, in both byte orders
+/// (`.nac` little-endian, `.nab` big-endian; the end is stored exclusive), as makeblastdb refuses
+/// such a mask. The scanned ranges are then 0-5,200,099 and 4,900,000 to the end: the first chunk,
+/// letters 0-4,999,999, takes both, and only its last range is clipped to it
+/// (blast_engine.c:279-307), so its scan reads on to letter 5,200,099.
+fn invert_reaching_mask(db: &str) {
+    let (from, end) = (4_900_000u32, 5_200_100u32);
+    for (extension, from, end) in [
+        ("nac", from.to_le_bytes(), end.to_le_bytes()),
+        ("nab", from.to_be_bytes(), end.to_be_bytes()),
+    ] {
+        let path = format!("{db}.{extension}");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let stored = [from, end].concat();
+        let places: Vec<usize> = (0..bytes.len().saturating_sub(7))
+            .filter(|&at| bytes[at..at + 8] == stored[..])
+            .collect();
+        assert_eq!(places.len(), 1, "the mask in {path}");
+        bytes[places[0]..places[0] + 8].copy_from_slice(&[end, from].concat());
+        std::fs::write(&path, bytes).unwrap();
+    }
+}
 
 /// The stored masks of each sequence (local ids 1 and 2), `[from, to]` inclusive, in the order
 /// makeblastdb stores them. NCBI scans the complement in that order (blast_util.c:197-218), so in
@@ -190,8 +212,9 @@ fn a_soft_range_past_its_chunk_reads_as_the_whole_sequence() {
     let dir =
         std::env::temp_dir().join(format!("losat-blastn-db-soft-past-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    write_inputs(&dir, REACHING_MASKS);
+    write_inputs(&dir, REACHING_MASK);
     let db = make_long(&dir);
+    invert_reaching_mask(&db);
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn"] {
         for threads in ["1", "4"] {

@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
 use crate::core::blast_encoding::{
-    encode_iupac_to_blastna, encode_iupac_to_blastna_into, encode_subject_ncbi2na_packed,
-    COMPRESSION_RATIO,
+    encode_iupac_to_blastna, encode_iupac_to_blastna_into, COMPRESSION_RATIO,
 };
 
 // Import from parent blastn module (super::super:: because we're in blast_engine/)
@@ -82,7 +81,8 @@ use crate::core::blast_hits::reap_by_query_coverage;
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
-    x_blastna_into_pool, x_bnstore, x_read_subject_stores, SubjectLetters,
+    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
+    SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -357,6 +357,12 @@ pub fn x_query_prep_par_print_summary() {
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_qgroup_par_print_summary() {
     x_qgroup_par::print_summary();
+}
+
+/// EXPERIMENT (LOSAT_X_DIAGLV, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_lv_print_summary() {
+    x_diag_lv::print_summary();
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG): the summary line `main` prints at exit. No NCBI
@@ -3129,14 +3135,11 @@ fn x_bn_mapped() -> bool {
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBHITPF, in the strict set: on unless it is `0`) the
 /// first extension of a hit reads the query at a place the hit's cell chose, a cache miss for a
 /// query of megabases; the loop over the offset pairs prefetches the line of the hit `X_HIT_AHEAD`
-/// places on. It changes no value.
+/// places on. It changes no value. It has no rule of its own: it acts wherever that loop runs
+/// (`two_stage_scan`'s pair loop of `search_query_batch`), so it is not recorded (`LOSAT_X_REACH`).
 fn x_mb_hit_prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = crate::utils::xswitch::on("LOSAT_X_MBHITPF");
-        crate::utils::xreach::x_reach!("LOSAT_X_MBHITPF", on);
-        on
-    })
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBHITPF"))
 }
 const X_HIT_AHEAD: usize = 16;
 
@@ -3144,7 +3147,8 @@ const X_HIT_AHEAD: usize = 16;
 /// scan of a table laid out as packed CSR tests each word once, in the head's presence bits, when
 /// those fit the second-level cache (4^11 cells or fewer); a larger head keeps the small presence
 /// vector in front. The words it keeps are the words with hits either way (the presence vector
-/// only skips words without hits). It changes no value.
+/// only skips words without hits). It changes no value. The serial scan asks it only while
+/// `LOSAT_X_BNSCANTILE` is `0` (`x_bn_scan_tile`); the strip scan of `x_pair_seed` always.
 fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPVONCE"));
@@ -3164,22 +3168,25 @@ pub(super) fn x_bn_ext_first() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNRANKONCE, in the strict set: on unless it is `0`)
-/// the scans of a contiguous table laid out as CSR take each word's run from the element of the
-/// head that the ring hands over with the word (`x_dc_csr::XRing`): a word of a packed head is
-/// ranked once, where it enters the ring, not again where it leaves. The words, their runs and
-/// every value are the same. Recorded (`LOSAT_X_REACH`) where a scan chooses the table's form.
-pub(super) fn x_bn_rank_once(csr: bool) -> bool {
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
+/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// in the head's bits with one branch per tile of words (`two_stage_scan::x_scan_tiled`): the word's
+/// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
+/// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
+/// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
+/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
+pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNRANKONCE"));
+    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
     if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNRANKONCE", csr);
+        crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
-    on && csr
+    on && packed
 }
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial
-/// fetch does (`database::traceback_listed`).
+/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
+/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
+/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -3234,7 +3241,7 @@ fn x_sort_idle_bytes() -> usize {
 
 /// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
 /// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
-/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
+/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::Census::of`,
 /// `x_qgroup_par::group_in_place`) are `u32`s. A list that reaches it is full (`x_hits_full`):
 /// it takes no more hits (`x_push_ungapped`; the merge of a partitioned stage,
 /// `x_pair_seed::part`), and its chunk ends the search with LOSAT's out-of-memory report, exit
@@ -5194,7 +5201,7 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
-    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the outfmt 6 / 7 rows
+    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the tabular rows
     /// (`algorithm::blastn::x_tab_par`); `None`: the serial writer.
     x_tab_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master
@@ -6450,7 +6457,7 @@ fn write_custom_tabular(
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
-    use super::super::tabular::{write_blastn_tabular, BlastnTabular};
+    use super::super::tabular::BlastnTabular;
     use crate::algorithm::common::tabular::TabularSubjects;
     let needs = spec.needs();
     let record_length = |s_idx: usize| {
@@ -6584,7 +6591,14 @@ fn write_custom_tabular(
         app: report.app,
         names: names.as_ref(),
     };
-    write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
+    super::super::x_tab_par::write_tabular(
+        report.x_tab_pool,
+        &tab,
+        hit_lists,
+        writer,
+        warnings,
+        probe,
+    )
 }
 
 /// `settings` are the NCBI application settings that LOSAT reproduces
@@ -7829,12 +7843,15 @@ pub(crate) fn repeat_search_hits(
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
+    // opens the database (`common::database::restrict_database`). The first repeat search takes the
+    // opening made before the threads started, its error too (`RepeatFilter::open_before_threads`).
+    let opened = filter.take_opening().unwrap_or_else(|| {
+        crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        )
+    });
     let failed = match opened {
         Ok(database) => database.check_alias_values().err(),
         Err(error) => Some(error),
@@ -8304,18 +8321,36 @@ fn search_after_formatter(
     } else {
         args.num_threads
     };
+    // The database of `-filtering_db` opens here, where the threads of the search are about to
+    // start, and the table holds the larger of its room and the room of the search's own database,
+    // whose files are never open with its own in the first query batch
+    // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
+    // without a search (no prolog, below) opens none.
+    if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
+        filter.open_before_threads(match subjects {
+            Subjects::Database(database) => Some((&database.db, mask)),
+            Subjects::Records(_) => None,
+        });
+    }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
-        Some(prolog) => run_in_pool(
-            args,
-            queries,
-            reading,
-            &query_input,
-            prolog,
-            ranges.subjects,
-            outputs,
-            output_formats,
-            pool,
-        ),
+        Some(prolog) => {
+            if let SubjectSource::Prepared(prepared) = prolog.source {
+                prepared.pack_letters(pool);
+            }
+            run_in_pool(
+                args,
+                queries,
+                reading,
+                &query_input,
+                prolog,
+                ranges.subjects,
+                outputs,
+                output_formats,
+                pool,
+            )
+        }
         // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
         None => queries.write_input_warnings(outputs.diagnostics),
     };
@@ -8403,6 +8438,77 @@ fn write_run_prolog<'s>(
 /// makes the type in BLASTN.
 fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::new(error).into()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:891-900
+/// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
+/// database search with an index: of the batch's concatenated query `query`, its contexts and
+/// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
+/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
+/// old-style index volume did not load (`index_pre_search`).
+fn batch_index_seeds<'a>(
+    args: &'a BlastnArgs,
+    subjects: SubjectSource<'a>,
+    query: &'a [u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> Option<mb_index_seeds::IndexSeeds<'a>> {
+    let (SubjectSource::Database(database), Some(index)) =
+        (subjects, args.megablast_index_loaded.as_deref())
+    else {
+        return None;
+    };
+    let hard_mask = args
+        .db_mask_resolved
+        .as_ref()
+        .filter(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+        .map(|mask| (database, mask.id));
+    Some(mb_index_seeds::IndexSeeds::new(
+        index,
+        database.oid_map(),
+        query,
+        query_contexts,
+        context_valid,
+        crate::dbindex::search::SearchOptions {
+            word_size: word_size as u64,
+            two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
+        },
+        hard_mask,
+    ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+/// NCBI's `PreSearch` of the MegaBLAST database index for a batch or a query chunk of a database
+/// search, which `context_statistics::context_statistics` places: with an old-style
+/// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
+/// (`batch_index_seeds`) read and search the volumes before it, then the run ends
+/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+fn index_pre_search(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    query: &[u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> anyhow::Result<()> {
+    if args
+        .megablast_index_loaded
+        .as_deref()
+        .is_none_or(|index| index.load_failure.is_none())
+    {
+        return Ok(());
+    }
+    batch_index_seeds(
+        args,
+        subjects,
+        query,
+        query_contexts,
+        context_valid,
+        word_size,
+    )
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -8609,14 +8715,15 @@ struct PreparedSubjects<'a> {
     /// none); the preliminary stage reads their packed bytes.
     stores: Option<&'a [PackedNucleotide]>,
     metadata: SubjectMetadata,
-    /// The packed letters of each record; empty when `stores` holds them.
-    packed: Vec<Vec<u8>>,
+    /// The packed letters of each record, made at the start of the search
+    /// (`pack_letters`); empty when `stores` holds them.
+    packed: std::sync::OnceLock<PackedRecords>,
 }
 
 impl<'a> PreparedSubjects<'a> {
-    /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
-    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
-    /// each record. `None` for a set without records, whose run writes no more.
+    /// The subject set `subject_set` prepared once for the run's query batches: its metadata,
+    /// which the prolog shows (`write_run_prolog`). `pack_letters` packs its letters for the
+    /// search. `None` for a set without records, whose run writes no more.
     fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
         let subject_records = subject_set.records();
         let metadata =
@@ -8624,25 +8731,34 @@ impl<'a> PreparedSubjects<'a> {
         if metadata.db_num_seqs == 0 {
             return None;
         }
-        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
-        // (utils/xtiming.rs). No NCBI counterpart.
-        let t_encode = crate::utils::xtiming::clock();
-        // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
-        let packed = if subject_set.stores().is_some() {
-            Vec::new()
-        } else {
-            subject_records
-                .iter()
-                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                .collect()
-        };
-        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
         Some(PreparedSubjects {
             records: subject_records,
             stores: subject_set.stores(),
-            packed,
+            packed: std::sync::OnceLock::new(),
             metadata,
         })
+    }
+
+    /// Packs the letters of each record, unless they are stored packed, on the threads of the
+    /// run's search pool `pool` (EXPERIMENT, LOSAT_X_BNPACKPAR; `x_pack_records`): once for the
+    /// run, before its first query batch (`search_after_formatter`).
+    fn pack_letters(&self, pool: &crate::utils::threading::SearchPool<'_>) {
+        // Diagnostic (LOSAT_TIMING): the subjects' packing for the common line
+        // (utils/xtiming.rs). No NCBI counterpart.
+        let t_encode = crate::utils::xtiming::clock();
+        self.packed.get_or_init(|| match self.stores {
+            // The packed subjects hold the packed letters (LOSAT_X_BNSTORE).
+            Some(_) => PackedRecords::default(),
+            None => x_pack_records(self.records, pool),
+        });
+        crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
+    }
+
+    /// The packed letters that `pack_letters` made.
+    fn packed(&self) -> &PackedRecords {
+        self.packed
+            .get()
+            .expect("pack_letters ran before the batches")
     }
 
     /// The records and their letters.
@@ -8654,7 +8770,7 @@ impl<'a> PreparedSubjects<'a> {
     fn subject(&self, index: usize) -> BlastnSubjectRef<'_> {
         match self.stores {
             Some(stores) => BlastnSubjectRef::packed_record(&stores[index]),
-            None => BlastnSubjectRef::record(&self.records[index], &self.packed[index]),
+            None => BlastnSubjectRef::record(&self.records[index], self.packed().get(index)),
         }
     }
 }
@@ -10424,7 +10540,7 @@ fn run_in_pool(
     let parsed_shown = if args.hits_only {
         crate::algorithm::common::database::ParsedShown::default()
     } else {
-        database::parsed_shown(&output_formats)
+        database::parsed_shown(&output_formats, args.formatting.report_sort())
     };
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
@@ -11424,10 +11540,12 @@ fn run_in_pool(
                 // the texts of the reads of the loads that it did not make (review 1 of line DBID
                 // pf7, H1).
                 let format = database::prefetch_format(&output_formats);
+                // The batch's queries are the run's from `start` (its finds,
+                // `PrefetchQueries::finding` below).
                 let read = database::batches_prefetch(
                     format,
                     (&batch_hit_lists, Some(&titles)),
-                    0,
+                    (0, query_bioseqs.numbered_from(start)),
                     &[],
                     !args.ungapped,
                 )
@@ -12421,7 +12539,7 @@ fn write_reports_untimed(
             database::batches_prefetch(
                 format,
                 (&hit_lists, None),
-                written.queries,
+                (written.queries, Default::default()),
                 results.batches,
                 !args.ungapped,
             )
@@ -13318,7 +13436,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let subject_packed_cache_ref = subjects
         .prepared()
         .filter(|prepared| prepared.stores.is_none())
-        .map(|prepared| prepared.packed.as_slice());
+        .map(PreparedSubjects::packed);
 
     // Prepare sequence data (including DUST masking)
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1405
@@ -13518,8 +13636,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
         BatchStage::ChunkPrelim { .. } => false,
     };
-    // The Karlin-Altschul blocks of the batch's contexts, the checks of the set-up and the
-    // effective search spaces (`context_statistics::context_statistics`).
+    // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
+    // checks of the set-up and the effective search spaces
+    // (`context_statistics::context_statistics`).
     let context_statistics::ContextStatistics {
         context_karlin,
         round_down_evalue_score,
@@ -13534,6 +13653,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             scoring_spec,
             query_contexts: &query_contexts,
             query_lengths: &query_lengths,
+            query: encoded_query_concat_blastna,
+            word_size: config.effective_word_size,
             batching,
             first_batch,
             stage,
@@ -13897,24 +14018,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
     // index volumes that the preliminary stage reaches searched here, one after another on the
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
-    // chunk searched its own above).
-    let index_seeds = match (subjects, args.megablast_index_loaded.as_deref()) {
-        (SubjectSource::Database(database), Some(index)) if index_search => {
-            Some(mb_index_seeds::IndexSeeds::new(
-                index,
-                database.oid_map(),
-                encoded_query_concat_blastna,
-                &query_contexts,
-                &context_valid,
-                crate::dbindex::search::SearchOptions {
-                    word_size: effective_word_size as u64,
-                    two_hits: crate::algorithm::blastn::coordination::determine_window_size(args)
-                        as u64,
-                },
-                db_hard_mask.map(|algo_id| (database, algo_id)),
-            ))
-        }
-        _ => None,
+    // chunk searched its own above). An old-style index volume that does not load ended the run
+    // at the batch's `PreSearch` (`index_pre_search`).
+    let index_seeds = if index_search {
+        batch_index_seeds(
+            args,
+            subjects,
+            encoded_query_concat_blastna,
+            &query_contexts,
+            &context_valid,
+            effective_word_size,
+        )
+    } else {
+        None
     };
     if let Some(index) = &index_seeds {
         index.search_volumes(parallel_pool);
@@ -14026,7 +14142,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         query_concat_length,
         search_karlin_ref,
         round_down_evalue_score,
-        queries: queries_ref,
         query_contexts: query_contexts_ref,
         query_eff_searchsp: trace_eff_searchsp,
         cutoff_scores: &trace_cutoffs.0,

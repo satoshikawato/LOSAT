@@ -255,6 +255,50 @@ fn error_lines_are_ncbis_error_texts_only() {
     assert!(error_lines(&native("Error: something\n"), false).is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:167-229
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
+// Line RL4 item mbidx-later-volume-unopenable: the error archive follows every report of
+// `CATCH_ALL` whose prefix LOSAT rewords (`wording::ERROR_PREFIXES`), a MegaBLAST index's
+// (`ncbi/old_v2_version_archive.out` of tests/blastn_mb_index) among them, and a failed
+// allocation's (row `db.ber.tbn.len88_huge.11` of tests/db_search_manifest).
+#[test]
+fn every_reworded_error_prefix_has_an_error_archive() {
+    let lines = |error: crate::cli::NativeError| error_lines(&error.into(), false);
+    for (_, prefix) in crate::wording::ERROR_PREFIXES {
+        let error = crate::cli::NativeError {
+            exit: 2,
+            message: format!("{prefix} a text\n").into(),
+        };
+        assert_eq!(
+            lines(error),
+            Some(vec![(ERROR, format!("{prefix} a text").into_bytes())])
+        );
+    }
+    let index = crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite {
+            file: "src/algo/blast/api/blast_dbindex.cpp",
+            line: 1054,
+            kind: "CIndexedDbException::eIndexInitError",
+            function: Some("BLAST::ncbi::blast::CIndexedDb_Old::PreSearch"),
+        },
+        b"CIndexedDb: could not load index/i/oidx.01.idx: wrong index version".to_vec(),
+    );
+    assert_eq!(
+        lines(crate::cli::NativeError::exception(&index)),
+        Some(vec![(
+            ERROR,
+            b"LOSAT indexed database error: Database index: could not load index/i/oidx.01.idx: \
+              wrong index version"
+                .to_vec()
+        )])
+    );
+    assert_eq!(
+        lines(crate::cli::NativeError::out_of_memory()),
+        Some(vec![(ERROR, b"BLAST ran out of memory".to_vec())])
+    );
+}
+
 // No NCBI counterpart: EXPERIMENT (LOSAT_X_ARCHDUST). The BLAST archive reads a query's masks as
 // the search made them (`coordination::query_masks`: DUST's, joined with `-lcase_masking`'s lower
 // case and `-filtering_db`'s repeat hits) in place of its DUST masks made again. The tests below

@@ -2,6 +2,7 @@ use super::constants::MAX_DIRECT_LOOKUP_WORD_SIZE;
 use super::disc_lookup::{
     compute_discontiguous_index, get_disc_template_type, DiscTemplateType, DiscWordType,
 };
+use super::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::core::blast_encoding::{
     encode_iupac_to_blastna, encode_subject_ncbi2na_packed, COMPRESSION_RATIO,
@@ -251,7 +252,7 @@ fn packed_kmer_at(packed: &[u8], start: usize, k: usize) -> u64 {
 /// Compute database word counts for lookup filtering (limit_lookup).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1122-1177
-pub fn build_db_word_counts<R: InputRecord>(
+pub(crate) fn build_db_word_counts<R: InputRecord>(
     queries_blastna: &[&[u8]],
     query_masks: &[Vec<MaskedInterval>],
     subjects: &[R],
@@ -259,7 +260,7 @@ pub fn build_db_word_counts<R: InputRecord>(
     full_word_size: usize,
     max_word_count: u8,
     approx_table_entries: usize,
-    subjects_packed: Option<&[Vec<u8>]>,
+    subjects_packed: Option<&PackedRecords>,
 ) -> Vec<u8> {
     if lut_word_length == 0 {
         return Vec::new();
@@ -305,10 +306,8 @@ pub fn build_db_word_counts<R: InputRecord>(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
         if let Some(packed_cache) = subjects_packed {
-            if let Some(packed) = packed_cache.get(subject_idx) {
-                scan_subject(seq.len(), packed.as_slice());
-                continue;
-            }
+            scan_subject(seq.len(), packed_cache.get(subject_idx));
+            continue;
         }
 
         let packed = encode_subject_ncbi2na_packed(seq);
@@ -1644,11 +1643,12 @@ fn build_mb_lookup(
         (None, x_keep)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
-    // Dispatch point of LOSAT_X_MBLUTKEEP: the batch loop's kept table when it has at least
-    // `table_size` cells, with every cell 0 (`x_resident`: its pages are mapped; the table is its
-    // first `table_size` cells, `hashtable[..table_size]` below), otherwise a fresh zeroed table
-    // as before (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
-    // words (`hashtable[..x_table_words]`).
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, with every cell 0 (`x_resident`:
+    // its pages are mapped; the table is its first `table_size` cells, `hashtable[..table_size]`
+    // below); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
+    // the kept one has fewer cells (freed first: the keep's growth) or without a keep
+    // (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
+    // (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, x_dirty) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, 0),

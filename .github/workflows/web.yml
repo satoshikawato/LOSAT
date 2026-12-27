@@ -132,7 +132,7 @@ jobs:
           # test would outgrow; a change there runs this one job, not the whole set.
           adapter_inputs='^LOSAT/tests/.*$'
           # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
-          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/(web|dev-head)\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -333,6 +333,18 @@ jobs:
           x_seed_fused::tests x_seed_diag::tests x_seed_fused_clut::tests
           tblastx::x_scan_byte::tests tblastx::x_scan_bf::tests
           x_pair_seed::latest::tests
+      # The one block buffer that a BLASTP search with `-db` keeps in a build without threads
+      # (LOSAT_X_BPDBKEEP, #2397): the default takes it, and it stops at a damaged length where a
+      # new buffer per block stops. The native `cargo test` runs only the build with threads. Same
+      # build as the step above.
+      - name: BLASTP block buffer tests on wasm32-wasip1
+        working-directory: LOSAT
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ${{ github.workspace }}/web/tools/wasi-test-runner.mjs
+        run: >-
+          cargo test --locked --lib --target wasm32-wasip1 --no-default-features --
+          a_search_of_blocks_takes_the_kept_path_by_default
+          the_kept_buffer_stops_at_a_negative_length_as_a_new_one
       # The WASI command line leaves ABI v1 out (feature `no-web-abi-v1`, line RG item K4i-3d), so it
       # compiles fewer items than the builds above: an item that only v1 had and that other code now
       # needs, or one that v1 alone used and that is left unused, fails here before a release build.
@@ -422,7 +434,7 @@ jobs:
   # The engine for Cloudflare Workers Builds, which builds https://losat.app and has no time to compile
   # it (web/deploy/README.md on the branch dev): one archive in the release `web-engine` for each version
   # of the engine's source files. Never in a pull_request run: this job alone may write to the repository.
-  # A branch that goes into main with an engine that dev never had gets its archive from a run by hand
+  # A branch that goes into main with an engine that has no archive yet gets it from a run by hand
   # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
   # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
   # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of
@@ -549,10 +561,11 @@ jobs:
           path: ${{ runner.temp }}/npm-package/
           retention-days: 7
       # One process per reactor, at once (`--engines`): the serial reactor runs each search with 1
-      # thread, the threaded one with 1, 2 and 4, and each process runs the CLI for its own
-      # comparisons. In one process, one reactor after the other, the step took 11.6 min (p50 of
-      # 69 runs, 2026-11-12/13; serial 43 %, threaded 57 %) and was the longest path of the
-      # workflow in 46 of them. The first process to fail ends the step and stops the other.
+      # thread, the threaded one with 1, 2 and 4, from the last search to the first, and each
+      # reads the CLI's outputs of a search that the other has already run (`--native-outputs`).
+      # In one process, one reactor after the other, the step took 11.6 min (p50 of 69 runs,
+      # 2026-11-12/13; serial 43 %, threaded 57 %) and was the longest path of the workflow in 46
+      # of them. The first process to fail ends the step and stops the other.
       # The package carries each module compressed with gzip (build/reactors.ts, engineFile); the
       # modules that V-ABI runs are those files decompressed.
       - name: V-ABI (quick suite) on the package's reactors
@@ -566,7 +579,8 @@ jobs:
             node web/adapter/tests/v_abi.js --native "$RUNNER_TEMP/native/losat" \
               --serial "$RUNNER_TEMP/package-reactors/losat-web-serial.wasm" \
               --threads "$RUNNER_TEMP/package-reactors/losat-web-threads.wasm" \
-              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" &
+              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" \
+              --native-outputs "$RUNNER_TEMP/v-abi-native" &
           done
           wait -n || { kill $(jobs -p) 2>/dev/null; exit 1; }
           wait -n

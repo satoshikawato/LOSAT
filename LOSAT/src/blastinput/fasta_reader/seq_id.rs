@@ -77,8 +77,8 @@ const RAW_DBTAGS: [&[u8]; 25] = [
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/accguide2.inc:36-49
 // The formats (`<letters>+<digits>`) of the 1458 prefix rules of `kBuiltInGuide`
-// (lines 36-25779; for example 1+5 from line 319, 2+6 from 348, 3+6 from 277, 4+5 from
-// 290); `SAccGuide::Find` returns `eAcc_unknown` for any other format
+// (lines 36-25779; for example 1+5 from line 319, 2+6 from :348, 3+6 from :277, 4+5 from
+// :290); `SAccGuide::Find` returns `eAcc_unknown` for any other format
 // (Seq_id.cpp:1374-1378). Every rule's prefix is made of `A`-`Z`, `_` and the wildcard
 // `?`.
 const GUIDE_FORMATS: [(usize, usize); 26] = [

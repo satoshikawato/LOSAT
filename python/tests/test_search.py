@@ -170,6 +170,10 @@ def test_an_error_survives_pickle():
     assert type(copy) is ArgumentError
     assert isinstance(copy, pylosat.LosatError)
     assert str(copy) == str(caught.value)
+    # A refusal before the call ran: nothing written.
+    for error in (caught.value, copy):
+        assert (error.diagnostics_bytes, error.output_bytes, error.reports) == (b"", b"", [])
+        assert error.message_bytes == caught.value.message_bytes
 
 
 def test_a_search_is_a_value():

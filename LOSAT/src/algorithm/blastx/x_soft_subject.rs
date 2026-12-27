@@ -195,7 +195,7 @@ pub(super) fn x_set_subject_row_masks(
             0,
             LocRow::of_ends(
                 &letters,
-                |column: usize| letters[column] != b'-' || stored.contains(column as u32),
+                crate::report::query_anchored::shown_residue(&letters, stored),
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             ),

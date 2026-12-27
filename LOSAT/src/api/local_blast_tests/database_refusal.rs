@@ -768,6 +768,14 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
                 assert!(report.contains(">AAQ00009.1 weak"), "{report}");
                 for other in [("6", other_molecule), ("0", false)] {
                     for formats in [[other, ("5", xml)], [("5", xml), other]] {
+                        if formats.iter().all(|&(_, refuses)| refuses) {
+                            // The call ends with the refusal, as each format's command line.
+                            for (outfmt, _) in formats {
+                                assert!(search_refusing(argv, &[(outfmt, false)]).0.is_err());
+                            }
+                            assert!(search_refusing(argv, &formats).0.is_err());
+                            continue;
+                        }
                         assert_formats_as_alone(argv, &formats);
                     }
                 }

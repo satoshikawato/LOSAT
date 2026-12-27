@@ -5451,9 +5451,9 @@ fn the_loaders_ids_answer_and_drop_as_a_count_of_every_handle_does() {
         let kind = next(10_000);
         let before = ids.places.len();
         match kind {
-            0..=6_999 => ids.maybe_use(handle, registrant),
-            7_000..=9_979 => ids.use_now(handle, registrant),
-            9_980..=9_994 => {
+            0..=4_999 => ids.maybe_use(handle, registrant),
+            5_000..=9_995 => ids.use_now(handle, registrant),
+            9_996..=9_997 => {
                 let uses: Vec<(HandleKey, Registrant)> = (0..1 + next(1_500))
                     .map(|_| {
                         (
@@ -5471,7 +5471,7 @@ fn the_loaders_ids_answer_and_drop_as_a_count_of_every_handle_does() {
         // A drop leaves no handle that is gone; where there was none, too few are.
         let fell = ids.places.len() < before;
         dropped += usize::from(fell);
-        unforced += usize::from(fell && kind < 9_980);
+        unforced += usize::from(fell && kind < 9_996);
         let (held, gone) = (ids.places.len(), ids.gone as usize);
         assert!(!fell || gone == 0, "step {step}");
         assert!(
@@ -5479,14 +5479,14 @@ fn the_loaders_ids_answer_and_drop_as_a_count_of_every_handle_does() {
             "step {step}: {held} {gone}"
         );
         assert!(
-            !fell || kind >= 9_980 || before >= 2 * LOADER_IDS,
+            !fell || kind >= 9_996 || before >= 2 * LOADER_IDS,
             "step {step}"
         );
         if step % 100 == 99 || fell {
             check_loader_ids_by_count(&ids, &format!("step {step}"));
         }
     }
-    assert!(dropped > 10 && unforced > 0, "{dropped} {unforced}");
+    assert!(dropped > 10 && unforced > 5, "{dropped} {unforced}");
 }
 
 // The same, by hand: 1,200 handles used in turn, then 900 new ones maybe used (`lo` 0): 200 are

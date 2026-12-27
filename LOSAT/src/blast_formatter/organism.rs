@@ -392,9 +392,9 @@ pub(super) fn print_object(
     // that their organism reports show. The rows read no Bioseq's own taxid (a taxid comes from a
     // Blast-def-line alone, taxFormat.cpp:959-964).
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
-    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
-    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`), looked
-    // for once.
+    // The taxonomy names: the run's one handle (`TaxdbRun`), over the files of its database, or for
+    // `-subject` sequences over the `taxdb.bti` on the search path (`SubjectTaxdb`), which the
+    // report's lookups open.
     let spec = TabularSpec {
         kind: TabularKind::TaxReport,
         fields: Vec::new(),

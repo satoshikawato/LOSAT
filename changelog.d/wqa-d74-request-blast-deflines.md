@@ -43,6 +43,6 @@
   no GI where NCBI BLAST+ converts it to one: in the description table, a heading, the sort of `-sorthits` and
   `-sorthsps`, and the tabular, XML and JSON formats, where LOSAT wrote the hit. The organism report leaves out the lines
   from such a string on, as NCBI BLAST+ does.
-- `blast_formatter -outfmt 18` of an archive of several results without a database writes NCBI's text about a taxonomy
-  database that does not open once, at the first lookup, as NCBI BLAST+ 2.17.0 does, where LOSAT wrote it for each
-  result.
+- `blast_formatter -outfmt 18` of an archive of several searches without a database writes NCBI's text about a taxonomy
+  database that it cannot use (a wrong magic number, or another number of taxids than its file holds) once, at the first
+  lookup, as NCBI BLAST+ 2.17.0 does, where LOSAT wrote it for each search.

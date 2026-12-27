@@ -269,7 +269,7 @@ d74_n2_0nd	-archive in/d74_n2.asn -outfmt 0 -num_descriptions 0
 d74_ca_0s3na	-archive in/d74_ca.asn -outfmt 0 -sorthsps 3 -num_alignments 0
 d74_cb_0s3na	-archive in/d74_cb.asn -outfmt 0 -sorthsps 3 -num_alignments 0
 d74_j2q_0	-archive in/d74_j2q.asn -outfmt 0
-# Rows d74_d1x2_bm_18 to d74_d1t5b_bm_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical, under unshare -rn), archives of two objects with a taxonomy database that does not open (../seqdb/taxdb/bad_magic): NCBI's one CTaxDBFileInfo of the process (seqdbtax.cpp:217-220) writes the text of opening once, at the first lookup of either object. in/d74_d1x2.asn: in/d74_d1.asn twice; in/d74_d1t5b.asn: in/d74_d1.asn, then in/t5b_vn.asn (a -db object).
+# Rows d74_d1x2_bm_18 to d74_d1t5b_bm_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical, under unshare -rn), archives of two objects with a taxonomy database of a wrong magic number (../seqdb/taxdb/bad_magic): NCBI's one CTaxDBFileInfo of the process (seqdbtax.cpp:217-220) writes the text of opening once, at the first lookup of either object. in/d74_d1x2.asn: in/d74_d1.asn twice; in/d74_d1t5b.asn: in/d74_d1.asn, then in/t5b_vn.asn (a -db object).
 d74_d1x2_bm_18	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt 18
 d74_d1x2_bm_15	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt 15
 d74_d1x2_bm_6n	BLASTDB=../seqdb/taxdb/bad_magic -archive in/d74_d1x2.asn -outfmt '6 qseqid staxid ssciname sscinames'

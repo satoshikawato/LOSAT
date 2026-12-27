@@ -2166,16 +2166,16 @@ impl SubjectFinds {
     /// earlier query holds its own key by another handle (`QueryScopes::later_own_handle`;
     /// `gb|X.1|KCNA`, then `gb|X.1|` in a later batch, for the record `gb|X.1|`): NCBI reads that
     /// query as the earlier one where a batch before looked the record's id up, else as itself
-    /// (`KeptFind`). BLASTN and TBLASTX, whose loops know by then what the batches before reported, follow
-    /// the first (`QueryScopes::record_kept`: the record then stays found as that query) and the second
-    /// unless a report then shows the record, or one before showed it as itself (`unfollowed`),
-    /// after which NCBI reads the later query as the record. blastp and one-round psiblast search
-    /// the run once to learn which finds its first batch's reports tell
+    /// (`KeptFind`). BLASTN and TBLASTX, whose loops know by then what the batches before
+    /// reported, follow the first (`QueryScopes::record_kept`: the record then stays found as that
+    /// query) and the second unless a report then shows the record, or one before showed it as
+    /// itself (`unfollowed`), after which NCBI reads the later query as the record. blastp and
+    /// one-round psiblast search the run once to learn which finds its first batch's reports tell
     /// (`blastp::blast_engine::kept_finds::told_record_finds`), read it by those, and follow the
-    /// second as BLASTN does. tblastn follows the second alone, as do psiblast's and deltablast's rounds in
-    /// outfmt 8, 9 and 12, where only their PSSMs look records up; BLASTX neither. Every
-    /// program refuses a record one of whose ids BLASTN's DUST may have bound to a query past the first
-    /// batch before a later one has it (`QueryScopes::dust_may_bind`). That refusal
+    /// second as BLASTN does. tblastn follows the second alone, as do psiblast's and deltablast's
+    /// rounds in outfmt 8, 9 and 12, where only their PSSMs look records up; BLASTX neither. Every
+    /// program refuses a record one of whose ids BLASTN's DUST may have bound to a query past the
+    /// first batch before a later one has it (`QueryScopes::dust_may_bind`). That refusal
     /// is the earlier query's, whose batch's report may show the record as it. A call that holds
     /// none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`) does not see the
     /// queries of the calls before it either: there a record that the scope finds as another
@@ -4915,8 +4915,9 @@ impl QueryScopes {
     /// that the scope finds by either id of the record, and one line for the queries that a
     /// repeated id joins though their other ids differ, where one of them has an id of the record
     /// (a query that is not at hand has none). A record that a report before showed as a query
-    /// (`record_kept`), or whose Seq-align id is a query's GI, is that query in every line, whose Bioseq NCBI looks up again by its best
-    /// text id, as it does each query of the batch: followed where each of these finds itself.
+    /// (`record_kept`), or whose Seq-align id is a query's GI, is that query in every line, whose
+    /// Bioseq NCBI looks up again by its accession, as it does each query of the batch: followed
+    /// where each of these finds itself.
     fn sam_unsure<'r>(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,

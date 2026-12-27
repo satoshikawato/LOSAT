@@ -559,20 +559,40 @@ fn only_name_match<'a>(
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103 and 1564-1572
-/// `CSeq_id_Handle::IsBetter`: whether NCBI's scope takes the handle of the id `better` over that
-/// of `other` among the handles that an id finds weakly (`CDataSource_ScopeInfo::x_GetSeqMatch`
-/// skips a handle that the one it holds is better than): both in one tree
-/// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
-/// a version where `other` has none or a lower one. Ids of no text tree have no version.
-pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-    use super::mask_handle::handle_tree;
-    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
-        return false;
-    };
-    handle_tree(better) == handle_tree(other)
-        && text
-            .version
-            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+/// What the scope's walk of the handles that an id matches weakly compares of one
+/// ([`weak_match_choice`]): its place in `CSeq_id_Handle::operator<`
+/// (`mask_handle::mask_handle_order` of the packed value), and, for a text Seq-id, its handle tree
+/// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one) and its version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WalkedHandle {
+    pub(crate) order: u64,
+    pub(crate) tree: Option<u8>,
+    pub(crate) version: Option<i32>,
+}
+
+impl WalkedHandle {
+    /// The handle of the id `id`.
+    fn of(id: &ParsedSeqId) -> Self {
+        use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
+        let text = id.textseq();
+        WalkedHandle {
+            order: mask_handle_order(mask_handle_packed(id)),
+            tree: text.map(|_| handle_tree(id)),
+            version: text.and_then(|text| text.version),
+        }
+    }
+
+    /// `CSeq_id_Handle::IsBetter`: whether NCBI's scope takes this handle over `other` among the
+    /// handles that an id finds weakly (`CDataSource_ScopeInfo::x_GetSeqMatch` skips a handle that
+    /// the one it holds is better than): both in one text tree, and this one with a version where
+    /// `other` has none or a lower one. Ids of no text tree have no version.
+    fn better(self, other: Self) -> bool {
+        self.tree.is_some()
+            && self.tree == other.tree
+            && self
+                .version
+                .is_some_and(|version| other.version.is_none_or(|other| version > other))
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -583,7 +603,7 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 /// distinct handles that the id matches weakly and a Bioseq of the data source holds, each with
 /// its holder (`x_FindBestTSE` of that handle). The scope walks the handles in their order
 /// (`GetMatchingHandles`, a set by `CSeq_id_Handle::operator<`) and takes each one that the one it
-/// took before is not better than ([`better_handle`]), so a handle better than every other wins in
+/// took before is not better than ([`WalkedHandle::better`]), so a handle better than every other wins in
 /// any order. That order is `mask_handle_order` of the packed values, then the memory address,
 /// which no pure function knows: the handles of one packed value (every unpacked one) are walked
 /// in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
@@ -605,7 +625,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
 ) -> Option<T> {
-    let mut holders = weak_match_ends_at(held, sure)
+    let mut holders = weak_match_ends_at(&walked(held), sure)
         .into_iter()
         .map(|at| at.map(|at| held[at].1));
     let first = holders.next()??;
@@ -618,7 +638,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
 /// tie rather than one holder.
 pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Vec<Option<T>> {
     let mut ends = Vec::new();
-    for at in weak_match_ends_at(held, |_| true) {
+    for at in weak_match_ends_at(&walked(held), |_| true) {
         let holder = at.map(|at| held[at].1);
         if !ends.contains(&holder) {
             ends.push(holder);
@@ -627,20 +647,25 @@ pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -
     ends
 }
 
+/// The handles of the ids of `held` ([`WalkedHandle`]).
+fn walked<T>(held: &[(&ParsedSeqId, T)]) -> Vec<WalkedHandle> {
+    held.iter().map(|(id, _)| WalkedHandle::of(id)).collect()
+}
+
 /// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
-/// end, `None` first where it may take none.
-fn weak_match_ends_at<T>(
-    held: &[(&ParsedSeqId, T)],
+/// end, `None` first where it may take none. A reader that keeps no Seq-ids asks it (a search's
+/// or `blast_formatter`'s scope of loads, `report::db_subject::ScopeWalk`).
+pub(crate) fn weak_match_ends_at(
+    held: &[WalkedHandle],
     sure: impl Fn(usize) -> bool,
 ) -> Vec<Option<usize>> {
-    use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
-    let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
-    // `better_handle` holds only within one text tree.
-    let tree = |at: usize| held[at].0.textseq().map(|_| handle_tree(held[at].0));
+    let better = |a: usize, b: usize| held[a].better(held[b]);
+    // `better` holds only within one text tree.
+    let tree = |at: usize| held[at].tree;
     let mut order: Vec<(u64, usize)> = held
         .iter()
         .enumerate()
-        .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
+        .map(|(at, handle)| (handle.order, at))
         .collect();
     order.sort_unstable();
     // The handles that the walk may have taken after the groups so far (`None`: none yet). A
@@ -1295,7 +1320,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: for a text id
 /// `weak_match_holds`, for a local or general tag its other form, `other_form`) the one that
 /// NCBI's walk of its set of handles takes, with its first added Bioseq ([`weak_match_choice`],
-/// the one owner of that choice: a handle better than every other ([`better_handle`]), else the
+/// the one owner of that choice: a handle better than every other ([`WalkedHandle::better`]), else the
 /// last of a set ordered by packed value, `gb|X.1|NAME` after `gb|X.1|` and `tpg|X.2|`).
 /// `Several` where the walk ends at two Bioseqs, as where the order of two handles follows the
 /// addresses of their records (two unpacked handles of one version or of two trees). Made once

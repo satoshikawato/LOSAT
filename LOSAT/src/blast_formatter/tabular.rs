@@ -6005,8 +6005,8 @@ impl<'p> PrePass<'p, '_, '_> {
     /// lookup in the database throws, at the row of `align` and the query `query`: one that a
     /// block, a row before it (`before`: the plans of the blocks before, and this block's so far)
     /// or this row's own query before its subject loaded. `None` for a row that reads its subject's
-    /// length first (`slen` without the subject block): NCBI's `GetSequenceLength` asks the ids that
-    /// the scope resolved before, then the database, not the loader's map. Refused as
+    /// length first (`slen` without the subject block): NCBI's `GetSequenceLength` asks the ids
+    /// that the scope resolved before, then the database, not the loader's map. Refused as
     /// `RowLoads::holder` says.
     #[cold]
     fn registered_before<'a>(

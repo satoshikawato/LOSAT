@@ -1274,6 +1274,49 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
     },
+    // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`),
+    // `-sorthits`' (`pigl_unr_*`, `pigl_axs_*`); and with more descriptions than alignments
+    // (`pigl_axl_*`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_ac_0_17",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid choice selection",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_sam_late_0_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_unr_0_sh3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axs_0_sh1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_axl_0_d3a2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
     // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).

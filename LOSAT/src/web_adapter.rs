@@ -916,8 +916,8 @@ pub fn blastn_report_counts(
 }
 
 // The databases of a run, which its searches (one per format group, and each run alone of a format
-// or an archive) share: the first search opens the database of `-db`, and each later one reads it, as the searches of a
-// library call do. A run makes one (`Default`), of the one argv whose database it holds.
+// or an archive) share: the first search opens the database of `-db`, and each later one reads it,
+// as a library call's searches do. A run makes one (`Default`), of the argv whose database it holds.
 pub use crate::api::held::HeldDatabases as RunDatabases;
 
 /// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the

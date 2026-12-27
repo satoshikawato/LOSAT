@@ -10,7 +10,7 @@
 //! (`ReportOutputs::search_spans_apart`) and each query batch of `api::run_batches`. A run of
 //! LOSAT Web shares them in the same way over the searches of its format groups and its formats'
 //! runs alone (`web_adapter::RunDatabases`). A search that is refused right after its opening,
-//! before it starts, gives no database back, and the next search opens it again. NCBI's application
+//! before it starts, can give no database back; the next search then opens it again. NCBI's application
 //! opens one `CSeqDB` and one `CLocalDbAdapter` per run, which each query batch reads. The database
 //! of `-filtering_db` is not among them: each repeat search opens it and closes it again, as
 //! NCBI's (`blastn::blast_engine::repeat_search_hits`).

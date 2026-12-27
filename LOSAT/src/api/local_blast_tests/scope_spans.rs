@@ -535,8 +535,8 @@ fn a_tblastx_call_opens_its_database_once() {
 // the call of `diverge.rs`'s K12, whose search fails for the run after its opening
 // (`PRE_FETCH_SEQS_LIMIT`, `check_prefetch_environment`), so that each of its four formats takes
 // its run alone, opens the database once for its five searches. That test compares what each
-// format writes with its command line alone. (K10's call opens it again: a search refused right
-// after its opening, before it starts, gives no database back.)
+// format writes with its command line alone. (K10's call opens it again: BLASTN's search, refused
+// right after its opening, gives no database back.)
 #[test]
 fn the_runs_alone_of_a_calls_formats_read_its_one_opening() {
     let test = "the_runs_alone_of_a_calls_formats_read_its_one_opening";

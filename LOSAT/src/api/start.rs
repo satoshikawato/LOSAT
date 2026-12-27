@@ -174,10 +174,10 @@ pub(crate) struct CallStart {
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
     /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
     /// search of a `-db` and read by its later ones (`run`'s groups and reruns, its formats' runs
-    /// alone, the batches of `run_batches`), as the command line's run opens its database once for all its batches.
-    /// `AssertUnwindSafe`: a search takes its database out of its slot and gives it back after it
-    /// (`common::held_database::HeldDatabase::open`, `give_back`), so a search that panics drops the database it
-    /// read and the slot holds only a database that no search was reading.
+    /// alone, the batches of `run_batches`), as the command line's run opens its database once for
+    /// all its batches. `AssertUnwindSafe`: a search takes its database out of its slot and gives it
+    /// back after it (`common::held_database::HeldDatabase::open`, `give_back`), so a search that
+    /// panics drops the database it read and the slot holds only one that no search was reading.
     databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does

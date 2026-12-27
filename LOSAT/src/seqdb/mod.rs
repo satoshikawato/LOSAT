@@ -1857,11 +1857,12 @@ pub struct SeqDb {
     /// negative.
     mt_stop_at_negative: bool,
     /// Whether a reader read the title of a reported sequence that holds a byte outside
-    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's caches of
-    /// header records and of released blobs modelled (`title_caches`).
+    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's cache of
+    /// header records modelled, and those of its cache of released blobs asked (`title_caches`).
     replaced_titles: AtomicBool,
-    /// The models of those caches ([`TitleCaches`]), made at their first use, from the first read
-    /// of such a title on: a run without one holds no model, only this pointer.
+    /// The models of those caches ([`TitleCaches`]), made at their first use: the first read of
+    /// such a title, or the first batch whose loads are noted before one (`SeqDb::note_prefetch`).
+    /// A run without either holds no model, only this pointer.
     title_caches: std::sync::Mutex<Option<Box<TitleCaches>>>,
     /// Whether a batch's prefetch loaded its subjects before that model started
     /// (`SeqDb::note_unmodelled_prefetch`).
@@ -1913,9 +1914,6 @@ struct BlobCache {
     /// The subjects that a batch's prefetch loaded in a run whose formatter keeps its scope
     /// (`batch_kept`).
     kept: std::collections::HashSet<u32>,
-    /// Those of the batches that no one asked about since (`note_kept`), repeats included, which
-    /// the next batch asked about adds to `kept`.
-    noted: Vec<u32>,
 }
 
 /// The subjects of one batch's release that NCBI's cache of released blobs may still hold
@@ -1958,13 +1956,6 @@ impl BlobCache {
         }
         let subjects: Vec<_> = distinct.iter().map(|&ordinal| (ordinal, false)).collect();
         self.batch(&subjects, false);
-    }
-
-    /// [`BlobCache::batch_kept`] of the subjects `reads` (repeats allowed), none of whose titles
-    /// posts, for a batch whose answers no one asks.
-    fn note_kept(&mut self, reads: Vec<u32>) {
-        self.started = true;
-        self.noted.extend(reads);
     }
 
     /// [`SeqDb::batch_blobs`]; `unmodelled`: `SeqDb::note_unmodelled_prefetch`.
@@ -2021,7 +2012,6 @@ impl BlobCache {
             self.started = true;
             self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
         }
-        self.kept.extend(self.noted.drain(..));
         subjects
             .iter()
             .map(|&(ordinal, posts)| {
@@ -5441,9 +5431,10 @@ impl SeqDb {
     /// holds more. A subject that the cache held leaves it (`x_SetLock`). The model starts at the
     /// first batch whose title posts were asked (`replaced_titles`), or at the first batch noted
     /// (`note_prefetch`): a subject whose title posts was never loaded before the first asked, any
-    /// other may be held where a batch before prefetched (`note_unmodelled_prefetch`). In a run whose formatter keeps its scope
-    /// (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what it loads to that scope,
-    /// which no batch resets: a subject loaded once is held to the run's end.
+    /// other may be held where a batch before prefetched (`note_unmodelled_prefetch`). In a run
+    /// whose formatter keeps its scope (`set_formatter_keeps_scope`: BLAST XML), the prefetch
+    /// links what it loads to that scope, which no batch resets: a subject loaded once is held to
+    /// the run's end.
     pub fn batch_blobs(&self, subjects: &[(u32, bool)]) -> Vec<BlobHeld> {
         let unmodelled = self
             .unmodelled_prefetch
@@ -5463,18 +5454,16 @@ impl SeqDb {
     /// [`SeqDb::batch_blobs`] of a batch before the first title that posts (`replaced_titles`),
     /// which asks for no answer: the subjects of its Seq-aligns `reads` (repeats allowed), which
     /// its prefetch loads. A later batch whose title posts then finds them as NCBI's caches hold
-    /// them. BLASTP's and psiblast's batches come here; the batches of a run that read their
-    /// titles in one call find `replaced_titles` before the first.
+    /// them. BLASTP's batches come here; the batches of a run that read their titles in one call
+    /// find `replaced_titles` before the first. A run whose formatter keeps its scope
+    /// (`set_formatter_keeps_scope`) would hold every load to its end, and none of its batches asks
+    /// after a noted one (`api::run_batches` writes outfmt 6): its loads are not kept, but noted as
+    /// ones that no model saw (`note_unmodelled_prefetch`).
     pub fn note_prefetch(&self, reads: impl Iterator<Item = u32>) {
-        let reads: Vec<u32> = reads.collect();
-        let keeps_scope = self.formatter_keeps_scope;
-        self.with_title_caches(|caches| {
-            if keeps_scope {
-                caches.blobs.note_kept(reads)
-            } else {
-                caches.blobs.note(reads)
-            }
-        })
+        if self.formatter_keeps_scope {
+            return self.note_unmodelled_prefetch();
+        }
+        self.with_title_caches(|caches| caches.blobs.note(reads.collect()))
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

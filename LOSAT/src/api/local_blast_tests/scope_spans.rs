@@ -1346,7 +1346,7 @@ fn assert_batches_as_one_search(
 // the warning of a UTF8String title (803.10) and the line of an alias file's id list once, and the
 // posts of the titles with bytes outside ' ' to '~' (803.7) where the cache of header records or
 // of released blobs does not hold the record. Red before: each batch wrote what its query alone
-// writes (`alone`). The last case is not "once" either: its third query loads the first's subject
+// writes (`alone`). The fourth case is not "once" either: its third query loads the first's subject
 // again, whose header record the cache still holds, so it posts once and not twice.
 #[test]
 fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {

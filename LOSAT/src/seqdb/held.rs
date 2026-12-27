@@ -140,8 +140,9 @@ impl SeqDb {
             unmodelled_prefetch,
             formatter_keeps_scope,
         } = self;
-        // The models of NCBI's header caches are made by a search's reads of a reported title
-        // only (`SeqDb::note_replaced_title`), never by the opening.
+        // The models of NCBI's caches are made by a search's reads of a reported title
+        // (`SeqDb::note_replaced_title`) or its noted loads (`SeqDb::note_prefetch`) only, never
+        // by the opening.
         debug_assert!(title_caches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

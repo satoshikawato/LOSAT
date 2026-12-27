@@ -12,6 +12,3 @@
   the whole warning about a `-seqidlist` file, as the command line's does. It could hold the warning's
   first words alone.
 - LOSAT Web: a run with several output formats opens its database, and the one of `-filtering_db`, once.
-- losat psiblast: with several queries against a database whose titles hold bytes outside printable ASCII, the number of
-  `803.7` messages about these titles follows the sequences that the queries before read, as in NCBI
-  BLAST+.

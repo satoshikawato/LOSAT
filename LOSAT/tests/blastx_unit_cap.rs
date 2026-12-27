@@ -1,7 +1,7 @@
 //! BLASTX's memory at many threads on whole searches: the workers' diagonal tables kept one per
 //! thread (`LOSAT_X_BXDIAGKEEP`), the lookup tables' neighbour lists shared and their vectors kept
-//! between builds (the pooled build, graduated 2026-10-27; not in a search on one thread,
-//! `LOSAT_X_BXPOOLN1`), at most K query batches or chunks searched at a time
+//! for the builds of the other units alive (the pooled build, `LOSAT_X_BXPOOLN1`,
+//! `src/algorithm/tblastx/lookup/x_bx_pool.rs`), at most K query batches or chunks searched at a time
 //! (`LOSAT_X_BXUNITCAP[=K]`), and the capped units'
 //! threads filled with few subjects too (tasks of fewer subjects, each query batch prepared outside
 //! the cap: `LOSAT_X_BXCAPFILL`), their lookup tables built on the threads the cap leaves them
@@ -167,6 +167,20 @@ fn blastx_wide_pool(
     threads: u32,
     env: &[(&str, &str)],
 ) -> (Vec<u8>, [u64; 5]) {
+    let fields = ["pooled", "own", "lent", "kept", "reused"];
+    blastx_stats(query, args, threads, env, "WIDEPOOL", fields)
+}
+
+/// `blastx` with `LOSAT_X_STATS`: the report and the numbers `fields` of the one `[X_STATS] <kind>`
+/// line.
+fn blastx_stats<const N: usize>(
+    query: &Path,
+    args: &[&str],
+    threads: u32,
+    env: &[(&str, &str)],
+    kind: &str,
+    fields: [&str; N],
+) -> (Vec<u8>, [u64; N]) {
     let output = losat()
         .arg("blastx")
         .arg("-query")
@@ -179,12 +193,13 @@ fn blastx_wide_pool(
         .expect("run LOSAT");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{args:?} {env:?}: {stderr}");
+    let head = format!("[X_STATS] {kind} ");
     let lines: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
+        .filter(|line| line.starts_with(&head))
         .collect();
-    assert_eq!(lines.len(), 1, "{env:?}: one WIDEPOOL line:\n{stderr}");
-    let counts = ["pooled", "own", "lent", "kept", "reused"].map(|field| {
+    assert_eq!(lines.len(), 1, "{env:?}: one {kind} line:\n{stderr}");
+    let counts = fields.map(|field| {
         lines[0]
             .split_whitespace()
             .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
@@ -589,14 +604,17 @@ fn several_queries_give_the_report_without_ka_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `LOSAT_X_BXPOOLN1` (a search on one thread builds and frees its lookup tables without the pool,
-/// `tblastx/lookup/x_lut_direct.rs`): at one thread the report equals that without it, for several
-/// query batches (one table each) and for a split query (a table per chunk); `LOSAT_X_REACH` shows
-/// that it acts at one thread and not at four, eight or sixteen (where both build pooled).
+/// `LOSAT_X_BXPOOLN1` (the lookup tables' pool keeps a set of vectors only while another query batch
+/// or chunk alive can take it, `tblastx/lookup/x_bx_pool.rs`): at every thread count the report
+/// equals that with the pool keeping every set (`=0`), for several query batches (one table each)
+/// and for a split query (a table per chunk). The `[X_STATS] BXPOOL` line shows the rule: nothing is
+/// left at the end, and at one thread (one table alive at a time) nothing is ever kept or taken;
+/// with `=0` nothing is freed and the sets are left.
 #[test]
 fn queries_give_the_report_without_pool_n1() {
     let dir = temp_dir("pool-n1");
     let off = [("LOSAT_X_BXPOOLN1", "0")];
+    let fields = ["units", "taken", "freed", "most", "left"];
     for (pieces, length) in [(4, 4_000), (1, 45_000)] {
         let (query, set) = inputs(&dir, pieces, length, 595);
         let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
@@ -605,16 +623,22 @@ fn queries_give_the_report_without_pool_n1() {
             reference.iter().filter(|&&b| b == b'\n').count() > 20,
             "too few hits to test"
         );
-        assert!(
-            blastx(&query, &args, 1, &[]) == reference,
-            "{pieces} x {length} letters: report differs"
-        );
         for threads in [1, 4, 8, 16] {
-            assert_eq!(
-                sides(&dir, &query, &args, threads, &[], "LOSAT_X_BXPOOLN1"),
-                (threads == 1, threads > 1),
-                "{pieces} x {length} letters, {threads} threads: sides"
-            );
+            let case = format!("{pieces} x {length} letters, {threads} threads");
+            let (report, [units, taken, freed, most, left]) =
+                blastx_stats(&query, &args, threads, &[], "BXPOOL", fields);
+            assert!(report == reference, "{case}: report differs");
+            assert!(units > 1, "{case}: one table only");
+            assert!(freed > 0, "{case}: no set freed");
+            assert_eq!(left, 0, "{case}: sets left");
+            if threads == 1 {
+                assert_eq!((taken, most), (0, 0), "{case}: sets taken, kept");
+            }
+            let (report, [_, _, freed, most, left]) =
+                blastx_stats(&query, &args, threads, &off, "BXPOOL", fields);
+            assert!(report == reference, "{case}, =0: report differs");
+            assert_eq!(freed, 0, "{case}, =0: sets freed");
+            assert!(most > 0 && left > 0, "{case}, =0: no set kept");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

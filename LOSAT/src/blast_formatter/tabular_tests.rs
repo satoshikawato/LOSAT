@@ -1055,6 +1055,68 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     assert_eq!(finds(&other, "gb|LOCUSV|"), Ok(Some(Finds::Several)));
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+/// Review 19 of PR #2182, O1: a Seq-id of an accession and a name without a version, which no
+/// `-subject` Bioseq holds, finds the Bioseq of the highest version among all that it matches, also
+/// where one of them holds the accession alone, the id's own key. A report without the prefetch
+/// takes the one of the accession alone where a read before loaded it and not the other.
+#[test]
+fn an_accession_with_a_name_finds_the_highest_version_beside_the_accession_alone() {
+    let named = "genbank { name \"LOCN\", accession \"AB000013\", version 1 }";
+    let bare = "genbank { accession \"AB000013\" }";
+    let seqs = [
+        seq_text(bare, "MKVL"),
+        seq_text(named, "MKVA"),
+        seq_text("genbank { accession \"AB000013\", version 2 }", "MKVC"),
+    ];
+    let id = "gb|AB000013|LOCN";
+    with_bioseqs(&seqs, |bioseqs| {
+        let finds = |subjects: &[Bioseq<'_>], text: &str| {
+            let id = seq_id(text);
+            subject_finds(
+                &scope_index(subjects, |_, _, _| {}),
+                subjects,
+                &OwnHandleFinds::default(),
+                &OwnKeys::of(&id),
+                &id,
+                NameBlockers::Unknown,
+            )
+        };
+        assert_eq!(finds(&bioseqs[..1], id), Ok(Some(Finds::One(0))));
+        assert_eq!(finds(&bioseqs[..2], id), Ok(Some(Finds::One(1))));
+        let turned = [bioseqs[1], bioseqs[0]];
+        assert_eq!(finds(&turned, id), Ok(Some(Finds::One(0))));
+        assert_eq!(finds(bioseqs, id), Ok(Some(Finds::One(2))));
+        let bare = "gb|AB000013|";
+        assert_eq!(finds(bioseqs, bare), Ok(Some(Finds::One(0))));
+
+        without_prefetch(&bioseqs[..2], false, |inputs, scope| {
+            // The `-subject` Bioseq that the last of `ids` finds; `None`: refused.
+            let last_when = |ids: &[&str], when: When| {
+                let mut subjects = Subjects::default();
+                let mut found = None;
+                for id in ids {
+                    let index = subjects.index_when(inputs, scope, &seq_id(id), when);
+                    let index = index.unwrap();
+                    found = (0..2).find(|&at| subjects.index_of_bioseq(scope, at) == Some(index));
+                }
+                let end = subjects.end_query(inputs.formats(), scope);
+                end.ok().and(found)
+            };
+            let last = |ids: &[&str]| last_when(ids, When::InTurn);
+            assert_eq!(last(&[id]), Some(1));
+            assert_eq!(last(&[bare, id]), Some(0));
+            assert_eq!(last(&[bare, id, id]), Some(0));
+            assert_eq!(last(&["gb|AB000013.1|LOCN", id]), Some(1));
+            // A sort: the Bioseq of the accession alone where the archive reads it before, and no
+            // report where it reads it after.
+            assert_eq!(last_when(&[id], When::Sorted), Some(1));
+            assert_eq!(last_when(&[bare, id], When::Sorted), Some(0));
+            assert_eq!(last_when(&[id, bare], When::Sorted), None);
+        });
+    });
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
 /// Line WQA-AR item D75 (2026-12-14, NCBI BLAST+ 2.17.0 blast_formatter, `tests/blast_formatter`
 /// rows `d75_*`, rc 0 in every format, each run twice with identical bytes): of two or three
@@ -3479,6 +3541,7 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             assert!(!last(&[&[(named, alignments), (own, alignments)]]));
             assert!(last(&[&[(named, When::Never), (own, alignments)]]));
             assert!(last(&[&[(named, table), (own, When::Never)]]));
+            assert!(last(&[&[(named, table), (own, When::Sorted)]]));
             assert!(last(&[&[(named, table), (own, When::Unordered)]]));
             // The alignments of a query come before the next query's table.
             assert!(!last(&[&[(named, alignments)], &[(own, table)]]));
@@ -3517,7 +3580,7 @@ fn a_loaded_subject_bioseq_is_one_that_the_report_read_before() {
             ]]));
 
             // A sort: refused only beside a read of an id that two Bioseqs hold, in any order.
-            let sorted = When::Unordered;
+            let sorted = When::Sorted;
             let (copy, no_version) = (("gb|AB000018.2|", sorted), ("gb|AB000018|", sorted));
             assert!(!last(&[&[copy, no_version]]));
             assert!(!last(&[&[no_version, copy]]));

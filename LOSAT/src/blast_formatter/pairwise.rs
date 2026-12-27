@@ -7684,7 +7684,7 @@ fn joined_line_differs(
 /// (a further id of the hit at `-outfmt 0`, with `-html` too).
 fn read_when(sorts: bool, table: bool, aligned: bool, letters: bool) -> When {
     match (sorts, table, aligned) {
-        (true, ..) => When::Unordered,
+        (true, ..) => When::Sorted,
         (_, true, _) => When::InTurn,
         (.., true) if letters => When::Letters,
         (.., true) => When::Alignments,

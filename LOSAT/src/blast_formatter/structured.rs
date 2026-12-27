@@ -80,7 +80,7 @@ use crate::report::serial::seqalign_read::{iter_set, read_set, PairDenseg, ReadA
 use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
-use crate::seqid::defline_set::{compare, MatchIndex, Sic};
+use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::mask_handle::{with_handle_key, UnpackedAccessions};
 use crate::seqid::relation::{
     asks_name_blockers, has_handle, index_keys, weak_keys, AddedHandles, Finds, HandleRanks,
@@ -1279,11 +1279,12 @@ impl Document {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
             // XML2/JSON objects 2..N: the whole sequence of a query Bioseq's first Seq-id, which
-            // the scope finds where it found it before: a Seq-id that one of object 1's query
-            // locations resolved is that sequence (`ScopeIds::obj1_located`, the location's
+            // the scope finds where it found it before: a Seq-id whose handle one of object 1's
+            // query locations resolved is that sequence (`ScopeIds::obj1_located`, the location's
             // lookup again): the first of object 1's queries whose scope found it
-            // (`QueryEntry::found`) and whose location `compare` finds the same.
-            let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, MatchIndex)> = None;
+            // (`QueryEntry::found`) and whose location has the handle.
+            let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, FxHashMap<ScopeHandle, usize>)> =
+                None;
             let bioseqs = &own_bioseqs.bioseqs;
             let mut entries = Vec::with_capacity(bioseqs.len());
             // The own Bioseqs whose query is another Bioseq of the scope: the object's query
@@ -1312,20 +1313,17 @@ impl Document {
                                 None,
                             )?;
                             // The locations of the queries whose scope found them alone.
-                            let mut index = MatchIndex::with_capacity(located.len());
+                            let mut index = FxHashMap::default();
                             for (at, entry) in located.iter().enumerate() {
-                                if let Some(loc) = entry.location().filter(|_| entry.found()) {
-                                    index.add(loc, at);
+                                let found = entry.location().filter(|_| entry.found());
+                                if let Some(key) = found.and_then(ScopeHandle::of) {
+                                    index.entry(key).or_insert(at);
                                 }
                             }
                             obj1_entries.insert((located, index))
                         }
                     };
-                    if let Some(at) = index.first(id, |at| {
-                        located[at]
-                            .location()
-                            .is_some_and(|loc| compare(loc, id) == Sic::Yes)
-                    }) {
+                    if let Some(&at) = ScopeHandle::of(id).and_then(|key| index.get(&key)) {
                         entries.push(located[at].kept());
                         unshown.push(QueryEntry::new(bioseq, self.head.believe));
                         continue;
@@ -2074,13 +2072,15 @@ impl Document {
                     q < tail || bioseq.is_none() || ScopeHandle::of(id).is_some_and(kept)
                 })
                 .map(|(_, id, bioseq)| (id, bioseq));
-            let mut obj1_located = IndexedIds::default();
+            let mut obj1_located = FxHashMap::default();
             let subject_places = PlaceIndex::default();
             for (id, bioseq) in located {
                 let taken = bioseq.and_then(|bioseq| {
                     subject_places.at(bioseq, subject_bioseqs.iter().copied().enumerate())
                 });
-                obj1_located.push(id.clone(), taken);
+                if let Some(key) = ScopeHandle::of(id) {
+                    obj1_located.entry(key).or_insert((id.clone(), taken));
+                }
             }
             self.scope_ids.obj1_located = obj1_located;
         }
@@ -2508,56 +2508,6 @@ fn own_source<'s>(
     }
 }
 
-/// Seq-ids in the order added, each with a value, and their [`MatchIndex`], made when a lookup
-/// first reads it (a list that no lookup reads, as object 1's `ScopeIds::obj1_located` in a
-/// document of one object, makes none).
-struct IndexedIds<T> {
-    ids: Vec<(ParsedSeqId, T)>,
-    index: std::cell::OnceCell<MatchIndex>,
-}
-
-impl<T> Default for IndexedIds<T> {
-    fn default() -> Self {
-        IndexedIds {
-            ids: Vec::new(),
-            index: std::cell::OnceCell::new(),
-        }
-    }
-}
-
-impl<T> IndexedIds<T> {
-    /// Adds `id` with its value `value` after the others.
-    fn push(&mut self, id: ParsedSeqId, value: T) {
-        if let Some(index) = self.index.get_mut() {
-            index.add(&id, self.ids.len());
-        }
-        self.ids.push((id, value));
-    }
-
-    /// The index of the ids, made on first use.
-    fn index(&self) -> &MatchIndex {
-        self.index.get_or_init(|| {
-            let mut index = MatchIndex::with_capacity(self.ids.len());
-            for (at, (id, _)) in self.ids.iter().enumerate() {
-                index.add(id, at);
-            }
-            index
-        })
-    }
-
-    /// The first of the ids that `compare` finds the same as `id` (`Sic::Yes`) whose value
-    /// `takes` takes: none of an empty list (its index is not made).
-    fn first(&self, id: &ParsedSeqId, takes: impl Fn(&T) -> bool) -> Option<usize> {
-        if self.ids.is_empty() {
-            return None;
-        }
-        self.index().first(id, |at| {
-            let (existing, value) = &self.ids[at];
-            takes(value) && compare(existing, id) == Sic::Yes
-        })
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:452-488
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126, 3280-3330
 /// The handles of the `-subject` Bioseqs that XML2/JSON's one scope keeps across objects (NCBI
@@ -2747,17 +2697,12 @@ struct ScopeIds {
     /// NCBI's lookups before it (the prefetch's, `SubjectScope`), `None` for a database's
     /// sequence: the handle that the scope kept, which a later object's query of that Seq-id gets
     /// (cell `A3_15` of line RG-F3 item WKF-L3, NCBI BLAST+ 2.17.0: the Bioseq that object 1's
-    /// prefetch found, not the data source's first holder).
-    obj1_located: IndexedIds<Option<usize>>,
-}
-
-impl ScopeIds {
-    /// Whether NCBI's scope keeps a handle for `id` that object 1's query locations resolved
-    /// (`obj1_located`).
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
-    fn resolved(&self, id: &ParsedSeqId) -> bool {
-        self.obj1_located.first(id, |_| true).is_some()
-    }
+    /// prefetch found, not the data source's first holder). By their handles, the first of each:
+    /// another Seq-id that `CSeq_id::Match` finds the same (`gb|X|` of `gb|X.1|`) has a handle of
+    /// its own, whose lookup is made (cells `g_50`, `class_g50_a`, `class_g50_e`, `k_37` and
+    /// `class_k37_d`, NCBI BLAST+ 2.17.0 rc 0, stderr empty, each twice: the later object's query
+    /// Bioseq). An id without a handle of its own ([`ScopeHandle::of`]) keeps none.
+    obj1_located: FxHashMap<ScopeHandle, (ParsedSeqId, Option<usize>)>,
 }
 
 /// What a report's lookup of its query finds ([`QueryScope::query_lookup`]).
@@ -2824,13 +2769,17 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         }
     }
 
-    /// The first Seq-id that `compare` finds the same as `id` whose handle NCBI's scope keeps
-    /// from object 1's query locations (`ScopeIds::obj1_located`), with the `-subject` Bioseq
-    /// that it took.
+    /// The first Seq-id of the handle of `id` that object 1's query locations resolved, whose
+    /// answer NCBI's scope keeps (`ScopeIds::obj1_located`), with the `-subject` Bioseq that it
+    /// took.
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
     fn located(&self, id: &ParsedSeqId) -> Option<(&'a ParsedSeqId, Option<usize>)> {
         let located = &self.ids.obj1_located;
-        let (kept, taken) = &located.ids[located.first(id, |_| true)?];
+        // Without them no key of `id` is made.
+        if located.is_empty() {
+            return None;
+        }
+        let (kept, taken) = located.get(&ScopeHandle::of(id)?)?;
         Some((kept, *taken))
     }
 
@@ -2838,7 +2787,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// (`ScopeIds::obj1_located`).
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
     fn located_in_obj1(&self, id: &ParsedSeqId) -> bool {
-        self.ids.resolved(id)
+        self.located(id).is_some()
     }
 
     /// Whether `query_lookup` can find a conflict: the scope has query data sources of objects

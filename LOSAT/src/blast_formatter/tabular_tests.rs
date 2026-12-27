@@ -1081,6 +1081,60 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1438-1470
+/// Object 1's query data source in the scope of an XML2/JSON object 2..N ([`Obj1Source`], review
+/// round 9 H-2 of line RG-F3 item WKF-L3): of two of its Bioseqs that hold one id a lookup finds
+/// the first that object 1 added, whatever the order of the later object's queries, and gives
+/// the query of that Bioseq (of one Bioseq given as two queries the earlier query); also where
+/// the keys find several (`lcl|5` and `lcl|"5"`, two handles of one own key).
+#[test]
+fn object_1_s_source_finds_the_first_added_whatever_the_queries_order() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ local {id} }}, inst {{ repr raw, mol aa, length {}, \
+             seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("str \"a\"", "MKVL"),
+        seq("str \"a\"", "MKV"),
+        seq("id 5", "MKL"),
+        seq("str \"5\"", "MKW"),
+        seq("str \"5\"", "MKA"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    // The queries' Bioseqs by their positions in object 1.
+    let queries: Vec<QueryEntry<'_>> = [4, 1, 3, 0, 2, 0]
+        .into_iter()
+        .map(|at| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(at)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true).in_obj1_source(at)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|q| scope.query_bioseq_of(id(q))),
+        [2, 3, 2, 3, 4, 3].map(Some)
+    );
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5].map(|q| scope.bioseq_found(q, 0)),
+        [2, 3, 2, 3, 4, 3].map(Some)
+    );
+}
+
 /// What `ScopeBioseqs::new` records for each query Bioseq (`bioseq_found`, asked once with the
 /// keys that the adds made) is what the scope finds for its Seq-id in NCBI's query vector and for
 /// its result's (`query_bioseq_of` of `query_id` and `result_id`), for text and numeric local ids,

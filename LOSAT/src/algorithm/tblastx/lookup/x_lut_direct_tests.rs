@@ -363,8 +363,9 @@ fn pooled_tables_equal_the_reference_on_kept_vectors() {
     let (mut second, second_unit) = pooled(&small, 12, ScoringMatrix::Blosum62);
     x_give_back_pooled(&mut first, first_unit);
     x_give_back_pooled(&mut second, second_unit);
-    // Taken by the builds after them, and never more than the other units alive.
-    assert_eq!(XBxUnit::x_state(pool), (2, 2, 2));
+    // Both tables were alive at once, so two sets of vectors are kept; the builds ran one after
+    // the other, so one set of temporaries served them all.
+    assert_eq!(XBxUnit::x_state(pool), (2, 1, 2));
     for (queries, threshold, matrix) in [
         (&small, 12, ScoringMatrix::Blosum45),
         (&large, 11, ScoringMatrix::Pam30),
@@ -395,6 +396,15 @@ fn pooled_vectors_fit_the_table_they_are_taken_for() {
     let vector = x_zeroed(Vec::<u32>::new(), 10, false);
     assert_eq!(vector.len(), 10);
     assert!((10..1_000).contains(&vector.capacity()));
+
+    // A vector of `X_POOL_MAPPED_FROM` bytes or more has the same room, whatever it was mapped with.
+    let vector = x_zeroed(Vec::<u32>::new(), 50_000, false);
+    assert!(vector.len() == 50_000 && vector.iter().all(|&count| count == 0));
+    assert!((50_000..60_000).contains(&vector.capacity()));
+    let vector = x_zeroed(vector, 90_000, true);
+    assert!(vector.len() == 90_000 && vector.iter().all(|&count| count == 0));
+    assert!((90_000..=112_500).contains(&vector.capacity()));
+    x_free_pooled(vector);
 
     let with_room = |room: usize| Vec::<i32>::with_capacity(room);
     let mut kept: Vec<XAaVectors> = [100, 300, 200]

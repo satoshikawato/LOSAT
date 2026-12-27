@@ -19,6 +19,10 @@
 //! are at most the *other* units alive, and the sets over that are freed. A search on one thread has
 //! one unit alive at a time, so it frees each build's temporaries with the build and each table with
 //! its unit, as NCBI does; units side by side hand their sets on, and the last ones free theirs.
+//! A freed set must leave the process, not stay in the arena of the thread that allocated it: the
+//! vectors of 128 KiB or more and the exact backbone's cells and chains are mapped on 64-bit glibc
+//! whatever the search freed before (`x_pool_room`, `LookupBackboneChains::x_new_unthresholded`),
+//! and their free leaves glibc's mmap threshold as it is (`x_free_pooled`).
 //! With `LOSAT_X_BXPOOLN1=0` the pool keeps every set until the process ends: a table and its build's
 //! temporaries then stay through the end of each query batch (the composition-based statistics and
 //! the traceback), which takes its memory on top (AP027131 against the 543 proteins of AP027133 at
@@ -100,7 +104,7 @@ impl XBxPool {
         // The sets given back first go first: a build takes the last ones.
         let temps = sets.temps.len().saturating_sub(keep);
         let tables = sets.tables.len().saturating_sub(keep);
-        let over = (
+        let (over_temps, over_tables) = (
             sets.temps.drain(..temps).collect::<Vec<_>>(),
             sets.tables.drain(..tables).collect::<Vec<_>>(),
         );
@@ -111,7 +115,8 @@ impl XBxPool {
             .max(sets.temps.len())
             .max(sets.tables.len());
         drop(sets);
-        drop(over);
+        over_temps.into_iter().for_each(XBuildTemps::x_free);
+        over_tables.into_iter().for_each(XAaVectors::x_free);
     }
 }
 

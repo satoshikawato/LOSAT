@@ -2751,13 +2751,25 @@ struct DomainAnswer<'w> {
     read_after: bool,
 }
 
+/// A `Hit` written as a load of its Seq-align id that gives NCBI's scope no sequence, by what of
+/// the run can show another sequence for the id (`LoaderAnswers::holder_reads`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnloadedHit {
+    /// A domain section's, whose load throws or which neither loader serves.
+    Section,
+    /// A `-db` subject's whose load throws.
+    MainThrown,
+    /// A `-db` subject's that neither loader serves (`ParsedSubject::scope_finds_none`).
+    MainMissing,
+}
+
 /// The load of a subject's Seq-align id that gives NCBI's scope no sequence, whose `Hit`
 /// `ListedTitles::refuse_held_catch` checks: which databases' other sequences of the id NCBI can
 /// show in its place.
 #[derive(Clone, Copy)]
 enum CaughtLoad {
     /// A sequence of either database: a load that throws and is written as its catch, of a `-db`
-    /// subject or, by `-db`'s loader, of a domain section's, and a domain section's subject that
+    /// subject or, by `-db`'s loader, of a domain section's, and a subject of either report that
     /// neither loader serves (its own record too, which the run can load by another of its ids).
     /// (Where the domain loader's build throws for a `-db` subject NCBI does not ask `-db`;
     /// LOSAT's own walk of `-db`'s loads would show its sequence.)
@@ -3097,7 +3109,7 @@ impl LoaderAnswers {
     /// outfmt 6, 7 and 10 (whose `saccver` reads NCBI's null accession) and the tables whose rows
     /// read the Bioseq after the subject block end there, so a call of one of them refuses the
     /// `Hit` (`loader_throws_reason`). Also what the formats and the PSSMs read of the subjects
-    /// (`main_reads`, `section_reads`); `pssm_reads`: whether the run makes a PSSM of `-db`'s
+    /// (`holder_reads`); `pssm_reads`: whether the run makes a PSSM of `-db`'s
     /// reported subjects, the next round's or the one that `-save_pssm_after_last_round` saves.
     pub(super) fn catch_sections(
         &mut self,
@@ -3114,30 +3126,30 @@ impl LoaderAnswers {
         }
     }
 
-    /// Whether the run loads the Bioseq of a main report's subject by its Seq-align id: a format
-    /// of the call or a PSSM reads it, or a load of the batch, its prefetch or a PSSM's read, asks
-    /// for the id (`batch_load`): the other holders of the id that `refuse_held_catch` counts.
-    fn main_reads(&self, batch_load: bool) -> Option<LoaderLoads> {
-        (self.formats_load || self.pssm_reads || batch_load).then_some(LoaderLoads::AnyOfRun)
-    }
-
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-    /// The other holders of a domain section's subject's Seq-align id that `refuse_held_catch`
-    /// counts: any (`LoaderLoads::AnyOfRun`) where the section's report shows what a load of the id
-    /// gave, those whose load by the id throws (`LoaderLoads::ThrownOfRun`) where only the batch's
-    /// prefetch asks for it, which ends NCBI's run whatever the format, none where nothing does. The
-    /// report shows it where a format of the call loads the Bioseq, or the batch's prefetch asked
-    /// the scope for the id (`batch_load`) and a format reads anything of the subject, as `slen`,
-    /// which `CScope::GetSequenceLength` takes from the Bioseq that the scope has for the id, else
-    /// from the database's lookup, never from the loader's record of its loads. No PSSM reads a domain
-    /// section's subject, and NCBI makes each after the sections of its scope (NCBI BLAST+ 2.17.0,
-    /// deltablast `-db pdbdual -rpsdb pdbdualdomh -show_domain_hits`, `-outfmt "6 qseqid slen
-    /// evalue"`: the domain record's length 200 with `-num_iterations 2`, also after a query whose
-    /// PSSM reads the sequence that also holds the id; that sequence's 220 with the prefetch of
-    /// one round).
-    fn section_reads(&self, batch_load: bool) -> Option<LoaderLoads> {
-        if self.formats_load || (batch_load && self.formats_read) {
+    /// The other holders of the Seq-align id of a `Hit` `hit` written as a load of it that gives no
+    /// sequence, which `refuse_held_catch` counts: any (`LoaderLoads::AnyOfRun`) where the run
+    /// shows what a load of the id gave, those whose load by the id throws
+    /// (`LoaderLoads::ThrownOfRun`) where only the batch's prefetch asks for it, which ends NCBI's
+    /// run whatever the format, none where nothing does. The run shows it where a format of the
+    /// call loads the Bioseq, a PSSM reads it (a `-db` subject's alone), or the batch's prefetch
+    /// asked the scope for the id (`batch_load`) and a format reads anything of the subject, as
+    /// `slen`, which `CScope::GetSequenceLength` takes from the Bioseq that the scope has for the
+    /// id, else from the database's lookup, never from the loader's record of its loads; and where
+    /// that prefetch's own load of a `-db` subject throws, which any other holder spares it. No
+    /// PSSM reads a domain section's subject, and NCBI makes each after the sections of its scope
+    /// (NCBI BLAST+ 2.17.0, deltablast `-db pdbdual -rpsdb pdbdualdomh -show_domain_hits`,
+    /// `-outfmt "6 qseqid slen evalue"`: the domain record's length 200 with `-num_iterations 2`,
+    /// also after a query whose PSSM reads the sequence that also holds the id; that sequence's
+    /// 220 with the prefetch of one round). A `-db` subject that neither database gives: `-db
+    /// pdbonly -rpsdb pdbdualdomh`, one round, `-outfmt "6 qseqid evalue"` writes the same rows
+    /// whatever the run has loaded, and `"6 qseqid sseqid slen"` with the prefetch off the row
+    /// `qh pdb|1AB1|A 220` once it has loaded the other holder.
+    fn holder_reads(&self, hit: UnloadedHit, batch_load: bool) -> Option<LoaderLoads> {
+        let prefetch_shows = self.formats_read || hit == UnloadedHit::MainThrown;
+        let pssm_shows = self.pssm_reads && hit != UnloadedHit::Section;
+        if self.formats_load || pssm_shows || (batch_load && prefetch_shows) {
             Some(LoaderLoads::AnyOfRun)
         } else {
             batch_load.then_some(LoaderLoads::ThrownOfRun)
@@ -3816,7 +3828,6 @@ impl ListedTitles<'_> {
         let batch_prefetches =
             (0..hit_lists.len()).all(|query| !batch_prefetch.loads_one_by_one(query));
         let prefetch_runs = prefetch_runs(batch_prefetch, hit_lists.len());
-        let reads = answers.main_reads(prefetch_runs);
         self.domain_walk(
             hit_lists,
             (prefetched, after),
@@ -3829,24 +3840,30 @@ impl ListedTitles<'_> {
                     // The `Hit` is written as the catch of the load, no sequence's ask.
                     Some(LoaderShown::Throws) => {
                         return self.refuse_held_catch(
-                            reads,
+                            answers.holder_reads(UnloadedHit::MainThrown, prefetch_runs),
                             (answer.rank, answer.id),
                             (domain, main),
                             CaughtLoad::Reported,
                         )
                     }
-                    // `-db`'s loader is asked, whose load of the id throws: the same catch.
+                    // `-db`'s loader is asked, whose load of the id throws: the same catch; or gives
+                    // no sequence either, so that the `Hit` is written as a missing one.
                     None => {
                         let subject = self.parsed.get(answer.rank).and_then(Option::as_ref);
-                        let caught = subject.filter(|subject| subject.load_throws_by_id());
-                        if let Some(subject) = caught {
-                            let load = if subject.bioseq_load_throws() {
-                                CaughtLoad::Reported
+                        let unloaded = subject.and_then(|subject| {
+                            if subject.bioseq_load_throws() {
+                                Some((UnloadedHit::MainThrown, CaughtLoad::Reported))
+                            } else if subject.load_throws_by_id() {
+                                Some((UnloadedHit::MainThrown, CaughtLoad::DomainAlone))
+                            } else if subject.scope_finds_none() {
+                                Some((UnloadedHit::MainMissing, CaughtLoad::Reported))
                             } else {
-                                CaughtLoad::DomainAlone
-                            };
+                                None
+                            }
+                        });
+                        if let Some((hit, load)) = unloaded {
                             self.refuse_held_catch(
-                                reads,
+                                answers.holder_reads(hit, prefetch_runs),
                                 (answer.rank, answer.id),
                                 (domain, main),
                                 load,
@@ -4226,7 +4243,7 @@ impl ListedTitles<'_> {
         // NCBI's run of each format of the call alone goes on after the `Hit` whose load throws
         // (`LoaderAnswers::catch_sections`; `throw_caught`, below).
         let catches = answers.section_catch;
-        let reads = answers.section_reads(batch_load);
+        let reads = answers.holder_reads(UnloadedHit::Section, batch_load);
         let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let mut caught = Vec::new();
@@ -4422,7 +4439,7 @@ impl ListedTitles<'_> {
     /// holds the id: each load registers every id of its sequence for the whole run, which the
     /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
     /// it. Only the holders that the run's reads of the subject's id can meet count (`reads`:
-    /// `LoaderAnswers::main_reads`, `LoaderAnswers::section_reads`; `None`: none). Which sequences NCBI has
+    /// `LoaderAnswers::holder_reads`; `None`: none). Which sequences NCBI has
     /// loaded by the `Hit` depends
     /// on the order of the reports, the prefetch and the PSSMs' reads, so that the holder alone
     /// decides (`ScopeDatabase::serves_loading`). Without a refusal no

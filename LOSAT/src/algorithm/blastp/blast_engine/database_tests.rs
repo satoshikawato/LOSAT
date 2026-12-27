@@ -3914,8 +3914,8 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 /// and in a table of `slen` alone, whatever PSSM the run makes, and with the prefetch in a table
 /// that reads nothing of the subject, not in one of `slen` alone, unless the holder's load by the
 /// id throws, which ends the run at the prefetch (`pdbchain`'s `gb|AB600002.1|`, whose pdb Seq-id
-/// has a chain INTEGER alone, in `-db` for `pdbonly`'s `Hit` of that id, or as the `Hit`'s own
-/// record; NCBI BLAST+ 2.17.0 with a dual record of the lines `pdb|1AB1|A` (chain 321) and
+/// has a chain INTEGER alone, in `-db` for `pdbonly`'s `Hit` of that pdb Seq-id; NCBI BLAST+
+/// 2.17.0 with a dual record of the lines `pdb|1AB1|A` (chain 321) and
 /// `pdb|1AB2|A` and a `-db` of `pdb|1AB2|A`, `-outfmt "6 qseqid evalue"`: rc 2, no output); the
 /// main report's in those formats with no PSSM.
 #[test]
@@ -4077,7 +4077,7 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     let caught = section(&run("15", false), (&alone, &main), &[1, 2], on).unwrap();
     assert_eq!(caught, [1]);
     // Formats that load no Bioseq, without and with a PSSM's reads, which are of the main report's
-    // subjects alone (`LoaderAnswers::main_reads`, `LoaderAnswers::section_reads`).
+    // subjects alone (`LoaderAnswers::holder_reads`).
     for outfmt in ["8", "6 qseqid slen"] {
         let off = (outfmt, Some(0));
         for pssm_reads in [false, true] {

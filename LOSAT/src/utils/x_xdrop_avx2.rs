@@ -485,10 +485,11 @@ struct Row {
     slow: bool,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-912
 // The strict comparisons retain diagonal, column, row priority and keep gap
 // extensions on ties. A new best updates the threshold only for later lanes.
 // Keep the signed score maximum distinct from the unsigned byte gap maximum.
+// Returns (drop mask, script).
 // SAFETY: the enclosing AVX2 loop reserves a padded row and supplies the lane mask.
 macro_rules! avx_block {
     (
@@ -544,7 +545,7 @@ macro_rules! avx_block {
             }
             let drop = $gt(thr, hh);
             st(hw.add(b), _mm256_andnot_si256(drop, hh));
-            // DPEMASK on 8-bit lanes can erase dropped E values here.
+            // LOSAT_X_DPEMASK: the E of a dropped cell as minus infinity
             $(let en = if $em { _mm256_andnot_si256(drop, en) } else { en };)?
             st(e.add(b), en);
             let scr = if TB {
@@ -629,15 +630,16 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
         _ => None,
     };
     let ncols = scores.ncols();
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(ha, hb, e, dirty, true)
-        clear(st, zero, 16)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(ha, hb, e, dirty, true),
+        clear(st, zero, 16, false),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             let t0lo = bcast128(t);
             let t1lo = bcast128(t.add(16));
             let t0hi = bcast128(t.add(32));
@@ -742,7 +744,8 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                     if b0 >= limit {
                         break;
                     }
-                    if (_mm256_cvtsi256_si32(rs.carry) as i16) < (_mm256_cvtsi256_si32(rs.thrv) as i16)
+                    if (_mm256_cvtsi256_si32(rs.carry) as i16)
+                        < (_mm256_cvtsi256_si32(rs.thrv) as i16)
                     {
                         break;
                     }
@@ -788,9 +791,13 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 }
                 b0 += 16;
             }
-        }
-        best(rs.slow, rs.rec_b, (_mm256_cvtsi256_si32(rs.bestv) as i16 as i32))
-    }
+        },
+        best(
+            rs.slow,
+            rs.rec_b,
+            (_mm256_cvtsi256_si32(rs.bestv) as i16 as i32)
+        ),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -962,15 +969,16 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
         _ => None,
     };
     let small_alphabet = ncols <= 16;
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(h8a, h8b, e8, dirty8, false)
-        clear(st, zero, 32, EM)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(h8a, h8b, e8, dirty8, false),
+        clear(st, zero, 32, EM),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             let t0 = bcast128(t.add(64));
             let t1 = bcast128(t.add(80));
 
@@ -1126,9 +1134,9 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
                 }
                 hpm = zero;
             }
-        }
-        best(slow, rec_b, (_mm_cvtsi128_si32(rx.bestv) & 0xFF))
-    }
+        },
+        best(slow, rec_b, (_mm_cvtsi128_si32(rx.bestv) & 0xFF)),
+    )
 }
 
 #[cfg(test)]

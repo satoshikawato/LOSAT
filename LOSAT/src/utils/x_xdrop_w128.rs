@@ -800,10 +800,11 @@ struct C16 {
     c40: V,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-912
 // The strict comparisons retain diagonal, column, row priority and keep gap
 // extensions on ties. A new best updates the threshold only for later lanes.
 // The byte prefix has one more step before the common 4- and 8-byte shifts.
+// The row gap is item 2 of the file header, `hpm` item 3. Returns (drop mask, script).
 // SAFETY: the enclosing 128-bit loop reserves a padded row and supplies the lane mask.
 macro_rules! w128_block {
     (
@@ -956,15 +957,16 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
         _ => None,
     };
     let ncols = scores.ncols();
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(ha, hb, e, dirty, true)
-        clear(store, zero_v, 8)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(ha, hb, e, dirty, true),
+        clear(store, zero_v, 8, false),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             let t0lo = load(t);
             let t1lo = load(t.add(16));
             let t0hi = load(t.add(32));
@@ -1018,7 +1020,8 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
                         Some(load(LANE_MASK16.as_ptr().add(8 - n.saturating_sub(8)))),
                     )
                 };
-                let (d0, r0) = block16::<TB>(&c, &mut rs, hr, hw, e, b0, unpacklo8(lo, hi), m0, hpm);
+                let (d0, r0) =
+                    block16::<TB>(&c, &mut rs, hr, hw, e, b0, unpacklo8(lo, hi), m0, hpm);
                 hpm = zero_v;
                 let (d1, r1) = block16::<TB>(
                     &c,
@@ -1054,9 +1057,9 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
                     }
                 }
             }
-        }
-        best(rs.slow, rs.rec_b, lane0(rs.bestv))
-    }
+        },
+        best(rs.slow, rs.rec_b, lane0(rs.bestv)),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1204,15 +1207,16 @@ unsafe fn body8_rows_t<const TB: bool, const NIB: bool, const SMALL: bool>(
         _ => None,
     };
     debug_assert_eq!(SMALL, ncols <= 16);
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(h8a, h8b, e8, dirty8, false)
-        clear(store, zero_v, 16)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(h8a, h8b, e8, dirty8, false),
+        clear(store, zero_v, 16, false),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             let t0 = load(t.add(64));
             let t1 = load(t.add(80));
 
@@ -1295,9 +1299,9 @@ unsafe fn body8_rows_t<const TB: bool, const NIB: bool, const SMALL: bool>(
                     step!(Some(last_mask(b0)), zero_v);
                 }
             }
-        }
-        best(rs.slow, rs.rec_b, lane0_u8(rs.bestv))
-    }
+        },
+        best(rs.slow, rs.rec_b, lane0_u8(rs.bestv)),
+    )
 }
 
 #[cfg(test)]

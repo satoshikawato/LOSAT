@@ -358,10 +358,11 @@ struct Row {
     slow: bool,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-912
 // The strict comparisons retain diagonal, column, row priority and keep gap
 // extensions on ties. A new best updates the threshold only for later lanes.
 // Each register pair keeps its running best and carry in a single register.
+// The row gap is item 2 of the file header, `hpm` item 3. Returns (drop mask, script).
 // SAFETY: the enclosing NEON loop reserves a padded row and supplies the lane mask.
 macro_rules! neon_block {
     (
@@ -499,15 +500,16 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
         _ => None,
     };
     let ncols = scores.ncols();
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(ha, hb, e, dirty, true)
-        clear(stw, bc(zero_v), 16)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(ha, hb, e, dirty, true),
+        clear(stw, bc(zero_v), 16, false),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             // low bytes of entries 0..32, then high bytes (`build_row_table`)
             let tl = uint8x16x2_t(load(t), load(t.add(16)));
             let th = uint8x16x2_t(load(t.add(32)), load(t.add(48)));
@@ -607,9 +609,9 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 }
                 b0 += 16;
             }
-        }
-        best(rs.slow, rs.rec_b, lane0(rs.bestv))
-    }
+        },
+        best(rs.slow, rs.rec_b, lane0(rs.bestv)),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -760,15 +762,16 @@ unsafe fn align8<const TB: bool, const NIB: bool>(
         _ => None,
     };
     let small_alphabet = ncols <= 16;
-    xdrop_rows! {
-        trace(TB, NIB)
-        input(q, s, scores, sc, len1, len2, check_fence)
-        table(static_tabs, ncols)
-        band(b_size, num_extra, bias, first, bend, limit)
-        buffers(h8a, h8b, e8, dirty8, false)
-        clear(stw, bc(zero_v), 32)
-        row(t, hr, hw, e, sb, base, best_rel)
-        blocks(b0, lo_surv, hi_surv) {
+    xdrop_rows!(
+        trace(TB, NIB),
+        input(q, s, scores, sc, len1, len2, check_fence),
+        table(static_tabs, ncols),
+        band(b_size, num_extra, bias, first, bend, limit),
+        buffers(h8a, h8b, e8, dirty8, false),
+        clear(stw, bc(zero_v), 32, false),
+        row(t, hr, hw, e, sb, base, best_rel),
+        blocks(b0, lo_surv, hi_surv),
+        {
             let t0 = load(t.add(64));
             let t1 = load(t.add(80));
             let lookup = |idx: V| {
@@ -866,9 +869,9 @@ unsafe fn align8<const TB: bool, const NIB: bool>(
                 }
                 b0 += 16;
             }
-        }
-        best(rs.slow, rs.rec_b, lane0_u8(rs.bestv))
-    }
+        },
+        best(rs.slow, rs.rec_b, lane0_u8(rs.bestv)),
+    )
 }
 
 #[cfg(test)]

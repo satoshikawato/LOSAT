@@ -2653,7 +2653,8 @@ mod kernel {
     xdrop_128_entry! { pub(super) fn align_body => align_body_rows, align_body_bytes }
 
     // No NCBI counterpart: the kernel of `align_body` for one trace layout (`NIB`: four-bit codes,
-    // `LOSAT_X_DPNIBBLE`). Keep in step with `align_body32_rows`, its copy on 32-bit lanes.
+    // `LOSAT_X_DPNIBBLE`). Keep in step with `align_body32_rows`, its copy on 32-bit lanes, and with
+    // `xdrop_rows!` (x_xdrop_rows.rs), the row loop of the other kernels.
     #[inline(always)]
     unsafe fn align_body_rows<const TB: bool, const NIB: bool>(
         q: &RowSeq<'_>,
@@ -3043,7 +3044,7 @@ mod kernel {
     xdrop_128_entry! { pub(super) fn align_body8, max_m => align_body8_rows, align_body8_bytes }
 
     // No NCBI counterpart: the kernel of `align_body8` for one trace layout (`NIB`: four-bit codes,
-    // `LOSAT_X_DPNIBBLE`).
+    // `LOSAT_X_DPNIBBLE`). Keep in step with `xdrop_rows!` (x_xdrop_rows.rs).
     #[inline(always)]
     unsafe fn align_body8_rows<const TB: bool, const NIB: bool>(
         q: &RowSeq<'_>,
@@ -3506,21 +3507,7 @@ mod kernel {
         check_fence: bool,
         sc: &mut XdropScratch,
     ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
+        xdrop_costs!(sc, len1, len2, gap_open, gap_extend, x_drop => goe, x);
         if gap_extend < 1 || gap_open < 0 {
             return None;
         }
@@ -4199,10 +4186,10 @@ fn fits_8bit(scores: &Scores<'_>, gap_open: i32, gap_extend: i32, x_drop: i32) -
 }
 
 /// No NCBI counterpart: whether the 16-bit lanes can hold a problem with these gap costs and this
-/// X-drop: the value-range test of `kernel::align_body` (and of the 16-bit kernels of
-/// `x_xdrop_avx2.rs`, `x_xdrop_w128.rs` and `x_xdrop_neon2.rs`, which have the same test). Where
-/// it fails, `xdrop_align` runs the 32-bit lanes (`align_32bit`). Gap costs whose sum overflows
-/// count as fitting: every kernel declines them (`checked_add`).
+/// X-drop: the value-range test of `xdrop_bounds!` (`i16`, x_xdrop_rows.rs), which every 16-bit
+/// kernel runs; keep the two equal. Where it fails, `xdrop_align` runs the 32-bit lanes
+/// (`align_32bit`). Gap costs whose sum overflows count as fitting: every kernel declines them
+/// (`checked_add`).
 #[inline(always)]
 fn fits_16bit(gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
     let Some(goe) = gap_open.checked_add(gap_extend) else {

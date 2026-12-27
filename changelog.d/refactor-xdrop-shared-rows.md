@@ -1,1 +1,1 @@
-- Share the SIMD X-drop row logic and the 8-bit and 16-bit block calculations within each backend. The scoring, tie-breaking and traceback rules are unchanged.
+- Internal refactor: the AVX2, NEON and 128-bit X-drop kernels take their row loop from one definition, and the 8-bit and 16-bit blocks of each come from one. Results, speed and memory do not change.

@@ -1,7 +1,8 @@
-//! Row control for X-drop SIMD. Expand in the target-feature function itself so the
-//! hardware-specific blocks keep their masks and order of operations.
-//! The 128-bit fallback also shares row zero. Its bitmap scan and the special
-//! 32-bit path keep their own row loops.
+//! Row control of the X-drop SIMD kernels, as macros: they expand inside the target-feature
+//! function itself, so that each backend's blocks keep their masks and order of operations.
+//! `xdrop_rows!` is the row loop of the AVX2, NEON and 128-bit prefix-maximum kernels only.
+//! Three loops of `xdrop_simd.rs` do the same steps in their own code, `align_body_rows`,
+//! `align_body8_rows` (bitmap scan) and `align_body32_rows` (32-bit lanes): keep them in step.
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,3095-3114
 // SAFETY: the caller has checked the bias and gap range. ensure reserves row zero
@@ -14,7 +15,7 @@ macro_rules! xdrop_row_zero {
     ) => {
         $sc.reset();
 
-        // Row 0 goes to buffer A (as in `align_body`).
+        // Row 0 goes to buffer A.
         $sc.ensure($num_extra.min($len2 + 2) + 16);
         let mut $b_size = 1usize;
         {
@@ -42,41 +43,32 @@ macro_rules! xdrop_row_zero {
     };
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:638-675
-// SAFETY: the scratch padding covers the last vector. The AVX2 byte kernel can
-// zero E at each drop instead, in which case no trailing stores are needed.
-macro_rules! clear_xdrop_gap {
-    ($e:ident, $last:ident, $end:ident, $store:ident, $zero:expr, $step:literal, $masked:ident) => {
-        if !$masked {
-            clear_xdrop_gap!($e, $last, $end, $store, $zero, $step);
-        }
-    };
-    ($e:ident, $last:ident, $end:ident, $store:ident, $zero:expr, $step:literal) => {
-        let mut b = $last + 1;
-        while b < $end {
-            $store($e.add(b), $zero);
-            b += $step;
-        }
-    };
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:500-578,601-614,638-675
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:862-918,3125-3193
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:862-918,933-958
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3125-3193,3216-3241
 // SAFETY: x_room can move all the buffers, so take the pointers only after it
 // returns. The caller supplies the matching H/E fields, lane count per store and
 // zero vector. The block loop sets the exclusive write end and survivor bounds.
 // Keep the fence check after storing a new best, even for the final partial row.
+// `blocks` is one row. It must rebase the H and E lanes, `base` and `best_rel` once `best_rel`
+// is past the rebase limit, reserve the row's trace (`XTrace::x_row`), and declare `b0` (the
+// exclusive end of the lanes written), `lo_surv` and `hi_surv` (first and last surviving column,
+// `usize::MAX` in `lo_surv` for none). It must not `break` or `continue` the row loop: that would
+// skip the best and fence steps below it.
+// `fill_cols`, `build_row`, `finish`, `PAD` and `TAB` are those in scope in the calling file (AVX2
+// has its own `fill_cols` and `build_row`). `clear`'s last value: whether the blocks already
+// store E = -inf for dropped cells (`LOSAT_X_DPEMASK`).
 macro_rules! xdrop_rows {
     (
-        trace($tb:ident, $nib:ident)
-        input($q:ident, $s:ident, $scores:ident, $sc:ident, $len1:ident, $len2:ident, $check_fence:ident)
-        table($static_tabs:ident, $ncols:ident)
-        band($b_size:ident, $num_extra:ident, $bias:ident, $first:ident, $bend:ident, $limit:ident)
-        buffers($ha:ident, $hb:ident, $gap:ident, $dirty:ident, $wide:literal)
-        clear($store:ident, $zero:expr, $step:literal $(, $masked:ident)?)
-        row($t:ident, $hr:ident, $hw:ident, $e:ident, $sb:ident, $base:ident, $best_rel:ident)
-        blocks($b0:ident, $lo_surv:ident, $hi_surv:ident) { $($body:tt)* }
-        best($slow:expr, $col:expr, $best_lane:expr)
+        trace($tb:ident, $nib:ident),
+        input($q:ident, $s:ident, $scores:ident, $sc:ident, $len1:ident, $len2:ident, $check_fence:ident),
+        table($static_tabs:ident, $ncols:ident),
+        band($b_size:ident, $num_extra:ident, $bias:ident, $first:ident, $bend:ident, $limit:ident),
+        buffers($ha:ident, $hb:ident, $gap:ident, $dirty:ident, $wide:literal),
+        clear($store:ident, $zero:expr, $step:literal, $e_masked:expr),
+        row($t:ident, $hr:ident, $hw:ident, $e:ident, $sb:ident, $base:ident, $best_rel:ident),
+        blocks($b0:ident, $lo_surv:ident, $hi_surv:ident), { $($body:tt)* },
+        best($slow:expr, $col:expr, $best_lane:expr) $(,)?
     ) => {{
         let mut cells: u64 = 0;
 
@@ -144,9 +136,10 @@ macro_rules! xdrop_rows {
             let $sb = $sc.sb.as_ptr().add(PAD);
             $($body)*
             let proc_end = $b0;
-            $(if $masked {
+            if $e_masked {
+                // the high-water mark without a branch (its mispredictions were half of the row's)
                 $sc.$dirty = $sc.$dirty.max(proc_end);
-            } else)? if proc_end > $sc.$dirty {
+            } else if proc_end > $sc.$dirty {
                 $sc.$dirty = proc_end;
             }
             // lanes this buffer held beyond what the row wrote are stale
@@ -181,7 +174,13 @@ macro_rules! xdrop_rows {
             }
             // columns right of the last survivor leave the band: E = -inf
             let last = $hi_surv;
-            clear_xdrop_gap!($e, last, proc_end, $store, $zero, $step $(, $masked)?);
+            if !$e_masked {
+                let mut b = last + 1;
+                while b < proc_end {
+                    $store($e.add(b), $zero);
+                    b += $step;
+                }
+            }
             $first = $lo_surv;
             $b_size = last + 1;
             if $b_size <= $len2 {
@@ -227,9 +226,9 @@ macro_rules! xdrop_wide_dispatch {
     }};
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:736-770
-// Both 128-bit kernels select the same layout. Off x86_64, keep byte traceback
-// out of line. With 8-bit scores only, forward the checked matrix maximum.
+// No NCBI counterpart: the entry of a 128-bit kernel picks the trace layout, four-bit codes or one
+// byte per cell (`LOSAT_X_DPNIBBLE=0`). Off x86_64 the byte layout is a function of its own, so
+// that the default entry keeps one traceback body. `$max_m`: the largest matrix score (8-bit lanes).
 // SAFETY: the caller checks the features required by the row function.
 macro_rules! xdrop_128_entry {
     ($vis:vis fn $entry:ident $(, $max_m:ident)? => $rows:ident, $bytes:ident) => {
@@ -282,9 +281,7 @@ macro_rules! xdrop_128_entry {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:415-432,457-460,3061-3085
 // A zero length succeeds with an empty edit list, before any checked addition.
-// The common bounds keep all surviving scores exact. The additional limit of
-// the prefix ramp stays at each call site, since even at equal lane widths
-// the kernels use different unsigned intermediates.
+// The X-drop is at least the cost of a gap of length one.
 macro_rules! xdrop_costs {
     ($sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
         => $goe:ident, $x:ident) => {
@@ -307,28 +304,32 @@ macro_rules! xdrop_costs {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:415-432,457-460,3061-3085
+// Stored value = score - base + bias. Every value that can still matter (>= best - X) stays exact
+// after subtracting a gap cost, and anything derived from -inf stays below every threshold.
+// The additional limit of the prefix ramp stays at each call site, since even at equal lane widths
+// the kernels use different unsigned intermediates. `fits_16bit` repeats the `i16` test.
 macro_rules! xdrop_bounds {
     (i16; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
-        => $goe:ident, $x:ident, $bias:ident, $limit:ident) => {
+        => $goe:ident, $x:ident, $bias:ident, $limit_rebase:ident) => {
         xdrop_costs!($sc, $len1, $len2, $open, $extend, $drop => $goe, $x);
         if $extend < 1 || $open < 0 {
             return None;
         }
         let $bias = $x as i64 + $goe as i64 + MAX_M as i64 + 1;
-        let $limit = VMAX - $bias - MAX_M as i64;
-        if $limit < MAX_M as i64 || $extend as i64 * 8 > VMAX {
+        let $limit_rebase = VMAX - $bias - MAX_M as i64;
+        if $limit_rebase < MAX_M as i64 || $extend as i64 * 8 > VMAX {
             return None;
         }
     };
     (u8, $max_m:ident; $sc:ident, $len1:ident, $len2:ident, $open:ident, $extend:ident, $drop:ident
-        => $goe:ident, $x:ident, $bias:ident, $limit:ident) => {
+        => $goe:ident, $x:ident, $bias:ident, $limit_rebase:ident) => {
         xdrop_costs!($sc, $len1, $len2, $open, $extend, $drop => $goe, $x);
         if $extend < 1 || $open < 0 || $max_m < 0 {
             return None;
         }
         let $bias = $x as i64 + $goe as i64 + $max_m as i64 + 1;
-        let $limit = 127 - $bias - $max_m as i64;
-        if $limit < 0 {
+        let $limit_rebase = 127 - $bias - $max_m as i64;
+        if $limit_rebase < 0 {
             return None;
         }
     };

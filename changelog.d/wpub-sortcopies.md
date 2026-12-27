@@ -40,3 +40,9 @@
   prefetch of the sequences off (the environment variable `PRE_FETCH_SEQS_LIMIT`), NCBI BLAST+
   reads two such sequences that follow each other in the hits as one and mixes their rows, and
   so does LOSAT; copies of one record keep sharing their rows there too.
+- `-outfmt` 5 and 13 to 16, and the tables with `qcovs` or `qcovus`: NCBI BLAST+ puts a database
+  sequence in the hit before it where its ID matches that of the hit's first sequence. LOSAT asked
+  the sequence right before it. Where three such sequences follow each other (such as
+  `gb|X00001|`, `gb|X00001.1|` and `gb|X00001.2|`), so that the last is another sequence in the hit
+  of the first, BLASTN, TBLASTN and TBLASTX wrote two hits where NCBI BLAST+ writes one. LOSAT now
+  refuses such a search with a message that names the two sequences.

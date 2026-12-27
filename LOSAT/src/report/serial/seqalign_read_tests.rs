@@ -1069,7 +1069,7 @@ fn a_read_seq_aligns_ids_are_those_of_get_seq_id() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4445-4470
-/// `ext_seqids` (`GetUseThisSequence`): the strings of each `SEQIDS` field holding strings
+/// `ext_list` (`GetUseThisSequence`): the strings of each `SEQIDS` field holding strings
 /// of the first `ext` object, where its type is the string `use_this_seqid`; none of a later
 /// object, of another type or of a field otherwise labelled or holding other data.
 #[test]
@@ -1083,9 +1083,9 @@ fn the_use_this_seqid_strings_are_read_from_the_first_ext_object() {
     let seqids = |align: &Value| -> Vec<Vec<u8>> {
         let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
         read[0]
-            .ext_seqids()
+            .ext_list()
             .into_iter()
-            .map(<[u8]>::to_vec)
+            .map(|string| string.into_owned())
             .collect()
     };
     let list = "{ type str \"use_this_seqid\", data { { label str \"SEQIDS\", data strs { \
@@ -1133,34 +1133,47 @@ fn a_seq_aligns_list_is_its_gi_scores_else_its_ext() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-905
 /// `display_scores` keeps an `ext` string that is no GI, `scores` and the table's reads convert it
-/// (R-D74r10 M1; NCBI BLAST+ 2.17.0, rows d74_lbad_3d and d74_lbad_3ds1).
+/// (R-D74r10 M1; NCBI BLAST+ 2.17.0, rows d74_lbad_3d and d74_lbad_3ds1). A GI among the first
+/// segment's scores is the scores' list; the table's own read ends before it, so it converts the
+/// `ext`'s strings there too. `gives_hsp_num` converts what the table converts.
 #[test]
 fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
-    let read = |string: &str| {
+    let read_with = |segment: &str, string: &str| {
         let align = value(&format!(
-            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 9 }} }}, \
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 9 }}, \
+             {{ id str \"seq_hspnum\", value int 1 }} }}, \
              segs denseg {{ dim 2, numseg 1, ids {{ local str \"q\", local str \"s\" }}, \
-             starts {{ 0, 0 }}, lens {{ 4 }} }}, ext {{ {{ type str \"use_this_seqid\", data {{ {{ \
+             starts {{ 0, 0 }}, lens {{ 4 }}{segment} }}, ext {{ {{ type str \"use_this_seqid\", data {{ {{ \
              label str \"SEQIDS\", data strs {{ \"{string}\" }} }} }} }} }} }}"
         ));
         let set = [V::new(named::SEQ_ALIGN, &align)];
         let aligns = read_set(&set, false);
         let display = aligns[0].display_scores().unwrap();
-        assert!(display.listed == Listed::Ext && display.score == 9);
+        let listed = if segment.is_empty() {
+            Listed::Ext
+        } else {
+            Listed::Scores
+        };
+        assert!(display.listed == listed && display.score == 9);
         let scores = aligns[0].scores();
         assert!(scores.as_ref().is_ok_and(|scores| *scores == display) || scores.is_err());
         let table = aligns[0].table_checked_scores(&mut TableValues::default());
+        assert_eq!(aligns[0].gives_hsp_num(), table.is_ok());
         (scores.is_ok(), table.is_ok())
     };
+    let read = |string: &str| read_with("", string);
     assert_eq!(read("gi:abc"), (false, false));
     // A number without a prefix, which only the table's read converts.
     assert_eq!(read("42"), (true, false));
     assert_eq!(read("gi:42"), (true, true));
     assert_eq!(read("seqid:A"), (true, true));
+    let gi = ", scores { { id str \"use_this_gi\", value int 7 } }";
+    assert_eq!(read_with(gi, "gi:abc"), (true, false));
+    assert_eq!(read_with(gi, "seqid:A"), (true, true));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
-/// Where a read of the scores says that a Seq-align has no list (`AlnScores::listed` false), no
+/// Where a read of the scores says that a Seq-align has no list (`Listed::No`), no
 /// read of its list gives a string: the reports ask for no list there. A list of the first
 /// segment's scores (a Dense-seg's, a Dense-diag's or a Std-seg's) counts only where the own
 /// scores do not end the read.
@@ -1227,5 +1240,8 @@ fn scores_that_say_no_list_have_none() {
     assert_eq!(read(score, named, ""), (true, false));
     assert_eq!(read(named, evalue, ""), (true, false));
     assert_eq!(read(evalue, score, ext), (true, false));
+    // GIs among the scores and an `ext`: the list is the scores'.
+    assert_eq!(read(gi, evalue, ext), (true, false));
+    assert_eq!(read(score, gi, ext), (true, false));
     assert_eq!(read(evalue, score, other), (true, true));
 }

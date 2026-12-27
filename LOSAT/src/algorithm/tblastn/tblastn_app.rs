@@ -86,18 +86,17 @@ fn request_search_oids(searched: bool, database: Option<&TblastnDatabase>) {
 }
 
 /// Whether NCBI's run makes the Seq-aligns of the batch of the first query `first`: none after the
-/// failed batch (`failed`), nor after the report whose load ended the run
+/// failed batch (`ended`, its first query), nor after the report whose load ended the run
 /// (`HitLoads::reaches_batch` of `reported`, the one answer of every program's batch reach, whose
 /// `HitLoads::prefetches` TBLASTN's walk answers as `HitLoads::reaches`: it holds no report, so no
 /// run ends at a report's arrival; without reports, a walk of none). Only theirs post the titles
 /// their Seq-aligns read, or raise LOSAT's refusal of them (`CallReads::take_title_posts`). A part
 /// of `search`, whose length the function size limit caps.
 fn batch_reached(
-    failed: Option<&(std::ops::Range<usize>, anyhow::Error)>,
+    ended: Option<usize>,
     reported: Option<&super::database::ReportedSubjects>,
     first: usize,
 ) -> bool {
-    let ended = failed.map(|(range, _)| range.start);
     let no_walk = crate::report::db_subject::HitLoads::default();
     let walk = reported.map_or(&no_walk, |reported| &reported.loads);
     walk.reaches_batch(first, ended)
@@ -1717,7 +1716,8 @@ fn run_local_formats(
 /// a run that fails in its first query batch, the prologs that come with the first report, written
 /// and flushed: the start of the XML2 and JSON documents. `subject_path` names a FASTA subject set
 /// of `num_subjects` records (`subject_letters`); a database search shows its `Database:` lines
-/// (`database`).
+/// (`database`). A format that failed alone before (the `-db` list's sums) has no prolog, as its
+/// run alone ended there.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_first_batch_prologs(
     outputs: &mut ReportOutputs<'_>,
@@ -1740,6 +1740,9 @@ pub(super) fn write_first_batch_prologs(
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
     for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() {
+            continue;
+        }
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if (0..=4).contains(&number) {
             if !before_search {
@@ -4031,7 +4034,8 @@ fn search(
                 spans: &batch_spans,
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
-        let batch_reached = |first: usize| batch_reached(failed.as_ref(), reported.as_ref(), first);
+        let ended = reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
+        let batch_reached = |first: usize| batch_reached(ended, reported.as_ref(), first);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

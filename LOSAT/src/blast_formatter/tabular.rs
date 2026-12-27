@@ -6111,7 +6111,10 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
-        let made = OwnHandleFinds::default();
+        let made = OwnHandleFinds {
+            locations: true,
+            ..OwnHandleFinds::default()
+        };
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;

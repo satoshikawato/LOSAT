@@ -32,10 +32,11 @@ on dev and an edge comes back whose row one of them deleted, take the new site o
 pull request.
 
 Not seen: a type or trait of B used without its name (inference, method calls); an item of B named
-through a re-export in C (A -> C and C -> B are seen); `#[macro_use]` scope; `crate` given to a macro
-as an argument; code brought in by `include!`; an include path built with `concat!`; a file of B
-declared in A by `#[path]`, and, of a file that two modules declare, the second one's edges; files
-outside `LOSAT/src/`, `main.rs` and lib.rs's own code.
+through a re-export in C (A -> C and C -> B are seen, or C -> B only when a test names a C of test
+builds only); `#[macro_use]` scope; `crate` given to a macro as an argument; code brought in by
+`include!`; an include path built with `concat!`; a file of B declared in A by `#[path]`, and, of a
+file that two modules declare, the second one's edges; files outside `LOSAT/src/`, `main.rs` and
+lib.rs's own code.
 
 Usage: python3 LOSAT/tests/check_module_edges.py --root . [--base <commit>]
        python3 LOSAT/tests/check_module_edges.py --root . --list

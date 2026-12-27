@@ -900,12 +900,19 @@ class AdapterRuleTests(unittest.TestCase):
     SHARED = ["fn shared<'c>(", "warnings: &'t [u8],", "handler: &'c [u8],",
               "copied: impl IntoIterator<Item = &'c [u8]>,", ") -> LineCounts<'t> {",
               "let mut shared = LineCounts::new();",
-              "for line in warnings.split_inclusive(|&byte| byte == b'\\n') {",
-              "*shared.entry(line).or_default() += 1;", "}",
-              "let written = std::iter::once(handler).chain(copied);",
-              "for line in written.flat_map(|text| text.split_inclusive(|&byte| byte == b'\\n')) {",
-              "if let Some(count) = shared.get_mut(line) {", "*count = count.saturating_sub(1);", "}", "}", "shared",
-              "}"]
+              "let one_formats = std::iter::once(handler).chain(copied);",
+              "for line in common_lines(warnings, one_formats) {", "*shared.entry(line).or_default() += 1;", "}",
+              "shared", "}"]
+    # The library's `common_lines`, which `shared` counts (the driver's `shared_lines` subtracts the same lines).
+    LIBRARY = Path(__file__).resolve().parents[1] / "src" / "api" / "local_blast.rs"
+    COMMON_LINES = ["pub fn common_lines<'w, 'c>(", "written: &'w [u8],", "copies: impl IntoIterator<Item = &'c [u8]>,",
+                    ") -> Vec<&'w [u8]> {",
+                    "let mut own: std::collections::HashMap<&[u8], usize> = std::collections::HashMap::new();",
+                    "for line in (copies.into_iter()).flat_map(|copy| copy.split_inclusive(|&byte| byte == b'\\n')) {",
+                    "*own.entry(line).or_default() += 1;", "}",
+                    "(written.split_inclusive(|&byte| byte == b'\\n'))",
+                    ".filter(|line| match own.get_mut(line).filter(|count| **count > 0) {", "Some(count) => {",
+                    "*count -= 1;", "false", "}", "None => true,", "})", ".collect()", "}"]
     ALONE = ["fn alone(", "&mut self,", "shared: &LineCounts<'t>,", "handler: &[u8],", "alone: &'t AlonePosts,",
              "sink: &mut CallerSink<'_>,", ") {", "let unwritten = Self::unwritten(shared, handler, alone);",
              "self.format(&unwritten, [&alone.whole, &[]], sink);", "}"]
@@ -966,6 +973,9 @@ class AdapterRuleTests(unittest.TestCase):
             self.assertEqual(self.code_of(text, head), pinned,
                              f"{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "
                              "follow it, then this pin")
+        self.assertEqual(self.code_of(self.LIBRARY.read_text(), "pub fn common_lines<"), self.COMMON_LINES,
+                         f"common_lines of {self.LIBRARY} changed: make multi_format_diff.shared_lines follow it, "
+                         "then this pin")
         body = iter(self.code_of(text, "fn search_all("))
         for line in self.SEARCH_ALL:
             self.assertIn(line, body, f"search_all of {self.ADAPTER} changed: make multi_format_diff.format_posts, "

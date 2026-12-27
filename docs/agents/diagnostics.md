@@ -3721,6 +3721,11 @@ Rebuilding less:
   (0.834-0.890; block form 1.145), 211 -> 145 MiB; one query at 8 threads 0.998, 79 -> 67 MiB. It is faster than
   the default, probably because the hand-over runs while the threads search instead of after them and fewer
   results are held (not measured separately).
+  Since the pull request that added `LOSAT_X_BNPACKPAR` (2026-12-27) the window's two counters that are written for
+  every subject, `next` and `handed`, have cache lines of their own (`Padded`; no switch). Before, the place of the window on
+  the stack decided which fields shared their lines. 300,000 subjects of 120 nt x one cDNA, dev 8800cad38b against that
+  pull request, medians of 5 rounds on the workstation: the search phase 157 -> 103 ms at 8 threads and 174 -> 98 ms at 16,
+  wall 0.45 -> 0.40 and 0.47 -> 0.39 s, one thread 0.34 s in both.
 - `LOSAT_X_BNSTORE=1` (BLASTN, all tasks, `-subject` without `-subject_loc`, memory; in the strict set since
   2026-10-18 (perf/bn-memory-rules, evidence at the end of this entry): on unless it is `0`)
   each subject record's letters are packed as
@@ -3804,8 +3809,12 @@ Rebuilding less:
   the letters) and `LOSAT/tests/blastn_subject_pack_par.rs` (three frozen NCBI BLAST+ reports, `-outfmt 11`,
   `-subject_loc` and `-task blastn` with `LOSAT_X_BNSTORE=0`, at one and four threads, the default and `=0`, with the
   counters; `run_local` at three threads against NCBI's report and the CLI's with `=0`).
-  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation, dev d7e38b38e8, warm); the
-  wall and peak RSS of this form at 1, 8 and 16 threads are in the pull request's tables.
+  Evidence: the shares above (measured by line WPUB with a clocked engine on the workstation, dev d7e38b38e8, warm). This
+  form against dev 8800cad38b (workstation, 2026-12-27, 16 cores alone, medians of 3 or 5 rounds, output unchanged; 1 / 8 /
+  16 threads): that genome x one cDNA, native wall 0.44 -> 0.43, 0.41 -> 0.34, 0.41 -> 0.35 s, Wasm 1.22 -> 1.20,
+  1.08 -> 1.00, 1.07 -> 1.00 s, Encode in Wasm 130 -> 108, 129 -> 33, 128 -> 34 ms, peak RSS in Wasm 319 -> 322,
+  414 -> 419, 494 -> 513 MiB; 300,000 records of 120 nt, Wasm wall 1.12 -> 1.12, 1.06 -> 0.97, 1.15 -> 1.04 s (part of it
+  from the window's change at `LOSAT_X_BNSTREAM`).
 - SEEDRELEASE (graduated 2026-10-22, in the set since 2026-10-13; no variable; always on) (TBLASTX, memory)
   the tables that only the scan reads are freed before the HSP list of the batch's last subject is merged
   and linked, which is where the heap of a large search peaks

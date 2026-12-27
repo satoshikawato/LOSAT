@@ -13315,10 +13315,10 @@ where
             (shown, (scoped, &scope_reports), found.as_ref(), described),
             (databases.0, prefetched.domain.as_ref(), databases.1),
             (set.lists(call).0, phi_call.as_mut()),
-            args,
+            (args, (shown_subjects, ranges.subject_placements)),
         );
         let rows = held.and_then(|held| {
-            let other_letters = held.reads_other_letters(shown_subjects, ranges.subject_placements);
+            let other_letters = held.reads_other_letters();
             if other_letters {
                 held.recounted(
                     &ranges.query_input.placements,
@@ -15062,9 +15062,9 @@ fn prefetch_call<'a>(
         ),
         (database, prefetched.domain.as_ref(), next_domain),
         (&hit_lists, phi_call.as_mut()),
-        &args,
+        (&args, (shown_subjects, ranges.subject_placements)),
     )?;
-    let other_letters = held.reads_other_letters(shown_subjects, ranges.subject_placements);
+    let other_letters = held.reads_other_letters();
     if other_letters {
         SetWrites::keep_lists(&mut set_writes, (&hit_lists, &engine_counts));
         held.recounted(

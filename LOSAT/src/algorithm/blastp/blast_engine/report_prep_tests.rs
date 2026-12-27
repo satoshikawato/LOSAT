@@ -381,7 +381,9 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
         Some(&found_at as &dyn Fn(_, _) -> _),
         false,
     );
-    let (_, writer, _) = HeldLetters::found_pairs(&hit_lists, &found_at, false);
+    let placements = crate::blastinput::seq_range::Placements::default();
+    let subjects = (ShownSubjects::Records(&[]), &placements);
+    let (_, writer, _) = HeldLetters::found_pairs((&hit_lists, &[]), &found_at, false, subjects);
     assert_eq!(check, writer);
     let pairs: Vec<(u32, u32)> = check.iter().map(|&(pair, _)| pair).collect();
     assert_eq!(pairs, [(0, 0), (0, 1)]);

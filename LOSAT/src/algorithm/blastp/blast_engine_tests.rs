@@ -4159,7 +4159,8 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     assert_eq!(holder(&records, (1, 2)), std::sync::Arc::as_ptr(&a.record));
     // A found query's pair (0, 2) and a description's record of the pair (1, 2).
     let (found_record, described) = (prot_v4_shown(0).record, prot_v4_shown(1).record);
-    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let found_letters = report_prep::PairLetters::Other(encode_protein_sequence(b"KV"));
+    let mut found = vec![((0, 2), found_letters)];
     let mut found_records = vec![
         ((0, 2), std::sync::Arc::clone(&found_record)),
         ((1, 2), described),
@@ -4210,7 +4211,8 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     .unwrap();
     // A found query's pair (0, 2) and a description's record of the pair (3, 2).
     let (found_record, described) = (prot_v4_shown(2).record, prot_v4_shown(3).record);
-    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let found_letters = report_prep::PairLetters::Other(encode_protein_sequence(b"KV"));
+    let mut found = vec![((0, 2), found_letters)];
     let mut found_records = vec![
         ((0, 2), Arc::clone(&found_record)),
         ((3, 2), Arc::clone(&described)),
@@ -4234,36 +4236,76 @@ fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
     assert!(none.batch_holder(1, 2).is_none());
 }
 
-// A record set whose reports read the subjects' own letters (`HeldLetters::reads_other_letters`:
-// queries that are the sequences' own records, line RG-XT item X7-2g-R3) reads the call's lists and
-// counts, with no copy of them; one that reads other letters, another length, letters past the end
-// of the Bioseq, a holder's, or a subject placed in its record (`-subject_loc`) has its own
-// (`SetWrites::lists`, `SetWrites::own_lists`).
+// A found query's letters that are the subject's own are not copied (`PairLetters::of_found`:
+// queries that are the sequences' own records, line RG-XT item X7-2g-R3): the pair's reports read
+// the subject's letters, with the same length and record. One other letter, a letter of the other
+// case, another length, a position read past the end of the Bioseq, or a subject placed in its
+// record (`-subject_loc`) keeps the found query's letters, which the rows show. A record set with
+// own letters alone reads the call's lists and counts, with no copy of them; another has its own
+// (`HeldLetters::reads_other_letters`, `SetWrites::lists`, `SetWrites::own_lists`).
 #[test]
 fn a_record_set_of_the_subjects_own_letters_reads_the_calls_lists() {
-    let subjects = [&b"KVLAWOKV"[..], b"MKVL"].map(encode_protein_sequence);
+    use report_prep::PairLetters;
+    let texts = [&b"KVLAWOKV"[..], b"MKVL"];
+    let subjects = texts.map(encode_protein_sequence);
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"one"[..]), Arc::from(&b"two"[..])];
     let shown = ShownSubjects::Listed {
         subjects: &subjects,
         titles: &titles,
     };
     let whole = crate::blastinput::seq_range::Placements::default();
-    let reads_other = |found: Vec<((u32, u32), EncodedProtein)>| {
-        report_prep::HeldLetters::of_pairs((found, Vec::new())).reads_other_letters(shown, &whole)
+    let residues = crate::algorithm::psiblast::pssm::ncbistdaa_letters;
+    let letters = |s_idx: usize, text: &[u8], end: usize, of: ShownSubjects<'_>| {
+        PairLetters::of_found(&residues(text), end, s_idx, (of, &whole))
     };
-    let own = |s_idx: u32| encode_protein_sequence([&b"KVLAWOKV"[..], b"MKVL"][s_idx as usize]);
-    assert!(!reads_other(Vec::new()));
-    assert!(!reads_other(vec![((0, 0), own(0)), ((1, 1), own(1))]));
+    let held_of = |second: PairLetters| {
+        let found = vec![((0, 0), letters(0, texts[0], 8, shown)), ((1, 1), second)];
+        report_prep::HeldLetters::of_pairs((found, Vec::new()))
+    };
+    let own = held_of(letters(1, texts[1], 4, shown));
+    assert!(!own.reads_other_letters() && own.reads_pairs() && !own.is_empty());
+    assert!(own.subject(0, 0).is_none() && own.letters(1, 1).is_none());
+    assert!(!report_prep::HeldLetters::default().reads_other_letters());
     for other in [&b"MKVV"[..], b"MKV", b"MKVLA", b""] {
-        let found = vec![((0, 0), own(0)), ((1, 1), encode_protein_sequence(other))];
-        assert!(reads_other(found), "{other:?}");
+        let held = held_of(letters(1, other, 3, shown));
+        assert!(held.reads_other_letters(), "{other:?}");
+        assert!(held.subject(0, 0).is_none());
+        let read = held.subject(1, 1).expect("the found query's letters");
+        assert_eq!(read.aa_len, other.len());
+        let row = &read.aa_seq[1..read.aa_seq.len() - 1];
+        assert_eq!(&row[..other.len()], residues(other));
+        assert_eq!(row.len(), other.len().max(3));
     }
-    let mut padded = encode_protein_sequence(b"MKVL");
-    padded.aa_len = 3;
-    assert!(reads_other(vec![((1, 1), padded)]));
-    assert!(reads_other(vec![((0, 9), own(1))]));
-    let holder = report_prep::HeldLetters::of_holders(vec![(1, own(1))]);
-    assert!(holder.reads_other_letters(shown, &whole));
+    // A position past the end of the letters, and a subject that is not listed.
+    assert!(held_of(letters(1, texts[1], 5, shown)).reads_other_letters());
+    assert!(held_of(letters(9, texts[1], 4, shown)).reads_other_letters());
+    // A subject searched in a part of its record.
+    let part = crate::blastinput::seq_range::RecordPlacement {
+        offset: 0,
+        length: 4,
+    };
+    let placed = crate::blastinput::seq_range::Placements(vec![part; 2]);
+    let found = PairLetters::of_found(&residues(texts[1]), 4, 1, (shown, &placed));
+    assert!(held_of(found).reads_other_letters());
+    // The records of `-subject`, whose lower-case letters are shown as such.
+    for (text, other) in [("MKVL", false), ("MkVL", true), ("MKVX", true)] {
+        let records = ["K", text].map(|text| FastaRecord::new("s", b"s", text.as_bytes()));
+        let held = held_of(letters(1, b"MKVL", 4, ShownSubjects::Records(&records)));
+        assert_eq!(held.reads_other_letters(), other, "{text:?}");
+    }
+    // The tables read the pair's record and length in both forms (`batch_holder`).
+    let record = prot_v4_shown(0).record;
+    for letters in [
+        PairLetters::Own(4),
+        PairLetters::Other(encode_protein_sequence(b"MKVV")),
+    ] {
+        let pairs = (vec![((1, 1), letters)], vec![((1, 1), Arc::clone(&record))]);
+        let held = report_prep::HeldLetters::of_pairs(pairs);
+        let (shown, length) = held.batch_holder(1, 1).expect("the pair's record");
+        assert!(Arc::ptr_eq(shown, &record) && length == 4);
+    }
+    let holder = report_prep::HeldLetters::of_holders(vec![(1, encode_protein_sequence(texts[1]))]);
+    assert!(holder.reads_other_letters());
 
     let mut hit_lists = two_batch_hit_lists();
     let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);

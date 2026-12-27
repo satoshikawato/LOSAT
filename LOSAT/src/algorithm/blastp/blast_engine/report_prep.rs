@@ -4777,7 +4777,7 @@ pub(super) struct HeldLetters {
     /// By (call's query, rank), ascending: the found query's residues, as `held`, or those of the
     /// holder that the reports of that query's batch only write for the subject (a batch holder,
     /// `batch_pairs`, line DBID hlb).
-    found: Vec<((u32, u32), EncodedProtein)>,
+    found: Vec<((u32, u32), PairLetters)>,
     /// The found queries' and batch holders' records of the pairs of `found` (and the records of
     /// the subjects whose description lines write a found query's title), ascending: what the
     /// pairwise reports write in the subjects' places (line RG item X7-3,
@@ -4787,6 +4787,49 @@ pub(super) struct HeldLetters {
     /// its query-anchored section (outfmt 1 to 4) has that one Bioseq on both rows (line RG item
     /// X7-3, `report::query_bioseq::FoundFrom::of_with_own`).
     own: Vec<(u32, u32)>,
+}
+
+/// The letters that the reports read for a pair of a query and a subject in a found query's or a
+/// batch holder's place (`HeldLetters::found`).
+#[derive(Debug)]
+pub(super) enum PairLetters {
+    /// A found query's that are the subject's own (`PairLetters::of_found`: a self-search), which
+    /// the reports read there; this is their number.
+    Own(usize),
+    /// Any other Bioseq's: its residues, as `HeldLetters::held`, and its length.
+    Other(EncodedProtein),
+}
+
+impl PairLetters {
+    /// The letters `residues` (NCBIstdaa) of the query found for the subject `s_idx`, which the
+    /// rows read to the position `end`: no copy where the subject's own (`subjects`) are the same,
+    /// letter by letter as the rows show them (a lower-case letter of a `-subject` record is
+    /// another letter), hold every position read, and are searched whole (`placements`: no
+    /// `-subject_loc` interval, whose letters the rows read by its start).
+    pub(super) fn of_found(
+        residues: &[u8],
+        end: usize,
+        s_idx: usize,
+        (subjects, placements): (ShownSubjects<'_>, &crate::blastinput::seq_range::Placements),
+    ) -> Self {
+        let own = end <= residues.len()
+            && placements.get(s_idx).is_none()
+            && (subjects.letters(s_idx))
+                .is_some_and(|own| own.same(ShownLetters::Stored(residues)));
+        if own {
+            Self::Own(residues.len())
+        } else {
+            Self::Other(shown_residues(residues, end))
+        }
+    }
+
+    /// The length that the reports write.
+    fn length(&self) -> usize {
+        match self {
+            Self::Own(length) => *length,
+            Self::Other(letters) => letters.aa_len,
+        }
+    }
 }
 
 /// Whether the hit list `hit_list` of a query reports a subject that `is_query` takes for that
@@ -4931,7 +4974,9 @@ impl HeldLetters {
     /// reports of some query batches only write (`scoped`: `ReportedPrefetch::scoped_records`, with
     /// the call's queries of a scope, `HitLoads::scope_reports`) join the found queries' by the pair
     /// of each query of those batches and the subject's rank, with their letters (`batch_pairs`,
-    /// line DBID hlb).
+    /// line DBID hlb). A found query's letters that are the subject's own (`own`: the subjects'
+    /// letters as the reports read them, and their places in their records) are not copied
+    /// (`PairLetters::of_found`).
     #[allow(clippy::type_complexity)]
     pub(super) fn of<'f, F>(
         (shown_records, scoped, found, described): (
@@ -4952,14 +4997,18 @@ impl HeldLetters {
             &[Option<BlastpHitList>],
             Option<&mut super::phi_hooks::PhiCall>,
         ),
-        args: &ResolvedBlastpArgs,
+        (args, subjects): (
+            &ResolvedBlastpArgs,
+            (ShownSubjects<'_>, &crate::blastinput::seq_range::Placements),
+        ),
     ) -> Result<Self>
     where
         F: Fn(usize, usize) -> Option<FoundAt<'f>>,
     {
         let program = args.app.name();
+        let occurrences = phi.map_or(&[][..], |phi| &*phi.occurrences_mut().0);
         let (mut found, mut found_records, own) = found.map_or_else(Default::default, |found| {
-            Self::found_pairs(hit_lists, found, args.show_gis)
+            Self::found_pairs((hit_lists, occurrences), found, args.show_gis, subjects)
         });
         if !described.is_empty() {
             // A subject found by its Seq-align id writes the found query's record (stable sort:
@@ -4995,7 +5044,6 @@ impl HeldLetters {
                     .map(|(rank, sequence)| (*rank, sequence.ordinal)),
             )
             .collect();
-        let occurrences = phi.map_or(&[][..], |phi| &*phi.occurrences_mut().0);
         let lists = std::iter::once(hit_lists).chain(occurrences.iter().map(Vec::as_slice));
         let held = Self::holders(
             database.map(|database| (database, domain, next)),
@@ -5012,24 +5060,14 @@ impl HeldLetters {
     }
 
     /// Whether the rows and counts of the reports can differ with these letters from those of the
-    /// subjects' own (`subjects`, in their records by `placements`): a holder's, or a found
-    /// query's or batch holder's that are not the subject's letter by letter. Not where every one
-    /// is, as of the queries that are the sequences' own records (a self-search): the call's lists,
-    /// counts and rows are then those of the reports of these letters too, with no copy and no
-    /// recount (`blast_engine::SetWrites`).
-    pub(super) fn reads_other_letters(
-        &self,
-        subjects: ShownSubjects<'_>,
-        placements: &crate::blastinput::seq_range::Placements,
-    ) -> bool {
+    /// subjects' own: a holder's, a batch holder's, or a found query's that are not the subject's
+    /// letter by letter (`PairLetters::of_found`). Not where every one is, as of the queries that
+    /// are the sequences' own records (a self-search): the call's lists, counts and rows are then
+    /// those of the reports of these letters too, with no copy and no recount
+    /// (`blast_engine::SetWrites`).
+    pub(super) fn reads_other_letters(&self) -> bool {
         !self.held.is_empty()
-            || self.found.iter().any(|((_, s_idx), found)| {
-                let s_idx = *s_idx as usize;
-                let same = found.aa_len + 2 == found.aa_seq.len()
-                    && (subjects.letters(s_idx))
-                        .is_some_and(|own| own.same(Self::encoded_letters(found)));
-                !same || placements.get(s_idx).is_some()
-            })
+            || (self.found.iter()).any(|(_, letters)| matches!(letters, PairLetters::Other(_)))
     }
 
     /// The HSPs of the subjects that the reports read by these letters, in `hit_lists` (in the
@@ -5038,7 +5076,8 @@ impl HeldLetters {
     /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
     /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
     /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`). Nothing to count where
-    /// the letters are the subjects' own ([`HeldLetters::reads_other_letters`]).
+    /// the letters are the subjects' own ([`HeldLetters::reads_other_letters`]), whose counts the
+    /// call's recount made.
     pub(super) fn recounted(
         &self,
         query_offsets: &crate::blastinput::seq_range::Placements,
@@ -5209,7 +5248,7 @@ impl HeldLetters {
     #[allow(clippy::type_complexity)]
     pub(super) fn join_batch_pairs(
         (found, found_records): (
-            &mut Vec<((u32, u32), EncodedProtein)>,
+            &mut Vec<((u32, u32), PairLetters)>,
             &mut Vec<crate::report::pairwise::FoundRecord>,
         ),
         (letters, records): (
@@ -5224,7 +5263,9 @@ impl HeldLetters {
         };
         debug_assert!(!found.iter().any(|(pair, _)| batch_pair(pair)));
         found_records.retain(|(pair, _)| !batch_pair(pair));
-        found.extend(letters);
+        found.extend(
+            (letters.into_iter()).map(|(pair, letters)| (pair, PairLetters::Other(letters))),
+        );
         found.sort_unstable_by_key(|&(pair, _)| pair);
         found_records.extend(records);
         found_records.sort_unstable_by_key(|&(pair, _)| pair);
@@ -5248,7 +5289,7 @@ impl HeldLetters {
     #[allow(clippy::type_complexity)]
     pub(super) fn of_pairs(
         (found, found_records): (
-            Vec<((u32, u32), EncodedProtein)>,
+            Vec<((u32, u32), PairLetters)>,
             Vec<crate::report::pairwise::FoundRecord>,
         ),
     ) -> Self {
@@ -5334,18 +5375,30 @@ impl HeldLetters {
     /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
     /// not a GI, line RG item X7-3) and with the subject's Seq-align id text, which NCBI's line in
     /// place of an alignment names (`pairwise::found_record`); and the pairs whose found query is
-    /// the pair's query itself (`HeldLetters::found_is_query`).
+    /// the pair's query itself (`HeldLetters::found_is_query`). Letters that are the subject's own
+    /// (`subjects`), also at the positions that PHI-BLAST's `occurrences` read of it, are not
+    /// copied (`PairLetters::of_found`).
     #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, occurrences): (&[Option<BlastpHitList>], &[Vec<Option<BlastpHitList>>]),
         found: &dyn Fn(usize, usize) -> Option<FoundAt<'f>>,
         show_gis: bool,
+        subjects: (ShownSubjects<'_>, &crate::blastinput::seq_range::Placements),
     ) -> (
-        Vec<((u32, u32), EncodedProtein)>,
+        Vec<((u32, u32), PairLetters)>,
         Vec<crate::report::pairwise::FoundRecord>,
         Vec<(u32, u32)>,
     ) {
         let mut pairs = Vec::new();
+        // By rank, the end of the positions that the occurrence lists read (none without a
+        // pattern).
+        let mut occurrence_ends = rustc_hash::FxHashMap::<usize, usize>::default();
+        for hit_list in occurrences.iter().flatten().flatten() {
+            for hsp in hit_list.hsplist_array.iter().flat_map(|list| &list.hsps) {
+                let end = occurrence_ends.entry(hsp.s_idx as usize).or_default();
+                *end = (*end).max(subject_read_end(hsp));
+            }
+        }
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -5361,10 +5414,16 @@ impl HeldLetters {
                     .unwrap_or(0);
                 let residues =
                     crate::algorithm::psiblast::pssm::ncbistdaa_letters(bioseq.letters());
+                let letters = match occurrence_ends.get(&rank) {
+                    Some(&read) if read > residues.len() => {
+                        PairLetters::Other(shown_residues(&residues, end))
+                    }
+                    _ => PairLetters::of_found(&residues, end, rank, subjects),
+                };
                 pairs.push((
                     (query as u32, rank as u32),
                     (
-                        shown_residues(&residues, end),
+                        letters,
                         crate::report::pairwise::found_record(bioseq, show_gis, alignment_id),
                         own,
                     ),
@@ -5387,7 +5446,8 @@ impl HeldLetters {
     }
 
     /// The residues (between two sentinels) and length that the reports of the call's query
-    /// `q_idx` read for the subject `s_idx`, if they read a found query's or a holder's.
+    /// `q_idx` read for the subject `s_idx`, if they read a found query's or a holder's: none where
+    /// a found query's are the subject's own, which the reports then read (`PairLetters::Own`).
     #[inline]
     pub(super) fn subject(&self, q_idx: usize, s_idx: usize) -> Option<&EncodedProtein> {
         if self.held.is_empty() && self.found.is_empty() {
@@ -5404,7 +5464,10 @@ impl HeldLetters {
                 .found
                 .binary_search_by_key(&(q_idx as u32, s_idx as u32), |&(pair, _)| pair)
             {
-                return Some(&self.found[index].1);
+                return match &self.found[index].1 {
+                    PairLetters::Own(_) => None,
+                    PairLetters::Other(letters) => Some(letters),
+                };
             }
         }
         self.held
@@ -5474,7 +5537,7 @@ impl HeldLetters {
             .ok()?]
         .1;
         let record = self.found_records().record(q_idx, pair.1)?;
-        Some((record, letters.aa_len))
+        Some((record, letters.length()))
     }
 
     /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject

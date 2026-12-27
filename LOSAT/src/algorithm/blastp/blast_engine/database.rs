@@ -2470,8 +2470,10 @@ pub(super) struct ListedTitles<'a> {
     pub(super) utf8: Option<shared::Utf8Read>,
     /// The query Bioseqs that NCBI's scope finds for the reported subjects
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
-    /// and the ordinal id.
-    seen: crate::report::query_bioseq::FoundShown,
+    /// and the ordinal id. The titles of every record set of the call read one map of them
+    /// (`HeldTitles::with_parsed`); only the call's prefetch, before the sets' titles are made,
+    /// notes into it.
+    seen: Arc<crate::report::query_bioseq::FoundShown>,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
     /// deltablast's `-show_domain_hits`: the taxonomies of the domain sequences without parsed
@@ -2494,7 +2496,7 @@ pub(super) struct HeldTitles {
     title_refusal: Option<Box<HeldTitleRefusal>>,
     program: &'static str,
     utf8: Option<shared::Utf8Read>,
-    seen: crate::report::query_bioseq::FoundShown,
+    seen: Arc<crate::report::query_bioseq::FoundShown>,
     seen_first: usize,
     ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
     prefetch_warning: shared::PrefetchWarning,
@@ -2545,7 +2547,8 @@ impl HeldTitles {
 
     /// These titles with the subjects' places `parsed` (`ListedTitles::parsed`) of another record
     /// set of the call (`blast_engine::SetWrites`, line RG item X7-2h, lead answer L14): the
-    /// titles that the formats of that set's throw answers read.
+    /// titles that the formats of that set's throw answers read, with the call's one map of the
+    /// found query Bioseqs (`seen`), into which nothing is noted after the prefetch.
     pub(super) fn with_parsed(&self, parsed: Vec<Option<Arc<ParsedSubject>>>) -> Self {
         Self {
             shown: self.shown.clone(),
@@ -2560,7 +2563,7 @@ impl HeldTitles {
                 .map(|held| Box::new(HeldTitleRefusal::raised_or_dropped(held.batch))),
             program: self.program,
             utf8: self.utf8.clone(),
-            seen: self.seen.clone(),
+            seen: Arc::clone(&self.seen),
             seen_first: self.seen_first,
             ordinal_taxonomy: self.ordinal_taxonomy.clone(),
             prefetch_warning: self.prefetch_warning,
@@ -3296,7 +3299,7 @@ impl ListedTitles<'_> {
                         .collect()
                     };
                     crate::report::query_bioseq::check(
-                        &mut self.seen,
+                        Arc::make_mut(&mut self.seen),
                         subject,
                         crate::report::query_bioseq::Named::Database(&|| self.oids.oid(ordinal)),
                         (scopes.first() + query, ordinal),
@@ -3389,7 +3392,7 @@ impl ListedTitles<'_> {
                 let rank = hsp_list.oid as usize;
                 if let Some(Some(subject)) = self.parsed.get(rank) {
                     crate::report::query_bioseq::note_generated_find(
-                        &mut self.seen,
+                        Arc::make_mut(&mut self.seen),
                         subject,
                         (query, self.listed.ordinals[rank]),
                         generated,
@@ -3402,7 +3405,7 @@ impl ListedTitles<'_> {
     /// Before a walk of `refuse_ids_of_queries` over the call's batches again from its first
     /// (`FoundShown::walk_again`).
     pub(super) fn walk_again(&mut self) {
-        self.seen.walk_again();
+        Arc::make_mut(&mut self.seen).walk_again();
     }
 
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
@@ -3631,8 +3634,8 @@ impl ListedTitles<'_> {
 
     /// The query Bioseqs noted so far (`seen`, `seen_first`), which `blast_engine::call_share`
     /// gives back (`restore_seen`) after it asks the call's finds before the call's own steps do.
-    pub(super) fn seen_state(&self) -> (crate::report::query_bioseq::FoundShown, usize) {
-        (self.seen.clone(), self.seen_first)
+    pub(super) fn seen_state(&self) -> (Arc<crate::report::query_bioseq::FoundShown>, usize) {
+        (Arc::clone(&self.seen), self.seen_first)
     }
 
     /// The run's first reports noted so far (`query_bioseq::FirstReports`, `seen`'s), which
@@ -3646,13 +3649,13 @@ impl ListedTitles<'_> {
         &mut self,
         first_reports: crate::report::query_bioseq::FirstReports,
     ) {
-        self.seen.with_first_reports(first_reports);
+        Arc::make_mut(&mut self.seen).with_first_reports(first_reports);
     }
 
     /// Puts back the query Bioseqs noted before (`seen_state`).
     pub(super) fn restore_seen(
         &mut self,
-        (seen, seen_first): (crate::report::query_bioseq::FoundShown, usize),
+        (seen, seen_first): (Arc<crate::report::query_bioseq::FoundShown>, usize),
     ) {
         self.seen = seen;
         self.seen_first = seen_first;

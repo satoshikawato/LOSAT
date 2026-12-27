@@ -471,6 +471,73 @@ impl Posts {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+    /// These posts as the first written format of a call writes them where the call's first
+    /// format, for which they were made, has failed alone (`query_warnings::lead_posts`): the
+    /// run alone of that format is the one that the diagnostics and its receiver's copy hold.
+    /// Where its batches prefetch by the other answer (`by_other`: its throw answer), the texts of
+    /// that answer's reads (`Post::OtherAnswer`) take the place of the failed format's, and the
+    /// lines posted once per process are those of its run, as in `write_own`. The queries' result
+    /// warnings are there where it writes them (`results`), from those kept for the later formats
+    /// where the failed one does not write them.
+    pub(crate) fn led_by(&self, by_other: Option<usize>, results: bool) -> Posts {
+        let mut later = match results && !self.holds_result() {
+            true => self.later_text(),
+            false => Vec::new(),
+        };
+        let mut led = Self::new();
+        for post in &self.0 {
+            match post {
+                Post::FirstFormat(posts) => {
+                    led.first_format(&posts.own_of_lead(by_other.is_none(), results));
+                }
+                Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
+                    led.first_format(posts);
+                }
+                Post::ArchiveAlone(lines) if by_other.is_some() => {
+                    // A line of this run alone, which the archive's handle holds as any line.
+                    let (lines, posted_by) = (lines.clone(), Vec::new());
+                    led.0.push(Post::Once { lines, posted_by });
+                }
+                Post::Once { lines, posted_by }
+                    if by_other.is_some_and(|answer| posted_by.contains(&answer)) =>
+                {
+                    led.append(&Self::archive_alone(lines.clone()));
+                }
+                Post::Later(_) if !later.is_empty() => {
+                    led.query_result_lines(&std::mem::take(&mut later), true, false);
+                }
+                post => led.0.push(post.clone()),
+            }
+        }
+        led
+    }
+
+    /// `led_by`'s part of the first format's own posts: its reads' texts where the lead reads as
+    /// it does (`reads`), the queries' result warnings where the lead writes them (`results`).
+    fn own_of_lead(&self, reads: bool, results: bool) -> Posts {
+        Posts(
+            (self.0.iter())
+                .filter_map(|post| match post {
+                    Post::FirstFormat(posts) => {
+                        Some(Post::FirstFormat(posts.own_of_lead(reads, results)))
+                    }
+                    Post::Result(_) => results.then(|| post.clone()),
+                    _ => reads.then(|| post.clone()),
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether the first format's own posts hold the query's result warnings (`Post::Result`).
+    fn holds_result(&self) -> bool {
+        self.0.iter().any(|post| match post {
+            Post::Result(_) => true,
+            Post::FirstFormat(posts) => posts.holds_result(),
+            _ => false,
+        })
+    }
+
     /// Adds `posts`, the texts of the reads that the other answer of NCBI's `s_PreFetchSeqs` makes
     /// (`Post::OtherAnswer`): a batch's prefetch posts of the later formats of the throw answer
     /// `answer` whose batches prefetch by that answer, where the call's first format does not

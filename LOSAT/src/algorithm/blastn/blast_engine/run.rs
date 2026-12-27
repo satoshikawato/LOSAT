@@ -6060,6 +6060,7 @@ fn post_process_hits_and_write(
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
+    let lead_writes_query_warnings = outputs.first_writes_query_warnings();
     let by_other = other_answer::by_other(output_formats);
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -6073,7 +6074,12 @@ fn post_process_hits_and_write(
         }
     }
     // The warnings are written once, with the first format (`QueryWarnings`).
-    let mut warning_lines = Some(query_warnings);
+    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
+    let lead_posts = crate::report::query_warnings::lead_posts(
+        query_warnings,
+        (lead.filter(|&lead| lead > 0)).map(|lead| (by_other[lead], lead_writes_query_warnings)),
+    );
+    let mut warning_lines = Some(&*lead_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastn_xml`).
     let xml_only_xml2 = output_formats
@@ -6167,8 +6173,8 @@ fn post_process_hits_and_write(
             // read one by one (`BlastnReportInputs::query_reads`), and so does a later format's
             // that writes its own reads' texts (`QueryWarnings::writes_own_reads`), unless its
             // batches prefetch by the other answer (`other_answer`), which are not the first's.
-            let as_first = by_other[format_index].is_none() && warnings.writes_own_reads();
-            match first.is_some() || as_first {
+            let as_first = first.is_some() || warnings.writes_own_reads();
+            match by_other[format_index].is_none() && as_first {
                 true => warnings.with_subject_reads(report.query_reads),
                 false => warnings,
             }

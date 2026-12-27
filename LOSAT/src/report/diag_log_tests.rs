@@ -126,6 +126,49 @@ fn the_archive_alone_s_lines_are_own_lines_of_a_format_without_the_first_s_reads
     assert!(Posts::archive_alone(line.to_vec()).text().is_empty());
 }
 
+// The posts that the first written format writes where the call's first one, which they were made
+// for, failed alone (`query_warnings::lead_posts`): what a later format of its answer writes as
+// its own lines, with the search's posts, in the diagnostics and in its receiver's copy.
+#[test]
+fn the_first_written_format_writes_its_own_run_s_posts() {
+    let line = |text: &str| format!("Warning: [blastp] {text}\n").into_bytes();
+    let mut own = Posts::new();
+    own.result_lines(&line("result"));
+    own.lines(&line("first"));
+    let mut posts = Posts::of_lines(line("reader"));
+    posts.first_format(&own);
+    posts.later(&line("result"));
+    posts.other_answer(1, &Posts::of_lines(line("other 1")));
+    posts.other_answer(2, &Posts::of_lines(line("other 2")));
+    posts.append(&Posts::once(line("once"), vec![1]));
+    posts.append(&Posts::archive_alone(line("archive")));
+    let led = |lead| {
+        let posts = [posts.clone()];
+        let led = crate::report::query_warnings::lead_posts(&posts, lead);
+        let text = String::from_utf8(led[0].text()).unwrap();
+        (text.lines())
+            .map(|line| line["Warning: [blastp] ".len()..].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(led(None), ["reader", "result", "first", "once"]);
+    assert_eq!(led(Some((None, true))), led(None));
+    assert_eq!(led(Some((None, false))), ["reader", "first", "once"]);
+    assert_eq!(
+        led(Some((Some(1), true))),
+        ["reader", "result", "other 1", "archive"]
+    );
+    assert_eq!(
+        led(Some((Some(2), false))),
+        ["reader", "other 2", "once", "archive"]
+    );
+    // The failed format writes no result warnings, the lead does.
+    let mut kept = Posts::of_lines(line("reader"));
+    kept.later(&line("result"));
+    let kept = [kept];
+    let led = crate::report::query_warnings::lead_posts(&kept, Some((None, true)));
+    assert_eq!(led[0].text(), [line("reader"), line("result")].concat());
+}
+
 // NCBI's warning that comes once per process, at the search's read, where the run alone of the
 // throw answer 1 posted it at a load before (`Posts::once`): a line of the diagnostics that the
 // first format's receiver takes (it is not shared) and that each later format writes as its own,

@@ -2064,6 +2064,23 @@ pub fn with_other_answer(posts: &mut Vec<Posts>, answer: usize, mut other: Vec<(
     }
 }
 
+/// The posts of each query (`posts`, made for the call's first format) as the first written
+/// format writes them to the diagnostics (`Posts::led_by`): `lead` gives, where that is a later
+/// format, the ones before it having failed alone, its throw answer where its batches prefetch by
+/// the other answer of NCBI's `s_PreFetchSeqs`, and whether it writes the queries' result
+/// warnings. The posts themselves, not copied, where the call's first format is written.
+pub(crate) fn lead_posts(
+    posts: &[Posts],
+    lead: Option<(Option<usize>, bool)>,
+) -> std::borrow::Cow<'_, [Posts]> {
+    match lead {
+        None => posts.into(),
+        Some((by_other, results)) => (posts.iter())
+            .map(|query| query.led_by(by_other, results))
+            .collect(),
+    }
+}
+
 /// The warning for a query whose ungapped Karlin-Altschul parameters cannot be computed.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2783-2790

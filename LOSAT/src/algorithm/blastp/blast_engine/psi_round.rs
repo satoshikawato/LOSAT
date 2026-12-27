@@ -1725,8 +1725,8 @@ fn reports_sections(
 /// whose domain sections read none, `BlastpReports::results_prefetched`; the reader's errors of
 /// that prefetch, `batch_pass`; and the domain database's reader's error at the record that its
 /// loader serves for the id of a `-db` `Hit`, `report_prep::call_domain_records`, where NCBI's
-/// prefetch warns and its run goes on but LOSAT's ends). A refusal of LOSAT's that is neither is returned without the
-/// batch's sections.
+/// prefetch warns and its run goes on but LOSAT's ends). A refusal of LOSAT's that is neither is
+/// returned without the batch's sections.
 fn fails_after_sections(error: &anyhow::Error) -> bool {
     error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
 }

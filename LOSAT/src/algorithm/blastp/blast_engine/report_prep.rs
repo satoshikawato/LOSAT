@@ -1025,9 +1025,9 @@ pub(super) struct ReportedPrefetch {
 }
 
 impl ReportedPrefetch {
-    /// The walk of `-db` that a failure of the call after this prefetch carries to the domain
-    /// section whose arrival made its report (`ErrorAfterBatchReports::with_made_first_walk`);
-    /// `None` where the walk makes no such report.
+    /// The walk of `-db` that a failure of the call's refusals after this prefetch
+    /// (`refuse_unreportable`) carries to the domain section whose arrival made its report
+    /// (`ErrorAfterBatchReports::with_made_first_walk`); `None` where the walk makes no such report.
     pub(super) fn made_first_walk(
         &self,
     ) -> Option<crate::algorithm::blastp::held_report::MadeFirstWalk> {

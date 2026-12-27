@@ -3956,8 +3956,8 @@ impl<T> XQuerySlots<T> {
                 *count += 1;
             }
         }
-        // The hits that follow one another with one query move together: the query's slot and
-        // whether its list is made are looked at once per such run, not once per hit.
+        // The hits that follow one another with one query of the batch move together: the query's
+        // slot and whether its list is made are looked at once per such run, not once per hit.
         let mut hits = hits.into_iter();
         while let Some(query) = hits.as_slice().first().map(&query_of) {
             let Some(slot) = slots.get_mut(query as usize) else {

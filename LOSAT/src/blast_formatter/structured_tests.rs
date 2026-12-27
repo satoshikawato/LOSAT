@@ -498,7 +498,7 @@ fn a_weak_tie_of_a_later_object_is_bound_by_address_and_refused() {
     let refused = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let table = table_of(id);
-        let binds = scope.binds(&table, &[], &[], [id]);
+        let binds = scope.binds(&table, &[], [id]);
         let answer = binds.answer(table.read(id).handle);
         assert_eq!(answer, Some(BindAnswer::ByAddress(None)));
         scope
@@ -546,7 +546,6 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
     // before the lookup and after it, and what the object's scope takes.
     let pick_of = |own: [usize; 2]| {
         let own = own.map(|at| bioseqs[at]);
-        let entries = own.map(|bioseq| QueryEntry::new(bioseq, true));
         let touched = TouchedBioseqs::default();
         let sources = ScopeSources::new(&store, &earlier, (&own, 0), &loaders, [], touched, None);
         let (ids, mut kept) = (ScopeIds::default(), KeptAnswers::default());
@@ -558,7 +557,7 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
             for held in own.iter().flat_map(|bioseq| bioseq.ids()) {
                 table.entry(held);
             }
-            let binds = scope.binds(&table, &entries, &positions, [id]);
+            let binds = scope.binds(&table, &positions, [id]);
             let refused = scope
                 .query_lookup(Some(id), |_| false, &table)
                 .shown()
@@ -692,11 +691,10 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
         None,
     );
     let ids = ScopeIds::default();
-    let entries = [QueryEntry::new(query, true)];
     let binds = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let table = table_of(id);
-        let binds = scope.binds(&table, &entries, &[Some(0)], [id]);
+        let binds = scope.binds(&table, &[Some(0)], [id]);
         let conflicted = scope.query_lookup(Some(id), |_| false, &table).conflicted;
         (conflicted, binds.answer(table.read(id).handle))
     };
@@ -796,8 +794,7 @@ fn the_length_of_a_conflict_is_the_whole_first_data_sources() {
         .is_err());
     assert!(scope.query_lookup(Some(id_x), |_| true, &table).conflicted);
     // The object's scope reads both facts of the one handle: the conflict and the pick by address.
-    let entries = [a, b].map(|bioseq| QueryEntry::new(bioseq, true));
-    let binds = scope.binds(&table, &entries, &[Some(0), Some(1)], [id_x]);
+    let binds = scope.binds(&table, &[Some(0), Some(1)], [id_x]);
     let conflict = BindAnswer::Conflict {
         at: 0,
         by_address: true,

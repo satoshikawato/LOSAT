@@ -2899,9 +2899,9 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     }
 
     /// The bound handles of `ids` (the object's lookups' Seq-ids), each with the first of
-    /// `queries` (positions in the [`EarlierStore`]: `positions`) of the bound Bioseq, and the
-    /// handles of `ids` that two objects' query data sources find and no lookup bound, where
-    /// object 1 does not answer them ([`Self::query_lookup`]), each with the first query of the
+    /// the scope's queries (`positions`: the place of each in the [`EarlierStore`]) of the bound
+    /// Bioseq, and the handles of `ids` that two objects' query data sources find and no
+    /// lookup bound, where object 1 does not answer them ([`Self::query_lookup`]), each with the first query of the
     /// first data source's Bioseq, the handles of `ids` whose Bioseq NCBI picks by memory
     /// addresses, each with the first query of the one that stands for them in a query's report
     /// (`BindAnswer::ByAddress`), and the handles of `ids` that object 1's query locations
@@ -2913,7 +2913,6 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     fn binds<'i>(
         &self,
         table: &Handles,
-        queries: &[QueryEntry<'_>],
         positions: &[Option<usize>],
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) -> QueryBinds {
@@ -4938,7 +4937,7 @@ fn bind_and_replay<'i>(
                 earlier.at(bioseq).or_else(|| own?.at(bioseq))
             })
             .collect();
-        let binds = query_scope.binds(scope.table(), queries, &positions, ids);
+        let binds = query_scope.binds(scope.table(), &positions, ids);
         scope.bind_queries(binds, asked);
     }
     scope.replay_subjects(aligns, STRUCTURED_FORMATS)

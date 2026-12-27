@@ -1823,6 +1823,26 @@ fn scope_of_batch(
     crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
+/// [`scope_of_batch`] of the batch of `batches` with the searched queries `span`, as its titles
+/// (`CallReads::titles`) and, where it stops, its prefetch (`shared::PrefetchQueries`) ask it;
+/// `xml`: a format keeps the scope (outfmt 5).
+fn scope_of_searched(
+    batches: &[crate::blastinput::seq_range::RangedBatch],
+    span: &std::ops::Range<usize>,
+    (pssm, input_records): (
+        Option<&crate::algorithm::pssm_search::PsiSearch>,
+        &[FastaRecord],
+    ),
+    xml: bool,
+) -> crate::seqid::relation::QueryIndex {
+    let input = batches
+        .iter()
+        .find(|batch| batch.searched == *span)
+        .map_or(0..0, |batch| batch.input.clone());
+    let xml_end = xml.then_some(input.end);
+    scope_of_batch(pssm, input_records, input, xml_end)
+}
+
 /// `-subject` under `-parse_deflines`: the records that NCBI's scope finds as a query with other
 /// contents (`resolve_subject_finds`), which the reports of the batches check
 /// (`SubjectFound::check`; line RG-XT item X7-6).
@@ -3103,23 +3123,13 @@ fn search(
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
         let ranged_batches = query_input.batches(batch_size);
-        // The query records that NCBI's scope holds for the batch of the searched queries `span`,
-        // asked by its titles (`CallReads::titles`) and, where it stops, by its prefetch
-        // (`shared::PrefetchQueries`): the PSSM's query of `-in_pssm` (`PsiSearch::query_scope`),
-        // else the input records that NCBI's reader added for the batch (`RangedBatch::input`: those
-        // that `-query_loc` drops too, numbered in the run, `FastaRecord::local_id`), and in outfmt 5
-        // those of the batches before, whose scope the formatter keeps (`ResetScopeHistory`, cited at
-        // `shared::stop_lookup_unsure`).
         let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
+        // The query records that NCBI's scope holds for the batch of the searched queries `span`.
         let batch_scope = |span: &std::ops::Range<usize>| {
-            let input = ranged_batches
-                .iter()
-                .find(|batch| batch.searched == *span)
-                .map_or(0..0, |batch| batch.input.clone());
-            let xml_end = xml_scope.then_some(input.end);
-            scope_of_batch(pssm.as_deref(), input_records, input, xml_end)
+            let queries = (pssm.as_deref(), input_records);
+            scope_of_searched(&ranged_batches, span, queries, xml_scope)
         };
         for (range, batch_input) in ranged_batches
             .iter()

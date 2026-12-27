@@ -1276,8 +1276,8 @@ where
 
 // No NCBI counterpart: LOSAT's choice of a loop; the loops give the reference's outcomes.
 /// The cell tests of [`XCellTest::Diag`] for [`x_scan_two_hit_with`]. Out of line: blastx runs them
-/// only for a diagnostic value or `LOSAT_X_BXCROSS=0`, and inlined they cost its default loop
-/// registers (one more instruction per subject).
+/// only with a value of `LOSAT_X_BXDIAG` or `LOSAT_X_BXDIAGSHADOW`, and inlined they cost the caller
+/// of its default loop registers (nine more instructions per subject scan).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn x_scan_two_hit_diag<K: XCell, F>(

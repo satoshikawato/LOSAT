@@ -13076,17 +13076,17 @@ impl<'s> PrefetchSubject<'s> {
         }
     }
 
-    /// Its record where the prefetch gives the sequence itself for the Seq-align id before the
+    /// The subject where the prefetch gives the sequence itself for the Seq-align id before the
     /// lookup, which gives another one (`HitLoad::Shown` of its own record): NCBI reads this
     /// sequence's blob and makes no lookup (`ParsedSubject::loaded_as_itself`).
-    fn own_load(&self) -> Option<(u32, crate::report::db_subject::ParsedSubject)> {
+    fn own_load(&self) -> Option<&'s crate::report::db_subject::ParsedSubject> {
         let Some(crate::report::db_subject::HitLoad::Shown(shown)) = self.load else {
             return None;
         };
         if shown.holder()?.ordinal() != self.ordinal {
             return None;
         }
-        Some((self.ordinal, self.parsed?.loaded_as_itself()))
+        self.parsed
     }
 
     /// Whether its load stops the batch's prefetch (`ParsedSubject::prefetch_stops`; the batch's
@@ -13459,10 +13459,9 @@ pub(crate) fn batch_prefetch<'s, 'b>(
     let mut own: std::collections::HashMap<u32, crate::report::db_subject::ParsedSubject> =
         Default::default();
     for subject in subjects.iter() {
-        if let std::collections::hash_map::Entry::Vacant(place) = own.entry(subject.ordinal) {
-            if let Some((_, record)) = subject.own_load() {
-                place.insert(record);
-            }
+        if let Some(parsed) = subject.own_load() {
+            own.entry(subject.ordinal)
+                .or_insert_with(|| parsed.loaded_as_itself());
         }
     }
     let mut loaded = Vec::new();

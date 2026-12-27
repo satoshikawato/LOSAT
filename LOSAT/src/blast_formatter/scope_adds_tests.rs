@@ -114,3 +114,50 @@ fn the_message_spells_an_accession_as_the_object_s_first_id_of_its_record() {
     throws(&both, "gb|AB000013.2|", gb);
     assert_eq!(both.1, first);
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2964
+/// The handle of a `giim` id is one made from another Giimport-id of its number: an earlier
+/// Bioseq's decides whether two equal ones share it. The earlier Bioseqs' ids are read only for
+/// a Bioseq with two such ids (review 17 of PR #2182, M4: 20,000 Bioseqs of two local ids each
+/// took 36.8 s).
+#[test]
+fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+
+    let giim = |release: &str| format!(", giim {{ id 7, release \"{release}\" }}");
+    let (a, b) = (giim("a"), giim("b"));
+    for (query, subject, status) in [
+        ("", [&a[..], &a].concat(), 0),
+        (&b[..], [&a[..], &a].concat(), 255),
+        ("", [&a[..], &b].concat(), 255),
+        (&b[..], a.clone(), 0),
+    ] {
+        let ran = run(&archive(query, &subject), "6");
+        assert_eq!(ran.0, status, "{query:?} {subject:?}: {}", ran.2);
+    }
+
+    let read = |ids: &str| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"s\"{ids} }}, inst {{ repr raw, mol aa, length 4, \
+             seq-data ncbieaa \"MKVL\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    // The number of earlier ids read for a Bioseq with the ids `ids` too, and whether it repeats one.
+    let asked = |ids: &str| {
+        let (value, other) = (read(ids), read(&b));
+        let (bioseq, other) = (V::new(named::BIOSEQ, &value), V::new(named::BIOSEQ, &other));
+        let mut asked = 0;
+        let earlier = Bioseq::of(other).ids().inspect(|_| asked += 1);
+        let repeated = super::repeated_id(Bioseq::of(bioseq), earlier).is_some();
+        (asked, repeated)
+    };
+    assert_eq!(asked(", local str \"t\""), (0, false));
+    assert_eq!(asked(", local str \"S\""), (0, true));
+    assert_eq!(asked(&a), (0, false));
+    assert_eq!(asked(&[&a[..], &a].concat()), (2, true));
+}

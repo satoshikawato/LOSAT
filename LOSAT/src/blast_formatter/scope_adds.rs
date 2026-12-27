@@ -77,15 +77,18 @@ pub(super) fn check_added<'a>(
 }
 
 /// The first id of `bioseq` whose handle an id before it in the Bioseq has. A `giim` id's handle
-/// depends on those made before it, of the ids `earlier` too (`GiimTree`).
+/// depends on those made before it, of the ids `earlier` too (`GiimTree`), which are read only
+/// where the Bioseq holds two of them.
 fn repeated_id<'a>(
     bioseq: Bioseq<'a>,
     earlier: impl Iterator<Item = &'a ParsedSeqId>,
 ) -> Option<&'a ParsedSeqId> {
     let mut giims = GiimTree::default();
-    for id in earlier {
-        if let ParsedSeqId::Giim(giim) = id {
-            giims.find_or_create(giim);
+    if holds_giims(bioseq) {
+        for id in earlier {
+            if let ParsedSeqId::Giim(giim) = id {
+                giims.find_or_create(giim);
+            }
         }
     }
     let mut keys = HashSet::new();
@@ -98,6 +101,12 @@ fn repeated_id<'a>(
             _ => false,
         },
     })
+}
+
+/// Whether `bioseq` holds more than one `giim` id.
+fn holds_giims(bioseq: Bioseq<'_>) -> bool {
+    let mut giims = bioseq.ids().filter(|id| matches!(id, ParsedSeqId::Giim(_)));
+    giims.nth(1).is_some()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329

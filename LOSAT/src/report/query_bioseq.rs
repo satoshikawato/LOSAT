@@ -100,7 +100,7 @@ struct Picked {
     /// Whether NCBI finds it or a query like it ([`FoundShown::joined_first`]), by the addresses
     /// that its allocator gives, and one of them is the reporting query's own Bioseq: NCBI's merge
     /// of a query-anchored section keys a row's sequence by its Bioseq, so that the section may
-    /// then have either of two texts (`pairwise::AnchoredFinds::refuse_aborts`).
+    /// then have either of two texts (`pairwise::AnchoredReport::refuse_two_texts`).
     own_unsure: bool,
 }
 
@@ -873,10 +873,11 @@ impl FoundShown {
         (subject, named, found): (&ParsedSubject, Named<'_>, crate::seqid::relation::Found),
         program: &str,
     ) {
-        let Named::Database(oid) = named else {
-            return;
+        let refused = match named {
+            Named::Database(oid) => refuse_found(subject, oid, found, program, None),
+            Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
         };
-        if let Err(refusal) = refuse_found(subject, oid, found, program, None) {
+        if let Err(refusal) = refused {
             let refusal: Arc<str> = refusal.to_string().into();
             self.note_in(to, refusal, |notes, refusal| {
                 notes.own_unsure.insert(pair, refusal);
@@ -1808,8 +1809,14 @@ impl<'a> FoundFrom<'a> {
     /// `query`, where NCBI finds that query's own Bioseq for it or one like it, by its allocator
     /// ([`Picked::own_unsure`]): of a query-anchored section that has two texts for it.
     pub(crate) fn own_unsure(&self, query: usize, ordinal: u32) -> Option<&'a str> {
-        let notes = self.seen?.notes_of(self.scope);
-        (notes.own_unsure.get(&(self.first + query, ordinal))).map(|refusal| &**refusal)
+        (self.notes()?.own_unsure.get(&(self.first + query, ordinal))).map(|refusal| &**refusal)
+    }
+
+    /// Whether NCBI finds such a Bioseq for some reported sequence ([`Self::own_unsure`]): no
+    /// other run makes a section twice.
+    pub(crate) fn any_own_unsure(&self) -> bool {
+        self.notes()
+            .is_some_and(|notes| !notes.own_unsure.is_empty())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-447

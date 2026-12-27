@@ -16275,7 +16275,8 @@ fn report_call(
                     .flat_map(|hsp_list| &hsp_list.hsps)
                     .map(|hsp| hsp.s_idx as usize)
                     .collect();
-                let checked = check_pairwise_shown_titles(&report_view, view, &rows_of, &shown);
+                let checked = check_pairwise_shown_titles(&report_view, view, &rows_of, &shown)
+                    .and_then(|()| report_write::refuse_two_texts(&report_view, view, &rows_of));
                 if !format.refusal.check(checked)? {
                     continue;
                 }

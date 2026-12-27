@@ -164,6 +164,19 @@ pub(super) fn refuse_pairwise_reports(
         }
         Ok(None)
     };
+    // Before that, a section that has two texts by NCBI's allocator, in every query-anchored format
+    // (`refuse_two_texts`).
+    let two_texts = |view: crate::report::pairwise::PairwiseView| match own_found {
+        Some(rows) => refuse_two_texts(
+            view,
+            report,
+            hit_lists,
+            subject_titles,
+            &rows_of_query,
+            (rows, found),
+        ),
+        None => Ok(()),
+    };
     let mut aborting: Option<Option<usize>> = None;
     let views = output_formats.iter().map(|format| match format {
         BlastnOutputFormat::Pairwise(view) => Some(*view),
@@ -241,6 +254,7 @@ pub(super) fn refuse_pairwise_reports(
             )?;
         }
         if view != crate::report::pairwise::PairwiseView::Pairwise {
+            two_texts(view)?;
             let aborts = match aborting {
                 Some(aborts) => aborts,
                 None => *aborting.insert(aborting_query(view)?),
@@ -268,6 +282,83 @@ pub(super) fn refuse_pairwise_reports(
         }
         Ok(())
     })
+}
+
+/// The sequences of the query-anchored sections (outfmt 1 to 4, line RG T3b) of the report of
+/// `hit_lists`, which read what outfmt 0's rows (`rows`) read, the found queries' records `found`
+/// in their subjects' places.
+pub(super) fn anchored_sequences<'a>(
+    report: &'a BlastnReportInputs<'_>,
+    hit_lists: &'a [Option<BlastnHitList>],
+    (rows, found): (
+        &'a crate::algorithm::blastn::pairwise::Rows<'a>,
+        crate::report::pairwise::FoundRecords<'a>,
+    ),
+) -> crate::algorithm::blastn::anchored::AnchoredSequences<'a> {
+    crate::algorithm::blastn::anchored::AnchoredSequences {
+        queries: report.queries,
+        query_records: report.query_records,
+        subjects: report.subjects,
+        subject_placements: report.ranges.subjects.placements,
+        names: subject_names_of(report),
+        show_gis: report.show_gis,
+        rows,
+        found,
+        hit_lists,
+    }
+}
+
+/// LOSAT's refusal of the query-anchored report (`view`) of `hit_lists`, before its first byte,
+/// where NCBI BLAST+ writes the section of a query in one of two texts
+/// (`pairwise::AnchoredReport::refuse_two_texts`); one test where the scope finds no sequence that
+/// is a query's own Bioseq or a like query's.
+fn refuse_two_texts<'h>(
+    view: crate::report::pairwise::PairwiseView,
+    report: &BlastnReportInputs<'_>,
+    hit_lists: &[Option<BlastnHitList>],
+    subject_titles: &[Arc<[u8]>],
+    rows_of_query: &dyn Fn(usize) -> Result<std::borrow::Cow<'h, [PairwiseHit]>>,
+    (rows, found): (
+        &crate::algorithm::blastn::pairwise::Rows<'_>,
+        crate::report::pairwise::FoundRecords<'_>,
+    ),
+) -> Result<()> {
+    let finds = crate::report::pairwise::ReportedFinds::new(
+        report.database_seen,
+        report.database_ordinals,
+        report.database_parsed,
+    );
+    if !finds.any_own_unsure() {
+        return Ok(());
+    }
+    let sequences = anchored_sequences(report, hit_lists, (rows, found));
+    for q_idx in 0..hit_lists.len() {
+        let unsure = |s_idx: u32| finds.own_unsure(q_idx, s_idx as usize);
+        if !(reported_subjects(hit_lists, q_idx).into_iter()).any(|s_idx| unsure(s_idx).is_some()) {
+            continue;
+        }
+        crate::report::pairwise::AnchoredReport {
+            sequences: &sequences,
+            view,
+            sort: report.formatting.report_sort(),
+            num_alignments: report.num_alignments,
+            line_length: report.formatting.line_length(),
+            html: report.html.is_some(),
+            hits: &rows_of_query(q_idx)?,
+            titles: subject_titles,
+            parsed: report.database_parsed,
+        }
+        .refuse_two_texts(q_idx, unsure, |group, is_query| {
+            crate::report::pairwise::blastn_section_hsps(
+                report.num_alignments,
+                group,
+                (report.database_parsed, found, Some(report.database_loads)),
+                is_query,
+                |_| crate::report::query_anchored::SeqKey::Query,
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// The rows of the hits that the reports of query `q_idx` show: every query's where the call made

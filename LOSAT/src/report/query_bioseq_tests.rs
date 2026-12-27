@@ -9967,7 +9967,7 @@ fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
     }
     // Two names: NCBI finds either record, by the addresses of its handles. The first is noted, in
     // either query's section as its own Bioseq or one like it, whose rows may be others
-    // (`pairwise::AnchoredFinds::refuse_aborts`); a third query's section has neither as its own
+    // (`pairwise::AnchoredReport::refuse_two_texts`); a third query's section has neither as its own
     // (review RVPPOJ N1, N3).
     let names = b">gi|77|gb|AAQ00001.1|NMA one\nMKVLA\n>gi|77|gb|AAQ00001.1|NMB one\nMKVLA\n\
         >lcl|third one\nMKVLA\n";

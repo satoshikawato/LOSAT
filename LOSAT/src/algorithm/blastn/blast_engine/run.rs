@@ -6190,22 +6190,10 @@ fn post_process_hits_and_write(
                     }),
                     ..PairwiseConfig::default()
                 };
-                // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b).
                 let anchored =
                     (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
-                        crate::algorithm::blastn::anchored::AnchoredSequences {
-                            queries: report.queries,
-                            query_records: report.query_records,
-                            subjects: report.subjects,
-                            subject_placements: report.ranges.subjects.placements,
-                            names: report_write::subject_names_of(report),
-                            show_gis: report.show_gis,
-                            rows: rows
-                                .as_ref()
-                                .expect("the rows' inputs are made for outfmt 0 to 4"),
-                            found: found_records,
-                            hit_lists: &hit_lists,
-                        }
+                        let rows = rows.as_ref().expect("made for outfmt 0 to 4");
+                        report_write::anchored_sequences(report, &hit_lists, (rows, found_records))
                     });
                 let mut write = |hits: &[PairwiseHit],
                                  masks: Option<&[crate::report::query_anchored::HspMasks]>,

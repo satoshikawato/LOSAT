@@ -6719,8 +6719,13 @@ impl<'a> ReportedFinds<'a> {
 
     /// LOSAT's refusal of the find of the sequence of rank `rank`, where it is the call's query
     /// `q_idx`'s own Bioseq or one like it, by NCBI's allocator (`FoundFrom::own_unsure`).
-    fn own_unsure(self, q_idx: usize, rank: usize) -> Option<&'a str> {
+    pub(crate) fn own_unsure(self, q_idx: usize, rank: usize) -> Option<&'a str> {
         self.seen.own_unsure(q_idx, self.ordinal(rank)?)
+    }
+
+    /// Whether the scope finds such a sequence for some query ([`Self::own_unsure`]).
+    pub(crate) fn any_own_unsure(self) -> bool {
+        self.seen.any_own_unsure()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
@@ -6972,9 +6977,10 @@ impl<'a> AnchoredFinds<'a> {
     /// (`query_anchored::aborted_section`, of `program`, named by the query's Seq-align ids that
     /// `believed` gives: `FastaRecord::seq_loc_believed`). One that throws is written by its
     /// section, NCBI's prefix and then its exception. Before that, of each such query, a section
-    /// that has two texts by NCBI's allocator ([`Self::refuse_two_texts`]; `display`: the report's
-    /// sequences, the length of its lines and whether it is HTML). Asks nothing where the scope
-    /// finds no reported sequence.
+    /// that has two texts by NCBI's allocator ([`AnchoredReport::refuse_two_texts`], where the scope
+    /// finds such a sequence for some query, [`ReportedFinds::any_own_unsure`]; `display`: the
+    /// report's sequences, the length of its lines and whether it is HTML). Asks nothing where the
+    /// scope finds no reported sequence.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn refuse_aborts<'b>(
         &self,
@@ -6995,12 +7001,35 @@ impl<'a> AnchoredFinds<'a> {
             if !self.has_own_find(q_idx) && !self.has_other_molecule_find(q_idx) {
                 continue;
             }
-            self.refuse_two_texts(
-                display,
-                (view, sort, num_alignments),
-                (q_idx, rows(q_idx)),
-                (hits, titles, parsed),
-            )?;
+            if self.finds.any_own_unsure() {
+                let (sequences, line_length, html) = display;
+                AnchoredReport {
+                    sequences,
+                    view,
+                    sort,
+                    num_alignments,
+                    line_length,
+                    html,
+                    hits,
+                    titles,
+                    parsed,
+                }
+                .refuse_two_texts(
+                    q_idx,
+                    |s_idx| self.finds.own_unsure(q_idx, s_idx as usize),
+                    |group, is_query| {
+                        translated_section_hsps(
+                            num_alignments,
+                            group,
+                            rows(q_idx),
+                            (parsed, self.found),
+                            is_query,
+                            &[],
+                            super::query_anchored::FoundMolecules::default(),
+                        )
+                    },
+                )?;
+            }
             let stop = anchored_section_stop(
                 view,
                 sort,
@@ -7026,75 +7055,90 @@ impl<'a> AnchoredFinds<'a> {
         }
         Ok(())
     }
+}
 
+/// A query-anchored report (outfmt 1 to 4) as [`AnchoredReport::refuse_two_texts`] makes its
+/// sections before its first byte: the report's sequences, its view, its sort, the number of
+/// subjects that a section aligns, the length of its lines and whether it is HTML; the rows of its
+/// hits in the final order, and its subjects' titles and records by rank.
+pub(crate) struct AnchoredReport<'r> {
+    pub(crate) sequences: &'r dyn super::query_anchored::ReportSequences,
+    pub(crate) view: PairwiseView,
+    pub(crate) sort: super::hit_sort::ReportSort,
+    pub(crate) num_alignments: usize,
+    pub(crate) line_length: usize,
+    pub(crate) html: bool,
+    pub(crate) hits: &'r [PairwiseHit],
+    pub(crate) titles: &'r [Arc<[u8]>],
+    pub(crate) parsed: &'r [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+}
+
+impl AnchoredReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:167-203, 226-258
-    /// LOSAT's refusal of the query-anchored section of query `q_idx` where NCBI BLAST+ writes one
-    /// of two texts: the section aligns a sequence that is the query's own Bioseq or a like query's
-    /// by the addresses that NCBI's allocator gives ([`ReportedFinds::own_unsure`]), and its text
-    /// with the one is not that with the other. NCBI's merge keys a row's sequence by its Bioseq:
-    /// one Bioseq on both rows is one sequence of the merge, which gives the rows other widths or
-    /// joins them in some sections, by their frames, gaps and other sequences. Both texts are made
-    /// here, with the report's own writer, so that LOSAT refuses where they differ and nowhere
-    /// else. A section with two such sequences is refused:
-    /// which of them share a row hangs on the addresses too. BLASTP's and BLASTN's sections are the
-    /// same with either (their rows are of one width and one strand of the query, and
-    /// `fPreserveRows` keeps them apart), but where NCBI aborts on the own one
-    /// (`blastp_section_aborts`, `section_aborts`).
-    fn refuse_two_texts(
+    /// LOSAT's refusal of the section of query `q_idx` where NCBI BLAST+ writes one of two texts:
+    /// the section aligns a sequence that is the query's own Bioseq or a like query's by the
+    /// addresses that NCBI's allocator gives (`unsure`, by rank: the refusal of such a sequence's
+    /// find, [`ReportedFinds::own_unsure`]), and its text with the one is not that with the other.
+    /// NCBI's merge keys a row's sequence by its Bioseq: one Bioseq on both rows is one sequence of
+    /// the merge, which gives the rows other widths, joins them or puts another of the sequence's
+    /// HSPs on a row, by their frames, gaps and places. The one rule of every program that aligns:
+    /// both texts are made here, as the report's writer makes them (`write_anchored_section`;
+    /// `hsps_of`: the program's section HSPs of the query's hits, with the test of which subjects
+    /// are the query's own Bioseq), so that LOSAT refuses where they differ and nowhere else. A
+    /// section with two such sequences is refused: which of them share a row hangs on the addresses
+    /// too.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refuse_two_texts<'u>(
         &self,
-        (sequences, line_length, html): (&dyn super::query_anchored::ReportSequences, usize, bool),
-        (view, sort, num_alignments): (PairwiseView, super::hit_sort::ReportSort, usize),
-        (q_idx, rows): (usize, SectionRows),
-        (hits, titles, parsed): (
-            &[PairwiseHit],
-            &[Arc<[u8]>],
-            &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        ),
+        q_idx: usize,
+        unsure: impl Fn(u32) -> Option<&'u str>,
+        hsps_of: impl Fn(
+            &super::x_pairwise_par::QueryGroup<'_>,
+            &dyn Fn(u32) -> bool,
+        ) -> super::query_anchored::Hsps,
     ) -> anyhow::Result<()> {
-        let PairwiseView::QueryAnchored { identity, anchored } = view else {
+        let PairwiseView::QueryAnchored { identity, anchored } = self.view else {
             return Ok(());
         };
-        let ranks = self.proteins.get(q_idx).map_or(0, Vec::len);
-        let unsure = |s_idx: u32| self.finds.own_unsure(q_idx, s_idx as usize);
-        if (0..ranks as u32).all(|s_idx| unsure(s_idx).is_none()) {
-            return Ok(());
-        }
         let Some(group) = blastp_report_group(
-            view.report_sort(sort),
+            self.view.report_sort(self.sort),
             q_idx,
-            (hits, super::hit_sort::GivenScores::NONE),
-            titles,
-            section_joins(parsed),
+            (self.hits, super::hit_sort::GivenScores::NONE),
+            self.titles,
+            section_joins(self.parsed),
         ) else {
             return Ok(());
         };
-        let mut refusals =
-            (group.aligned(num_alignments).iter()).filter_map(|&s_idx| unsure(s_idx));
+        let aligned = group.aligned(self.num_alignments);
+        let mut refusals = aligned.iter().filter_map(|&s_idx| unsure(s_idx));
         let Some(refusal) = refusals.next() else {
             return Ok(());
         };
         let text = |own: bool| {
-            let mut of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
-            let hsps = translated_section_hsps(
-                num_alignments,
-                &group,
-                rows,
-                (parsed, self.found),
-                |s_idx| self.is_query(q_idx, s_idx) && (own || unsure(s_idx).is_none()),
-                &[],
-                of_query.molecules(),
-            );
+            let is_query = |s_idx: u32| {
+                self.sequences.subject_is_query(q_idx, s_idx) && (own || unsure(s_idx).is_none())
+            };
+            let mut of_query = super::query_anchored::OfQuery::new(self.sequences, q_idx);
+            let mut hsps = hsps_of(&group, &is_query);
             of_query.set_query_bioseq(&hsps);
+            hsps.set_found(of_query.molecules());
             let view = super::query_anchored::View {
                 identity,
                 anchored,
-                html,
+                html: self.html,
             };
             let mut section = Vec::new();
-            super::query_anchored::write_section(&mut section, view, line_length, &hsps, &of_query)
-                .map(|()| section)
-                .map_err(|error| error.to_string())
+            super::query_anchored::write_section(
+                &mut section,
+                view,
+                self.line_length,
+                &hsps,
+                &of_query,
+            )
+            .map(|()| section)
+            .map_err(|error| error.to_string())
         };
         if refusals.next().is_some() || text(true) != text(false) {
             anyhow::bail!("{refusal}");

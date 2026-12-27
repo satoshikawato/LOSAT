@@ -4830,15 +4830,19 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 }
 
 /// The query Bioseq that the scope of a call's query finds for a reported subject, whether it is
-/// that query itself, and the subject's Seq-align id text (`database::ListedTitles::found_at`,
-/// `ListedTitles::alignment_id_text`; `HeldLetters::recounted`).
-pub(super) type FoundAt<'f> = (&'f crate::report::shown_bioseq::FoundBioseq, bool, Vec<u8>);
+/// that query itself, and the subject's Seq-align id (`database::ListedTitles::found_at`,
+/// `ListedTitles::alignment_id`; `HeldLetters::recounted`).
+pub(super) type FoundAt<'f> = (
+    &'f crate::report::shown_bioseq::FoundBioseq,
+    bool,
+    std::borrow::Cow<'f, crate::seqid::ParsedSeqId>,
+);
 
 /// The reported subjects of a call whose Bioseq NCBI's scope finds as a query, by the call's
 /// query and the subject's rank (`found_at`): a database search's (`database::ListedTitles::
-/// found_at`, with the Seq-align id text `ListedTitles::alignment_id_text`) or the `-subject`
+/// found_at`, with the Seq-align id `ListedTitles::alignment_id`) or the `-subject`
 /// records' (`query_bioseq::FoundFrom::of_with_own` by subject index, line RG-XT item X7-6, with
-/// the Seq-align id text of the parsed record, `pairwise::subject_skipped_id`). The one producer
+/// the Seq-align id of the parsed record, `pairwise::subject_alignment_id`). The one producer
 /// of the found pairs that the writer reads (`blast_engine::prefetch_call`,
 /// `HeldLetters::recounted`) and that the models of the query-anchored section asked before it
 /// read (`refuse_unreportable`, `HeldLetters::found_section_records`), so both build the same
@@ -4880,7 +4884,7 @@ impl<'f, 't> CallFinds<'f, 't> {
     }
 
     /// The query Bioseq found for the subject of rank `rank` of the call's query `query`, whether
-    /// it is that query itself, and the subject's Seq-align id text (`FoundAt`).
+    /// it is that query itself, and the subject's Seq-align id (`FoundAt`).
     pub(super) fn found_at(self, query: usize, rank: usize) -> Option<FoundAt<'f>> {
         self.found_at_in(QueryScopeSpan::Batch, query, rank)
     }
@@ -4898,12 +4902,12 @@ impl<'f, 't> CallFinds<'f, 't> {
         match self {
             Self::Listed(titles) => {
                 let (bioseq, own) = titles.found_at_in(scope, query, rank)?;
-                Some((bioseq, own, titles.alignment_id_text(rank)))
+                Some((bioseq, own, titles.alignment_id(rank)))
             }
             Self::Subjects(found, parsed) => {
                 let rank = u32::try_from(rank).ok()?;
                 let (bioseq, own) = found.of_with_own(query, rank)?;
-                let id = crate::report::pairwise::subject_skipped_id(parsed, None, rank);
+                let id = crate::report::pairwise::subject_alignment_id(parsed, None, rank);
                 Some((bioseq, own, id))
             }
         }
@@ -4916,8 +4920,8 @@ impl HeldLetters {
     /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
     /// query, with whether that query is the call's query itself,
-    /// `database::ListedTitles::found_at`, and the subject's Seq-align id text,
-    /// `ListedTitles::alignment_id_text`; `None` where the scope finds no reported subject, so
+    /// `database::ListedTitles::found_at`, and the subject's Seq-align id,
+    /// `ListedTitles::alignment_id`; `None` where the scope finds no reported subject, so
     /// that other calls pay one test; `described`: the records of the subjects whose
     /// description lines write a found query's title, `database::ListedTitles::described_records`,
     /// which join the found queries' records), with the HSPs of those subjects in `hit_lists`
@@ -5222,8 +5226,8 @@ impl HeldLetters {
     /// The HSP lists of the hits `hit_list` of the call's query `query` whose subject's Bioseq
     /// the scope of that query finds as a query (`found(query, rank)`,
     /// `database::ListedTitles::found_at`), with the subject's rank, that Bioseq, whether it is
-    /// the query's own and the subject's Seq-align id text that the found query's record keeps
-    /// (`ListedTitles::alignment_id_text`): the one producer of the found pairs that the reports read
+    /// the query's own and the subject's Seq-align id that the found query's record keeps
+    /// (`ListedTitles::alignment_id`): the one producer of the found pairs that the reports read
     /// (`found_pairs`) and that the models of the query-anchored section asked before them read
     /// (`found_section_records`).
     #[allow(clippy::type_complexity)]
@@ -5237,7 +5241,7 @@ impl HeldLetters {
             usize,
             &'f crate::report::shown_bioseq::FoundBioseq,
             bool,
-            Vec<u8>,
+            std::borrow::Cow<'f, crate::seqid::ParsedSeqId>,
         ),
     > + 'h {
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
@@ -5276,7 +5280,7 @@ impl HeldLetters {
             .map(|(_, rank, bioseq, _, alignment_id)| {
                 (
                     (query as u32, rank as u32),
-                    crate::report::pairwise::found_record(bioseq, show_gis, alignment_id),
+                    crate::report::pairwise::found_record(bioseq, show_gis, &alignment_id),
                 )
             })
             .collect();
@@ -5292,7 +5296,7 @@ impl HeldLetters {
     /// `psiblast::pssm::ncbistdaa_letters`); and their records (`FoundBioseq::record`) in the same
     /// order, as the pairwise report of a run with or without `-show_gis` shows them
     /// (`ParsedSubject::showing_gis`: with it NCBI writes no space after a description id that is
-    /// not a GI, line RG item X7-3) and with the subject's Seq-align id text, which NCBI's line in
+    /// not a GI, line RG item X7-3) and with the subject's Seq-align id, which NCBI's line in
     /// place of an alignment names (`pairwise::found_record`); and the pairs whose found query is
     /// the pair's query itself (`HeldLetters::found_is_query`).
     #[allow(clippy::type_complexity)]
@@ -5325,7 +5329,7 @@ impl HeldLetters {
                     (query as u32, rank as u32),
                     (
                         shown_residues(&residues, end),
-                        crate::report::pairwise::found_record(bioseq, show_gis, alignment_id),
+                        crate::report::pairwise::found_record(bioseq, show_gis, &alignment_id),
                         own,
                     ),
                 ));

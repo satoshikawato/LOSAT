@@ -3750,7 +3750,7 @@ fn translated_sections_read_the_found_record_in_a_subjects_place() {
 // one query Bioseq (by two of its Seq-ids, as `gi|123` and `ref|NP_000001.1|` of the query
 // `>gi|123|ref|NP_000001.1|`) are one `CAlnMixSeq` (alnseq.cpp:226-258, keyed by the Bioseq
 // handle): the records written in their places are copies of that query's record, one with the
-// other subject's skipped id (`found_record`), and every section's HSPs of both get the first's
+// other subject's Seq-align id (`found_record`), and every section's HSPs of both get the first's
 // row, also around a subject found as another query and where the found query is the section's own
 // (`Hsps::set_query_bioseq` of that row). With a row per subject (before) the keys were
 // `[0, 1, 2]` and the own Bioseq the last subject's.
@@ -3789,7 +3789,8 @@ fn subjects_found_as_one_query_share_its_row() {
         q2.record_bioseq_ids().is_some()
             && parsed[0].as_ref().unwrap().record_bioseq_ids().is_none()
     );
-    let copy = Arc::new(ParsedSubject::clone(&q2).with_skipped_id(b"NP_000001.1".to_vec()));
+    let copy =
+        Arc::new(ParsedSubject::clone(&q2).in_place_of(parsed[2].as_ref().unwrap().alignment_id()));
     let found = [((0, 0), Arc::clone(&q2)), ((0, 1), q3), ((0, 2), copy)];
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 3];
     let view = PairwiseView::QueryAnchored {

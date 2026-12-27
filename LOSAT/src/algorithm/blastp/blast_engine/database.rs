@@ -3431,11 +3431,14 @@ impl ListedTitles<'_> {
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
-    /// The Seq-id text of the Seq-align id of the subject of rank `rank`
-    /// (`report::pairwise::subject_skipped_id`), which the record of a query that the scope finds
-    /// for it keeps (`found_at`, `report::pairwise::found_record`).
-    pub(super) fn alignment_id_text(&self, rank: usize) -> Vec<u8> {
-        crate::report::pairwise::subject_skipped_id(
+    /// The Seq-align id of the subject of rank `rank` (`report::pairwise::subject_alignment_id`),
+    /// which the record of a query that the scope finds for it keeps (`found_at`,
+    /// `report::pairwise::found_record`).
+    pub(super) fn alignment_id(
+        &self,
+        rank: usize,
+    ) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
+        crate::report::pairwise::subject_alignment_id(
             &self.parsed,
             Some(&self.listed.ordinals),
             rank as u32,

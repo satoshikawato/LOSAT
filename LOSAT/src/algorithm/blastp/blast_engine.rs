@@ -14928,7 +14928,7 @@ fn prefetch_call<'a>(
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
     // both rows; asked only where the scope finds some (`finds_queries`; `finding_after_drop`).
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
-    // with the Seq-id text of its Seq-align id as a database subject's (`alignment_id_text`):
+    // with its Seq-align id as a database subject's (`alignment_id`):
     // the finds that the models asked before the reports (`report_prep::CallFinds`).
     let subject_finds = (subject_found, records_parsed.as_slice());
     let finds = finding_after_drop(

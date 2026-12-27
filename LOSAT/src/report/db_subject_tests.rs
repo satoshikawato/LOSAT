@@ -3457,6 +3457,49 @@ fn parsed_subject_ids_of_a_title_ncbi_cannot_decode_fail_the_lookup() {
     assert_eq!(text(&all.ids[0].id), "Subject_9");
 }
 
+// NCBI BLAST+ 2.17.0 (probe `wqa117/I-S4/pr.py` family 45 of #2271, the query
+// `>gb|AAA00001.1| bad\x81title` with the sequences `gb|AAA00001|` and `gb|AAA00001.1|`): the scope
+// finds the query for both, its title throws, and the `catch` of each description line keeps the
+// Seq-align id of its hit (`AAA00001 Unknown`, `AAA00001.1 Unknown`; before, the query's id in
+// both). A title that does not throw is written with the found Bioseq's id and, with
+// `-show_gis`, its GI, whatever the Seq-align id is (`GetDisplayIds` without Blast-def-lines).
+#[test]
+fn a_query_in_a_subject_s_place_keeps_the_seq_align_id_of_the_hit() {
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let versionless = id("gb|AAA00001|");
+    let bad = record_subject_of(b">gb|AAA00001.1| bad\x81title", true).with_molecule(true);
+    let place = bad.clone().in_place_of(&versionless);
+    let line = |record: &ParsedSubject| {
+        let (start, title, caught) = record.description_line(true);
+        let text = |bytes: &[u8]| text(bytes).to_string();
+        (text(&start), text(&title.text), caught)
+    };
+    let unknown = |id: &str| (format!("{id} "), "Unknown".to_string(), true);
+    assert_eq!(line(&bad), unknown("AAA00001.1"));
+    assert_eq!(line(&place), unknown("AAA00001"));
+    assert_eq!(place.skipped_id(), b"AAA00001");
+    assert_eq!(place.record_bioseq_ids(), bad.record_bioseq_ids());
+    // By its own id it is the query's record.
+    assert_eq!(bad.skipped_id(), b"AAA00001");
+    assert_eq!(bad.clone().in_place_of(&id("gb|AAA00001.1|")), bad);
+
+    let titled = record_subject_of(b">gi|777|gb|AAA00001.1| fine", true).with_molecule(true);
+    for show_gis in [false, true] {
+        let titled = titled.clone().showing_gis(show_gis);
+        // An id that the Bioseq does not hold shows the same line.
+        for other in [&versionless, &id("lcl|other")] {
+            assert_eq!(line(&titled.clone().in_place_of(other)), line(&titled));
+        }
+    }
+}
+
 // NCBI BLAST+ 2.17.0 -parse_deflines -subject (probe `DI7/ws/pd_sub.py`, 2026-11-01): `sseqid`,
 // `sacc`, `saccver`, `sallseqid`, the outfmt 0 heading and description of a record.
 #[test]

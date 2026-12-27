@@ -69,7 +69,9 @@ pub struct ParsedSubject {
     /// The Seq-align id of the hit that the description line describes where it is another id than
     /// the subject's own (`alignment_id`): one Bioseq that NCBI's scope holds for several ids is
     /// one subject in blast_formatter, whose hits each have the line of their own id
-    /// ([`ParsedSubject::describing`]). Only the description line reads it (`described_id`).
+    /// ([`ParsedSubject::describing`]), and a query's record in a found subject's place has the
+    /// subject's id ([`ParsedSubject::in_place_of`]). Only the description line reads it
+    /// (`described_id`).
     described_id: Option<Box<ParsedSeqId>>,
     /// Whether this record's Bioseq is a protein where that is not the database's molecule
     /// ([`ParsedSubject::with_molecule`]: a query's record found in a subject's place or written
@@ -5501,7 +5503,7 @@ impl ParsedSubject {
     }
 
     /// The Seq-align id of the hit that the description line describes: the subject's own but in
-    /// a record of [`ParsedSubject::describing`].
+    /// a record of [`ParsedSubject::describing`] or [`ParsedSubject::in_place_of`].
     pub fn described_id(&self) -> &ParsedSeqId {
         self.described_id.as_deref().unwrap_or(&self.alignment_id)
     }
@@ -7513,13 +7515,19 @@ impl ParsedSubject {
     }
 
     /// The display id of the description line and its GI (`GetDisplayIds`' `wid` and `gi`: the
-    /// GI of `display_defline` where it holds the Seq-align id, else 0), of the hit's Seq-align id
-    /// (`described_id`).
+    /// GI of `display_defline` where it holds the Seq-align id, else 0; of a Bioseq without
+    /// Blast-def-lines its own GI whatever the Seq-align id, align_format_util.cpp:4744-4747), of
+    /// the hit's Seq-align id (`described_id`).
     pub fn description_ids(&self) -> Option<(&ParsedSeqId, i64)> {
         let shown = self.set.display_defline(self.described_id())?;
         let defline = &self.set.deflines[shown.index];
         let id = defline.display_id()?;
-        Some((id, if shown.found { defline.gi() } else { 0 }))
+        let gi = if shown.found || self.heading_of_bioseq() {
+            defline.gi()
+        } else {
+            0
+        };
+        Some((id, gi))
     }
 
     /// The ids of the subject Bioseq (`handle.GetBioseqCore()->GetId()` of the Seq-align id: its
@@ -7729,14 +7737,19 @@ impl ParsedSubject {
         })
     }
 
-    /// This record with `id` as the Seq-id text of the Seq-align id (`skipped_id`): a query's
-    /// record written in the place of a subject that NCBI's scope finds as that query
-    /// (`report::pairwise::found_record`) keeps the subject's Seq-align id, which the line in
-    /// place of each alignment names (`GetSeqIdString` of the alignment's id, not of the Bioseq
-    /// that the scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
-    pub(crate) fn with_skipped_id(self, id: Vec<u8>) -> Self {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1580-1604
+    /// This record of a query written in the place of a subject that NCBI's scope finds as that
+    /// query (`report::pairwise::found_record`), by the subject's Seq-align id `id`: the
+    /// description line's `catch` keeps that id (`described_id`: `AAA00001 Unknown` where the
+    /// query `gb|AAA00001.1|` has a title that throws), and the line in place of each alignment
+    /// names it (`skipped_id`: `GetSeqIdString` of the alignment's id, not of the Bioseq that the
+    /// scope finds; showalign.cpp:1976-1981, quoted at `heading_skipped_id`).
+    pub(crate) fn in_place_of(self, id: &ParsedSeqId) -> Self {
+        let mut text = Vec::new();
+        label::content(id, false, &mut text);
         Self {
-            skipped_id: std::sync::OnceLock::from(id),
+            described_id: (!self.is_alignment_id(id)).then(|| Box::new(id.clone())),
+            skipped_id: std::sync::OnceLock::from(text),
             ..self
         }
     }
@@ -7745,7 +7758,7 @@ impl ParsedSubject {
     /// The Seq-ids of a query record's Bioseq where this is one (`of_record`): the key by which
     /// a report's query-anchored section tells apart the query Bioseqs that NCBI's scope finds in
     /// its subjects' places (`report::pairwise::found_record` copies one query's record for each
-    /// such subject, with that subject's skipped id), as `CAlnMix` tells them by their Bioseq
+    /// such subject, with that subject's Seq-align id), as `CAlnMix` tells them by their Bioseq
     /// handles. Subjects found with the same Seq-ids are one Bioseq: a Seq-align id that several
     /// queries of one scope hold finds the first added of them alone
     /// (`query_bioseq::OfSeveral::FirstAdded`), so no two queries that share all their Seq-ids are
@@ -8229,7 +8242,8 @@ pub fn rank_joins_in_hit(
 /// as NCBI's description table and alignments compare each Seq-align's subject id with the one
 /// before. Unlike the grouping before the sort (`joins_in_hit`), two database sequences that are
 /// not copies of one record join: the sort may make two such neighbours (such as `pdb|1ABC|` and
-/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses only before it
+/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses before it, and after it
+/// only where NCBI's scope gives an empty handle for one of them
 /// (`common::database::refuse_joined_hits`); each is its own Bioseq for NCBI's scope (its own
 /// letters in its alignments, its own row in a query-anchored section,
 /// `pairwise::section_hsps`), as two `-subject` records of one hit are. Two subjects of

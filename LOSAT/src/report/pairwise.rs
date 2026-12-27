@@ -6399,15 +6399,16 @@ pub(crate) type FoundRecord = ((u32, u32), Arc<crate::report::db_subject::Parsed
 /// The record that the pairwise report writes for a subject whose Bioseq NCBI's scope finds as
 /// the query `bioseq` by its Seq-align id (`FoundRecords`): that query's record, with its GIs
 /// under `-show_gis` (`show_gis`; the subjects' own records carry it already), and with the
-/// subject's Seq-align id text `alignment_id` (`subject_skipped_id`), which NCBI's line in place
-/// of an alignment names (`ParsedSubject::with_skipped_id`; the query's own where the scope
-/// finds it by that very text, a copy only where it finds it by another id of the query).
+/// subject's Seq-align id `alignment_id` (`subject_alignment_id`), which NCBI's description line
+/// shows where the query's title throws and which its line in place of an alignment names
+/// (`ParsedSubject::in_place_of`; the query's own record where the scope finds it by that very
+/// id, a copy only where it finds it by another one, as `gb|AAA00001|` finds `gb|AAA00001.1|`).
 pub(crate) fn found_record(
     bioseq: &crate::report::shown_bioseq::FoundBioseq,
     show_gis: bool,
-    alignment_id: Vec<u8>,
+    alignment_id: &crate::seqid::ParsedSeqId,
 ) -> Arc<crate::report::db_subject::ParsedSubject> {
-    if !show_gis && bioseq.record.skipped_id() == alignment_id.as_slice() {
+    if !show_gis && bioseq.record.is_alignment_id(alignment_id) {
         return Arc::clone(&bioseq.record);
     }
     let record = crate::report::db_subject::ParsedSubject::clone(&bioseq.record);
@@ -6416,7 +6417,7 @@ pub(crate) fn found_record(
     } else {
         record
     };
-    Arc::new(record.with_skipped_id(alignment_id))
+    Arc::new(record.in_place_of(alignment_id))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -6666,7 +6667,7 @@ impl<'a> ReportedFinds<'a> {
     /// the pairs `pairs` (the call's query, rank), by pair, ascending ([`FoundRecords::new`]):
     /// the record of the query Bioseq that the scope finds by a sequence's Seq-align id
     /// ([`found_record`], with its GIs under `-show_gis`, `show_gis`, and the sequence's Seq-align
-    /// id text, `subject_skipped_id` of its record or ordinal id), or the sequence's own with
+    /// id, `subject_alignment_id` of its record or ordinal id), or the sequence's own with
     /// the title of the query that its display id names ([`described_record`], by that query's
     /// molecule; not where the record written is a holder's, [`Self::holds_other`]). Empty,
     /// without a walk of `pairs`, where the scope finds and describes none, which costs one test.
@@ -6694,7 +6695,7 @@ impl<'a> ReportedFinds<'a> {
                 Some(ShownQuery::Found(bioseq)) => found_record(
                     bioseq,
                     show_gis,
-                    subject_skipped_id(self.parsed, self.ordinals, pair.1),
+                    &subject_alignment_id(self.parsed, self.ordinals, pair.1),
                 ),
                 Some(ShownQuery::Described(bioseq)) => {
                     let Some(subject) = self
@@ -6974,19 +6975,42 @@ pub(crate) fn subject_description_label(
 
 /// The id of NCBI's line in place of each alignment of the subject `s_idx` whose alignment NCBI
 /// cannot write (`write_subject_alignments_part`, `UnreadableQuery`): `GetSeqIdString` of the
-/// Seq-align id. A subject with parsed ids has its parsed id (`ParsedSubject::skipped_id`,
-/// `Subject_9` of `lcl|Subject_9`); a database sequence without them (`oids`, the OIDs of the
-/// listed subjects) the general id `BL_ORD_ID:<oid>`; a `-subject` record the local id
-/// `Subject_N` (N = `s_idx` + 1).
+/// Seq-align id (`subject_alignment_id`): of a parsed id `ParsedSubject::skipped_id` (`Subject_9`
+/// of `lcl|Subject_9`), `BL_ORD_ID:<oid>` or `Subject_N` of a subject without one.
 pub(crate) fn subject_skipped_id(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
     s_idx: u32,
 ) -> Vec<u8> {
+    if let Some(subject) = parsed.get(s_idx as usize).and_then(Option::as_deref) {
+        return subject.skipped_id().to_vec();
+    }
+    let mut text = Vec::new();
+    let id = subject_alignment_id(parsed, oids, s_idx);
+    crate::seqid::label::content(&id, false, &mut text);
+    text
+}
+
+/// The Seq-align id of the subject `s_idx`: its parsed id (`ParsedSubject::alignment_id`); of a
+/// database sequence without one (`oids`, the OIDs of the listed subjects) the general id
+/// `gnl|BL_ORD_ID|<oid>`; of a `-subject` record without one the local id `lcl|Subject_N`
+/// (N = `s_idx` + 1).
+pub(crate) fn subject_alignment_id<'p>(
+    parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    oids: Option<&[u32]>,
+    s_idx: u32,
+) -> std::borrow::Cow<'p, crate::seqid::ParsedSeqId> {
+    use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+    use std::borrow::Cow;
     match (parsed.get(s_idx as usize).and_then(Option::as_deref), oids) {
-        (Some(subject), _) => subject.skipped_id().to_vec(),
-        (None, Some(oids)) => format!("BL_ORD_ID:{}", oids[s_idx as usize]).into_bytes(),
-        (None, None) => format!("Subject_{}", u64::from(s_idx) + 1).into_bytes(),
+        (Some(subject), _) => Cow::Borrowed(subject.alignment_id()),
+        (None, Some(oids)) => Cow::Owned(ParsedSeqId::General(Dbtag {
+            db: b"BL_ORD_ID".to_vec(),
+            tag: ObjectId::Id(i32::try_from(oids[s_idx as usize]).expect("an OID is NCBI's int")),
+        })),
+        (None, None) => Cow::Owned(ParsedSeqId::Local(ObjectId::Str(
+            format!("Subject_{}", u64::from(s_idx) + 1).into_bytes(),
+        ))),
     }
 }
 

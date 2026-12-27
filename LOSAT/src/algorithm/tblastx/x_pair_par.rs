@@ -1678,15 +1678,8 @@ impl XScratch {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:160-174
     // `Blast_ExtendWordExit`: the table is not cleared between subjects; its offset grows by the
-    // subject's length and the window, and near the integer limit it is cleared:
-    // ```c
-    // if (ewp->diag_table->offset >= INT4_MAX / 4) {
-    //     ewp->diag_table->offset = ewp->diag_table->window;
-    //     s_BlastDiagClear(ewp->diag_table);
-    // } else {
-    //     ewp->diag_table->offset += subject_length + ewp->diag_table->window;
-    // }
-    // ```
+    // subject's length and the window; from a quarter of the integer limit on, the table is cleared
+    // and the offset starts again at the window.
     // The units take that form one after the other, whatever their groups, chunks, widths and
     // masks. With D the offset of a unit, n its chunk's length and D' = D + n + window the next
     // one's, a hit s < n leaves its cell with `last_hit` = s + D < D' - window (flag 0) or

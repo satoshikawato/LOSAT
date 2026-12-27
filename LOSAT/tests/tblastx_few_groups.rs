@@ -188,9 +188,8 @@ fn pieces_of(name: &str, total: usize, pieces: usize) -> String {
         .collect()
 }
 
-/// Many queries against many subjects, the gate on (the batches take the units from 5,000 letters
-/// at several threads, one group): the report of `=0` (the reference frame loop's at several
-/// threads), of one thread, of a chromosome-like subject among short ones. The threads differ in
+/// Many queries against many subjects (one group at several threads): the report is that of `=0`,
+/// at one thread too, and with a chromosome-like subject among short ones. The threads differ in
 /// their order of work only.
 #[test]
 fn queries_against_subjects_give_the_same_report() {

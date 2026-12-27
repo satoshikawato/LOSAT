@@ -27,7 +27,7 @@ fn fixture(name: &str) -> PathBuf {
 
 /// The variables that bring the fixture search to the scan loop with several buckets and
 /// several flushes per scan, and print the counters. The run is at one thread (the default), where
-/// the cost rule leaves the fixture search to the scan loop.
+/// the chunk scan's gate leaves the fixture search to the scan loop.
 const SCAN_LOOP: [(&str, &str); 5] = [
     ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1"),
     ("LOSAT_X_SEEDBUCKET_MIN_CELLS", "0"),

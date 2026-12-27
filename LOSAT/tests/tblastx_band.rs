@@ -161,7 +161,7 @@ const MASK_OFF: (&str, &str) = ("LOSAT_X_TBXUNITMASK", "0");
 const MASK_BAND_ONLY: (&str, &str) = ("LOSAT_X_TBXUNITMASK", "2");
 
 // A subject longer than the reference table's cells (the PemoMJNVA genome): without
-// `LOSAT_X_TBXUNITMASK` the memory rule keeps the guard (the reference loop at several threads);
+// `LOSAT_X_TBXUNITMASK` the memory rule keeps the guard (the reference loop);
 // with it (the default) the units take the batch, every one on a masked table, with the same
 // report.
 #[test]

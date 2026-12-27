@@ -241,9 +241,8 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The default path (the unit path of the strict set builds its own tables; at one thread the gate
-/// sends this short query's batch to the reference loop, where the switch acts): the report is the
-/// one of `LOSAT_X_TBXLUT=0`.
+/// The default path (the unit path builds its own group tables, so this batch builds no full
+/// table): the report is the one of `LOSAT_X_TBXLUT=0`.
 #[test]
 fn the_default_path_reports_the_same_with_the_switch() {
     let dir = temp_dir("default");

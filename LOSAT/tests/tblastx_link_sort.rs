@@ -120,12 +120,10 @@ fn check_stats(stderr: &str, what: &str) -> (u64, u64) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:990-994
 // The default search: the report is NCBI's and the subject's two linking calls each sort their
-// output order once. One thread runs the reference frame loop, four, eight and sixteen threads the
-// unit path (the `[X_STATS] PAIRPAR` line tells which). The counters also count the index sorts of
-// the seed stage's merge: with `LOSAT_X_TBXKMERGE=0` the unit path (every thread count above one)
-// makes the sorts of the reference frame loop (one thread) and the counts are equal; with that
-// switch on (the default) its merge replaces some of them, so no run above one thread makes more
-// than the run at one thread.
+// output order once. Every thread count runs the unit path (the `[X_STATS] PAIRPAR` line shows it).
+// The counters also count the index sorts of the seed stage's merge: with `LOSAT_X_TBXKMERGE=0`
+// the counts do not depend on the threads; with that switch on (the default) no run above one
+// thread makes more than the run at one thread.
 #[test]
 fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() {
     let expected = ncbi_report();

@@ -140,8 +140,8 @@
 //! above `XUnitHsp` gives the exactness argument. The unit test `compact_check` compares, on the
 //! unit path, the compact records' expansion with the full lists and the merge of the compact
 //! records with the merge of the full lists (both sides are the unit path); the per-unit hits are
-//! compared with `masked_reference`. The unit path against the frame loop is checked only through
-//! the frozen NCBI bytes, at 1 thread (frame loop) and 4 threads (units).
+//! compared with `masked_reference`. The unit path against the frame loop is checked by
+//! `tests/tblastx_unit_gate.rs` and through the frozen NCBI bytes, at 1 and 4 threads.
 //!
 //! `LOSAT_X_SEEDUNMAP` (in the strict set: on unless `LOSAT_X_SEEDUNMAP` is `0`;
 //! it acts on Linux with glibc only, where transparent huge
@@ -1753,7 +1753,8 @@ enum XHit {
 // on 64-bit targets, whose other fields are the two ends (start plus length) and seven values that
 // are the same for every init HSP of a unit or of a context.
 //
-// What the switch changes (read once per process, `seed_compact`; not in the strict set):
+// What the switch changes (read once per process, `seed_compact`; in the strict set, class
+// `always`):
 // 1. `x_hit` pushes into an `XInitSink`. For `Vec<InitHSP>` (switch off) that is today's push. For
 //    `Vec<XUnitHsp>` the sink keeps `q_start_absolute`, `s_start`, `s_end - s_start`,
 //    `q_seed_absolute`, `s_seed`, `score` and `ctx_idx` of the `InitHSP` that `x_hit` built.
@@ -1791,7 +1792,8 @@ enum XHit {
 // d. So the sort, conversion, offset adjustment, chunk merge and frame append and sort get today's
 //    inputs and run today's statements: `combined_ungapped_hits` is today's list. The unit test
 //    `compact_check` compares the compact merge with the full-list merge (both are the unit path);
-//    unit path against frame loop is checked through the frozen NCBI bytes at 1 and 4 threads.
+//    unit path against frame loop is checked by `tests/tblastx_unit_gate.rs` and through the frozen
+//    NCBI bytes at 1 and 4 threads.
 // ---------------------------------------------------------------------------------------------
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:142-147

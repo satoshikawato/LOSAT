@@ -3,9 +3,9 @@
   0 and 6, for example) and the searches of an archive read that one opening, where each opened the
   database again. The batches of a call also share one thread pool of `-num_threads` threads, which ends
   with the last batch.
-- losat library and pylosat: what `losat` writes once per run about a damaged taxonomy database when it opens the files (a wrong
-  magic number, a wrong number of entries) now comes once per `run_batches` or `Search.batches` call, not
-  with every batch.
+- losat library and pylosat: what `losat` writes once per run about the files of a damaged taxonomy database (a wrong
+  magic number, a wrong number of entries), about a title that is not UTF-8 or about an alias file's id
+  list now comes once per `run_batches` or `Search.batches` call, not with every batch.
 - losat library and pylosat: the archive (`-outfmt 11`) that a `psiblast -in_pssm` call writes after another output format holds
   the whole warning about a `-seqidlist` file, as the command line's does. It could hold the warning's
   first words alone.

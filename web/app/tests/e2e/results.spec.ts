@@ -1,7 +1,7 @@
 // The results screen (S13, W4; plan §5.7, design §11): Run -> Query -> Subject -> HSP through
 // the real application, in NCBI BLAST's order and words since W4b (docs/web/ncbi_ui_mapping.md
 // §2): the header block, "Results for", and the tabs Hits (Graphic Summary, Descriptions, Alignments),
-// Dot Plot, Run details and Outputs. The tests run with the FakeEngine build and with the engine
+// Dot Plot, Run details and Outputs. The tests can run with the FakeEngine build and with the engine
 // build (LOSAT_WEB_REACTORS); what only the engine can show (outfmt 0's frames, a run that the
 // engine refuses, the bins of real bit scores) is checked in the engine build. The lists, the Alignments, the Graphic Summary and the dot plot are compared
 // with the stored outputs as the Outputs view shows them (the outfmt 6 rows and the outfmt 0

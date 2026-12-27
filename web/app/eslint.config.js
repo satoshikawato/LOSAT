@@ -27,6 +27,11 @@ const restrict = (files, forbidden) => ({
   },
 });
 
+// In the e2e tests: a condition that holds where the build has the engine, and a statement that leaves the test out.
+const ENGINE_BUILD =
+  ":matches(Identifier[name='BUILD_HAS_ENGINE']:not(UnaryExpression[operator='!'] > Identifier), BinaryExpression[operator=/^!==?$/][left.name='ENGINE'])";
+const LEAVES_OUT = ':matches(ReturnStatement, ExpressionStatement[expression.callee.property.name=/^(skip|fixme)$/])';
+
 export default tseslint.config(
   { ignores: ['dist/**', 'node_modules/**', 'test-results/**', 'playwright-report/**'] },
   ...tseslint.configs.recommended,
@@ -99,15 +104,22 @@ export default tseslint.config(
           ],
         },
       ],
-      // web.yml runs on the FakeEngine build only the tests tagged for it: a test that skips itself where the build has
-      // the engine, without the tag, would run nowhere in CI.
+      // web.yml runs on the FakeEngine build only the tests tagged for it: a test that leaves itself out where the build
+      // has the engine, without the tag, would run nowhere in CI. The usual forms: a skip under that condition (but one
+      // that asks for the native CLI too, which those jobs have), an `if` with a return or a skip, and a test that a
+      // file has only without the engine.
       'no-restricted-syntax': [
         'error',
-        {
-          selector:
-            "CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:matches(Identifier[name='BUILD_HAS_ENGINE'], BinaryExpression[operator='!=='][left.name='ENGINE'], LogicalExpression:has(> Identifier[name='BUILD_HAS_ENGINE']), LogicalExpression:has(> BinaryExpression[operator='!=='][left.name='ENGINE']))",
+        ...[
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE']))${ENGINE_BUILD}`,
+          `CallExpression[callee.property.name=/^(skip|fixme)$/] > .arguments:first-child:not(:has(Identifier[name='NATIVE'])) ${ENGINE_BUILD}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > .consequent${LEAVES_OUT}`,
+          `IfStatement[test.name='BUILD_HAS_ENGINE'] > BlockStatement.consequent > ${LEAVES_OUT}`,
+          "Program > IfStatement[test.operator='!'][test.argument.name='BUILD_HAS_ENGINE']",
+        ].map((selector) => ({
+          selector,
           message: 'Tag the test with fakeEngineOnly(reason) (tests/e2e/support/fake-engine.ts): CI runs no other test on the FakeEngine build.',
-        },
+        })),
       ],
     },
   },

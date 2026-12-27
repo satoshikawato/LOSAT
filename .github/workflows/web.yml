@@ -189,11 +189,10 @@ jobs:
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
   # in the Chromium job), and the E2E tests that need the FakeEngine (web/app/tests/e2e/support/fake-engine.ts)
   # in one job per browser. The browser-engine jobs run every other E2E test on the build that the site
-  # ships; until 2026-12-27 these jobs ran those tests too (Owner's decision). Until 2026-11-12 one job ran
+  # ships; until 2026-12-27 the app jobs ran those tests too (Owner's decision). Until 2026-11-12 one job ran
   # the three browsers (13.1 min, p50 of 7 runs), which became the longest path once the
   # reactors, native and browser-engine jobs were cut; `--project` selects the tests that the
-  # browser ran there. Each job has Chromium as well (the image holds all three), for the storage tests' Chromium
-  # profile (tests/e2e/support/profile.ts).
+  # browser ran there.
   app:
     name: app (${{ matrix.project }})
     needs: [changes]

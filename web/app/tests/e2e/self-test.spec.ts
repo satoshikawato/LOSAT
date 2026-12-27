@@ -316,7 +316,7 @@ test.describe('the self-test on the engine', () => {
   });
 });
 
-test('a build without the engine says that the self-test cannot run', fakeEngineOnly('this build has the engine'), async ({ page }) => {
+test('a build without the engine says that the self-test cannot run', fakeEngineOnly('only a build without the engine says so'), async ({ page }) => {
   await listen(page);
   await openSearch(page);
   await openSelfTest(page);

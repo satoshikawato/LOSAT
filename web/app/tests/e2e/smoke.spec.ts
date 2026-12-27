@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { navigate } from './support/navigate';
 import { chooseRun, commandPattern, madeName, openSearch, paste, program, waitStatus } from './support/search';
 
@@ -10,7 +11,9 @@ test('the page is cross-origin isolated, so the threaded engine can use shared m
   expect(await page.evaluate(() => typeof SharedArrayBuffer)).toBe('function');
 });
 
-test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the fake engine'}`, async ({ page }) => {
+// CI runs it on both builds: the banner and the marked output of the FakeEngine are checked nowhere else there.
+const build = BUILD_HAS_ENGINE ? {} : fakeEngineOnly('the banner and the marked output of the FakeEngine');
+test(`paste, run, view and export with ${BUILD_HAS_ENGINE ? 'the engine' : 'the fake engine'}`, build, async ({ page }) => {
   // With the engine, more than the default 30 s, as in the other specs that search with it: on
   // CI, WebKit took 10-23 s of the 30 s to open the page alone, and the run was still preparing
   // when the test ended (losat-baselines/web-flaky-20261103/runs).

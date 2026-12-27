@@ -1,7 +1,8 @@
 //! NCBI's warnings of the synonyms that DUST asks its scope for and that are resolved to another
 //! Bioseq (`QueryScopes::bind_dusted`): one line a synonym,
 //! `Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[<ids>]: id <id> is resolved to another
-//! Bioseq[<ids>]`, each id as its handle's `AsString()` writes it.
+//! Bioseq[<ids>]`, each id as its handle's `AsString()` writes it. `wording::INTERNAL_NAMES` has
+//! LOSAT's words for the method's name (`Seq-id synonyms: `).
 //!
 //! NCBI takes the handles that one id matches from a set (`CSeq_id_Handle::TMatches`), ordered by
 //! the packed number, then by the address of the handle's info: an accession that packs comes
@@ -140,8 +141,8 @@ fn is_handle_of(id: &ParsedSeqId, handle: &[u8]) -> bool {
 }
 
 impl Texts<'_> {
-    /// NCBI's lines of the failed binds `failed` in the program `program`, which are put in their
-    /// order; `None` where the ids of a record are not at hand.
+    /// NCBI's lines, in LOSAT's words, of the failed binds `failed` in the program `program`, which
+    /// are put in their order; `None` where the ids of a record are not at hand.
     pub(super) fn warnings(&self, failed: &mut [FailedBind], program: &str) -> Option<Vec<u8>> {
         let mut lines = Vec::new();
         if failed.is_empty() {
@@ -150,12 +151,15 @@ impl Texts<'_> {
         let mut before: Vec<_> = self.earlier.iter().collect();
         before.sort_unstable_by_key(|&(&record, _)| record);
         let infos = self.infos(before.into_iter().map(|(_, ids)| &**ids));
+        let method = crate::wording::internal_names_text("CScope::GetSynonyms: ");
         for same in failed.chunk_by_mut(FailedBind::same_id) {
             same.sort_by_key(|bind| !packs(&bind.handle));
             for bind in same.iter() {
                 lines.extend_from_slice(b"Warning: (1202.17) [");
                 lines.extend_from_slice(program.to_ascii_lowercase().as_bytes());
-                lines.extend_from_slice(b"] CScope::GetSynonyms: Bioseq[");
+                lines.extend_from_slice(b"] ");
+                lines.extend_from_slice(method.as_bytes());
+                lines.extend_from_slice(b"Bioseq[");
                 push_ids(&infos, &self.ids_of(bind.record)?.ids, &mut lines);
                 lines.extend_from_slice(b"]: id ");
                 crate::seqid::label::fasta(&self.shown_id(&infos, bind)?, &mut lines);

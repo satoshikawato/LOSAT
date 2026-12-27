@@ -68,10 +68,11 @@ fn read_batches(
     (letters, None, String::from_utf8(warnings).unwrap())
 }
 
-/// NCBI's warning of the id `id` that the Bioseq `asks` shares with the Bioseq `held`.
+/// NCBI's warning, in LOSAT's words, of the id `id` that the Bioseq `asks` shares with the Bioseq
+/// `held`.
 fn warning(asks: &str, id: &str, held: &str) -> String {
     format!(
-        "Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[{asks}]: id {id} is resolved to \
+        "Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[{asks}]: id {id} is resolved to \
          another Bioseq[{held}]\n"
     )
 }

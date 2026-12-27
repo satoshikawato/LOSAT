@@ -80,6 +80,7 @@ Error: CDense_seg::GetSeqStart(): Row is empty\n	Error: Dense-seg start: Row is 
 Error: CDense_seg::GetSeqStop(): Row is empty\n	Error: Dense-seg stop: Row is empty\n
 Error: CDense_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Dense-seg: can not get seq-id for the row requested.\n
 Error: COStreamBuffer::Flush: failed\n	Error: Output buffer: flush failed\n
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[gb|KCW91010.1|]: id gb|KCW91010.1|KCNA is resolved to another Bioseq[gb|KCW91010.1|KCNA]\n	Warning: (1202.17) [blastn] Seq-id synonyms: Bioseq[gb|KCW91010.1|]: id gb|KCW91010.1|KCNA is resolved to another Bioseq[gb|KCW91010.1|KCNA]\n
 Error: CSeqTable_multi_data::TryGetBool(): value cannot be converted to requested type\n	Error: SeqTable-multi-data as a boolean: value cannot be converted to requested type\n
 Error: CSeqTable_multi_data::TryGetInt4(): value is too big for requested type: 4294967296\n	Error: SeqTable-multi-data as a 32-bit integer: value is too big for requested type: 4294967296\n
 Error: CSeqTable_multi_data::TryGetInt8(): value cannot be converted to requested type\n	Error: SeqTable-multi-data as a 64-bit integer: value cannot be converted to requested type\n

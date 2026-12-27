@@ -316,6 +316,10 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
         "Output buffer: flush failed",
     ),
     (
+        "CScope::GetSynonyms: ",
+        "Seq-id synonyms: ",
+    ),
+    (
         "CSeqTable_multi_data::TryGetBool(): ",
         "SeqTable-multi-data as a boolean: ",
     ),

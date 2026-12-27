@@ -372,21 +372,20 @@ impl BlastnArgs {
 
     /// `resolve_repeat_filter` of a search of a library call that keeps the filter of its first
     /// search in `held` (`api::held::HeldDatabases`), so the call's searches read one database of
-    /// repeats (`RepeatFilter`); one call searches with one command, so one `-filtering_db`.
+    /// repeats (`RepeatFilter`). A filter held for another `-filtering_db` is not taken: a new one
+    /// is made and held in its place.
     pub(crate) fn resolve_held_repeat_filter(
         &mut self,
         settings: &ApplicationSettings,
         held: &mut Option<Arc<RepeatFilter>>,
     ) {
         self.repeat_filter = self.filtering_db.clone().map(|database| {
-            let filter = held.get_or_insert_with(|| {
-                Arc::new(RepeatFilter::new(database.clone(), settings.clone()))
-            });
-            debug_assert!(
-                filter.database == database,
-                "a held repeat filter of another -filtering_db"
-            );
-            Arc::clone(filter)
+            let filter = held
+                .take()
+                .filter(|filter| filter.database == database)
+                .unwrap_or_else(|| Arc::new(RepeatFilter::new(database, settings.clone())));
+            *held = Some(Arc::clone(&filter));
+            filter
         });
     }
 }

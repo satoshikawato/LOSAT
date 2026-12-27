@@ -32,7 +32,13 @@
 //!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
 //!   `mt_stop_at_negative`, `formatter_keeps_scope`). Their values right after the opening are
 //!   taken once ([`SeqDb::search_state`]) and given back before each later search
-//!   ([`SeqDb::begin_search`]), so each search starts from the opening's values.
+//!   ([`SeqDb::begin_search`]), so each search starts from the opening's values. A later query
+//!   batch of the run of the searches before (`api::run_batches`) differs on purpose: NCBI's
+//!   process reads all its batches through one `CSeqDB`, so what a batch posted or read stays
+//!   (the warning of a UTF8String title, 803.10, once per process; the caches of header records
+//!   and of released blobs, which decide the title posts, 803.7; the lines of the alias files' id
+//!   lists, once per build of the OID list), and only what each search sets for itself starts
+//!   again.
 //!
 //! The opening's own writes (the list's and the alias files' warnings and `cerr` lines) are
 //! kept with their kinds and written again where a later search would open the database
@@ -161,34 +167,65 @@ impl SeqDb {
         }
     }
 
-    /// Gives the search state back its values of `state` (taken right after the opening,
-    /// `search_state`) before a later search of the held database (module doc).
-    pub(crate) fn begin_search(&mut self, state: &SearchState) {
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1979-1988
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// Starts a later search of the held database (module doc), with the search state `state` taken
+    /// right after the opening (`search_state`). `later_batch`: the search is a later query batch
+    /// of the run of the searches before, which keeps what they posted and read
+    /// (`common::database::TaxdbRun::begin_search`, the same rule for the taxonomy database). Else
+    /// it stands for a run of its own (another format's), and gets every value of `state` back.
+    /// A later batch is one query batch, so it never searches batches before it again
+    /// (`SeqDb::restart_utf8_loads`, `SeqDb::restart_header_reads`).
+    pub(crate) fn begin_search(&mut self, state: &SearchState, later_batch: bool) {
         #[cfg(test)]
         HELD_SEARCHES.fetch_add(1, Relaxed);
-        self.oid_list_set_up.store(state.oid_list_set_up, Relaxed);
-        self.alias_cerr_taken.store(state.alias_cerr_taken, Relaxed);
-        *self
-            .name_cerr
+        // Every field, so that a new one is decided here.
+        let SearchState {
+            oid_list_set_up,
+            alias_cerr_taken,
+            name_cerr,
+            reports_show_gis,
+            utf8_posted,
+            scope_utf8,
+            scope_utf8_ended,
+            utf8_claimed,
+            utf8_archive_posted,
+            scope_utf8_held,
+            mt_stop_at_negative,
+            replaced_titles,
+            unmodelled_prefetch,
+            formatter_keeps_scope,
+        } = state;
+        // What each search sets for itself.
+        self.reports_show_gis = *reports_show_gis;
+        self.mt_stop_at_negative = *mt_stop_at_negative;
+        self.formatter_keeps_scope = *formatter_keeps_scope;
+        // The lines of the formatter's opening of the names, which its read makes again
+        // (`SeqDb::read_name_records`).
+        self.name_cerr
             .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = state.name_cerr.clone();
-        self.reports_show_gis = state.reports_show_gis;
-        self.utf8_posted.store(state.utf8_posted, Relaxed);
-        self.scope_utf8.store(state.scope_utf8, Relaxed);
-        self.scope_utf8_ended.store(state.scope_utf8_ended, Relaxed);
-        self.utf8_claimed.store(state.utf8_claimed, Relaxed);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone_from(name_cerr);
+        if later_batch {
+            return;
+        }
+        self.oid_list_set_up.store(*oid_list_set_up, Relaxed);
+        self.alias_cerr_taken.store(*alias_cerr_taken, Relaxed);
+        self.utf8_posted.store(*utf8_posted, Relaxed);
+        self.scope_utf8.store(*scope_utf8, Relaxed);
+        self.scope_utf8_ended.store(*scope_utf8_ended, Relaxed);
+        self.utf8_claimed.store(*utf8_claimed, Relaxed);
         self.utf8_archive_posted
-            .store(state.utf8_archive_posted, Relaxed);
-        self.scope_utf8_held.store(state.scope_utf8_held, Relaxed);
-        self.mt_stop_at_negative = state.mt_stop_at_negative;
-        self.replaced_titles.store(state.replaced_titles, Relaxed);
+            .store(*utf8_archive_posted, Relaxed);
+        self.scope_utf8_held.store(*scope_utf8_held, Relaxed);
+        self.replaced_titles.store(*replaced_titles, Relaxed);
         *self
             .title_caches
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.unmodelled_prefetch
-            .store(state.unmodelled_prefetch, Relaxed);
-        self.formatter_keeps_scope = state.formatter_keeps_scope;
+            .store(*unmodelled_prefetch, Relaxed);
     }
 }
 

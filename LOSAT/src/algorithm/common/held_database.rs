@@ -12,15 +12,20 @@
 //! A held database, at a later search, equals a fresh opening in every value the search reads:
 //!
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
-//!   proof of its fields is `seqdb::held`'s);
+//!   proof of its fields is `seqdb::held`'s, with what a later query batch of the run keeps);
 //! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
-//!   a new run would read again to the same answers (the files are not read again: NCBI's process
-//!   opens them once), and the prefix of the posts; the records of its lookups and loads, and what
-//!   `keeping_scope` sets, are made again as a fresh opening makes them. The texts of opening the
-//!   files come again where the search stands for a run of its own, as with a fresh opening. In a
-//!   later query batch of the run they do not: there the held database differs from a fresh
-//!   opening on purpose, as the command line writes them once ([`TaxdbRun::begin_search`]);
-//! - its name is the opening's: one run searches one `-db` with one application;
+//!   a new run would read again to the same answers, and the prefix of the posts. One search can
+//!   open the files more than once (the checks of [`TaxdbRun`] open them apart from its handle),
+//!   and the readers of parsed Seq-ids (`common::database`'s `LookupTexts::of` and
+//!   `HeaderReader::taxdb`) open them in each search, for the same answers; NCBI's process opens
+//!   them once. The records of the run's lookups and loads, and what `keeping_scope` sets, are
+//!   made again as a fresh opening makes them. The texts of opening the files come again where the
+//!   search stands for a run of its own, as with a fresh opening. In a later query batch of the run
+//!   they do not: there the held database differs from a fresh opening on purpose, as the command
+//!   line writes them once ([`TaxdbRun::begin_search`]);
+//! - its name is the opening's: a search of another `-db` value drops what is held and opens its
+//!   own ([`HeldDatabase::hold_for`]). One run searches with one application, one list and one
+//!   mask;
 //! - its answers of the reads at the formatter (`common::database::FormatterReads`) are database
 //!   data that every read gives again: the check of the Seq-ids and the statistics. An error is
 //!   not kept, so a later search meets it again;
@@ -67,6 +72,9 @@ pub(crate) trait SearchDatabase {
 /// each later one ([`HeldDatabase::open`]), and the total length that the mixer of BLASTN's
 /// application reads for its first batch size, read once per run ([`HeldDatabase::total_length`]).
 pub(crate) struct HeldDatabase<D> {
+    /// The `-db` value whose database, opening and total the other fields hold
+    /// ([`HeldDatabase::hold_for`]).
+    name: Vec<u8>,
     opened: Option<Opened<D>>,
     /// The opening made before the run's first search, for the mixer's size (`open_for_total`) or
     /// for a check of the alias files' counts ([`HeldDatabase::hand_opening`]), which that search
@@ -94,6 +102,7 @@ struct Opened<D> {
 impl<D> Default for HeldDatabase<D> {
     fn default() -> Self {
         Self {
+            name: Vec::new(),
             opened: None,
             sized: None,
             total: None,
@@ -102,6 +111,17 @@ impl<D> Default for HeldDatabase<D> {
 }
 
 impl<D: SearchDatabase> HeldDatabase<D> {
+    /// Drops what is held for another `-db` value than `name`, so that the database `name` is
+    /// opened. The searches of one run ask for one name (`api::held`).
+    fn hold_for(&mut self, name: &[u8]) {
+        if self.name != name {
+            *self = Self {
+                name: name.to_vec(),
+                ..Self::default()
+            };
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148
     /// The database `name` of a search: the one opened by an earlier search of the run, as a fresh
@@ -123,12 +143,15 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         archive: Option<&ArchiveHandle>,
         fresh: impl FnOnce(&mut RunDiagnostics<'_>, Option<OpenedDatabase>) -> Result<D>,
     ) -> Result<D> {
+        self.hold_for(name);
         let later_batch = first_query_ordinal > 0;
         if let Some(opened) = self.opened.as_mut() {
             if let Some(mut database) = opened.database.take() {
-                // One run searches one `-db` (`api::held`).
-                debug_assert!(database.db_name() == name, "a held database of another -db");
-                database.db_mut().begin_search(&opened.state);
+                debug_assert!(
+                    database.db_name() == name,
+                    "the program's opening keeps the name it is asked for"
+                );
+                database.db_mut().begin_search(&opened.state, later_batch);
                 let taxdb = database.taxdb_mut();
                 taxdb.begin_search(later_batch);
                 taxdb.note_calls_before(later_batch);
@@ -174,6 +197,7 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         settings: &ApplicationSettings,
         masks: bool,
     ) -> i64 {
+        self.hold_for(name);
         if let Some(total) = self.total {
             return total;
         }
@@ -200,10 +224,12 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         self.held().is_some()
     }
 
-    /// Hands `opened`, an opening of the database made before the search (`-filtering_db`'s check
-    /// of the alias files' counts, `blastn`'s `repeat_search_hits`), to the next search, which
-    /// takes it as it takes the opening of the mixer's size ([`HeldDatabase::open`]).
-    pub(crate) fn hand_opening(&mut self, opened: OpenedDatabase) {
+    /// Hands `opened`, an opening of the database `name` made before the search
+    /// (`-filtering_db`'s check of the alias files' counts, `blastn`'s `repeat_search_hits`), to
+    /// the next search of that name, which takes it as it takes the opening of the mixer's size
+    /// ([`HeldDatabase::open`]).
+    pub(crate) fn hand_opening(&mut self, name: &[u8], opened: OpenedDatabase) {
+        self.hold_for(name);
         debug_assert!(!self.holds_database(), "a held database opened again");
         self.sized = Some(opened);
     }
@@ -215,3 +241,7 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             .and_then(|opened| opened.database.as_ref())
     }
 }
+
+#[cfg(test)]
+#[path = "held_database_tests.rs"]
+mod tests;

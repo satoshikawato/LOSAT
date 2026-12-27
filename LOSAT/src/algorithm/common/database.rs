@@ -8370,10 +8370,12 @@ enum RunPrefix {
 /// them for both; the ABI callers that ask for both do not see them twice.
 ///
 /// A later search of a held database ([`TaxdbRun::begin_search`]) keeps what the searches before
-/// read of the taxonomy database's files, so a run opens them once, and makes the records of its
-/// own lookups and loads again. The texts of opening come once per run: a later query batch of the
-/// run goes on where the batches before left them ([`OpeningBefore`]); a search that stands for a
-/// run of its own (another format's) gets them again.
+/// read of the taxonomy database's files here, and makes the records of its own lookups and loads
+/// again. One search can open the files more than once (the handle, `texts`, `load_throws` and
+/// `apart` each open them), and the readers of parsed Seq-ids ([`LookupTexts::of`],
+/// `HeaderReader::taxdb`) open them in each search. The texts of opening come once per run: a
+/// later query batch of the run goes on where the batches before left them ([`OpeningBefore`]); a
+/// search that stands for a run of its own (another format's) gets them again.
 #[derive(Default)]
 pub(crate) struct TaxdbRun {
     lazy: std::sync::OnceLock<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>>,

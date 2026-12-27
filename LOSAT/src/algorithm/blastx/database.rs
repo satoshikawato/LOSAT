@@ -97,7 +97,7 @@ impl SearchDatabase for BlastxDatabase {
     }
 
     /// `program` is the opening's; no field of its own is made again. What each search sets for
-    /// itself (`showing_gis`, `after_calls`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// itself (`showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
     /// own.

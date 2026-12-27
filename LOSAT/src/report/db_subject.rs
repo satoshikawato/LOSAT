@@ -130,7 +130,8 @@ pub struct ParsedSubject {
 // later shows here. `titles` takes 16 and 8 bytes of it (the pointer and length of the one
 // allocation of a request Bioseq's two titles), which every database subject pays without holding
 // a title: one per reported database subject with parsed Seq-ids of a query batch (at most the
-// database's sequences, and at most the batch's queries times `-max_target_seqs`).
+// database's sequences, and at most the batch's queries times `-max_target_seqs`). `described_id`
+// takes 8 bytes on 64-bit targets.
 const _: () = assert!(
     std::mem::size_of::<Option<crate::report::defline::BioseqTitles>>()
         == 2 * std::mem::size_of::<usize>()
@@ -138,7 +139,7 @@ const _: () = assert!(
             == 2 * std::mem::size_of::<usize>()
 );
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 704);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
 

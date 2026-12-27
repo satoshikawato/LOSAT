@@ -3912,8 +3912,12 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 /// lists that record under chain C alone, `pdb|1ab1|c`, where `other_holder` does not look), and
 /// where the reports show nothing that a load of the id gives: the domain section's in outfmt 8
 /// and in a table of `slen` alone, whatever PSSM the run makes, and with the prefetch in a table
-/// that reads nothing of the subject, not in one of `slen` alone; the main report's in those
-/// formats with no PSSM.
+/// that reads nothing of the subject, not in one of `slen` alone, unless the holder's load by the
+/// id throws, which ends the run at the prefetch (`pdbchain`'s `gb|AB600002.1|`, whose pdb Seq-id
+/// has a chain INTEGER alone, in `-db` for `pdbonly`'s `Hit` of that id, or as the `Hit`'s own
+/// record; NCBI BLAST+ 2.17.0 with a dual record of the lines `pdb|1AB1|A` (chain 321) and
+/// `pdb|1AB2|A` and a `-db` of `pdb|1AB2|A`, `-outfmt "6 qseqid evalue"`: rc 2, no output); the
+/// main report's in those formats with no PSSM.
 #[test]
 fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     use crate::blastinput::app::Program;
@@ -4102,6 +4106,19 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     let on = ("6 qseqid evalue", None);
     let caught = section(&run(on.0, false), (&held, &main_without), &[1], on).unwrap();
     assert!(caught.is_empty());
+    // A holder whose load by the id throws ends NCBI's run at the prefetch, which without the
+    // prefetch nothing loads.
+    let (int_chain, int_chain_gb) = (open_db("pdbonly"), open_db("pdbchain"));
+    for (databases, place) in [
+        ((&int_chain, &int_chain_gb), of_main),
+        ((&int_chain_gb, &main_without), of_domain),
+    ] {
+        let error = section(&run(on.0, false), databases, &[1], on).unwrap_err();
+        refused_for(error, (1, place));
+        let off = (on.0, Some(0));
+        let caught = section(&run(on.0, false), databases, &[1], off).unwrap();
+        assert!(caught.is_empty());
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173

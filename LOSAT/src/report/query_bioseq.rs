@@ -5623,6 +5623,10 @@ pub(crate) enum LoaderLoads {
     /// holder where all its ids have the id's handle: only the id's own ask looks it up, whose
     /// load the loader does not keep or which throws. By another of its ids the run can load it.
     AnyOfRun,
+    /// As `AnyOfRun`, of the sequences whose load by the id throws alone (no definition line holds
+    /// the id or its local form): a run whose prefetch asks for the id and whose formats read
+    /// nothing of the subject writes the same bytes with any other holder, and stops there.
+    ThrownOfRun,
 }
 
 impl Served {
@@ -5795,7 +5799,10 @@ impl ScopeDatabase<'_, '_> {
         // do (`DroppedQueries::refuse_batch_loads`, from the answer's `DomainAsk`).
         if matches!(
             loads,
-            LoaderLoads::OtherBatches | LoaderLoads::DomainReports | LoaderLoads::AnyOfRun
+            LoaderLoads::OtherBatches
+                | LoaderLoads::DomainReports
+                | LoaderLoads::AnyOfRun
+                | LoaderLoads::ThrownOfRun
         ) {
             if let Some(unsure) = self.other_holder(holders, id, served.given(), loads)? {
                 return Ok((Served::Unsure(unsure), None));
@@ -5901,8 +5908,9 @@ impl ScopeDatabase<'_, '_> {
     /// `DroppedQueries::refuse_batch_loads`). A Seq-id that no pure key names (a `giim` id)
     /// counts every sequence the lookups give.
     /// With `loads` `AnyOfRun` the sequence left out is not `served` but the first that the lookup
-    /// gives for `id`, and only where each of its ids has that handle.
-    /// `Unsure::OtherBatch` (`loads` `OtherBatches`, `AnyOfRun`) or `Unsure::DomainReports`
+    /// gives for `id`, and only where each of its ids has that handle; `ThrownOfRun` counts, of
+    /// those that `AnyOfRun` does, the sequences whose load by `id` throws.
+    /// `Unsure::OtherBatch` (`loads` `OtherBatches`, `AnyOfRun`, `ThrownOfRun`) or `Unsure::DomainReports`
     /// (`DomainReports`) of that sequence, `Unsure::LookupFails` where those lookups fail; `Err`:
     /// the read of a header fails.
     fn other_holder(
@@ -5924,7 +5932,7 @@ impl ScopeDatabase<'_, '_> {
             return Ok(Some(Unsure::LookupFails));
         };
         let left_out = match (loads, first, &key) {
-            (LoaderLoads::AnyOfRun, Some(first), Ok(Some(key))) => {
+            (LoaderLoads::AnyOfRun | LoaderLoads::ThrownOfRun, Some(first), Ok(Some(key))) => {
                 match self.seqdb.read_header(self.seqdb.ordinal_of(first))? {
                     crate::seqdb::SequenceHeader::Parsed(set) => set
                         .ids()
@@ -5933,17 +5941,32 @@ impl ScopeDatabase<'_, '_> {
                     crate::seqdb::SequenceHeader::Ordinal(_) => None,
                 }
             }
-            (LoaderLoads::AnyOfRun, ..) => None,
+            (LoaderLoads::AnyOfRun | LoaderLoads::ThrownOfRun, ..) => None,
             _ => served,
         };
+        if loads == LoaderLoads::ThrownOfRun {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1354
+            let loader_id = crate::report::db_subject::loader_seq_id(id);
+            let mut throwing = Vec::new();
+            for oid in oids {
+                let header = self.seqdb.read_header(self.seqdb.ordinal_of(oid))?;
+                if matches!(header, crate::seqdb::SequenceHeader::Parsed(set)
+                    if set.bioseq_defline(&loader_id).is_none())
+                {
+                    throwing.push(oid);
+                }
+            }
+            oids = throwing;
+        }
         // `-db`'s loads of the domain reports: every other holder, as LOSAT records none of them;
         // follow-up: exact answer from the run-wide m_Ids record on Scope::loads(), item dlzmid,
         // line DBID. The loads of a run of one batch (`AfterSearch`, `Domain`) are checked at its
-        // end (`served` asks this for `OtherBatches`, `DomainReports` and `AnyOfRun` alone).
+        // end (`served` asks this for the other loads alone).
         let unsure = match loads {
             LoaderLoads::DomainReports => Unsure::DomainReports,
             LoaderLoads::OtherBatches
             | LoaderLoads::AnyOfRun
+            | LoaderLoads::ThrownOfRun
             | LoaderLoads::AfterSearch
             | LoaderLoads::Domain => Unsure::OtherBatch,
         };

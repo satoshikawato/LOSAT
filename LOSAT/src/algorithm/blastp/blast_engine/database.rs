@@ -42,6 +42,7 @@ use crate::cli::NativeError;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject, ShownBy};
 use crate::report::pairwise::PairwiseDatabase;
+use crate::report::query_bioseq::LoaderLoads;
 use crate::seqdb::{BlockRange, SeqDb, SeqType, SequenceBlock};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::KarlinParams;
@@ -3089,7 +3090,8 @@ impl LoaderAnswers {
     /// where only `-db`'s build of the Bioseq throws and the domain loader reads the length
     /// (`FormatThrow::goes_on_after_bioseq_throw`, `ListedTitles::throw_caught`): a format that
     /// reads nothing of the subject (outfmt 8, 9, 11, 12, a table such as `6 qseqid evalue`)
-    /// never meets the throw, and XML2 and JSON, outfmt 5, a table with a field of the subject
+    /// never meets the throw (11 in one round: with rounds NCBI writes the section as a pairwise
+    /// report, and the caller gives outfmt 0's answer), and XML2 and JSON, outfmt 5, a table with a field of the subject
     /// block or whose rows read the length alone (`slen`, the domain record's) and the organism
     /// report write it. NCBI's pairwise reports, the default
     /// outfmt 6, 7 and 10 (whose `saccver` reads NCBI's null accession) and the tables whose rows
@@ -3114,25 +3116,32 @@ impl LoaderAnswers {
 
     /// Whether the run loads the Bioseq of a main report's subject by its Seq-align id: a format
     /// of the call or a PSSM reads it, or a load of the batch, its prefetch or a PSSM's read, asks
-    /// for the id (`batch_load`).
-    fn main_reads(&self, batch_load: bool) -> bool {
-        self.formats_load || self.pssm_reads || batch_load
+    /// for the id (`batch_load`): the other holders of the id that `refuse_held_catch` counts.
+    fn main_reads(&self, batch_load: bool) -> Option<LoaderLoads> {
+        (self.formats_load || self.pssm_reads || batch_load).then_some(LoaderLoads::AnyOfRun)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
-    /// Whether a domain section's report shows what a load of its subject's Seq-align id gave: a
-    /// format of the call loads the Bioseq, or the batch's prefetch asked the scope for the id
-    /// (`batch_load`) and a format reads anything of the subject, as `slen`, which
-    /// `CScope::GetSequenceLength` takes from the Bioseq that the scope has for the id, else from
-    /// the database's lookup, never from the loader's record of its loads. No PSSM reads a domain
+    /// The other holders of a domain section's subject's Seq-align id that `refuse_held_catch`
+    /// counts: any (`LoaderLoads::AnyOfRun`) where the section's report shows what a load of the id
+    /// gave, those whose load by the id throws (`LoaderLoads::ThrownOfRun`) where only the batch's
+    /// prefetch asks for it, which ends NCBI's run whatever the format, none where nothing does. The
+    /// report shows it where a format of the call loads the Bioseq, or the batch's prefetch asked
+    /// the scope for the id (`batch_load`) and a format reads anything of the subject, as `slen`,
+    /// which `CScope::GetSequenceLength` takes from the Bioseq that the scope has for the id, else
+    /// from the database's lookup, never from the loader's record of its loads. No PSSM reads a domain
     /// section's subject, and NCBI makes each after the sections of its scope (NCBI BLAST+ 2.17.0,
     /// deltablast `-db pdbdual -rpsdb pdbdualdomh -show_domain_hits`, `-outfmt "6 qseqid slen
     /// evalue"`: the domain record's length 200 with `-num_iterations 2`, also after a query whose
     /// PSSM reads the sequence that also holds the id; that sequence's 220 with the prefetch of
     /// one round).
-    fn section_reads(&self, batch_load: bool) -> bool {
-        self.formats_load || (batch_load && self.formats_read)
+    fn section_reads(&self, batch_load: bool) -> Option<LoaderLoads> {
+        if self.formats_load || (batch_load && self.formats_read) {
+            Some(LoaderLoads::AnyOfRun)
+        } else {
+            batch_load.then_some(LoaderLoads::ThrownOfRun)
+        }
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
@@ -4402,26 +4411,26 @@ impl ListedTitles<'_> {
     /// `CaughtLoad`), where another sequence of the domain database `domain` or of `-db` (`main`)
     /// holds the id: each load registers every id of its sequence for the whole run, which the
     /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
-    /// it. Only where the run shows what a load of the subject's id gives (`reads`:
-    /// `LoaderAnswers::main_reads`, `LoaderAnswers::section_reads`). Which sequences NCBI has
+    /// it. Only the holders that the run's reads of the subject's id can meet count (`reads`:
+    /// `LoaderAnswers::main_reads`, `LoaderAnswers::section_reads`; `None`: none). Which sequences NCBI has
     /// loaded by the `Hit` depends
     /// on the order of the reports, the prefetch and the PSSMs' reads, so that the holder alone
-    /// decides (`ScopeDatabase::serves_loading`, `LoaderLoads::AnyOfRun`). Without a refusal no
+    /// decides (`ScopeDatabase::serves_loading`). Without a refusal no
     /// load of the run gives a sequence for the id later either, so a later `-db` subject of the id
     /// is its own walk's.
     fn refuse_held_catch(
         &self,
-        reads: bool,
+        reads: Option<LoaderLoads>,
         (rank, id): (usize, &crate::seqid::ParsedSeqId),
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
         load: CaughtLoad,
     ) -> Result<()> {
         use crate::report::query_bioseq::{
-            LoaderLoads, ScopeLookups, Served, Unsure, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
+            ScopeLookups, Served, Unsure, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
         };
-        if !reads {
+        let Some(loads) = reads else {
             return Ok(());
-        }
+        };
         let of_domain = (
             DOMAIN_DATABASE_SEQUENCE,
             "the domain database (-rpsdb)",
@@ -4435,7 +4444,7 @@ impl ListedTitles<'_> {
             let lookups = ScopeLookups::of(database.seqdb());
             let (served, _) = lookups
                 .database(sequence, Some(other.seqdb()))
-                .serves_loading(id, LoaderLoads::AnyOfRun)
+                .serves_loading(id, loads)
                 .map_err(|error| shared::database_error(error, self.program))?;
             let holder = match served {
                 Served::Unsure(Unsure::OtherBatch(oid)) => {
@@ -4446,12 +4455,16 @@ impl ListedTitles<'_> {
                 }
                 Served::Nothing | Served::Kept(_) | Served::Throws(_) => continue,
             };
+            let does = match loads {
+                LoaderLoads::ThrownOfRun => "end the run with a database error at that sequence",
+                _ => "show that sequence in its place",
+            };
             return Err(shared::parsed_refusal(
                 self.oid(rank),
                 &format!(
                     "has a Seq-align id that {holder} (deltablast -show_domain_hits: NCBI BLAST+ \
-                     can show that sequence in its place, as a database's data loader gives a \
-                     sequence that it has loaded for each id that it holds, before its lookup)"
+                     can {does}, as a database's data loader gives a sequence that it has loaded \
+                     for each id that it holds, before its lookup)"
                 ),
                 self.program,
             ));

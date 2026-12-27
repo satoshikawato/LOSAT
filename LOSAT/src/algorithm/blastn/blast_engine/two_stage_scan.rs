@@ -883,15 +883,18 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
         *total += words;
         let mut pos = first as usize;
-        let reads = XTileReads::new(pos, scan_step, lut_word_length);
-        while words > 0 {
-            let n = words.min(X_TILE);
-            let mask = reads.bits(head.x_bits(), packed, pos, n);
+        if words >= X_TILE {
+            let tiles = words / X_TILE;
+            hits.full_tiles(head.x_bits(), pos, tiles, s_range);
+            pos += tiles * X_TILE * scan_step;
+            words %= X_TILE;
+        }
+        if words > 0 {
+            let reads = XTileReads::new(pos, scan_step, lut_word_length);
+            let mask = reads.bits(head.x_bits(), packed, pos, words);
             if mask != 0 {
                 hits.hand_on(mask, pos, s_range);
             }
-            pos += n * scan_step;
-            words -= n;
         }
     }
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
@@ -1018,6 +1021,22 @@ struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
 }
 
 impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
+    /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`.
+    /// Out of line, once per range: inlined in `prelim_chunk_hits`, the loop shared its registers
+    /// with that function's values. It makes its own `XTileReads`: one passed in lies in memory,
+    /// and the loop then reads `byte[0]`, which is always 0.
+    #[inline(never)]
+    fn full_tiles(&mut self, bits: &[u64], mut pos: usize, tiles: usize, s_range: usize) {
+        let reads = XTileReads::new(pos, self.scan_step, self.lut_word_length);
+        for _ in 0..tiles {
+            let mask = reads.bits(bits, self.packed, pos, X_TILE);
+            if mask != 0 {
+                self.hand_on(mask, pos, s_range);
+            }
+            pos += X_TILE * self.scan_step;
+        }
+    }
+
     /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)
     /// to the ring, in the scan's order. Out of line: once per tile.
     #[inline(never)]

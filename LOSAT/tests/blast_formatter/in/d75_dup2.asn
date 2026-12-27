@@ -34,7 +34,13 @@ Blast4-archive ::= {
       },
       subject sequences {
         {
-          id { local str "Subject_1", embl { accession "AB000013", version 2 } },
+          id {
+            local str "Subject_1",
+            embl {
+              accession "AB000013",
+              version 2
+            }
+          },
           descr {
             user {
               type str "CFastaReader",
@@ -192,7 +198,17 @@ Blast4-archive ::= {
       },
       subject sequences {
         {
-          id { local str "Subject_1", genbank { accession "AB000013", version 2 }, embl { accession "AB000013", version 2 } },
+          id {
+            local str "Subject_1",
+            genbank {
+              accession "AB000013",
+              version 2
+            },
+            embl {
+              accession "AB000013",
+              version 2
+            }
+          },
           descr {
             user {
               type str "CFastaReader",

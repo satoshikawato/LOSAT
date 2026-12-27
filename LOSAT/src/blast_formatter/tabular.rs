@@ -2069,11 +2069,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// prefetch keeps no answer: of the copies of the id another id can find a later one first
     /// (`subject_finds` of a report without the prefetch, `OwnHandleFinds::at_reads`). The
     /// prefetch has loaded the Bioseqs of all ids by then, so an id that matches another one
-    /// weakly finds its own as after a whole prefetch (rows `d75_ma_5`, `d75_me_5`), but where
-    /// NCBI looks the ids up `in_pieces`: a later piece's are not loaded, and an earlier read can
-    /// have loaded the other one (`Subjects::refuse_loaded_match`). Not for query locations, whose
-    /// shared ids name several (`OwnHandleFinds::locations`), nor for an id that a query Bioseq
-    /// holds, found first.
+    /// weakly finds its own as after a whole prefetch (`ncbi/d75_ma_5.out`, `d75_me_5.out`), but
+    /// where NCBI looks the ids up `in_pieces`: a later piece's are not loaded, and an earlier read
+    /// can have loaded the other one (`Subjects::refuse_loaded_match`). Not for query locations,
+    /// whose shared ids name several (`OwnHandleFinds::locations`), nor for an id that a query
+    /// Bioseq holds, found first.
     fn reads_decide(&self, ids: &[&ParsedSeqId], in_pieces: bool) -> bool {
         if self.own_finds.locations {
             return false;
@@ -7465,8 +7465,8 @@ pub(super) struct PrefetchRun {
 /// (`DisplayFinds::of`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Answers {
-    /// None: it does not run, or throws before or in its lookups (an id for NCBI's servers, row
-    /// `d75_mh_0d3`).
+    /// None: it does not run, or throws before or in its lookups (an id for NCBI's servers,
+    /// `ncbi/d75_mh_0d3.out`).
     #[default]
     NoneKept,
     /// That of every id.

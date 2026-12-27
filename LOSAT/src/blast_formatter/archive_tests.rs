@@ -1938,6 +1938,34 @@ fn an_id_that_no_bioseq_holds_gives_its_hsp_no_letters() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:919-938, 974-998
+/// Review 17 of PR #2182, H1 and H2: an id for NCBI's servers in the default run. The prefetch has
+/// loaded the Bioseqs of every id, so an id that matches another one finds its own; the scope keeps
+/// no answer, so the description table's titles go by the report's reads (no rows, as above).
+#[test]
+fn an_id_for_the_servers_leaves_the_loaded_bioseqs_to_the_report() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
+    let xml = ["-outfmt", "5"];
+    let table = "-outfmt 0 -num_descriptions 3 -num_alignments 3";
+    let table: Vec<&str> = table.split(' ').collect();
+    let counts = "Warning: Examining 5 or more matches is recommended\n";
+    for (name, file, words, warning) in [
+        ("d75_ma", "5", &xml[..], ""),
+        ("d75_me", "5", &xml[..], ""),
+        ("d75_mh", "0d3", &table[..], counts),
+    ] {
+        let archive = std::fs::read(format!("{dir}in/{name}.asn")).unwrap();
+        let ncbi = std::fs::read(format!("{dir}ncbi/{name}_{file}.out")).unwrap();
+        let (status, out, err) = run_on(&archive, words);
+        assert_eq!((status, err.as_str()), (0, warning), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&crate::wording::losat_output_bytes(&ncbi)),
+            "{name}"
+        );
+    }
+}
+
 /// An archive of one query and three hits whose first and last are one `-subject` Bioseq of the ids
 /// `lcl|AbC1` and `gb|AB000013.1|`, the last by the id `third`; the query a Bioseq of the request,
 /// or a location on a fourth `-subject` Bioseq (`located`).

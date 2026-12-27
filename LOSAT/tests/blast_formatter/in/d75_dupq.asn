@@ -7,7 +7,10 @@ Blast4-archive ::= {
       queries bioseq-set {
         seq-set {
           seq {
-            id { local str "Query_1", local str "query_1" },
+            id {
+              local str "Query_1",
+              local str "query_1"
+            },
             descr {
               user {
                 type str "CFastaReader",
@@ -32,7 +35,10 @@ Blast4-archive ::= {
       },
       subject sequences {
         {
-          id { local str "Subject_1", local str "subject_1" },
+          id {
+            local str "Subject_1",
+            local str "subject_1"
+          },
           descr {
             user {
               type str "CFastaReader",

@@ -2373,7 +2373,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Examining 5 or more matches",
         losat_err: "two hits of matching subject ids that the sort",
     },
-    // A subject that no sequence holds as the reference of the SAM records.
+    // Without the prefetch, a further id of a hit that two of the sequences read match by name.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_nnd_5_np",
@@ -2383,6 +2383,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         losat_err: "a subject id that two loaded database sequences match, by an id that is not \
                     an accession without a version",
     },
+    // A subject that no sequence holds as the reference of the SAM records.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_nna_17sr",

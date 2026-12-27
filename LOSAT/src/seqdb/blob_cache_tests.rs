@@ -98,6 +98,21 @@ fn a_kept_scope_holds_every_subject_loaded_before() {
     assert_eq!(kept_batch(&mut cache, 18..22), vec![Held, Held, Out, Out]);
 }
 
+// A load of a sequence that LOSAT cannot name may have pushed out any blob, or hold any.
+#[test]
+fn a_load_that_cannot_be_named_leaves_no_blob_known() {
+    let mut cache = BlobCache {
+        unsure: true,
+        ..Default::default()
+    };
+    assert_eq!(batch(&mut cache, 0..2), vec![Unsure; 2]);
+    // Nor does a batch that fills the cache.
+    cache.prefetch(&(20..40).collect::<Vec<_>>());
+    assert_eq!(batch(&mut cache, 0..2), vec![Unsure; 2]);
+    assert_eq!(kept_batch(&mut cache, 0..2), vec![Unsure; 2]);
+    assert!(cache.releases.is_empty());
+}
+
 /// The model as it was where each batch's reads were walked for it: the distinct ones of `reads`,
 /// each release a set, every subject asked.
 #[derive(Default)]

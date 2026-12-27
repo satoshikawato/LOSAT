@@ -163,6 +163,59 @@ fn bits_past_the_last_oid_are_not_included() {
     assert_eq!(filter.select(69), 69);
 }
 
+// Line DBID pig-rps-range: an OID that the list leaves out gets the ordinal id `total - below +
+// oid`, past every listed OID from the range's start on (RPS-BLAST's reports read such a profile
+// by it), which maps back to that OID only, where `select`'s walk ends; an ordinal id past the
+// included ones that names an included OID, or one past the OIDs, names none.
+#[test]
+fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
+    let filter = filter_of(3, &[1, 2]);
+    assert_eq!(filter.count(), 2);
+    assert_eq!(
+        (0..4)
+            .map(|oid| filter.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
+        [Some(2), None, None, None]
+    );
+    assert_eq!(
+        (0..6)
+            .map(|ordinal| filter.outside_oid(ordinal))
+            .collect::<Vec<_>>(),
+        [None, None, Some(0), None, None, None]
+    );
+    assert_eq!(OidMap(Some(&filter)).oid(2).get(), 0);
+    assert_eq!(OidMap(Some(&filter)).oid(0).get(), 1);
+    // Every OID out: each one's own ordinal id from 0 on.
+    let none = filter_of(3, &[]);
+    assert_eq!(
+        (0..3)
+            .map(|oid| none.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+    // A range that ends below the OIDs (`dtie_r`: `FIRST_OID 2`, `LAST_OID 2`): OID 2 is listed
+    // past it, so the OIDs left out are named past every listed one (3 - 1 + oid), not `count +
+    // oid`, which `select` would take for the listed OID 2.
+    let ranged = filter_of(3, &[0, 1, 2]).with_range((1, 2));
+    assert_eq!(ranged.count(), 1);
+    assert_eq!(
+        (0..4)
+            .map(|oid| ranged.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
+        [Some(2), None, Some(4), None]
+    );
+    assert_eq!(
+        (0..6)
+            .map(|ordinal| ranged.outside_oid(ordinal))
+            .collect::<Vec<_>>(),
+        [None, None, Some(0), None, Some(2), None]
+    );
+    assert_eq!(
+        [0, 2, 4].map(|ordinal| OidMap(Some(&ranged)).oid(ordinal).get()),
+        [1, 0, 2]
+    );
+}
+
 #[test]
 fn expanded_bitset_keeps_end_oid_for_walk_while_excluding_it_from_search() {
     use super::super::alias::{bitset_alloc_bytes, bound};
@@ -276,6 +329,13 @@ fn restricted_oids_are_ncbis_on_the_tx_fixture() {
             lengths += filtered.protein(0).len() as u64;
         }
         assert_eq!(db.total_length(), lengths, "{line}");
+        // No block starts past the included sequences, also where the ordinal id there names an
+        // OID the list leaves out (`SeqDb::outside_ordinal`; such a block ended where it started
+        // and the loops below never ended).
+        let past = db.num_seqs();
+        assert!(db.next_block(past, 1 << 20).is_none(), "{line}");
+        assert!(db.x_block_range(past, past + 1).is_none(), "{line}");
+        assert!(db.x_next_blocks(past, 1 << 20, 2).is_empty(), "{line}");
         let mut first = 0;
         let mut seen = Vec::new();
         let mut listed = Vec::new();

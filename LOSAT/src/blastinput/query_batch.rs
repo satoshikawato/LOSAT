@@ -1326,6 +1326,10 @@ pub(crate) struct SubjectFinds {
     /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
     /// run and where the archive writes no find.
     archived: Vec<(u32, usize)>,
+    /// The records that `resolve` refuses at a later batch than that of the query that NCBI finds
+    /// them as (`deferred_refusal`): the record's subject index (ascending), that query's number
+    /// and the id that the refusal names. TBLASTN's only.
+    deferred: Vec<(u32, usize, crate::seqid::ParsedSeqId)>,
 }
 
 impl SubjectFinds {
@@ -1379,6 +1383,9 @@ impl SubjectFinds {
     /// at the later query's; one that reads its queries before it searches
     /// (`QueryBatches::resolve_run_finds`) stops at the other query's batch, before it reports one
     /// with the find: its reports ask the run's scope, which holds the later query already.
+    /// TBLASTN stops at the later query's batch where the find is by the Seq-align id, as NCBI's
+    /// remap may end the run before it (`eBadAlignment`, after a batch's search): the batches from
+    /// the other query's on refuse the record where they report it (`deferred_refusal`).
     /// Two queries that hold the record by its display id alone (a record with a GI) are told apart
     /// only where a report looks that id up (the pairwise and query-anchored ones): in the other
     /// formats NCBI shows the record as itself, and no find is hidden.
@@ -1446,6 +1453,9 @@ impl SubjectFinds {
             // Whether a query of a later batch than the found one's has the record's id itself (in
             // a call after others: may have).
             let mut later = false;
+            // TBLASTN's (hidden query, the later query that hides it): refused at the later one's
+            // batch (`deferred`).
+            let mut deferred: Option<(usize, usize)> = None;
             let met = match scope.collision(ids, "subject") {
                 Collision::None => continue,
                 Collision::Shared(_) if read.start == 0 => {
@@ -1468,6 +1478,8 @@ impl SubjectFinds {
                     if let Some(hidden) = hidden {
                         found = Some(hidden.find);
                         later = true;
+                        deferred = (program == "TBLASTN" && hidden.find.own)
+                            .then_some((hidden.first, hidden.hider));
                     }
                     match met {
                         Collision::Differs { id } => id,
@@ -1532,6 +1544,10 @@ impl SubjectFinds {
                 || (own && ((archive && !archived) || refuses_own))
                 || (!own && refuses_display);
             if refused {
+                if let Some((hidden, _)) = deferred {
+                    resolved.deferred.push((index, hidden, named.clone()));
+                }
+                let first = deferred.map_or(first, |(_, hider)| Some(hider));
                 // A find of none numbered is the first query's; of one query's finds, the first
                 // record's.
                 let earliest = |query: Option<usize>| query.unwrap_or(0);
@@ -1581,6 +1597,40 @@ impl SubjectFinds {
         &self.archived
     }
 
+    /// LOSAT's refusal of the first deferred record (`resolve`) that a batch whose input records
+    /// end at `input_end` shows as an earlier or its own query: of the records `reported` (their
+    /// subject indices), or of all where the batch writes the `-subject` archive (`archive`),
+    /// which holds the unreported records too. `None` in the batches before that query's, which
+    /// show the record as itself.
+    pub(crate) fn deferred_refusal(
+        &self,
+        input_end: usize,
+        archive: bool,
+        reported: impl IntoIterator<Item = u32>,
+        program: &str,
+    ) -> Option<anyhow::Error> {
+        let reached = |&&(_, hidden, _): &&(u32, usize, _)| hidden < input_end;
+        // (Also the way out of an ordinary run: nothing is deferred.)
+        let first = self.deferred.iter().find(reached)?;
+        let (.., named) = if archive {
+            first
+        } else {
+            reported.into_iter().find_map(|subject| {
+                let at = self
+                    .deferred
+                    .binary_search_by_key(&subject, |&(index, ..)| index)
+                    .ok()?;
+                self.deferred.get(at).filter(reached)
+            })?
+        };
+        Some(crate::seqid::id_scope::subject_find_refusal(named, program))
+    }
+
+    /// Whether no batch of a run asks these finds: none found, none deferred.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.finds.is_empty() && self.deferred.is_empty()
+    }
+
     /// The Seq-id that LOSAT's refusals of the found record `subject` (its subject index) name
     /// (`report::query_bioseq::Named::Record`); `None` for a record not found.
     pub(crate) fn named(&self, subject: u32) -> Option<&crate::seqid::ParsedSeqId> {
@@ -1602,6 +1652,7 @@ impl SubjectFinds {
                 named: vec![named.clone()],
                 queries: Vec::new(),
                 archived: Vec::new(),
+                deferred: Vec::new(),
             },
             None => Self::default(),
         }
@@ -3938,7 +3989,8 @@ impl QueryBatches {
     /// (`stop_at_refused_find`; line RG-XT item X7-6): a record found as a query of a later batch
     /// than the first is refused there, and shows as itself in the batches before; one whose id a
     /// query of a later batch has itself stops the run at the found query's batch, not at that
-    /// one's (`SubjectFinds::resolve`).
+    /// one's (`SubjectFinds::resolve`; TBLASTN's at that one's, with
+    /// `SubjectFinds::deferred_refusal` before it).
     ///
     /// Each format of the run is judged as its command line alone (`query_bioseq::per_format`,
     /// line RG item X7-2h; `refusals`, 1:1 with `writers.writers`): a refusal that the reports'
@@ -4028,7 +4080,7 @@ impl QueryBatches {
             self.stop_at_refused_find(query, error);
         }
         // No batch is reported before the stop: no find is read.
-        (!finds.finds().is_empty() && !self.starts.is_empty()).then_some(finds)
+        (!finds.is_empty() && !self.starts.is_empty()).then_some(finds)
     }
 
     /// Stops the run at the batch of its searched query `query` with `error`, LOSAT's refusal of a

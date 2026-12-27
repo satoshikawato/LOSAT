@@ -7597,6 +7597,26 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
         ),
         Err((Some(0), vec![], words("gb|KCW91004.1|", "TBLASTX")))
     );
+    // TBLASTN's refusal is at the batch of the later query with the record's id (NCBI's remap may
+    // end the run in a batch before), alike in every format; BLASTX's at the found query's.
+    for writer in [table(), FoundWriter::Pairwise, FoundWriter::SubjectArchive] {
+        for queries in [
+            "gb|KCW91004.1| / lcl|qa / =gb|KCW91004|",
+            "gb|KCW91004.1| / lcl|qa / gb|KCW91004|",
+        ] {
+            for (program, stop) in [
+                ((Program::Tblastn, "TBLASTN"), 2),
+                ((Program::Blastx, "BLASTX"), 0),
+            ] {
+                assert_eq!(
+                    resolve(queries, writer, program),
+                    Err((Some(stop), vec![], words("gb|KCW91004.1|", program.1))),
+                    "{writer:?} {queries} {}",
+                    program.1
+                );
+            }
+        }
+    }
 }
 
 // Line RG-XT item X7-6 fix round F2 (review R-a2 of #1991, F3): two queries with a `-subject`

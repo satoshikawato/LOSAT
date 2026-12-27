@@ -3420,7 +3420,7 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   negative-pair gaps (`q_neg_gap*`, `q_first`), valid letters only in a gap (`q_gapvalid`),
   unsearchable batch (`q_alln310`), and split duplicate-id batches (`q_dup300`, `q_dup_lc_both`,
   `q_dup_lc_first`, `q_dup_alln`).
-- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{qs,txbm0,txoe}.6`, `db.hr2.*.qs.*`, `db.hr2.bx.{L1e.*,qsh.reject}`,
+- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{qs,txbm0,txoe}.6`, `db.hr2.*.qs.*`, `db.hr2.bx.{L1e.*,qsh.6x}`,
   line DBID hr-2): `pP4` and `zpApP4` are `-blastdb_version 4` copies of `multidb/pP` and `multidb/zpApP` (the prefetch's bulk
   pass gives `zpApP`'s `ref|XP_000050.1| ^A ref|NP_100001.1|` for `pP`'s `ref|NP_100001.1|`), `pPt4` and `zpApPt4` the
   same with tax ids (`-taxid 100001`; `-taxid_map` XP_000050.1 100002, NP_100001.1 100003), `u8/` the copies whose

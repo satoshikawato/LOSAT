@@ -3,7 +3,9 @@
 // 一覧"), in the columns of NCBI's "Sequences producing significant alignments"
 // (docs/web/ncbi_ui_mapping.md "Descriptions"): the title of the subject's outfmt 0 heading, the
 // values that NCBI's table gives it, as the engine wrote them (a subject without a row in NCBI's
-// table has cells empty to the eye, which say why in their title and to screen readers), its
+// table has cells empty to the eye, which say why in their title and to screen readers; a query
+// without letters has Query Cover N/A, as NCBI's tabular qcovs without -query_loc, and no number
+// to sort by), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
 import { computed, ref, watch } from 'vue';
@@ -11,6 +13,7 @@ import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
+import { usePreferredPlace } from './keep-in-place';
 import SortButton from './SortButton.vue';
 import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
@@ -33,6 +36,9 @@ const band = ref<HTMLElement>();
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
 const samples = ref<HTMLElement>();
 const gutter = ref(0);
+// The rows keep their place while the reader is at the table, as the notice above the results changes: a click chooses the
+// row that the pointer rests on.
+usePreferredPlace({ region: () => scroller.value, anchor: () => scroller.value });
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });

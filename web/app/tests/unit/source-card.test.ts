@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SequenceKind } from 'losat/domain';
 import type { DraftSource } from '../../src/application/draft';
 import { recordTableOf, type DatasetRecord } from '../../src/domain/dataset';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import SourceCard from '../../src/ui/SourceCard.vue';
 import { renderHtml } from './support/ssr';
 
@@ -25,7 +26,7 @@ async function card(program: 'blastn' | 'blastp', kinds: readonly SequenceKind[]
   } as unknown as DraftSource;
   const role = { mode: 'combined', paste: '', sources: [source] };
   const html = await renderHtml(SourceCard, { draft: {}, state: { program, query: role, subject: role }, role: 'query', source, index: 0, subjectDatabase: {} });
-  return html.replace(/<!--.*?-->/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  return htmlShownText(html).replace(/\s+/g, ' ');
 }
 
 describe('SourceCard', () => {

@@ -1326,15 +1326,13 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       ['its joined bytes', () => refuseNew('Uint8Array', THREE.length + 1 + '>d\nTT\n'.length)],
       ['the bytes of its IDs', () => refuseNew('Uint8Array', 'a\nb\nc\nd\n'.length)],
       ['the ends of its IDs', () => refuseNew('Float64Array', 4)],
-    ])('says so for a run input without %s', async (what, run) => {
+    ])('says so for a run input without %s', async (_, run) => {
       const records = recordKeys(['a', 'b', 'c', 'd'].map((id) => ({ id, length: 1 })));
       const { data, ids } = await indexed(File, { checker: { check: async () => ({ ok: true, records }) } });
       run();
       await expect(data.buildRunInput(ids)).rejects.toMatchObject(MEMORY);
-      // A check joins the same bytes, and makes no IDs and lengths of the records.
-      const check = data.checkInput(NUCLEOTIDE, ids);
-      if (what === 'its joined bytes') await expect(check).rejects.toMatchObject(MEMORY);
-      else await expect(check).resolves.toMatchObject({ ok: true, records: 4 });
+      // A check reads its input in pieces: it neither joins the bytes nor makes the IDs and lengths of the records.
+      await expect(data.checkInput(NUCLEOTIDE, ids)).resolves.toMatchObject({ ok: true, records: 4 });
     });
 
     it("says so for the bytes of a file's range, and for the digest's copy of a run input", async () => {
@@ -1487,5 +1485,332 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       const less = (await data.reviseDataset(ids[0]!, [0])).revisionId;
       expect(decoder.decode((await data.buildRunInput([less, ids[1]!])).bytes)).toBe('>b\nGG\n');
     }
+  });
+});
+
+// Line WPUB-BIGFA (F2a, 2026-12-22): the check was given the run input read whole into one buffer of the Data worker, which
+// stayed beside the engine's copy of it until the next garbage collection.
+describe('DataService checkInput: the run input in pieces read from its sources', () => {
+  const SUBJECT: FastaReader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false };
+  const PIECE = 4;
+  const GONE = 'The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.';
+  const blobSlice = Blob.prototype.slice;
+
+  afterEach(() => vi.restoreAllMocks());
+
+  /**
+   * A service whose check takes the pieces one at a time and keeps them, with the number of reads of the sources (the Blob
+   * slices that readRange reads) made by then; `reads` are those since it was last emptied.
+   */
+  function checking(overrides: Partial<DataServiceDeps> = {}, sizes: Partial<DataServiceDeps> = { checkPieceBytes: PIECE }) {
+    const given: Array<{ readonly reader: FastaReader; readonly size: number; readonly pieces: readonly Uint8Array[]; readonly readsAt: readonly number[] }> = [];
+    const reads: Array<readonly [Blob, number, number]> = [];
+    vi.spyOn(Blob.prototype, 'slice').mockImplementation(function (this: Blob, start?: number, end?: number, type?: string) {
+      reads.push([this, start ?? 0, end ?? this.size]);
+      return blobSlice.call(this, start, end, type);
+    });
+    const { data } = service({
+      ...sizes,
+      checker: {
+        check: async (reader, input) => {
+          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+          // Nothing is read before the first piece is taken.
+          expect(reads).toEqual([]);
+          const pieces: Uint8Array[] = [];
+          const readsAt: number[] = [];
+          for await (const piece of input.pieces) {
+            pieces.push(piece.slice());
+            readsAt.push(reads.length);
+          }
+          given.push({ reader, size: input.size, pieces, readsAt });
+          return { ok: true, records: recordKeys([]) };
+        },
+      },
+      ...overrides,
+    });
+    const addFile = async (file: File, excluded: readonly number[] = []) => {
+      const { sourceId } = await data.addSource(file);
+      const revision = await data.indexSource(sourceId, NUCLEOTIDE);
+      return excluded.length === 0 ? revision : { ...revision, ...(await data.reviseDataset(revision.revisionId, excluded)) };
+    };
+    const add = (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => addFile(new File(parts, name), excluded);
+    /**
+     * Checks the revisions, and tells that the pieces held exactly the bytes of their run input, none longer than PIECE, each
+     * read when it was taken, or the line end put between two inputs.
+     */
+    const check = async (ids: readonly string[], reader = NUCLEOTIDE) => {
+      const { bytes } = await data.buildRunInput(ids);
+      reads.length = 0;
+      expect(await data.checkInput(reader, ids)).toEqual({ ok: true, records: 0 });
+      const { pieces, size, readsAt } = given.pop()!;
+      expect(new Uint8Array(Buffer.concat(pieces))).toEqual(bytes);
+      expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE)).toBe(true);
+      expect(size).toBeGreaterThanOrEqual(bytes.length);
+      for (const [i, piece] of pieces.entries()) {
+        const made = readsAt[i]! - (i === 0 ? 0 : readsAt[i - 1]!);
+        if (made === 0) {
+          expect(['\n', '\r']).toContain(decoder.decode(piece));
+        } else {
+          expect(made).toBe(1);
+          const [, start, end] = reads[readsAt[i]! - 1]!;
+          expect(end - start).toBe(piece.length);
+        }
+      }
+      expect(reads).toHaveLength(readsAt.at(-1)!);
+      return { bytes, pieces, size, readsAt };
+    };
+    return { data, given, reads, add, addFile, check };
+  }
+
+  /** A File whose reads fail with `error` from the `at`-th after `fail` on, as one changed or removed after it was chosen. */
+  function changing(parts: BlobPart[], name = 'x.fa') {
+    let count = 0;
+    let failing: { readonly at: number; readonly error: unknown } | undefined;
+    class Changing extends File {
+      override slice(...range: Parameters<File['slice']>): Blob {
+        const part = super.slice(...range);
+        if (failing !== undefined && ++count >= failing.at) {
+          const { error } = failing;
+          part.arrayBuffer = () => Promise.reject(error);
+        }
+        return part;
+      }
+    }
+    return {
+      file: new Changing(parts, name),
+      fail: (at: number, error: unknown) => {
+        count = 0;
+        failing = { at, error };
+      },
+    };
+  }
+
+  it('gives the check, for either role, pieces read from the source one at a time, as it takes them', async () => {
+    const { add, check, given, reads, data } = checking();
+    const { revisionId } = await add([THREE]);
+    for (const reader of [NUCLEOTIDE, SUBJECT]) {
+      const { pieces, size, readsAt } = await check([revisionId], reader);
+      expect(size).toBe(THREE.length);
+      expect(pieces).toHaveLength(Math.ceil(THREE.length / PIECE));
+      expect(readsAt).toEqual(pieces.map((_, i) => i + 1));
+      expect(reads.map(([, start, end]) => [start, end])).toEqual(pieces.map((_, i) => [i * PIECE, Math.min(THREE.length, (i + 1) * PIECE)]));
+    }
+    // The check is given the reader that it was asked for.
+    reads.length = 0;
+    await data.checkInput(SUBJECT, [revisionId]);
+    expect(given.pop()!.reader).toBe(SUBJECT);
+  });
+
+  it('reads an input of up to 64 MiB with one read: each read of a Blob has a cost of its own', async () => {
+    const { add, data, given, reads } = checking({}, {});
+    const MIB = 1024 * 1024;
+    const { revisionId } = await add(['>a\n', new Uint8Array(9 * MIB).fill(65)]);
+    reads.length = 0;
+    await data.checkInput(NUCLEOTIDE, [revisionId]);
+    expect(given.pop()!.pieces.map((piece) => piece.length)).toEqual([9 * MIB + 3]);
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 9 * MIB + 3]]);
+  }, 60_000);
+
+  it('reads only the ranges of the records left in, whose ends lie inside the parts of the File, joining those that touch', async () => {
+    const { add, check, reads } = checking();
+    // Records at 0-12, 12-18 and 18-31; the File's parts end at 9, 18, 26 and 31.
+    const revision = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [1]);
+    const [a, , c] = rows(revision.records);
+    const { bytes } = await check([revision.revisionId]);
+    expect(decoder.decode(bytes)).toBe('>a one\nACGT\n>c three\nTTT\n');
+    const ranges = reads.map(([, start, end]) => [start, end] as const);
+    expect(ranges[0]![0]).toBe(a!.header_offset);
+    expect(ranges.at(-1)![1]).toBe(c!.end_offset);
+    for (const [start, end] of ranges) {
+      expect(start >= c!.header_offset || end <= a!.end_offset).toBe(true);
+    }
+    // Two records that touch are read as one range, which starts inside a part, and whose pieces cross the parts' ends.
+    const touching = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [0]);
+    expect(decoder.decode((await check([touching.revisionId])).bytes)).toBe('>b\nGG\n>c three\nTTT\n');
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[12, 16], [16, 20], [20, 24], [24, 28], [28, 31]]);
+  });
+
+  it('reads a compressed source from its inflated bytes', async () => {
+    const { add, check, reads } = checking();
+    const { revisionId } = await add([gzipSync(THREE)], 'x.fa.gz');
+    const { bytes } = await check([revisionId]);
+    expect(decoder.decode(bytes)).toBe(THREE);
+    expect(reads.every(([blob]) => blob.size === THREE.length)).toBe(true);
+  });
+
+  it.each([
+    ['without a line end at its end', ['>a\nACGT', '>b\nGG\n'], '>a\nACGT\n>b\nGG\n'],
+    ['with a line end at its end', ['>a\nACGT\n', '>b\nGG'], '>a\nACGT\n>b\nGG'],
+    ['of CR line ends', ['>a\rACGT', '>b\rGG', '>c\rTT'], '>a\rACGT\r>b\rGG\r>c\rTT'],
+    ['of CR line ends, ended with one', ['>a\rAC\r', '>b\rGG'], '>a\rAC\r>b\rGG'],
+    ['of CRLF line ends', ['>a\r\nACGT', '>b\r\nGG'], '>a\r\nACGT\n>b\r\nGG'],
+    // The LF is in a later piece than the first CR.
+    ['of CR line ends and a later LF', ['>a\rAC\rGT\nAA', '>b\rGG'], '>a\rAC\rGT\nAA\n>b\rGG'],
+  ])('puts between joined inputs %s the line end of the run input', async (_, texts, joined) => {
+    const { add, check } = checking();
+    const ids: string[] = [];
+    for (const text of texts) ids.push((await add([text])).revisionId);
+    const { bytes, size } = await check(ids);
+    expect(decoder.decode(bytes)).toBe(joined);
+    expect(size).toBe(texts.join('').length + texts.length - 1);
+  });
+
+  it("joins no input after one whose reading ends with the reader's error, and reads none of it", async () => {
+    const { add, check, reads } = checking();
+    const stopped = await add(['>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n'], 'stop.fa', [0]);
+    const later = await add(['>e\nACGT\n'], 'later.fa');
+    const { bytes, size } = await check([stopped.revisionId, later.revisionId]);
+    expect(decoder.decode(bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
+    expect(size).toBe(bytes.length);
+    expect(reads.every(([blob]) => blob.size !== '>e\nACGT\n'.length)).toBe(true);
+  });
+
+  // The check read the input whole with the same read before (readRange), so the card says what it said: FileReaderSync's
+  // errors are other objects, with other words in Chromium and Firefox (review M1, 2026-12-22).
+  it('ends the check with the error of a read of its source as the read gives it, and with InputMemoryError where the page has no memory for a piece', async () => {
+    const unheld = new RangeError('Array buffer allocation failed');
+    for (const error of [new DOMException(GONE, 'NotReadableError'), new Error('the file is gone'), unheld]) {
+      const { addFile, data, reads } = checking({ checker: new FakeInputChecker() });
+      const source = changing([THREE]);
+      const { revisionId } = await addFile(source.file);
+      source.fail(2, error);
+      reads.length = 0;
+      const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
+      if (error === unheld) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
+      else await expect(checked).rejects.toBe(error);
+      // The first piece, and the read that failed: no more.
+      expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8]]);
+    }
+  });
+
+  // The engine is started and takes its memory before the input is read (review L1, 2026-12-22).
+  it("reads the pieces that a failed check did not take, one at a time, and ends with the first error of those reads, else with the check's", async () => {
+    const gone = new DOMException(GONE, 'NotReadableError');
+    const full = new EngineAllocationError('the engine could not allocate 31 bytes for an input');
+    const unopened = new UnavailableError('LOSAT could not start its engine (WebAssembly.instantiate(): Out of memory)');
+    for (const taken of [0, 1]) {
+      for (const failure of [full, unopened]) {
+        const { addFile, data, reads } = checking({
+          checker: {
+            check: async (_, input) => {
+              if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+              const pieces = input.pieces[Symbol.asyncIterator]();
+              for (let i = 0; i < taken; i++) await pieces.next();
+              throw failure;
+            },
+          },
+        });
+        const source = changing([THREE]);
+        const { revisionId } = await addFile(source.file);
+        source.fail(3, gone);
+        reads.length = 0;
+        await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toBe(gone);
+        expect(reads.map(([, start, end]) => [start, end])).toEqual([[0, 4], [4, 8], [8, 12]]);
+        // Every read passes: the check's own failure.
+        source.fail(Infinity, gone);
+        reads.length = 0;
+        const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
+        if (failure === full) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: full });
+        else await expect(checked).rejects.toBe(unopened);
+        expect(reads).toHaveLength(Math.ceil(THREE.length / PIECE));
+      }
+    }
+    // Inputs that only the line ends between them take over the limit (7 and 6 bytes, and one line end, over 13).
+    const { add, data } = checking({ maxInputBytes: 13, checker: { check: () => Promise.reject(full) } });
+    const ids: string[] = [];
+    for (const text of ['>a\nACGT', '>b\nGG\n']) ids.push((await add([text])).revisionId);
+    await expect(data.checkInput(NUCLEOTIDE, ids)).rejects.toMatchObject({ name: 'InputTooLargeError' });
+  });
+
+  /**
+   * A service whose checker reads the input, logs "<name> read" (the letter of its first defline), and ends when `end` says so.
+   * `ask` starts the check of the inputs of those names, `until` waits for a line of the log.
+   */
+  async function queued(texts: readonly string[], sizes: Partial<DataServiceDeps> = { checkPieceBytes: PIECE }) {
+    const log: string[] = [];
+    const ends = new Map<string, (error?: Error) => void>();
+    const { add, data, reads } = checking({
+      checker: {
+        check: async (_, input) => {
+          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+          const pieces: Uint8Array[] = [];
+          for await (const piece of input.pieces) pieces.push(piece.slice());
+          const name = decoder.decode(Buffer.concat(pieces)).slice(1, 2);
+          log.push(`${name} read`);
+          await new Promise<void>((resolve, reject) => ends.set(name, (error) => (error === undefined ? resolve() : reject(error))));
+          log.push(`${name} ends`);
+          return { ok: true, records: recordKeys([{ id: name, length: 4 }]) };
+        },
+      },
+    }, sizes);
+    const revisions = new Map<string, DatasetRevision>();
+    for (const text of texts) revisions.set(text.slice(1, 2), await add([text]));
+    reads.length = 0;
+    return {
+      data,
+      log,
+      reads,
+      ask: (...names: readonly string[]) => data.checkInput(NUCLEOTIDE, names.map((name) => revisions.get(name)!.revisionId)),
+      end: (name: string, error?: Error) => ends.get(name)!(error),
+      drop: (name: string) => data.dropSource(revisions.get(name)!.sourceId),
+      until: (line: string) => vi.waitFor(() => expect(log).toContain(line)),
+    };
+  }
+
+  // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.8 GB.
+  it('checks the inputs larger than one piece one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
+    const { log, ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']);
+    const failed = new Error('the check of a failed');
+    const [a, b, c] = [ask('a'), ask('b'), ask('c')];
+    await until('a read');
+    const d = ask('d');
+    await until('d read');
+    end('d');
+    await expect(d).resolves.toMatchObject({ ok: true });
+    expect(log).toEqual(['a read', 'd read', 'd ends']);
+    end('a', failed);
+    await expect(a).rejects.toBe(failed);
+    await until('b read');
+    expect(log).not.toContain('c read');
+    end('b');
+    await expect(b).resolves.toMatchObject({ ok: true });
+    await until('c read');
+    end('c');
+    await expect(c).resolves.toMatchObject({ ok: true });
+  });
+
+  it('refuses an input by its size at once, while the check of another one runs', async () => {
+    const { ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n'], { checkPieceBytes: PIECE, maxInputBytes: 12 });
+    const a = ask('a');
+    await until('a read');
+    await expect(ask('a', 'b')).rejects.toMatchObject({ name: 'InputTooLargeError' });
+    end('a');
+    await expect(a).resolves.toMatchObject({ ok: true });
+  });
+
+  it('never reads an input whose source is dropped while its check waits, and goes on with the next one', async () => {
+    const { log, reads, ask, end, drop, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n']);
+    const [a, b, c] = [ask('a'), ask('b'), ask('c')];
+    const dropped = expect(b).rejects.toThrow('unknown dataset revision');
+    await until('a read');
+    await drop('b');
+    reads.length = 0;
+    end('a');
+    await expect(a).resolves.toMatchObject({ ok: true });
+    await dropped;
+    await until('c read');
+    expect(new Set(reads.map(([file]) => file)).size).toBe(1);
+    end('c');
+    await expect(c).resolves.toMatchObject({ ok: true });
+    expect(log).toEqual(['a read', 'a ends', 'c read', 'c ends']);
+  });
+
+  it('keeps no answer of a large check: the records of a large input do not stay for the session', async () => {
+    const { data, ask, end, until } = await queued(['>a\nACGT\n']);
+    const a = ask('a');
+    await until('a read');
+    end('a');
+    await expect(a).resolves.toEqual({ ok: true, records: 1 });
+    await expect((data as unknown as { largeCheck: Promise<unknown> }).largeCheck).resolves.toBeUndefined();
   });
 });

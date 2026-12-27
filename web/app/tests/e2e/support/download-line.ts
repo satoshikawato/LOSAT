@@ -45,10 +45,10 @@ export async function savedCountsRead(page: Page, picker: 'ustat' | 'convert'): 
 }
 
 /**
- * Waits while the WindowMasker tab saves a made copy for a taxonomy ID: its Save button is disabled and says "Saving…"
- * from the press (or the Replace dialog's Replace) until the change that draws the answer: the status, the refusal, or
- * the Replace dialog.
+ * Waits while the WindowMasker tab saves a made copy for a taxonomy ID: its Save button is aria-disabled and says
+ * "Saving…" from the press (or the Replace dialog's Replace) until the change that draws the answer: the status, the
+ * refusal, or the Replace dialog.
  */
 export async function madeCopySaved(page: Page): Promise<void> {
-  await workEnded(page.getByTestId('tool-save-taxid-button').and(page.locator(':enabled')));
+  await workEnded(page.getByTestId('tool-save-taxid-button').and(page.locator(':not([aria-disabled])')));
 }

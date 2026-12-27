@@ -53,10 +53,10 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
 # Bioconda (Linux and macOS; also mamba or pixi with bioconda + conda-forge)
 conda install -c bioconda -c conda-forge losat
 
-# crates.io (Rust 1.92+)
+# crates.io (Rust 1.92+, not 1.97.0)
 cargo install --locked losat
 
-# From source (Rust 1.92+; builds target/release/losat)
+# From source (Rust 1.92+, not 1.97.0; builds target/release/losat)
 git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo build --release
 ```
 
@@ -137,7 +137,7 @@ Tests cannot cover every input. If you find a difference from NCBI BLAST+ 2.17.0
 Unsupported options stop before searching with an error naming the option instead of silently doing something else:
 
 - **Needs NCBI servers:** `-remote`, `-entrez_query`, `blast_formatter -rid`, and `windowmasker -mk_counts -infmt seqids`.
-- **Not in v0.2.0:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn` (plus binary or XML strategy files); `blast_formatter` archive values not yet written (`UTF8String`, `NULL`, or `OCTET STRING` in `-outfmt 11` request/results or `-outfmt 12` results); `psiblast -phi_pattern` in LOSAT Web (supported on the CLI and in the library).
+- **Not in v0.2.0:** `makeprofiledb -dbtype cobalt`; `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn` (plus binary or XML strategy files); `blast_formatter` archive values not yet written (`UTF8String`, `NULL`, or `OCTET STRING` in `-outfmt 11` request/results or `-outfmt 12` results); `psiblast -phi_pattern` in LOSAT Web (supported on the CLI and in the library; LOSAT Web gained it after v0.2.0).
 - **NCBI programs not provided:** `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl`, and `get_species_taxids.sh`.
 
 Full per-program refusals and deliberate output differences: [What LOSAT refuses](docs/manual/src/refusals.md) • [Differences from NCBI BLAST+](docs/manual/src/differences.md).

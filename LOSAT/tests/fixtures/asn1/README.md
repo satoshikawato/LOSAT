@@ -26,3 +26,30 @@ compressed (`.gz`, `.bz2`, `.zst`), mask and taxid-map inputs supplementing the 
 `ncbi_2_17_0_manifest.tsv` records 143 runs with their exit codes, normalized standard output, unmodified raw NCBI
 standard error (mapped through `crate::wording::losat_bytes` by the test), and SHA-256 digests of every output
 database file after masking only the creation timestamp in `.nin`/`.pin` and `"last-updated"` in `.njs`/`.pjs`.
+
+`built_sets.tsv`: the classes of NCBI's registry of classes (`CClassTypeInfoBase::GetClassInfoByName`,
+which the `:Name` of another type looks in, in ASN.1 text, binary and XML alike) at each point of the
+programs that LOSAT keeps it for, measured with NCBI BLAST+ 2.17.0 (official Linux x86-64 build) by a log
+of each `class not found` over a sweep of `:Name` values, one per class name of NCBI's: one row per
+program, point and class (`(empty)` for a point with none). `start` / `import_start` / `in_pssm_start`
+are the classes built before the program reads its input; `after_entry` (makeblastdb) is what the
+registry held after the first entry; `after_archive` (blast_formatter) is what formatting one archive
+whose queries are a Bioseq-set added, `after_archive_db_hits` what it added more when the hits came from
+a database (`-outfmt` 0 and 6, `PRE_FETCH_SEQS_LIMIT` unset), `after_archive_outfmt5` what an `-outfmt 5`
+archive added, and `after_archive_outfmt5_no_hits` what an `-outfmt 5` archive without a Seq-align added
+(`Hit` and `Hsp` not among them). For the archives `<A>` below, `read_archive_<A>` is
+what reading the archive `<A>` built (the `:Name` as the archive's own first message) and
+`after_archive_<A>_outfmt<n>` what formatting it in `-outfmt <n>` added (the `:Name` in the message of an
+error archive after it, less what reading `<A>` built and `Blast4-get-request-info-request`, which the
+reading of that error archive builds; with `_no_alignments` at `-num_alignments 0`, with
+`_no_descriptions` at `-num_descriptions 0`, with `_prefetch_0` at `PRE_FETCH_SEQS_LIMIT=0`, else with
+the variable unset), for `P1` (psiblast `-in_pssm`, queries `pssm`, hits from a database), `P2` (the
+same, no hit), `PB` and `P2B` (`P1` and `P2` with the queries' `pssm` added to their results, as the
+results of a search done by the service carry it), `TPh` (`P1` as a tblastn search of a nucleotide
+database), `L` (blastp, queries `seq-loc-list`, hits), `Ln` (the same with blastn), `L0` (`L` without a
+hit), `Ln0` (`Ln` without a hit), `LPs` (`L` as a psiblast search, service `psi`), `LP` (`LPs` with a PSSM
+added to its results) and `LPv` (`LP` whose PSSM's query has no sequence data), at `-outfmt 11` only, and
+`DM` (`tests/blast_formatter/in/db.asn`, blastn of a Bioseq-set of 2 queries against a database, with
+`MatchReward` 0 and `MismatchPenalty` 0) and `DGA` (`db.asn` with each Seq-align `type global`), at
+`PRE_FETCH_SEQS_LIMIT=0` only; `-outfmt` 13 to 16 (blastxml2) are left out. Read by
+`src/report/serial/asn_types/built_sets_tests.rs` and `src/blast_formatter/archive_tests.rs`.

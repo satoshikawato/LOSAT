@@ -2,13 +2,14 @@
 // "Test this browser" (REQ-19): what the button of the same name in the footer opens, over the footer. The user starts and
 // cancels the self-test here (application/self-test.ts), and reads what each of its searches gave. A screen reader is told
 // that it started, how it ended, and why it did not start, once each; the table's changes are not told.
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import type { SelfTest, SelfTestCase } from '../application/self-test';
 import { adviceSentence, problemSentence } from '../application/self-test-words';
 import { programById } from '../domain/programs';
 import { NCBI_BLAST_VERSION } from '../domain/small-example-digests';
 import { announce } from './announcer';
 import LosatLoader from './LosatLoader.vue';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -27,14 +28,15 @@ const ISSUES = 'https://github.com/satoshikawato/LOSAT/issues';
 const titleId = useId();
 const title = ref<HTMLElement>();
 const start = ref<HTMLElement>();
-const cancel = ref<HTMLElement>();
 /** Start, Cancel, and the line on how far the self-test is, how it ended or why it did not start. */
 const controls = ref<HTMLElement>();
 defineExpose({
-  // The panel opens where the footer was, at the end of the page: its text and Start come into view with the heading.
+  // The panel opens where the footer was, at the end of the page: its text and Start come into view with the heading,
+  // which takes the focus only while it holds it (holdFocus): a click on it focuses nothing.
   showHeading: () => {
-    title.value?.focus();
-    title.value?.closest('section')?.scrollIntoView({ block: 'nearest' });
+    if (title.value === undefined) return;
+    holdFocus(title.value);
+    title.value.closest('section')?.scrollIntoView({ block: 'nearest' });
   },
 });
 
@@ -49,15 +51,13 @@ const summary = computed(() => {
 const different = computed(() => state.value.cases.filter(({ outcome }) => outcome?.kind === 'different'));
 const failed = computed(() => state.value.cases.filter(({ outcome }) => outcome?.kind === 'failed'));
 
-watch(state, async (now, before) => {
+watch(state, (now, before) => {
   if (now.status === 'running' && before.status !== 'running') announce(`The self-test started: ${now.cases.length} searches.`);
   if (now.status === 'loading' || now.status === 'running' || (before.status !== 'loading' && before.status !== 'running')) return;
   announce(problem.value ?? summary.value, problem.value === undefined ? 'status' : 'alert');
-  // Cancel leaves with the end: the focus on it goes to Start (WA2-AX-04).
-  if (cancel.value !== document.activeElement) return;
-  await nextTick();
-  start.value?.focus();
 }, { flush: 'pre' });
+/** Cancel leaves with the end, pressed or not: the focus on it goes to Start (WA2-AX-04). */
+useKeepFocus(controls, () => start.value?.focus());
 
 // A press on Start puts Cancel and then a line under it. Start can stand at the lower edge of the window: they come into view.
 watch(state, (now, before) => {
@@ -101,7 +101,7 @@ const report = computed(() =>
 <template>
   <section class="page-part" :aria-labelledby="titleId" data-testid="self-test-panel" :data-status="state.status">
     <div class="page-part-head">
-      <h2 :id="titleId" ref="title" tabindex="-1">Test this browser</h2>
+      <h2 :id="titleId" ref="title">Test this browser</h2>
       <button type="button" class="link" data-testid="self-test-close" @click="$emit('close')">Close</button>
     </div>
     <p>
@@ -114,7 +114,7 @@ const report = computed(() =>
         <button ref="start" type="button" class="primary-action" :aria-disabled="active || undefined" data-testid="self-test-start" @click="selfTest.start()">
           <LosatLoader v-if="active" />Start
         </button>
-        <button v-if="active" ref="cancel" type="button" data-testid="self-test-cancel" @click="selfTest.cancel()">Cancel</button>
+        <button v-if="active" type="button" data-testid="self-test-cancel" @click="selfTest.cancel()">Cancel</button>
       </div>
       <p v-if="problem" class="error" data-testid="self-test-problem">{{ problem }}</p>
       <p v-if="state.cases.length > 0 || state.summary" class="self-test-summary" data-testid="self-test-summary">{{ summary }}</p>

@@ -407,6 +407,29 @@ test('at 320, 390, 768, 850 and 900 px each mode\'s "?" shares a line and its co
   }
 });
 
+// Review r4 L1 of #2242 (line WUX, 2026-12-23): checked, the PHI pattern's row in Task Selection has the file chosen
+// beside the box and, below it, the hint sentence with its "?" on a line of its own, as the WindowMasker counts' row
+// has in Algorithm parameters; at 1280 px the sentence had run on after the file.
+test('the PHI pattern\'s row, checked: its hint and "?" take a line below the file at every width', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await openSearch(page);
+  await program(page, 'psiblast');
+  await page.getByTestId('param-phi_pattern').check();
+  await expect(page.getByTestId('param-phi_pattern-missing')).toBeVisible();
+  await checkAllTipsAtWidths(page, 'psiblast search page, PHI pattern checked');
+  await forWidths(page, [...TIP_WIDTHS, 1280], async (width) => {
+    const m = await page.getByTestId('param-phi_pattern-field').evaluate((row) => {
+      const control = row.querySelector('.param-control')!;
+      const pick = control.querySelector('.file-pick')!.getBoundingClientRect();
+      const hint = control.querySelector(':scope > span:has(> .param-hint)')!.getBoundingClientRect();
+      return { pickBottom: pick.bottom, hintTop: hint.top, hintLeft: hint.left, rowLeft: control.getBoundingClientRect().left };
+    });
+    expect(m.hintTop, `PHI hint below the file at ${width} px`).toBeGreaterThanOrEqual(m.pickBottom - 0.5);
+    expect(m.hintLeft, `PHI hint starts its own line at ${width} px`).toBeLessThanOrEqual(m.rowLeft + 0.5);
+  });
+});
+
 test('at 320, 390 and 768 px the WindowMasker row checkbox shares a line with its name', async ({ page }) => {
   test.setTimeout(180_000);
   await startWithSavedCounts562(page);

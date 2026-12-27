@@ -153,7 +153,22 @@ impl BlastxDatabase {
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts)?;
+        // rpstblastn's database is an RPS database (`ProgramName::of`).
+        let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
+            crate::seqdb::SearchProfiles::Rps
+        } else {
+            crate::seqdb::SearchProfiles::None
+        };
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            profiles,
+            diagnostics,
+            refusal,
+            posts,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -718,9 +733,16 @@ impl ReportedSubjects {
         // A gapped search fetched every subject of the redo or the traceback with
         // `check_oid_exclusion` (`Runtime::batch_end`); an ungapped one fetches no subject.
         let mut aligned = shared::SeqAligned::of(&database.db, gapped)?;
+        let ordinal = |list: &super::results::HspList| u32::try_from(list.oid).ok();
+        aligned.read_in_file_order(
+            batches
+                .iter()
+                .flat_map(|batch| batch.queries.iter().map(Vec::as_slice)),
+            ordinal,
+        );
         for batch in batches {
             for lists in &mut batch.queries {
-                aligned.retain(lists, |list| u32::try_from(list.oid).ok());
+                aligned.retain(lists, ordinal);
             }
         }
         aligned.first_utf8()
@@ -919,18 +941,35 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
+        // Where the pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that
+        // order as its writer reads them (`pairwise_read_order`; `refuse_joined_hits`).
+        let sorted_reading = after
+            .1
+            .filter(|reading| pairwise && reading.sort.sorts_hits());
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
+                    let sorted = || {
+                        sorted_reading
+                            .map(|reading| {
+                                pairwise_read_order(
+                                    batch.cut_lists(qidx, cut),
+                                    batch.prepared.original_lengths[qidx],
+                                    gapped,
+                                    |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
+                                    reading,
+                                )
+                            })
+                            .transpose()
+                    };
                     shared::refuse_joined_hits(
                         batch.query_ordinal + qidx,
                         lists
                             .iter()
                             .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
+                            .map(|list| list.oid),
+                        |oid| Some((u32::try_from(oid).ok()?, parsed.get(&oid)?.as_ref())),
+                        sorted,
                         database.db.oid_map(),
                         database.program,
                     )?;
@@ -1035,12 +1074,8 @@ impl ReportedSubjects {
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
-        // Seq-align id alone. The organism report (outfmt 18), which sets `taxonomy` alone, leaves
-        // out a subject whose handle is empty (`BioseqReads::empty_handle`).
-        let bioseq_reads = crate::report::db_subject::BioseqReads {
-            taxonomy,
-            empty_handle: tabular_reads || pairwise || structured || taxids,
-        };
+        // Seq-align id alone.
+        let bioseq_reads = crate::report::db_subject::BioseqReads { taxonomy };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
@@ -1053,12 +1088,22 @@ impl ReportedSubjects {
             walk: walk.filter(|_| reads || prefetched),
             ..ReportedSubjects::default()
         };
+        // Whether the pairwise reports that the run makes show a subject (`shared::rank_read` of
+        // the batch, the one answer of what the programs' reports show, `shared::RankReads`; line
+        // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
+        // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
+        // run.
+        let pairwise_shows = |oid: usize| {
+            reports
+                && pairwise
+                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
+        };
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
             let source = sources.remove(&oid).unwrap_or_default();
-            if reports && pairwise && shown && !parsed.contains_key(&oid) {
+            if shown && !parsed.contains_key(&oid) && pairwise_shows(oid) {
                 shared::check_shown_protein_title(
                     &title,
                     || database.db.oid(ordinal),
@@ -1107,7 +1152,7 @@ impl ReportedSubjects {
                         database.program,
                     )?;
                 }
-                if reports && pairwise {
+                if pairwise_shows(oid) {
                     shared::check_pairwise_parsed(
                         subject,
                         loads.load(oid),
@@ -1430,7 +1475,7 @@ impl ReportedSubjects {
                             .filter(|list| super::report::reads_list(list, gapped, rows))
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
-                        &self.loads,
+                        self.loads.merged(),
                         joins_copies,
                         ends_on_throw,
                     ),
@@ -1438,7 +1483,9 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
-                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
+                // A subject that the scope finds as a query is read as the others: the reports
+                // write the found query only where that read writes no text (`SeenRun::loads_found`
+                // of `report::query_bioseq::check`, line RG item X7-3), so none is left out here.
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
@@ -1805,7 +1852,7 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
+    /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
@@ -1814,9 +1861,19 @@ impl ReportedSubjects {
         if self.seen.is_empty() {
             return None;
         }
-        self.seen
-            .numbered_from(self.seen_first)
-            .of(ordinal, *self.ordinals.get(rank)?)
+        self.reported_finds().of(ordinal, rank)
+    }
+
+    /// The finds of the reader batch's queries, numbered as the call's
+    /// (`FoundShown::numbered_from`), of the reported sequences by rank: the one owner of what
+    /// the reports write for a sequence that the scope finds or describes as a query
+    /// (`report::pairwise::ReportedFinds`, line RG item X7-3).
+    pub(crate) fn reported_finds(&self) -> crate::report::pairwise::ReportedFinds<'_> {
+        crate::report::pairwise::ReportedFinds::new(
+            self.seen.numbered_from(self.seen_first),
+            Some(&self.ordinals),
+            &self.parsed,
+        )
     }
 
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none).

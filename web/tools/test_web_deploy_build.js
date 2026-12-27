@@ -4,6 +4,7 @@
 //   - web/deploy/build.mjs
 //   - web/deploy/deploy.mjs
 //   - the jobs `engine-archive` and `site-from-archive` of .github/workflows/web.yml
+//   - the job `engine` of .github/workflows/dev-head.yml
 //
 // The scripts run unchanged, in a small repository of their own with stand-ins for `gh`, `npm`, `cf` and the check
 // tools. Nothing here needs the network, credentials or an installed package.
@@ -246,11 +247,12 @@ test('check-sources never passes for want of something to check', async (t) => {
 
 /**
  * A stand-in for `gh` with the release's files in `<dir>/state.json` and its calls in `<dir>/calls`. `errors` gives what
- * GitHub answers in place of deleting the file with an id, or of telling of the release (`release`).
+ * GitHub answers in place of deleting the file with an id, of telling of the release (`release`) or of starting a
+ * workflow (`start`); `runs` are the runs of the Web workflow on dev, the newest first.
  */
-function standInGh(t, { assets = [], release = true, uploads = [], errors = {} } = {}) {
+function standInGh(t, { assets = [], release = true, uploads = [], errors = {}, runs = [] } = {}) {
   const dir = temporary(t);
-  writeFileSync(join(dir, 'state.json'), JSON.stringify({ assets, uploads, release, errors }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ assets, uploads, release, errors, runs }));
   command(join(dir, 'bin'), 'gh', `
     const fs = require('node:fs');
     const path = require('node:path');
@@ -284,6 +286,12 @@ function standInGh(t, { assets = [], release = true, uploads = [], errors = {} }
       const pages = [];
       for (let at = 0; at === 0 || at < state.assets.length; at += 100) pages.push(state.assets.slice(at, at + 100));
       process.stdout.write(JSON.stringify(pages));
+    } else if (args.join(' ').startsWith('run list --repo satoshikawato/LOSAT --workflow web.yml --branch dev ')) {
+      const option = (flag) => args[args.indexOf(flag) + 1];
+      const fields = option('--json').split(',');
+      process.stdout.write(JSON.stringify(state.runs.slice(0, Number(args.includes('--limit') ? option('--limit') : 20)).map((run) => Object.fromEntries(fields.map((field) => [field, run[field]])))));
+    } else if (args[0] === 'workflow' && args[1] === 'run') {
+      if (state.errors.start) fail(state.errors.start);
     } else fail('unexpected: gh ' + args.join(' '));
   `);
   setEnv(t, { PATH: join(dir, 'bin') + delimiter + process.env.PATH });
@@ -462,6 +470,67 @@ test('publish refuses a missing release and an engine that is not whole, before 
   rmSync(join(partial, 'losat-web-serial.wasm'));
   await assert.rejects(publishEngine(root, partial), /the engine has no file losat-web-serial\.wasm/);
   for (const { calls } of [missing, refused, release]) assert.equal(calls().filter(([first]) => first === 'release').length, 0);
+});
+
+// ---- request
+
+const STARTED = ['workflow', 'run', 'web.yml', '--repo', 'satoshikawato/LOSAT', '--ref', 'dev', '-f', 'engine_archive=true'];
+
+test('request starts the Web workflow on dev when the archive of its head is missing and no run of that head is under way', async (t) => {
+  const { archiveName, engineKey } = await enginePromise;
+  const root = await repository(t);
+  const name = archiveName(engineKey(root));
+  const head = git(root, 'rev-parse', 'HEAD');
+  const run = (event, headSha, status, number, conclusion = status === 'completed' ? 'success' : '') => ({ event, headSha, status, conclusion, url: `https://github.com/run/${number}` });
+  const older = 'a'.repeat(40);
+  const request = (state) => {
+    const stand = standInGh(t, state);
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(root, 'web/deploy/engine.mjs'), 'request'], { cwd: root, encoding: 'utf8' });
+    return { status, stdout, stderr, calls: stand.calls(), started: stand.calls().filter(([first]) => first === 'workflow') };
+  };
+  const starts = (state, why) => {
+    const { status, stdout, stderr, started } = request(state);
+    assert.deepEqual([status, started], [0, [STARTED]], `${why}: ${stderr}`);
+    assert.equal(stdout, `${name} is missing: started the Web workflow on dev (${head.slice(0, 9)})\n`);
+  };
+  starts({}, 'no run yet');
+  starts({ assets: [archive(1)] }, 'the archive of another engine');
+  starts({ assets: [{ ...archive(1), name, state: 'starter' }] }, 'an upload that is not complete');
+  starts({ runs: [run('push', older, 'completed', 1, 'failure')] }, 'a run of an older commit has failed');
+  starts({ runs: [run('push', older, 'queued', 1), run('workflow_dispatch', older, 'in_progress', 2)] }, 'a run of an older commit may bring another engine');
+  starts({ runs: [run('workflow_dispatch', head, 'completed', 1)] }, 'a run by hand that was not asked for the archive has passed');
+  starts({ runs: [run('pull_request', head, 'completed', 1, 'failure'), run('pull_request', head, 'in_progress', 2)] }, 'a run of a pull request makes no archive');
+
+  const there = request({ assets: [archive(1), { ...archive(2), name }], runs: [run('push', head, 'completed', 1), run('push', older, 'queued', 2)] });
+  assert.deepEqual([there.status, there.stdout, there.started], [0, `${name} is in the release web-engine already\n`, []]);
+  const kinds = there.calls.map(([first, second]) => (first === 'run' ? 'runs' : second === '--paginate' ? 'files' : 'release'));
+  assert.deepEqual(kinds, ['runs', 'release', 'files'], 'a run that ends in between has left its archive');
+
+  const pullRequests = Array.from({ length: 60 }, (_, number) => run('pull_request', older, 'completed', 100 + number));
+  for (const [event, status] of [['push', 'in_progress'], ['workflow_dispatch', 'queued'], ['push', 'waiting']]) {
+    const { status: code, stdout, started } = request({ runs: [...pullRequests, run('push', head, 'completed', 1, 'failure'), run(event, head, status, 2)] });
+    assert.deepEqual([code, stdout, started], [0, `${name} is missing; the Web workflow is under way on dev (${head.slice(0, 9)}): https://github.com/run/2\n`, []]);
+  }
+});
+
+test('request fails, and starts nothing, when a run of the head failed or GitHub does not answer', async (t) => {
+  const { requestEngine, archiveName, engineKey } = await enginePromise;
+  const root = await repository(t);
+  const head = git(root, 'rev-parse', 'HEAD');
+  const quietly = (state, error) => {
+    const stand = standInGh(t, state);
+    assert.throws(() => requestEngine(root), error);
+    return stand.calls().filter(([first]) => first === 'workflow');
+  };
+  quiet(t);
+  for (const [event, conclusion] of [['push', 'failure'], ['workflow_dispatch', 'cancelled'], ['push', 'timed_out']]) {
+    const run = (number, rest) => ({ event: 'push', headSha: head, status: 'completed', conclusion: 'success', url: `https://github.com/run/${number}`, ...rest });
+    const runs = [run(1, { headSha: 'a'.repeat(40), conclusion: 'failure' }), run(3, { event: 'workflow_dispatch' }), run(2, { event, conclusion })];
+    assert.deepEqual(quietly({ runs }, new RegExp(`ended '${conclusion}' on dev \\(${head.slice(0, 9)}\\) and left no ${archiveName(engineKey(root))} in the release web-engine: https://github\\.com/run/2\\n.*Re-run its failed jobs`)), []);
+  }
+  assert.deepEqual(quietly({ release: false }, /has no release web-engine/), []);
+  assert.deepEqual(quietly({ errors: { release: 'gh: Server Error (HTTP 502)' } }, /HTTP 502/), []);
+  assert.deepEqual(quietly({ errors: { start: 'HTTP 403: Resource not accessible' } }, /gh workflow run web\.yml: HTTP 403/), [STARTED]);
 });
 
 // ---- the download
@@ -721,11 +790,11 @@ test('deploy.mjs publishes nothing when GitHub does not tell the newest commit o
   refused(/which commit of main is the newest: failed \(exit status 128\): git ls-remote/);
 });
 
-// ---- .github/workflows/web.yml
+// ---- .github/workflows/web.yml and dev-head.yml
 
-const workflow = () => readFileSync(join(WORKFLOWS, 'web.yml'), 'utf8');
+const workflow = (file = 'web.yml') => readFileSync(join(WORKFLOWS, file), 'utf8');
 /** The text of a job. */
-const job = (name) => new RegExp(`^  ${name}:\\n(?:(?:    .*)?\\n)+`, 'm').exec(workflow())[0];
+const job = (name, file) => new RegExp(`^  ${name}:\\n(?:(?:    .*)?\\n)+`, 'm').exec(workflow(file))[0];
 
 test('web.yml runs after a push that changes any engine source', async () => {
   const { ENGINE_SOURCES } = await enginePromise;
@@ -778,4 +847,39 @@ test('web.yml checks the sources of both modules before it keeps them', () => {
   const reactors = job('reactors');
   assert.match(reactors, /engine\.mjs check-sources\n +"\$RUNNER_TEMP\/adapter-target\/serial\/wasm32-wasip1\/release\/losat_web_adapter\.d"\n +"\$RUNNER_TEMP\/adapter-target\/threads\/wasm32-wasip1-threads\/release\/losat_web_adapter\.d"\n/);
   assert.ok(reactors.indexOf('check-sources') < reactors.indexOf('actions/upload-artifact@'));
+});
+
+test('dev-head.yml asks for the engine of dev after its look at ci.yml, whatever that found, and before the last job', () => {
+  const engine = job('engine', 'dev-head.yml');
+  assert.deepEqual(scriptsOf(engine), ['node web/deploy/engine.mjs request']);
+  assert.match(engine, /^          ref: dev\n          persist-credentials: false$/m);
+  assert.match(engine, /^    permissions:\n      actions: write\n      contents: read\n    steps:/m);
+  for (const [, action] of engine.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
+  assert.doesNotMatch(engine, /continue-on-error|^      +(?:- )?if:/m, 'the request is made, and its failure is the job\'s');
+  assert.match(engine, /^          GH_TOKEN: \$\{\{ github\.token \}\}$/m);
+  assert.ok(existsSync(join(REPO_ROOT, /^          node-version-file: (.*)$/m.exec(engine)[1])));
+  const [, input] = /^      engine_archive:\n((?:        .*\n)+)/m.exec(workflow());
+  assert.match(input, /^        type: boolean$/m, 'the input that the request gives');
+
+  // The expressions give the same in JavaScript as in GitHub Actions.
+  const holds = (text, github, needs = {}, cancelled = false) =>
+    new Function('github', 'needs', 'cancelled', `return ${/^\$\{\{ (.*) \}\}$/s.exec(conditionOf(text).trim())[1]};`)(github, needs, () => cancelled);
+  const asks = (result, repository = 'satoshikawato/LOSAT', cancelled = false) => holds(engine, { repository }, { ci: { result } }, cancelled);
+  assert.match(engine, /^    needs: ci$/m);
+  assert.ok(asks('success') && asks('failure') && asks('cancelled'));
+  assert.ok(!asks('skipped') && !asks('success', 'somebody/LOSAT') && !asks('success', undefined, true));
+
+  const quick = job('quick', 'dev-head.yml');
+  assert.match(quick, /^    needs: \[ci, engine\]$/m);
+  assert.match(conditionOf(quick), /!cancelled\(\)/, 'without it, a red `engine` would skip the job');
+  const after = (login) => ({ event_name: 'workflow_run', event: { workflow_run: { actor: { login } } } });
+  assert.ok(holds(quick, { event_name: 'schedule' }) && holds(quick, after('somebody')));
+  assert.ok(!holds(quick, after('dependabot[bot]')) && !holds(quick, { event_name: 'schedule' }, {}, true));
+});
+
+test('a pull request that changes a file which these tests read runs them', () => {
+  const pattern = new RegExp(/^ +deploy_tools_inputs='(.*)'$/m.exec(workflow())[1]);
+  const read = ['.github/workflows/web.yml', '.github/workflows/dev-head.yml', 'web/deploy/engine.mjs', 'web/tools/test_web_deploy_build.js', 'web/app/package.json', 'LOSAT/tests/wasi_artifact.js'];
+  assert.deepEqual(read.filter((file) => !pattern.test(file)), []);
+  assert.ok(!pattern.test('LOSAT/src/lib.rs') && !pattern.test('.github/workflows/ci.yml'));
 });

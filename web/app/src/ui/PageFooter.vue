@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // The page's footer: the version of LOSAT that this tab runs, its use without a network (requirement REQ-17), the licenses,
 // and on a site that counts visits that it does. The release's id is cut to 8 digits; a press shows it whole, as touch screens show no title.
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { OfflineState } from '../application/release';
 import { announce } from './announcer';
 import { LICENSE_LINKS } from './licenses';
 import { offlineText } from './release-text';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   version: string;
@@ -22,7 +23,6 @@ const text = computed(() => offlineText(props.offline));
 const trying = ref(false);
 const canTry = computed(() => props.offline.kind === 'unavailable' && props.offline.retry);
 const state = ref<HTMLElement>();
-const button = ref<HTMLElement>();
 
 function tryAgain(): void {
   if (!canTry.value) return;
@@ -32,17 +32,17 @@ function tryAgain(): void {
 
 watch(
   () => props.offline,
-  async (now, before) => {
+  (now, before) => {
     if (now.kind === 'preparing') return;
     // What a first visit saves, and what the user asked for; at any other page start the footer only shows it.
     if (before.kind === 'preparing' && (now.kind === 'ready' || trying.value)) announce(text.value);
     trying.value = false;
-    const focused = button.value !== undefined && button.value === document.activeElement;
-    await nextTick();
-    // Vue makes the ref null when the button leaves the page.
-    if (focused && !button.value) state.value?.focus();
   },
 );
+/** Try again leaves with the outcome: the focus on it stays on the line, which says the outcome (WA2-AX-04; holdFocus). */
+useKeepFocus(state, () => {
+  if (state.value) holdFocus(state.value);
+});
 </script>
 
 <template>
@@ -54,9 +54,9 @@ watch(
     <p v-else>LOSAT {{ version }}</p>
     <!-- What else the page has here ("Test this browser"), before the line that comes late and would move it under a press. -->
     <slot />
-    <p v-if="text !== ''" ref="state" class="offline-state" tabindex="-1" data-testid="offline-state">
+    <p v-if="text !== ''" ref="state" class="offline-state" data-testid="offline-state">
       {{ text }}
-      <button v-if="canTry || (trying && offline.kind === 'preparing')" ref="button" type="button" class="link" :aria-disabled="!canTry" data-testid="offline-try-again" @click="tryAgain">
+      <button v-if="canTry || (trying && offline.kind === 'preparing')" type="button" class="link" :aria-disabled="!canTry" data-testid="offline-try-again" @click="tryAgain">
         Try again
       </button>
     </p>

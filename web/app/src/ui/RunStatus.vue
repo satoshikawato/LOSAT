@@ -6,7 +6,7 @@
 // reader is told the phase when it changes (not the elapsed time, the input read, or the phase of a
 // run that the page just shows, unless it waits for another run: that says why it has not started);
 // a run that ends is told by run-announcements.ts.
-import { computed, onBeforeUnmount, onBeforeUpdate, onUnmounted, onUpdated, ref, watch, watchEffect } from 'vue';
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
 import type { AnyRunView, Coordinator } from '../application/coordinator';
 import { isToolRun } from '../application/run-kept';
 import { isTerminal, type RunStatus } from '../domain/run';
@@ -15,6 +15,7 @@ import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
 import { inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{ coordinator: Coordinator; run: AnyRunView; runs: readonly AnyRunView[] }>();
@@ -77,15 +78,7 @@ watch(
   { immediate: true },
 );
 
-const hasFocus = () => root.value?.contains(document.activeElement) === true;
-let focusInside = false;
-onBeforeUpdate(() => (focusInside = hasFocus()));
-onUpdated(() => {
-  if (focusInside && !hasFocus() && (document.activeElement === null || document.activeElement === document.body)) emit('focus-lost');
-});
-onBeforeUnmount(() => {
-  if (hasFocus()) emit('focus-lost');
-});
+useKeepFocus(root, () => emit('focus-lost'), { unmount: true });
 
 const phaseTimes = computed(() => {
   const { startedAt, phaseTimes: times } = props.run.record;

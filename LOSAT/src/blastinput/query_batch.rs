@@ -145,10 +145,11 @@ impl LoopBatchSizes {
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-259 (each program's batch loop)
 /// The query records that NCBI's scope holds while it reports a query batch under
 /// `-parse_deflines` (`QueryScopes`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum QueryScopeSpan {
     /// The batch's records: the batch reader adds them to the scope, and the formatter empties
     /// it after the batch's reports.
+    #[default]
     Batch,
     /// Every batch's: the formatter keeps them with `-subject` (bl2seq) and in outfmt 5, whose
     /// XML document it writes after the last batch (NCBI BLAST+ 2.17.0 then shows a reported
@@ -195,6 +196,32 @@ pub(crate) fn outfmts_have_both_spans<O: AsRef<[u8]>>(
         }
     }
     xml && other
+}
+
+/// Whether the `-outfmt` values `outfmts` of one call of a database search have a description
+/// table (outfmt 0 to 4, whose scope holds one batch) beside outfmt 5, whose scope is the run's
+/// (`QueryScopes::with_batch_keys`: the description lines look a display id up in the reporting
+/// batch's scope alone, `common::database::DisplayIdScope`).
+pub(crate) fn outfmts_describe_beside_xml<O: AsRef<[u8]>>(
+    outfmts: impl IntoIterator<Item = O>,
+) -> bool {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let (mut xml, mut described) = (false, false);
+    for outfmt in outfmts {
+        match parse_formatting_string(outfmt).map(|choice| ReportFormat::from_number(choice.number))
+        {
+            Ok(Some(ReportFormat::Xml)) => xml = true,
+            Ok(Some(
+                ReportFormat::Pairwise
+                | ReportFormat::QueryAnchoredIdentities
+                | ReportFormat::QueryAnchoredNoIdentities
+                | ReportFormat::FlatQueryAnchoredIdentities
+                | ReportFormat::FlatQueryAnchoredNoIdentities,
+            )) => described = true,
+            _ => {}
+        }
+    }
+    xml && described
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
@@ -1314,12 +1341,14 @@ impl SubjectFinds {
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
     ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq: unless
-    ///    the program's archive writes it (`FoundWriters::finds_of`, no PSSM made of the found
-    ///    query's letters) and the find is of one numbered query that NCBI's exact rule surely
+    ///    the program's archive writes it (`FoundWriters::finds_of`) and the find is of one
+    ///    numbered query that NCBI's exact rule surely
     ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
-    ///    whose title it does not write (`FoundWriters::describes_found`).
+    ///    whose title it does not write (`FoundWriters::describes_found`), and either in a program
+    ///    whose pairwise report writes no `-subject` record's find
+    ///    (`FoundWriters::pairwise_reads_subject_finds`).
     ///
     /// Before them, a record found as a query that is not in the run's first batch (its number at
     /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format:
@@ -1362,12 +1391,14 @@ impl SubjectFinds {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
-        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All
-            && !writers.search_reads.reads();
+        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
+        // The pairwise report and the query-anchored formats write a record's find where the
+        // program's write a `-subject` record's (`FoundWriters::pairwise_reads_subject_finds`).
+        let subject_rows = writers.pairwise_reads_subject_finds();
         let refuses_own = reports(&|writer| {
-            pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
+            pairwise(writer) && (!subject_rows || writers.finds_of(writer) == WrittenFinds::Refused)
         });
-        let refuses_display = reports(&pairwise) && !writers.describes_found();
+        let refuses_display = reports(&pairwise) && (!subject_rows || !writers.describes_found());
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
@@ -1551,9 +1582,10 @@ pub(crate) struct QueryScopes {
     /// The first searched query of each scope.
     starts: Vec<usize>,
     /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
-    /// makes after it drops their queries (`with_batch_keys`): each batch's first searched query
-    /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
-    /// those formats keeps (`of_query_batch`).
+    /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
+    /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
+    /// ids alone, the scope of one batch that NCBI's formatter of those formats keeps
+    /// (`of_query_batch`, `common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
     /// searched query and the number of its first record in the scope (`batch_of_find`).
@@ -1701,11 +1733,17 @@ impl RepeatQuery {
         );
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
     /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
     /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
     /// are read (a record with a defline). The query keeps the Seq-ids of its own record
-    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc
-    /// whatever the scope holds (`FastaRecord::seq_loc_believed`).
+    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc whatever the scope holds
+    /// (`FastaRecord::seq_loc_believed`). The earlier record's ids bring their mark of the Seq-hist
+    /// alignment (`BelievedIds::hist`): the archive writes the earlier record's Bioseq for the
+    /// query, with the alignment of a first word with a range that `-parse_deflines` read as its
+    /// ids (NCBI BLAST+ 2.17.0 `blastn -parse_deflines -outfmt 11` of `>rq:10-40 t` and a later
+    /// `>lcl|Query_1 x`: both Bioseqs of the archive are the first, Seq-hist included; row
+    /// `db.pd.blastn.range.rep.11`, line RG-XT unit U11).
     #[cold]
     #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(
@@ -2711,16 +2749,18 @@ impl QueryScopes {
         self
     }
 
-    /// With `dropped_xml2` (the call writes outfmt 13 to 16 reports that NCBI makes after it drops
-    /// their queries, `report::blast_xml2::queries_dropped`: psiblast and deltablast against a
-    /// database) and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST XML:
-    /// a psiblast library call, which writes outfmt 5 with them from one search; review 31 of line
-    /// RG item X7-2c, C2-1): each batch keeps the keys of its records' ids alone, for the scope of
-    /// one batch that NCBI's formatter of outfmt 13 to 16 keeps, which the maker of such a report
-    /// asks (`of_query_batch`). Other calls, `-subject` searches among them, keep none (review 32,
-    /// R32a F1).
-    pub(crate) fn with_batch_keys(mut self, dropped_xml2: bool) -> Self {
-        if dropped_xml2 && self.span == QueryScopeSpan::Run {
+    /// With `keep` and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST
+    /// XML): each batch keeps the keys of its records' ids alone, the scope of one batch
+    /// (`batch_keys_of`) that two readers ask: the maker of an outfmt 13 to 16 report that NCBI
+    /// makes after it drops its queries (`report::blast_xml2::queries_dropped`: psiblast and
+    /// deltablast against a database; a psiblast library call, which writes outfmt 5 with them
+    /// from one search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
+    /// description lines (outfmt 0 to 4) of a database search beside outfmt 5
+    /// (`outfmts_describe_beside_xml`), which look a display id up in the reporting batch's scope
+    /// alone (`common::database::DisplayIdScope`; review rv2011b M2 of line RG-KB). Other calls,
+    /// `-subject` searches among them, keep none (review 32, R32a F1).
+    pub(crate) fn with_batch_keys(mut self, keep: bool) -> Self {
+        if keep && self.span == QueryScopeSpan::Run {
             self.batch_keys = Some(Vec::new());
         }
         self
@@ -2977,7 +3017,8 @@ impl QueryScopes {
     /// (`BatchCount`, which every cut of the batches takes). NCBI's set-up of the batch reads each
     /// searched record that is first in the scope with its ids (`Meets::New`) with its own
     /// letters, and a repeat (`Meets::Repeat`) as its interval in the earlier record's letters,
-    /// whichever batch holds that record; a record that a range skips is not set up. The refusal
+    /// whichever batch holds that record; a record that a range skips is not set up, and its
+    /// repeat of one earlier record is no refusal (decision KB-B52-R1). The refusal
     /// holds how it reads each (`ScopeRefusal`, `SetUpRead`), where every searched repeat of the
     /// batch is one that LOSAT can follow there: no searched record meets the scope otherwise
     /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), every repeat finds
@@ -3080,8 +3121,19 @@ impl QueryScopes {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.
-                            unexplained |= !matches!(meets, Some(Meets::Repeat { first: Some(_) }));
-                            message.get_or_insert_with(|| error.to_string());
+                            let repeat = matches!(meets, Some(Meets::Repeat { first: Some(_) }));
+                            // A repeat that a `-query_loc` range skips is no refusal (decision
+                            // KB-B52-R1): NCBI's reader adds it to the scope and throws for its
+                            // range before counting or setting it up (`blast_fasta_input.cpp:395`,
+                            // `:450-453`; the loop passes over it, `blast_input.cpp:153-155`), so
+                            // only a lookup of the scope meets it, which finds the first added of
+                            // the records with the id (`report::query_bioseq::SpanHolders::
+                            // first_added`, item b5-2 of line RG-KB). One that meets the scope
+                            // otherwise stays refused, as a searched one.
+                            if is_searched || !repeat {
+                                unexplained |= !repeat;
+                                message.get_or_insert_with(|| error.to_string());
+                            }
                             scope.add_after_refusal(&believed.ids, record)
                         }
                     }
@@ -3231,14 +3283,20 @@ impl QueryScopes {
     /// of a scope of one batch, and with the run's span the batch's keys of `with_batch_keys`
     /// (`of_query` without them).
     pub(crate) fn of_query_batch(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
-        let kept = self.batch_keys.as_ref().and_then(|batches| {
-            let after = batches.partition_point(|&(start, _)| start <= query);
-            batches.get(after.checked_sub(1)?)
-        });
-        match kept {
-            Some((_, keys)) => crate::seqid::relation::QueryFinds::Keys(keys),
-            None => self.of_query(query),
-        }
+        self.batch_keys_of(query)
+            .unwrap_or_else(|| self.of_query(query))
+    }
+
+    /// The keys of the batch of the searched query `query` that the batches keep
+    /// (`with_batch_keys`): the scope of that batch alone. `None` where they keep none.
+    pub(crate) fn batch_keys_of(
+        &self,
+        query: usize,
+    ) -> Option<crate::seqid::relation::QueryFinds<'_>> {
+        let batches = self.batch_keys.as_ref()?;
+        let after = batches.partition_point(|&(start, _)| start <= query);
+        let (_, keys) = batches.get(after.checked_sub(1)?)?;
+        Some(crate::seqid::relation::QueryFinds::Keys(keys))
     }
 
     /// Which batch holds what the scope of the searched query `query` finds (`of_query`):
@@ -3374,7 +3432,7 @@ fn query_messages_in_cold(
     seq: &[u8],
     query: usize,
     valid: bool,
-    identity_cbs_reset: bool,
+    identity: Option<crate::report::query_warnings::IdentityReset>,
     empty_database: bool,
 ) -> Vec<String> {
     crate::report::query_warnings::messages_of(
@@ -3382,7 +3440,7 @@ fn query_messages_in_cold(
         crate::report::query_warnings::QueryRead::Protein,
         QueryScopes::repeat(Some(scopes), query),
         valid,
-        identity_cbs_reset,
+        identity,
         empty_database,
     )
 }
@@ -3414,6 +3472,14 @@ impl<'a> QueryScopesFrom<'a> {
     /// The scope of the call's query `query`.
     pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'a> {
         self.scopes.of_query(self.first + query)
+    }
+
+    /// `QueryScopes::batch_keys_of` of the call's query `query`.
+    pub(crate) fn batch_keys_of(
+        &self,
+        query: usize,
+    ) -> Option<crate::seqid::relation::QueryFinds<'a>> {
+        self.scopes.batch_keys_of(self.first + query)
     }
 
     /// `QueryScopes::batch_of_display_find` of the call's query `query`.
@@ -3460,7 +3526,7 @@ impl<'a> QueryScopesFrom<'a> {
         seq: &[u8],
         query: usize,
         valid: bool,
-        identity_cbs_reset: bool,
+        identity: Option<crate::report::query_warnings::IdentityReset>,
         empty_database: bool,
     ) -> Vec<String> {
         if !self.scopes.repeats.is_empty() {
@@ -3469,14 +3535,14 @@ impl<'a> QueryScopesFrom<'a> {
                 seq,
                 self.first + query,
                 valid,
-                identity_cbs_reset,
+                identity,
                 empty_database,
             )
         } else {
             crate::report::query_warnings::query_messages(
                 seq,
                 valid,
-                identity_cbs_reset,
+                identity.is_some(),
                 empty_database,
             )
         }

@@ -31,6 +31,56 @@ fn catch_all_reports_a_seqdb_exception_as_a_database_error() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:204-211
+// Line RL4 item mbidx-later-volume-unopenable: `CATCH_ALL` reports an exception of a MegaBLAST
+// database index (`CIndexedDbException`, `CDbIndex_Exception`) after a `CSeqDBException` and
+// before any other `CException` (blastn 2.17.0, `-use_index true` with an old-style index whose
+// second volume does not open: `Indexed BLAST database error: CIndexedDb: could not load
+// index<path>: ` and the `what()` of `CDbIndex::Load`'s exception, exit 2).
+#[test]
+fn catch_all_reports_a_database_index_exception_as_an_indexed_database_error() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    let thrown = NcbiException::new(
+        ThrowSite {
+            file: "src/algo/blast/dbindex/dbindex.cpp",
+            line: 420,
+            kind: "CDbIndex_Exception::I/O error",
+            function: Some("ncbi::blastdbindex::CDbIndex::Load"),
+        },
+        "can not open index",
+    );
+    let failure = NcbiException::new(
+        ThrowSite {
+            file: "src/algo/blast/api/blast_dbindex.cpp",
+            line: 1054,
+            kind: "CIndexedDbException::eIndexInitError",
+            function: Some("BLAST::ncbi::blast::CIndexedDb_Old::PreSearch"),
+        },
+        [
+            b"CIndexedDb: could not load index/i/oidx.01.idx: ".as_slice(),
+            &thrown.what(),
+        ]
+        .concat(),
+    );
+    for exception in [&failure, &thrown] {
+        let error = NativeError::exception(exception);
+        assert_eq!(error.exit, 2);
+        assert_eq!(
+            error.message,
+            [
+                b"LOSAT indexed database error: ".as_slice(),
+                exception.get_msg(),
+                b"\n"
+            ]
+            .concat()
+        );
+    }
+    assert_eq!(
+        NativeError::exception(&failure).text().as_ref(),
+        b"LOSAT indexed database error: Database index: could not load index/i/oidx.01.idx: can not open index\n\n"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
 // `CATCH_ALL`'s clause of a `CBlastException`: the options' code exits 1, a message that names
 // a failed allocation exits 4 with the report of running out of memory, any other exits 3.

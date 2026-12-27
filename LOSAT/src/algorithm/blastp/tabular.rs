@@ -32,9 +32,9 @@ use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
-    TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
+    TabularSubject, TabularTaxonomy, TabularWriter,
 };
 
 /// What the report needs besides the final hit lists (`Copy`: PHI-BLAST's report writes one view
@@ -138,14 +138,28 @@ pub(super) enum TabularSubjects<'a> {
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
         seen: crate::report::query_bioseq::FoundFrom<'a>,
+        /// The holders that the reports of the call's query's batch only write for a subject, by
+        /// the call's query and rank (`blast_engine::report_prep::HeldLetters::batch_holder`,
+        /// line DBID hlb): their records (`HeldLetters::found_records`) and the lengths of the
+        /// pairs whose letters the reports read (`None` for the other pairs); such a row shows the
+        /// holder's (`holder_values`). `None` where the reports read no pair.
+        held: Option<(
+            crate::report::pairwise::FoundRecords<'a>,
+            &'a dyn Fn(usize, usize) -> Option<usize>,
+        )>,
+        /// The call's query of every row where the rows are numbered otherwise (psiblast
+        /// `-phi_pattern`'s occurrences, `of_occurrences`), by which `loads` and `held` answer;
+        /// `None` where each row's query is the call's.
+        rows_query: Option<usize>,
     },
 }
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
 struct SubjectValues<'a> {
-    id: &'a [u8],
-    accession: &'a [u8],
-    accession_version: &'a [u8],
+    /// A batch holder's are its record's own (`holder_values`), else borrowed.
+    id: Cow<'a, [u8]>,
+    accession: Cow<'a, [u8]>,
+    accession_version: Cow<'a, [u8]>,
     gi: i64,
     all_ids: Vec<DeflineIds>,
     titles: Option<Vec<&'a [u8]>>,
@@ -164,9 +178,9 @@ impl<'a> SubjectValues<'a> {
     ) -> Self {
         let [id, accession, accession_version] = bioseq.tabular_ids();
         SubjectValues {
-            id: id.as_slice(),
-            accession: accession.as_slice(),
-            accession_version: accession_version.as_slice(),
+            id: Cow::Borrowed(id),
+            accession: Cow::Borrowed(accession),
+            accession_version: Cow::Borrowed(accession_version),
             gi: bioseq.gi(),
             all_ids: if all_deflines {
                 bioseq.all_ids().to_vec()
@@ -190,9 +204,9 @@ impl<'a> SubjectValues<'a> {
         length: usize,
     ) -> Self {
         SubjectValues {
-            id: &[],
-            accession: &[],
-            accession_version: &[],
+            id: Cow::Borrowed(&[]),
+            accession: Cow::Borrowed(&[]),
+            accession_version: Cow::Borrowed(&[]),
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
@@ -213,9 +227,9 @@ impl SubjectValues<'_> {
         index: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {
-            id: self.id,
-            accession: self.accession,
-            accession_version: self.accession_version,
+            id: &self.id,
+            accession: &self.accession,
+            accession_version: &self.accession_version,
             gi: self.gi,
             all_ids: &self.all_ids,
             length: self.length,
@@ -242,7 +256,8 @@ impl SubjectValues<'_> {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), with
+    /// the throws and the holders of `query`'s batch (`loads` and `held`, by `rows_query`).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
@@ -284,6 +299,8 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 seen,
+                held,
+                rows_query: _,
             } => {
                 *occurrences = seen.of_occurrences(query, results);
                 TabularSubjects::Database {
@@ -298,6 +315,9 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     seen: occurrences.numbered_from(0),
+                    held,
+                    // Every occurrence is the call's query's.
+                    rows_query: Some(query),
                 }
             }
         }
@@ -313,13 +333,14 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
-    /// record's title
-    /// (`failed_record_title`), or the database sequence and the load that throws
-    /// (`failed_database_subject`).
+    /// How the end of the run at a row of subject `s_idx` in the report of the rows' query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it
+    /// (`report::tabular::StoppedSubject`): a `-subject` record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws in that
+    /// report (`failed_database_subject`, `HitLoads::thrown_in` of `rows_query`).
     pub(super) fn stopped_subject(
         &self,
+        q_idx: usize,
         s_idx: usize,
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
@@ -332,19 +353,21 @@ impl<'a> TabularSubjects<'a> {
                 oids,
                 parsed,
                 loads,
+                rows_query,
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(rows_query.unwrap_or(q_idx), s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
         }
     }
 
-    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
-    /// index, line RG-XT item X7-6).
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the rows'
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`, which `of_occurrences` renumbers for
+    /// a table of pattern occurrences; a `-subject` record's by its subject index, line RG-XT item
+    /// X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
@@ -366,8 +389,9 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
-    /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else its own.
+    /// `values` of subject `s_idx` in the report of the rows' query `q_idx`: the values of the
+    /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else those of the holder
+    /// that the reports of that query's batch only write for it (`holder_values`), else its own.
     fn values_for(
         &self,
         q_idx: usize,
@@ -375,19 +399,37 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         app: BlastpApp,
     ) -> Result<SubjectValues<'a>> {
-        match self.seen_at(q_idx, s_idx) {
-            Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
+        if let Some(bioseq) = self.seen_at(q_idx, s_idx) {
+            return Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,
-            )),
-            None => self.values(s_idx, spec, app),
+            ));
         }
+        // The scope's finds are by the rows' numbers, the throws and holders by the call's query.
+        let q_idx = match *self {
+            TabularSubjects::Database { rows_query, .. } => rows_query.unwrap_or(q_idx),
+            TabularSubjects::Records { .. } => q_idx,
+        };
+        let holder = match *self {
+            TabularSubjects::Database {
+                held: Some((records, length)),
+                ..
+            } => length(q_idx, s_idx)
+                .zip(records.record(q_idx, s_idx as u32).map(|record| &**record)),
+            _ => None,
+        };
+        self.values(q_idx, s_idx, holder, spec, app)
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (its throw there, `HitLoads::thrown_in`), with the record of the holder
+    /// `holder` (and its length) in a database sequence's place where the reports of the rows'
+    /// query's batch only write that holder for it (`values_for`, `holder_values`).
     fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
+        holder: Option<(usize, &'a ParsedSubject)>,
         spec: &TabularSpec,
         app: BlastpApp,
     ) -> Result<SubjectValues<'a>> {
@@ -428,9 +470,9 @@ impl<'a> TabularSubjects<'a> {
                         Default::default()
                     };
                     return Ok(SubjectValues {
-                        id,
-                        accession,
-                        accession_version,
+                        id: Cow::Borrowed(id),
+                        accession: Cow::Borrowed(accession),
+                        accession_version: Cow::Borrowed(accession_version),
                         gi: subject.tabular_gi(),
                         titles: None,
                         length: if shows_length { length(s_idx) } else { 0 },
@@ -464,9 +506,9 @@ impl<'a> TabularSubjects<'a> {
                     _ => None,
                 };
                 Ok(SubjectValues {
-                    id,
-                    accession: id,
-                    accession_version: id,
+                    id: Cow::Borrowed(id),
+                    accession: Cow::Borrowed(id),
+                    accession_version: Cow::Borrowed(id),
                     gi: 0,
                     all_ids,
                     titles: None,
@@ -488,11 +530,20 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let slen = if shows_length { length(s_idx) } else { 0 };
                     return Ok(SubjectValues::thrown(subject, exception, slen));
+                }
+                if let Some((length, holder)) = holder {
+                    return holder_values(
+                        holder,
+                        length,
+                        oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
+                        spec,
+                        app,
+                    );
                 }
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -510,49 +561,28 @@ impl<'a> TabularSubjects<'a> {
                 match parsed.get(s_idx).and_then(Option::as_deref) {
                     // A sequence with parsed Seq-ids: the ids of each definition line and their
                     // titles.
-                    Some(subject) => {
-                        let all = if needs.all_deflines {
-                            subject.all_tabular_ids(true).map_err(|problem| {
-                                crate::algorithm::common::database::parsed_refusal(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-                                    &format!("has {problem}"),
-                                    app.name(),
-                                )
-                            })?
-                        } else {
-                            Default::default()
-                        };
-                        let failed = FailedValues::of_parsed(subject, found.is_none(), all.failed);
-                        Ok(SubjectValues {
-                            id,
-                            accession,
-                            accession_version,
-                            gi: subject.tabular_gi(),
-                            all_ids: all.ids,
-                            titles: Some(
-                                subject
-                                    .deflines()
-                                    .iter()
-                                    .map(|defline| defline.title.as_deref().unwrap_or_default())
-                                    .collect(),
-                            ),
-                            // `GetSequenceLength`'s, by the Seq-align id.
-                            length: if shows_length {
-                                subject.read_length(length)
-                            } else {
-                                0
-                            },
-                            taxonomy,
-                            failed,
-                        })
-                    }
+                    Some(subject) => parsed_values(
+                        subject,
+                        found.map(|_| {
+                            [
+                                Cow::Borrowed(id),
+                                Cow::Borrowed(accession),
+                                Cow::Borrowed(accession_version),
+                            ]
+                        }),
+                        taxonomy,
+                        length,
+                        oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
+                        spec,
+                        app,
+                    ),
                     // A sequence without parsed Seq-ids: its one definition line's title; no id,
                     // where `GetSeqIdList` throws for the general id
                     // (`TabularSubjectId::Unknown`), in `SetSubjectId` and `x_SetSubjectIds`.
                     None => Ok(SubjectValues {
-                        id,
-                        accession,
-                        accession_version,
+                        id: Cow::Borrowed(id),
+                        accession: Cow::Borrowed(accession),
+                        accession_version: Cow::Borrowed(accession_version),
                         gi: 0,
                         all_ids: Vec::new(),
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
@@ -575,6 +605,103 @@ impl<'a> TabularSubjects<'a> {
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The values of a database sequence (OID `oid`) in the rows of a query whose batch's scope loads
+/// the holder `holder` (of `length` letters) for its Seq-align id (line DBID hlb): NCBI's formatter
+/// empties its scope after each query batch, so those rows show the holder's ids, titles, length
+/// and taxonomy, as the rows of every batch show a holder's that every batch loads
+/// (`ListedTitles::show_holders`): `parsed_values` with the holder's record in the subject's place.
+#[cold]
+#[inline(never)]
+fn holder_values<'a>(
+    holder: &'a ParsedSubject,
+    length: usize,
+    oid: crate::seqdb::Oid,
+    spec: &TabularSpec,
+    app: BlastpApp,
+) -> Result<SubjectValues<'a>> {
+    // Refused before the reports where a table reads them
+    // (`ListedTitles::tabular_subject_ids`).
+    let found = parsed_tabular_ids(holder, false).unwrap_or_default();
+    let ids = found.map(|[id, accession, version]| {
+        [Cow::Owned(id), Cow::Owned(accession), Cow::Owned(version)]
+    });
+    let taxonomy = if spec.needs().taxonomy {
+        TabularTaxonomy::of_deflines(holder.deflines())
+    } else {
+        TabularTaxonomy::default()
+    };
+    parsed_values(holder, ids, Cow::Owned(taxonomy), length, oid, spec, app)
+}
+
+/// The values that the fields of `spec` show of a database sequence with parsed Seq-ids whose
+/// record in its place is `subject` (its own, or a holder's): its tabular ids (`ids`, `None` where
+/// the lookup gives none, `parsed_tabular_ids`), `taxonomy`, the length read for it (`length`;
+/// `GetSequenceLength`'s, by the Seq-align id) and the OID `oid` that LOSAT's refusals name.
+fn parsed_values<'a>(
+    subject: &'a ParsedSubject,
+    ids: Option<[Cow<'a, [u8]>; 3]>,
+    taxonomy: Cow<'a, TabularTaxonomy>,
+    length: usize,
+    oid: crate::seqdb::Oid,
+    spec: &TabularSpec,
+    app: BlastpApp,
+) -> Result<SubjectValues<'a>> {
+    let all = if spec.needs().all_deflines {
+        subject.all_tabular_ids(true).map_err(|problem| {
+            crate::algorithm::common::database::parsed_refusal(
+                oid,
+                &format!("has {problem}"),
+                app.name(),
+            )
+        })?
+    } else {
+        Default::default()
+    };
+    let failed = FailedValues::of_parsed(subject, ids.is_none(), all.failed);
+    let [id, accession, accession_version] =
+        ids.unwrap_or([Cow::Borrowed(&[]), Cow::Borrowed(&[]), Cow::Borrowed(&[])]);
+    Ok(SubjectValues {
+        id,
+        accession,
+        accession_version,
+        gi: subject.tabular_gi(),
+        all_ids: all.ids,
+        titles: Some(
+            subject
+                .deflines()
+                .iter()
+                .map(|defline| defline.title.as_deref().unwrap_or_default())
+                .collect(),
+        ),
+        length: if spec.has(TabularField::SubjectLength) {
+            subject.read_length(length)
+        } else {
+            0
+        },
+        taxonomy,
+        failed,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// The tabular ids (`sseqid`, `sacc`, `saccver`) of a database sequence's record `subject` (its
+/// own or a holder's): none where the scope gets no Bioseq (`empty_handle`) or the lookup gives
+/// none (`ParsedSubject::tabular_ids`); empty ones where it throws and no table `reads` the
+/// subject; else the problem, which LOSAT refuses.
+pub(super) fn parsed_tabular_ids(
+    subject: &ParsedSubject,
+    reads: bool,
+) -> std::result::Result<Option<[Vec<u8>; 3]>, &'static str> {
+    if subject.empty_handle() {
+        return Ok(None);
+    }
+    match subject.tabular_ids(true) {
+        Err(_) if !reads => Ok(Some(Default::default())),
+        found => found,
     }
 }
 
@@ -1115,7 +1242,8 @@ fn write_tabular_rows<const RPS: bool>(
                             .filter(|hsp| hsp.length > 0)
                             .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -1236,7 +1364,8 @@ fn write_tabular_rows<const RPS: bool>(
                         writer,
                         &buf,
                         stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.subjects
+                            .stopped_subject(q_idx, stop.subject, stop.lineless),
                         tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

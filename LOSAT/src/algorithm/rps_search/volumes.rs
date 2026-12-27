@@ -11,7 +11,8 @@ use anyhow::{bail, Result};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
-    recorded_volume_path, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
+    recorded_volume_path, FreqNamed, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles,
+    VolumeNamed,
 };
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
@@ -117,8 +118,8 @@ impl RpsUnit {
     }
 
     /// The unit of the `-db` name with all its alias keys, the only unit of one volume: the
-    /// statistics `statistics` that the search took where it opened `db` (`SeqDb::statistics`,
-    /// the one read of OID 0's length).
+    /// statistics `statistics` that the search read of `db` where it made its formatter
+    /// (`SeqDb::statistics`, the one read of OID 0's length).
     fn of_name(db: &SeqDb, statistics: DbStatistics) -> Self {
         Self {
             total: statistics.gumbel_db_length,
@@ -190,9 +191,10 @@ pub(crate) struct RpsUnits {
 }
 
 impl RpsUnits {
-    /// The units of the database `db`, whose statistics the search took where it opened it
-    /// (`statistics`), with the options `-searchsp` (`searchsp`) and `-dbsize` (`dbsize`);
-    /// `program` names a database error.
+    /// The units of the database `db`, whose statistics the search read where it made its
+    /// formatter (`statistics`; rpsblast's `BlastpDatabase::read_at_formatter`, rpstblastn's
+    /// `RpsTblastnSearch::for_database`), with the options `-searchsp` (`searchsp`) and `-dbsize`
+    /// (`dbsize`); `program` names a database error.
     pub(crate) fn of(
         db: &SeqDb,
         statistics: DbStatistics,
@@ -398,12 +400,17 @@ impl RpsUnits {
         self.adjusted.map(|(length, _)| length)
     }
 
-    /// Whether the setup of a unit fails with NCBI's "The average subject length is too short"
-    /// (`RpsUnit::setup_subject_length`, `gumbel`: whether the search has the Gumbel block).
-    pub(crate) fn subject_length_too_short(&self, gumbel: bool) -> bool {
+    /// NCBI's engine error of the setup of the first unit, in the order of their search, whose
+    /// setup fails (`RpsUnit::setup_error`, with its `gumbel`, `sum_stats` and `gapped`).
+    pub(crate) fn setup_error(
+        &self,
+        gumbel: bool,
+        sum_stats: bool,
+        gapped: bool,
+    ) -> Option<&'static str> {
         self.units
             .iter()
-            .any(|unit| unit.setup_subject_length(gumbel).is_none())
+            .find_map(|unit| unit.setup_error(gumbel, sum_stats, gapped))
     }
 }
 
@@ -443,6 +450,30 @@ impl RpsUnit {
             self.setup_total,
             self.setup_count,
             gumbel.then_some((self.min_length, false)),
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:755-760 (cited at
+    // `stats::setup::hit_saving_parameters_fail`)
+    /// NCBI's engine error of the unit's setup after its effective lengths (`BLAST_GapAlignSetUp`),
+    /// the one owner of both programs' check: `stats::setup::SUBJECT_LENGTH_TOO_SHORT` where its
+    /// subject length is 0 (`setup_subject_length`, `None`; `gumbel`: whether the search has the
+    /// Gumbel block), then `stats::setup::HIT_SAVING_PARAMETERS_ERROR` where its hit-saving
+    /// parameters fail on that length (`stats::setup::hit_saving_parameters_fail`: `-sum_stats
+    /// true`, `sum_stats`, in a gapped search, `gapped`, with a length that is not positive, the
+    /// average of an alias file's negative `NSEQ` over one volume without the Gumbel block);
+    /// `None` where the setup passes. Both come before the RPS engine runs (`check_engine_length`).
+    pub(crate) fn setup_error(
+        &self,
+        gumbel: bool,
+        sum_stats: bool,
+        gapped: bool,
+    ) -> Option<&'static str> {
+        crate::stats::setup::subject_length_error(
+            self.setup_subject_length(gumbel),
+            sum_stats,
+            gapped,
         )
     }
 
@@ -944,16 +975,20 @@ pub(crate) struct RpsVolumeSetup {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
-/// What NCBI's search opens (`CLocalRPSBlast::Run`), which names a volume in its errors of the
-/// volume's files (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
+/// What NCBI's search opens (`CLocalRPSBlast::Run`; deltablast's domain search:
+/// `with_database`), which names a volume in its errors of the volume's files
+/// (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
 #[derive(Debug, PartialEq)]
 enum SearchOpens {
-    /// Each volume by its recorded path (a database of several volumes; a set-up without a
-    /// database, `costs`): the `.freq` error names that path, the errors of the other files that
-    /// path found again (`VolumeNamed::FoundAgain`).
+    /// Each volume by its recorded path (rpsblast's and rpstblastn's database of several
+    /// volumes; a set-up without a database, `costs`): the `.freq` error names that path
+    /// (`FreqNamed::Volume`), the errors of the other files that path found again
+    /// (`VolumeNamed::FoundAgain`).
     EachVolume,
-    /// The database of one volume by its `-db` value: the `.freq` error names that value, the
-    /// errors of the other files the volume's recorded path (`VolumeNamed::AsRecorded`).
+    /// The database by its `-db` value (a database of one volume; deltablast's domain database
+    /// of any number, whose first volume alone NCBI sets up): the `.freq` error names that value
+    /// (`FreqNamed::Database`), the errors of the other files the volume's recorded path
+    /// (`VolumeNamed::AsRecorded`).
     Database(Vec<u8>),
 }
 
@@ -969,13 +1004,23 @@ impl RpsVolumeSetup {
     }
 
     /// The set-up of the volumes of the database `name` (the `-db` value as NCBI keeps it) of
-    /// `num_volumes` volumes: NCBI searches a database of one volume by its name, so that the
-    /// error of a missing `.freq` names it as given, and each volume of several by its path
-    /// (`SearchOpens`).
+    /// `num_volumes` volumes: NCBI's rpsblast and rpstblastn search a database of one volume by
+    /// its name, so that the error of a missing `.freq` names it as given, and each volume of
+    /// several by its path (`SearchOpens`); deltablast's domain search (`domain_search`) sets up
+    /// the database by its name whatever its volumes (one `CLocalBlast` of `-rpsdb`, whose RPS
+    /// structures are made of the source's name: the first volume of that name's paths,
+    /// `CBlastRPSInfo::x_Init`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
-    pub(crate) fn with_database(mut self, name: &[u8], num_volumes: usize) -> Self {
-        self.opens = if num_volumes == 1 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
+    pub(crate) fn with_database(
+        mut self,
+        name: &[u8],
+        num_volumes: usize,
+        domain_search: bool,
+    ) -> Self {
+        self.opens = if num_volumes == 1 || domain_search {
             SearchOpens::Database(name.to_vec())
         } else {
             SearchOpens::EachVolume
@@ -1105,16 +1150,20 @@ impl RpsVolumeSetup {
             .map_err(|error| {
                 crate::algorithm::common::database::database_error(error, self.program)
             })?;
-        let named = match self.opens {
-            SearchOpens::Database(_) => VolumeNamed::AsRecorded,
-            SearchOpens::EachVolume => VolumeNamed::FoundAgain,
+        let (named, freq_named) = match &self.opens {
+            SearchOpens::Database(name) => (VolumeNamed::AsRecorded, FreqNamed::Database(name)),
+            SearchOpens::EachVolume => (VolumeNamed::FoundAgain, FreqNamed::Volume),
         };
+        // With composition-based statistics the `.freq` file opens with the others, in NCBI's
+        // order (`RpsVolumeFiles::open_checking`), for every program and number of volumes.
+        let freq = cbs.then_some(freq_named);
         let opened = if check_hits {
             RpsVolumeFiles::open_for_in_pool(
                 volume.base(),
                 named,
                 &lengths,
                 self.program,
+                freq,
                 pool,
                 buffered_loo_check,
             )
@@ -1122,9 +1171,16 @@ impl RpsVolumeSetup {
             let regroup = self
                 .regrouped
                 .contains(&recorded_volume_path(volume.base()));
-            RpsVolumeFiles::open_checked(volume.base(), named, &lengths, self.program, regroup)
+            RpsVolumeFiles::open_checked(
+                volume.base(),
+                named,
+                &lengths,
+                self.program,
+                freq,
+                regroup,
+            )
         };
-        let mut files = match opened {
+        let files = match opened {
             Ok(files) => files,
             Err(RpsVolumeFault::Files(RpsOpenError::Refused(text))) => bail!(text),
             Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(text))) => {
@@ -1132,17 +1188,6 @@ impl RpsVolumeSetup {
             }
             Err(RpsVolumeFault::NoMatrix) => return Ok(Err(RpsVolumeError::NoMatrix)),
         };
-        if cbs {
-            let database_name = match &self.opens {
-                SearchOpens::Database(name) => Some(name.as_slice()),
-                SearchOpens::EachVolume => None,
-            };
-            match files.open_freq(volume.base(), self.program, database_name) {
-                Ok(()) => {}
-                Err(RpsOpenError::Refused(text)) => bail!(text),
-                Err(RpsOpenError::Ncbi(text)) => return Ok(Err(RpsVolumeError::Files(text))),
-            }
-        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
         // The search's Karlin, Gumbel and cutoff values are those of BLOSUM62 11/1 (blastp's
         // task); a database of other costs is refused, and so are volumes whose costs differ

@@ -340,7 +340,7 @@ impl std::fmt::Display for TaxError {
 
 impl std::error::Error for TaxError {}
 
-/// Result of [`get_oids_for_tax_ids`] and [`negative_tax_ids_to_oids`].
+/// Result of [`TaxIdOffsets::oids`] and [`negative_oids`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TaxOids {
     /// Selected OIDs, ascending and unique (global OIDs of the entry).
@@ -373,23 +373,43 @@ pub fn get_db_tax_ids<R: ReadAt + ?Sized>(ntf: &Env<R>) -> Result<Vec<i32>, TaxE
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:591-672
-/// `CSeqDBLMDB::GetOidsForTaxIds`: the union of the OID lists of the requested taxids.
-///
-/// * `ntf`: the `.ntf`/`.ptf` environment (table `taxid2offset`, key = Int4 taxid in 4 LE
-///   bytes, value(s) = u64 offset into the `.nto`).
-/// * `nto`: the `.nto`/`.pto` bytes: `[u32 n][u32 oid x n]` at each offset.
-/// * `num_oids`: `m_NumOids`, the OID count of the entry (`total_oids(volumes(..))`); an OID at
-///   or above it in a list is `TaxError::Data` (undefined behaviour in NCBI).
-/// * `tax_ids`: the requested taxids, a sorted set as NCBI's `set<Int4>`.
-///
-/// Every duplicate of a taxid key counts (the writer makes one value per key). The OIDs come out
-/// ascending and unique, whichever of NCBI's two sort strategies applies.
+/// `CSeqDBLMDB::GetOidsForTaxIds` in one call, for the tests: [`tax_id_offsets`], then
+/// [`TaxIdOffsets::oids`].
+#[cfg(test)]
 pub fn get_oids_for_tax_ids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized>(
     ntf: &Env<R1>,
     nto: &R2,
     num_oids: u32,
     tax_ids: &BTreeSet<i32>,
 ) -> Result<TaxOids, TaxError> {
+    tax_id_offsets(ntf, tax_ids)?.oids(nto, num_oids)
+}
+
+/// The offsets into the `.nto` of the requested taxids that have a key in the `.ntf`, and those
+/// taxids ([`tax_id_offsets`]).
+#[derive(Debug)]
+pub struct TaxIdOffsets {
+    offsets: Vec<u64>,
+    tax_ids_found: Vec<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:591-628
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:662-672
+// NCBI reads the `.ntf` and closes it before it maps the `.nto` (`CMemoryFile`, line 631), so an
+// error of the `.ntf` comes first: NCBI BLAST+ 2.17.0 with a `.ptf` without its `taxid2offset`
+// table and the `.pto` or the `.pot` missing writes `No taxonomy info found in ...`
+// (tests/seqdb/expected/unreadable_files.tsv).
+/// The `.ntf` part of `CSeqDBLMDB::GetOidsForTaxIds`, read before the `.nto` is opened.
+///
+/// * `ntf`: the `.ntf`/`.ptf` environment (table `taxid2offset`, key = Int4 taxid in 4 LE
+///   bytes, value(s) = u64 offset into the `.nto`).
+/// * `tax_ids`: the requested taxids, a sorted set as NCBI's `set<Int4>`.
+///
+/// Every duplicate of a taxid key counts (the writer makes one value per key).
+pub fn tax_id_offsets<R1: ReadAt + ?Sized>(
+    ntf: &Env<R1>,
+    tax_ids: &BTreeSet<i32>,
+) -> Result<TaxIdOffsets, TaxError> {
     let db = ntf
         .open_db(b"taxid2offset")
         .map_err(TaxError::lookup)?
@@ -408,69 +428,108 @@ pub fn get_oids_for_tax_ids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized>(
         }
         tax_ids_found.push(tax_id);
     }
-
-    let mut oids_set = vec![0u64; (num_oids as usize).div_ceil(64)];
-    let mut oids: Vec<u32> = Vec::new();
-    let nto_len = nto.len();
-    for &offset in &offsets {
-        let count = {
-            let mut b = [0u8; 4];
-            nto.read_exact_at(&mut b, offset)
-                .map_err(|e| TaxError::data(e.prefixed("taxid-to-oids file: ")))?;
-            u32::from_le_bytes(b) as u64
-        };
-        let list_end = count.checked_mul(4).and_then(|n| n.checked_add(offset + 4));
-        if list_end.is_none_or(|e| e > nto_len) {
-            return Err(TaxError::Data(format!(
-                "taxid-to-oids file: list of {count} OIDs at offset {offset} runs past the end of the file ({nto_len} bytes)"
-            )));
-        }
-        // Read the list in blocks of up to 16384 OIDs.
-        let mut done = 0u64;
-        let mut buf = vec![0u8; 4 * (count.min(16384) as usize)];
-        while done < count {
-            let take = (count - done).min(16384) as usize;
-            nto.read_exact_at(&mut buf[..take * 4], offset + 4 + done * 4)
-                .map_err(|e| TaxError::data(e.prefixed("taxid-to-oids file: ")))?;
-            for c in buf[..take * 4].chunks_exact(4) {
-                let oid = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-                if oid >= num_oids {
-                    return Err(TaxError::Data(format!(
-                        "taxid-to-oids file: OID {oid} is not below the {num_oids} sequences of the database"
-                    )));
-                }
-                let (w, bit) = (oid as usize / 64, oid % 64);
-                if (oids_set[w] >> bit) & 1 == 0 {
-                    oids.push(oid);
-                    oids_set[w] |= 1 << bit;
-                }
-            }
-            done += take as u64;
-        }
-    }
-
-    let oids_sz = oids.len();
-    // NCBI: sort when `oids_sz` times the log of `oids_sz` is below `m_NumOids`, else scan the bit
-    // vector. (For 0 the product is NaN and the scan finds nothing.) Both give ascending unique
-    // OIDs.
-    if (oids_sz as f64) * (oids_sz as f64).glibc_ln() < num_oids as f64 {
-        oids.sort_unstable();
-    } else {
-        oids.clear();
-        oids.reserve(oids_sz);
-        for (w, &word) in oids_set.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let bit = bits.trailing_zeros();
-                oids.push((w * 64) as u32 + bit);
-                bits &= bits - 1;
-            }
-        }
-    }
-    Ok(TaxOids {
-        oids,
+    Ok(TaxIdOffsets {
+        offsets,
         tax_ids_found,
     })
+}
+
+impl TaxIdOffsets {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:629-660
+    /// The `.nto` part of `CSeqDBLMDB::GetOidsForTaxIds`: the union of the OID lists at these
+    /// offsets.
+    ///
+    /// * `nto`: the `.nto`/`.pto` bytes: `[u32 n][u32 oid x n]` at each offset.
+    /// * `num_oids`: `m_NumOids`, the OID count of the entry (`total_oids(volumes(..))`); an OID
+    ///   at or above it in a list is `TaxError::Data` (undefined behaviour in NCBI).
+    ///
+    /// The OIDs come out ascending and unique, whichever of NCBI's two sort strategies applies.
+    pub fn oids<R2: ReadAt + ?Sized>(self, nto: &R2, num_oids: u32) -> Result<TaxOids, TaxError> {
+        let TaxIdOffsets {
+            offsets,
+            tax_ids_found,
+        } = self;
+        let mut oids_set = vec![0u64; (num_oids as usize).div_ceil(64)];
+        let mut oids: Vec<u32> = Vec::new();
+        let readable = nto.readable_len();
+        for &offset in &offsets {
+            let count = {
+                let mut b = [0u8; 4];
+                nto.read_exact_at(&mut b, offset)
+                    .map_err(|e| TaxError::data(e.prefixed("taxid-to-oids file: ")))?;
+                u32::from_le_bytes(b) as u64
+            };
+            let list_end = count.checked_mul(4).and_then(|n| n.checked_add(offset + 4));
+            if list_end.is_none_or(|e| e > readable) {
+                return Err(TaxError::Data(format!(
+                    "taxid-to-oids file: list of {count} OIDs at offset {offset} runs past {}",
+                    readable_end(nto)
+                )));
+            }
+            // Read the list in blocks of up to 16384 OIDs.
+            let mut done = 0u64;
+            let mut buf = vec![0u8; 4 * (count.min(16384) as usize)];
+            while done < count {
+                let take = (count - done).min(16384) as usize;
+                nto.read_exact_at(&mut buf[..take * 4], offset + 4 + done * 4)
+                    .map_err(|e| TaxError::data(e.prefixed("taxid-to-oids file: ")))?;
+                for c in buf[..take * 4].chunks_exact(4) {
+                    let oid = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                    if oid >= num_oids {
+                        return Err(TaxError::Data(format!(
+                        "taxid-to-oids file: OID {oid} is not below the {num_oids} sequences of the database"
+                    )));
+                    }
+                    let (w, bit) = (oid as usize / 64, oid % 64);
+                    if (oids_set[w] >> bit) & 1 == 0 {
+                        oids.push(oid);
+                        oids_set[w] |= 1 << bit;
+                    }
+                }
+                done += take as u64;
+            }
+        }
+
+        let oids_sz = oids.len();
+        // NCBI: sort when `oids_sz` times the log of `oids_sz` is below `m_NumOids`, else scan the bit
+        // vector. (For 0 the product is NaN and the scan finds nothing.) Both give ascending unique
+        // OIDs.
+        if (oids_sz as f64) * (oids_sz as f64).glibc_ln() < num_oids as f64 {
+            oids.sort_unstable();
+        } else {
+            oids.clear();
+            oids.reserve(oids_sz);
+            for (w, &word) in oids_set.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros();
+                    oids.push((w * 64) as u32 + bit);
+                    bits &= bits - 1;
+                }
+            }
+        }
+        Ok(TaxOids {
+            oids,
+            tax_ids_found,
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:435-459
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-646
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:694-706
+// NCBI reads the lookup files through the pointer of a mapping of the whole file and bounds no
+// read by the file's length: after the file's end it reads the zeros of the last page of the
+// mapping, and past the mapping after that, where LOSAT refuses. `ReadAt::readable_len` is that
+// end (`file::DbFile::open_memory_file`).
+/// The end of the bytes that `src` gives, in the words of LOSAT's refusals.
+fn readable_end<R: ReadAt + ?Sized>(src: &R) -> String {
+    let (len, readable) = (src.len(), src.readable_len());
+    if readable == len {
+        format!("the end of the file ({len} bytes)")
+    } else {
+        format!("the end of the last page ({readable} bytes) of the file ({len} bytes)")
+    }
 }
 
 /// Start of the data and the cumulative-end index of an `.not` / `.nos` file:
@@ -478,26 +537,32 @@ pub fn get_oids_for_tax_ids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized>(
 struct OidIndex {
     n_oids: u64,
     data_start: u64,
-    file_len: u64,
+    /// `ReadAt::readable_len` of the file ([`readable_end`]).
+    readable: u64,
 }
 
 impl OidIndex {
     fn open<R: ReadAt + ?Sized>(src: &R, what: &str) -> Result<OidIndex, ReadError> {
-        let file_len = src.len();
-        if file_len == 0 {
+        if src.len() == 0 {
             return Err(format!("Failed to open oid-to-{what} lookup file").into());
         }
+        let readable = src.readable_len();
         let n_oids =
             read_u64_at(src, 0).map_err(|e| e.prefixed(&format!("oid-to-{what} lookup file: ")))?;
         let data_start = n_oids
             .checked_add(1)
             .and_then(|n| n.checked_mul(8))
-            .filter(|&s| s <= file_len)
-            .ok_or_else(|| format!("oid-to-{what} lookup file: {n_oids} OIDs do not fit a file of {file_len} bytes"))?;
+            .filter(|&s| s <= readable)
+            .ok_or_else(|| {
+                format!(
+                    "oid-to-{what} lookup file: the index of {n_oids} OIDs runs past {}",
+                    readable_end(src)
+                )
+            })?;
         Ok(OidIndex {
             n_oids,
             data_start,
-            file_len,
+            readable,
         })
     }
 
@@ -571,9 +636,10 @@ impl<'r, R: ReadAt + ?Sized> OidTaxIds<'r, R> {
                 format!("oid-to-taxids lookup file: taxids of OID {oid} are out of range").into(),
             );
         };
-        if start.checked_add(len).is_none_or(|e| e > self.idx.file_len) {
+        if start.checked_add(len).is_none_or(|e| e > self.idx.readable) {
             return Err(format!(
-                "oid-to-taxids lookup file: taxids of OID {oid} run past the end of the file"
+                "oid-to-taxids lookup file: taxids of OID {oid} run past {}",
+                readable_end(self.src)
             )
             .into());
         }
@@ -594,13 +660,9 @@ pub fn taxids_of_oid<R: ReadAt + ?Sized>(not: &R, oid: u32) -> Result<Vec<i32>, 
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:708-735
-/// `CSeqDBLMDB::NegativeTaxIdsToOids`: the OIDs that `-negative_taxids` removes.
-///
-/// Candidates are the OIDs of [`get_oids_for_tax_ids`]. A candidate is selected (= excluded
-/// from the search) only if it has at most `tax_ids.len()` taxids in the `.not` and every one of
-/// them is among the found taxids. So an OID with taxids {A, B} survives `-negative_taxids A`.
-/// Note that `tax_ids.len()` is the size of the request, not of the found set.
-/// `oids` is ascending; `tax_ids_found` as in [`get_oids_for_tax_ids`].
+/// `CSeqDBLMDB::NegativeTaxIdsToOids` in one call, for the tests: `get_oids_for_tax_ids`, then
+/// [`negative_oids`].
+#[cfg(test)]
 pub fn negative_tax_ids_to_oids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized, R3: ReadAt + ?Sized>(
     ntf: &Env<R1>,
     nto: &R2,
@@ -609,6 +671,24 @@ pub fn negative_tax_ids_to_oids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized, R3: Re
     tax_ids: &BTreeSet<i32>,
 ) -> Result<TaxOids, TaxError> {
     let positive = get_oids_for_tax_ids(ntf, nto, num_oids, tax_ids)?;
+    negative_oids(positive, not, tax_ids)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:708-735
+/// The `.not` part of `CSeqDBLMDB::NegativeTaxIdsToOids`, which NCBI maps after
+/// `GetOidsForTaxIds` has read the `.ntf` and the `.nto`: the OIDs that `-negative_taxids`
+/// removes.
+///
+/// Candidates are the OIDs of `positive` ([`TaxIdOffsets::oids`] of the same `tax_ids`). A
+/// candidate is selected (= excluded from the search) only if it has at most `tax_ids.len()`
+/// taxids in the `.not` and every one of them is among the found taxids. So an OID with taxids
+/// {A, B} survives `-negative_taxids A`. Note that `tax_ids.len()` is the size of the request, not
+/// of the found set. `oids` is ascending; `tax_ids_found` is that of `positive`.
+pub fn negative_oids<R3: ReadAt + ?Sized>(
+    positive: TaxOids,
+    not: &R3,
+    tax_ids: &BTreeSet<i32>,
+) -> Result<TaxOids, TaxError> {
     let lookup = OidTaxIds::open(not).map_err(TaxError::data)?;
     let tax_id_list: BTreeSet<i32> = positive.tax_ids_found.iter().copied().collect();
     let mut rv = Vec::new();
@@ -659,10 +739,11 @@ impl<'r, R: ReadAt + ?Sized> OidSeqIds<'r, R> {
         let len = end - begin;
         if start
             .and_then(|s| s.checked_add(len))
-            .is_none_or(|e| e > self.idx.file_len)
+            .is_none_or(|e| e > self.idx.readable)
         {
             return Err(format!(
-                "oid-to-seqid lookup file: seqids of OID {oid} run past the end of the file"
+                "oid-to-seqid lookup file: seqids of OID {oid} run past {}",
+                readable_end(self.src)
             )
             .into());
         }

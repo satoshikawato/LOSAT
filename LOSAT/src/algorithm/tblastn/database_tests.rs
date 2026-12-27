@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::hit_sort::ReportSort;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
 // Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
@@ -263,7 +264,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: RunPrefetch::at(&[], None).with(&[]),
+        formats: RunPrefetch::at(&[], None, ReportSort::default()).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -596,7 +597,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: RunPrefetch::of(&formats).with(&formats),
+                formats: RunPrefetch::of(&formats, ReportSort::default()).with(&formats),
                 ..reading()
             },
             &[],
@@ -729,20 +730,20 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
 // `INT_MAX`, every batch then.
 #[test]
 fn the_run_prefetch_answers_at_its_own_limit() {
-    let unset = RunPrefetch::at(&[], None);
+    let unset = RunPrefetch::at(&[], None, ReportSort::default());
     assert!(!unset.off(0) && !unset.off(usize::MAX));
-    let two = RunPrefetch::at(&[], Some(2));
+    let two = RunPrefetch::at(&[], Some(2), ReportSort::default());
     assert!(!two.off(2) && two.off(3));
-    assert!(RunPrefetch::at(&[], Some(0)).off(0));
-    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
+    assert!(RunPrefetch::at(&[], Some(0), ReportSort::default()).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX), ReportSort::default()).off(usize::MAX));
     for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
         assert!(
-            RunPrefetch::at(&[], limit).prefetches_subjects(),
+            RunPrefetch::at(&[], limit, ReportSort::default()).prefetches_subjects(),
             "{limit:?}"
         );
         let seq_aligns = RunPrefetch {
             format: shared::PrefetchFormat::of(8, false),
-            ..RunPrefetch::at(&[], limit)
+            ..RunPrefetch::at(&[], limit, ReportSort::default())
         };
         let int_max = limit == Some(i32::MAX);
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
@@ -759,4 +760,54 @@ fn the_run_prefetch_answers_at_its_own_limit() {
             .count()
     };
     assert_eq!((walked(unset), walked(two)), (1, 0));
+}
+
+// Line RG-XT unit U10 (review RV-L2RF1 F1's form, and the run's end at a report's load): the
+// posts of the titles of the batches that NCBI's run reaches (`reached`, by the batch's first
+// query: `tblastn_app::search`'s `batch_reached`, none after the failed batch or after the report
+// whose load ended the run, `HitLoads::prefetches`), and LOSAT's held refusals only where the run
+// reaches their batch: a batch's (`titled`) and the failed batch's (`failed_titled`). CLI cells
+// pin the failed batch's after such a load (`tests/prefetch_stop_title_posts.rs`); none reaches
+// a batch's there: with the prefetch off, LOSAT's refusal of a reported subject's title comes
+// first (`shared::check_reported_title`, `shared::TitleReads::Reports`).
+#[test]
+fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
+        title_prefetch: false,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    // The run ends at a report of the first batch: the batch of query 2, which holds a refusal,
+    // and the failed batch of query 4 are not reached.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // It reaches the batch of query 2: its refusal, before the failed batch's.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    let refusal = call.take_title_posts(|first| first < 4).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    // It reaches the failed batch: its refusal; one that the run does not reach is kept.
+    let call = reads(vec![(0, posts())]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 4).unwrap()),
+        [0]
+    );
+    let refusal = call.take_title_posts(|_| true).unwrap_err();
+    assert_eq!(refusal.to_string(), "failed batch 4");
 }

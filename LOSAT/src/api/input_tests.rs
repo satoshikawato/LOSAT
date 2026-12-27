@@ -122,19 +122,39 @@ fn inputs_default_names_are_query_and_subject() {
 /// refusal of the records before the search (its text), or the refusal that ends the query records
 /// that the call searches (`run::CallQueries`, line RG-XT item lib-refusal-order-fmt: the text of
 /// the reader's error on the refused query, `QueryEnd::Error`), with the number of the queries
-/// before it.
+/// before it (`call_marks`).
 fn call_refusal(
     search: &Search,
     inputs: Inputs<'_>,
     number: i32,
 ) -> Result<(), (String, Option<usize>)> {
-    let queries = crate::api::run::check_inputs(search, inputs, &[number])
-        .map_err(|(refusal, _)| (refusal.to_string(), None))?;
+    call_marks(search, inputs, number).1
+}
+
+/// The query records that a search of `inputs` that writes the format `number` searches
+/// (`run::CallQueries`): whether each carries the mark of one record with a subject
+/// (`BelievedIds::shared`, line RG-XT item lib-two-read-tx-anchored), and what the search meets of
+/// `run::check_inputs` (`call_refusal`; no records where it refuses them before the search).
+fn call_marks(
+    search: &Search,
+    inputs: Inputs<'_>,
+    number: i32,
+) -> (Vec<bool>, Result<(), (String, Option<usize>)>) {
+    let queries = match crate::api::run::check_inputs(search, inputs, &[number]) {
+        Ok(queries) => queries,
+        Err((refusal, _)) => return (Vec::new(), Err((refusal.to_string(), None))),
+    };
     let searched = queries.of(inputs);
-    match searched.end() {
+    let marks = searched
+        .query
+        .iter()
+        .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+        .collect();
+    let end = match searched.end() {
         QueryEnd::Error(error) => Err((error.to_string(), Some(searched.query.len()))),
         QueryEnd::Input | QueryEnd::BlankLines => Ok(()),
-    }
+    };
+    (marks, end)
 }
 
 // Line RG-XT item X7-6: a query whose Seq-id a subject record holds with other letters. The
@@ -255,7 +275,7 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     let query: &[u8] = b">gb|LOCUSV.1| other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let (queries, _) = read_inputs(&search, query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
-    let (error, role) =
+    let (error, of_subjects) =
         crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
             .unwrap_err();
     assert_eq!(
@@ -264,7 +284,27 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
          -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by \
          LOSAT's BLASTP"
     );
-    assert_eq!(role, Some(Role::Subject));
+    assert!(of_subjects, "a refusal of the subject records");
+}
+
+// The call's own refusal, which no run of the command line meets (`Error::Argv`, the flag `false`:
+// `run::refusal_end` writes no line of an imported strategy's run before it): records read
+// without their ids (`read_fasta`) for a search with `-parse_deflines`.
+#[test]
+fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let query = read_fasta(Program::Blastp, Role::Query, PROTEIN).unwrap();
+    let subject = read_fasta(Program::Blastp, Role::Subject, PROTEIN).unwrap();
+    let (error, of_subjects) =
+        crate::api::run::check_inputs(&search, Inputs::new(&query, &subject), &[TABULAR])
+            .unwrap_err();
+    assert!(matches!(error, Error::Argv(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "-parse_deflines needs the records of read_inputs, which reads the ids"
+    );
+    assert!(!of_subjects, "the call's own refusal");
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
@@ -361,32 +401,36 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     }
 }
 
-// The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
-// the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
-// archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads
-// (a subject first, which it reads first); a search that writes another format runs.
+// Line RG-XT unit U11: a record whose first word had a range runs in a search that writes the
+// archive, as in one that writes another format, as NCBI BLAST+ 2.17.0 runs it (its archive holds
+// the record's Seq-hist alignment, `report::archive::bioseq`); the library's reading keeps the
+// defline as read and marks the record (`FastaRecord::archive_hist`), from which the archive
+// writes it (`range_hist`). The search refused such a record before.
 #[test]
-fn the_archive_refuses_a_record_with_a_range() {
+fn the_archive_runs_a_record_with_a_range() {
     use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
     let search = crate::api::validate(Program::Blastn, &["-parse_deflines"]).unwrap();
     let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTT\n";
     let ranged: &[u8] = b">rs:3-20 r\nACGTACGTACGTAAACCCGGGTTT\n";
-    for (query, subject, role) in [
-        (good, ranged, "subject"),
-        (ranged, good, "query"),
-        (ranged, ranged, "subject"),
-    ] {
+    for (query, subject) in [(good, ranged), (ranged, good), (ranged, ranged)] {
         let (queries, subjects) = read_inputs(&search, query, subject).unwrap();
         let inputs = Inputs::new(&queries, &subjects);
-        assert!(crate::api::run::check_inputs(&search, inputs, &[TABULAR]).is_ok());
-        let (error, _) =
-            crate::api::run::check_inputs(&search, inputs, &[ARCHIVE_FORMAT]).unwrap_err();
+        for numbers in [
+            &[TABULAR][..],
+            &[ARCHIVE_FORMAT],
+            &[ARCHIVE_FORMAT, TABULAR],
+        ] {
+            assert!(
+                crate::api::run::check_inputs(&search, inputs, numbers).is_ok(),
+                "{numbers:?}"
+            );
+        }
+        let marked = queries.iter().chain(&subjects).filter(|record| {
+            record.archive_defline() == Some(&b">rs:3-20 r"[..]) && record.archive_hist()
+        });
         assert_eq!(
-            error.to_string(),
-            format!(
-                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
-                 supported by LOSAT's BLASTN"
-            )
+            marked.count(),
+            usize::from(query == ranged) + usize::from(subject == ranged)
         );
     }
 }
@@ -419,4 +463,308 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
             "{context}"
         );
     }
+}
+
+// Line RG-XT item lib-two-read-tx-anchored: the queries of two readings, one of each, that one
+// reading of both marks as one record with a subject (`BelievedIds::shared`) are searched with that
+// mark (`run::CallQueries`) by a call of a query-anchored format: a query of the subject's defline
+// and letters, also after a query of another id, and the first of two queries of its id (the
+// second, of other letters, is neither marked nor refused); not records of generated ids (no
+// mark) nor of another id. A weak find is refused, as one reading refuses it (the end of the
+// call's query records at it, line RG-XT item lib-refusal-order-fmt: `call_refusal`). A call of
+// no query-anchored format, and records of one reading, are searched as the caller gives them.
+#[test]
+fn two_readings_mark_what_one_reading_marks() {
+    use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let distinct: &[u8] = b">lcl|k2 d\nMKTAYIAKQRQISFVKSHFSRQ\n";
+    let (own_first, distinct_first) = ([own, other].concat(), [distinct, own].concat());
+    let generated: [&[u8]; 2] = [
+        b">\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
+    let check = |inputs: Inputs<'_>, number: i32| {
+        crate::api::run::check_inputs(&search, inputs, &[number]).map_err(|(refusal, _)| refusal)
+    };
+    let cases: [(&[u8], &[u8], &[bool]); 5] = [
+        (own, own, &[true]),
+        (&own_first, own, &[true, false]),
+        (&distinct_first, own, &[false, true]),
+        (generated[0], generated[1], &[false]),
+        (distinct, own, &[false]),
+    ];
+    for (query, subject, expected) in cases {
+        let context = String::from_utf8_lossy(query);
+        let (one_queries, one_subjects) = read_inputs(&search, query, subject).unwrap();
+        assert_eq!(marks(&one_queries), expected, "{context}: one reading");
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        assert!(
+            !marks(&queries).contains(&true),
+            "{context}: the queries alone"
+        );
+        let two = Inputs::new(&queries, &subjects);
+        let anchored = check(two, QUERY_ANCHORED_IDENTITIES).unwrap();
+        assert_eq!(
+            marks(anchored.of(two).query),
+            expected,
+            "{context}: outfmt 1"
+        );
+        let tabular = check(two, TABULAR).unwrap();
+        assert!(
+            std::ptr::eq(tabular.of(two).query, two.query),
+            "{context}: outfmt 6"
+        );
+        let one = Inputs::new(&one_queries, &one_subjects);
+        let kept = check(one, QUERY_ANCHORED_IDENTITIES).unwrap();
+        assert!(
+            std::ptr::eq(kept.of(one).query, one.query),
+            "{context}: one reading"
+        );
+    }
+    let weak: [&[u8]; 2] = [
+        b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    let one = read_inputs(&search, weak[0], weak[1]).unwrap_err();
+    let (queries, _) = read_inputs(&search, weak[0], b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", weak[1]).unwrap();
+    let two = Inputs::new(&queries, &subjects);
+    assert_eq!(
+        call_refusal(&search, two, QUERY_ANCHORED_IDENTITIES),
+        Err((one.to_string(), Some(0)))
+    );
+}
+
+// Line RG-XT item lib-two-read-tx-anchored: a query with a gap line (`>?5`) and a subject of its
+// defline with the gap written as five `N`, or with its gap lines in other places, which a
+// record's mark takes as their runs (`RecordMark::new`, line RG-XT item X7-6e:
+// `a_gap_and_its_run_are_one_record`), are marked as one record by the call's copies of two
+// readings, one of each (`run::CallQueries`), as one reading of both marks them
+// (`BelievedIds::shared`); a subject of other letters is refused in both, in one text (two
+// readings: the end of the call's query records at that query, `call_marks`).
+#[test]
+fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
+    use crate::blastinput::app::output_format::QUERY_ANCHORED_IDENTITIES;
+    let search = crate::api::validate(Program::Blastn, &["-parse_deflines"]).unwrap();
+    let gap: &[u8] = b">lcl|g1 s\nACGTACGTAC\n>?5\nGTACGTACGT\n";
+    let letters: &[u8] = b">lcl|g1 s\nACGTACGTACNNNNNGTACGTACGT\n";
+    let moved: &[u8] = b">lcl|g1 s\nACGTACGTACN\n>?4\nGTACGTACGT\n";
+    let other: &[u8] = b">lcl|g1 s\nACGTACGTAC\n>?5\nGTACGTACGA\n";
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
+    for (query, subject, refused) in [
+        (gap, letters, false),
+        (letters, gap, false),
+        (gap, moved, false),
+        (gap, gap, false),
+        (gap, other, true),
+    ] {
+        let context = String::from_utf8_lossy(&[query, subject].concat()).into_owned();
+        let one = read_inputs(&search, query, subject).map(|(queries, _)| marks(&queries));
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let inputs = Inputs::new(&queries, &subjects);
+        let two = call_marks(&search, inputs, QUERY_ANCHORED_IDENTITIES);
+        assert_eq!(one.is_err(), refused, "{context}: one reading {one:?}");
+        match one {
+            Ok(one) => {
+                assert_eq!(one, [true], "{context}: one reading");
+                assert_eq!(two, (one, Ok(())), "{context}");
+            }
+            // The refused query is the first: no query records before it.
+            Err(error) => {
+                let end: Result<(), _> = Err((error.to_string(), Some(0)));
+                assert_eq!(two, (Vec::new(), end), "{context}");
+            }
+        }
+    }
+}
+
+// Line RG-XT items lib-two-read-tx-anchored and lib-refusal-order-fmt together: of the queries of
+// two readings, one of each, a query that one reading of both marks as one record with a subject
+// (`BelievedIds::shared`) keeps that mark in the call's query records (`run::CallQueries`) before
+// a later query that the subjects find as a record with other contents, whose refusal ends them
+// (`call_refusal`), as one reading of both marks the first query (`read_input_records`) and
+// refuses the later one (`read_inputs`): a search of a query-anchored format meets the mark in the
+// query batches before the batch of the refused query (`tests/library_api.rs`). A call of no
+// query-anchored format makes no copies; the refusal ends its records alike. A query that one
+// reading marks after the refused query is not searched: the records end before it, with no copy
+// of it (`CallQueries::marked` keeps the marks of the queries before the end only).
+#[test]
+fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
+    use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let found: &[u8] = b">lcl|k3 t\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
+    let other: &[u8] = b">lcl|k3 q\nMKVLAAGIVGLLLAAQPALAWWKKRRQAP\n";
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
+    let (query, subject) = ([own, other].concat(), [own, found].concat());
+    let records = read_input_records(&search, &query, &subject).unwrap();
+    assert_eq!(marks(&records.query), [true, false], "one reading");
+    let refused = read_inputs(&search, &query, &subject).unwrap_err();
+    let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let two = Inputs::new(&queries, &subjects);
+    let end: Result<(), _> = Err((refused.to_string(), Some(1)));
+    assert_eq!(
+        call_marks(&search, two, QUERY_ANCHORED_IDENTITIES),
+        (vec![true], end.clone()),
+        "outfmt 1"
+    );
+    assert_eq!(
+        call_marks(&search, two, TABULAR),
+        (vec![false], end),
+        "outfmt 6"
+    );
+    // The refused query first, the marked one after it.
+    let later = [other, own].concat();
+    let records = read_input_records(&search, &later, &subject).unwrap();
+    assert_eq!(
+        marks(&records.query),
+        [false, true],
+        "one reading, refused first"
+    );
+    let refused = read_inputs(&search, &later, &subject).unwrap_err();
+    let (queries, _) = read_inputs(&search, &later, b"").unwrap();
+    let two = Inputs::new(&queries, &subjects);
+    assert_eq!(
+        call_marks(&search, two, QUERY_ANCHORED_IDENTITIES),
+        (Vec::new(), Err((refused.to_string(), Some(0)))),
+        "outfmt 1, refused first"
+    );
+}
+
+// Line LIB-API item search-read: the records of `read_input_records` carry the options of their
+// reading (`ReadOptions`: the program, `-parse_deflines`, and with it the query's `-strand`), each
+// input made of them carries the options of the sides it takes, and `run::check_inputs` refuses a
+// search of other options before its other checks (`Error::Argv`, no input: no command line meets
+// it), naming the option and both values; a subject read under another `-strand` is taken (the
+// subject reader does not take the option), so is a query read under another `-strand` without
+// `-parse_deflines` (its records are the same), and records without the options are checked as
+// before.
+#[test]
+fn records_read_with_other_options_are_refused_by_name() {
+    use crate::blastinput::app::output_format::TABULAR;
+    const NUCLEOTIDE: &[u8] = b">n1 a nucleotide\nACGTTGCAACGGTTCCAAGTTTGACCGGTA\n";
+    let search = |program, argv: &[&str]| crate::api::validate(program, argv).unwrap();
+    let read = |search: &Search| read_input_records(search, NUCLEOTIDE, NUCLEOTIDE).unwrap();
+    let plus = search(Program::Blastn, &["-strand", "plus", "-parse_deflines"]);
+    let records = read(&plus);
+    let tag = Some(ReadOptions::of(Program::Blastn, &plus.any_subject()));
+    assert_eq!(records.read_options, tag);
+    assert_eq!(InputRecords::default().read_options, None);
+    // Each input keeps the options of the sides it takes, through `named` and the like.
+    let both = search(Program::Blastn, &["-parse_deflines"]);
+    let other = read(&both);
+    assert_ne!(other.read_options, tag);
+    let tags = |inputs: Inputs<'_>| (inputs.query_read.copied(), inputs.subject_read.copied());
+    let (pssm, msa) = (
+        std::path::Path::new("q.pssm"),
+        std::path::Path::new("q.aln"),
+    );
+    assert_eq!(tags(records.inputs().named("q", "s")), (tag, tag));
+    assert_eq!(tags(records.database("db")), (tag, None));
+    assert_eq!(
+        tags(records.against(&other)),
+        (tag, other.read_options),
+        "against"
+    );
+    assert_eq!(tags(records.pssm(pssm)), (None, tag));
+    assert_eq!(tags(records.msa(msa)), (None, tag));
+    assert_eq!(
+        tags(Inputs::new(&records.query, &records.subject)),
+        (None, None)
+    );
+    let refusal = |search: &Search, inputs: Inputs<'_>| {
+        call_refusal(search, inputs, TABULAR)
+            .err()
+            .map(|(text, _)| text)
+    };
+    let again = "; read the records with a search of the same program and options";
+    // The search's own options: taken.
+    assert_eq!(refusal(&plus, records.inputs()), None);
+    // The query's `-strand`.
+    assert_eq!(
+        refusal(&both, records.inputs()),
+        Some(format!(
+            "-strand: the query records were read with -strand plus, this search has -strand \
+             both{again}"
+        ))
+    );
+    // A subject read under another `-strand`: taken.
+    assert_eq!(refusal(&both, other.against(&records)), None);
+    // The program, of each side.
+    let tblastx = search(Program::Tblastx, &["-strand", "plus", "-parse_deflines"]);
+    assert_eq!(
+        refusal(&tblastx, records.inputs()),
+        Some(format!(
+            "the query records were read for blastn, not for tblastx{again}"
+        ))
+    );
+    let translated = read(&tblastx);
+    assert_eq!(
+        refusal(&tblastx, translated.against(&records)),
+        Some(format!(
+            "the subject records were read for blastn, not for tblastx{again}"
+        ))
+    );
+    // `-parse_deflines` both ways, before the refusal of records without their ids.
+    let unparsed = search(Program::Blastn, &["-strand", "plus"]);
+    let unparsed_records = read(&unparsed);
+    assert_eq!(
+        refusal(&plus, unparsed_records.inputs()),
+        Some(format!(
+            "-parse_deflines: the query records were read without it, this search has \
+             it{again}"
+        ))
+    );
+    assert_eq!(
+        refusal(&unparsed, records.inputs()),
+        Some(format!(
+            "-parse_deflines: the query records were read with it, this search does not have \
+             it{again}"
+        ))
+    );
+    assert_eq!(
+        refusal(&unparsed, unparsed_records.against(&records)),
+        Some(format!(
+            "-parse_deflines: the subject records were read with it, this search does not have \
+             it{again}"
+        ))
+    );
+    // Without `-parse_deflines` the reader keeps no strand: a query read under another is taken.
+    let minus = search(Program::Blastn, &["-strand", "minus"]);
+    assert_eq!(refusal(&minus, unparsed_records.inputs()), None);
+    // `Error::Argv`, which no run of the command line meets.
+    assert!(matches!(
+        crate::api::run::check_inputs(&tblastx, records.inputs(), &[TABULAR]),
+        Err((Error::Argv(_), false))
+    ));
+    // Records without the options: as before (taken; the search's precondition).
+    assert_eq!(
+        refusal(&tblastx, Inputs::new(&records.query, &records.subject)),
+        None
+    );
+    assert_eq!(
+        refusal(&both, Inputs::new(&records.query, &records.subject)),
+        None
+    );
 }

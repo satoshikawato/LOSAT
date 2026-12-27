@@ -2,11 +2,14 @@
 //! (`LOSAT_X_TBNREDOLPT`, `src/algorithm/tblastn/stage_d_pipeline.rs`, `x_redo_lpt`) on whole
 //! searches.
 //!
-//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. It acts where
-//! the redo runs on the search pool with two or more threads (any number: a limit of 16 came off
-//! once the reap index made the longest match the redo's floor) and two or more (query, subject)
-//! matches, on each chunk with two or more matches to redo; at one thread the redo stays on the
-//! calling thread.
+//! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. Its rule is
+//! `parallel_redo`'s in `stage_d_pipeline.rs`: the redo of a query batch runs on the search pool
+//! with two or more threads (any number: a limit of 16 came off once the reap index made the
+//! longest match the redo's floor) and two or more (query, subject) matches, except the
+//! Smith-Waterman redo of e-value mode, which reads the heaps; there it takes every chunk, also
+//! one with fewer than two matches to redo (#2083 folded that chunk rule: such a chunk took the
+//! `par_iter` that `=0` runs). At one thread, with one match or in the Smith-Waterman redo of
+//! e-value mode the redo stays on the calling thread, the rule's reference side.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3448-3451
 //! The order changes only which thread redoes which match, and when (the unit tests of
@@ -20,8 +23,8 @@
 //! - its proteins 2 and 21 against the genome cut into 416 pieces of 1 kb with
 //!   `-max_target_seqs 2`: 146 matches; once both heaps are full, early termination leaves
 //!   matches out before their chunk starts (at 2 threads 8 of the second chunk's 64 are redone,
-//!   by the new path with the others' slots empty, and none of the third chunk's 18, which takes
-//!   the reference side; at 4 threads none of the second chunk's 18).
+//!   by the new path with the others' slots empty, and none of the third chunk's 18, which the new
+//!   path takes with no task; at 4 threads none of the second chunk's 18).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -133,8 +136,9 @@ impl Drop for Inputs {
     }
 }
 
-/// At 2, 4 and 17 threads the redo takes the new path, at 1 thread the reference; every report
-/// is the one-thread report of `=0`, and `=0` records no side.
+/// At 2, 4 and 17 threads the redo of each query batch takes the new path (on the pool), at 1
+/// thread the reference side of `parallel_redo`'s rule (the calling thread); every report is the
+/// one-thread report of `=0`, and `=0` records no side.
 #[test]
 fn the_redo_largest_first_gives_the_same_report() {
     let proteins: Vec<usize> = (0..40).collect();
@@ -172,14 +176,16 @@ fn the_redo_largest_first_gives_the_same_report() {
 }
 
 /// With matches that early termination leaves out before their chunk starts, the new path runs
-/// with empty slots and the chunks left out take the reference side (both sides recorded at 2
-/// and 4 threads); every report is the one-thread report of `=0`.
+/// with empty slots, and a chunk with none left to redo runs it with no task (since #2083: such a
+/// chunk took the `par_iter` of `=0`), so at 2 and 4 threads only the new side is recorded and at
+/// 1 thread the reference side of `parallel_redo`'s rule; every report is the one-thread report
+/// of `=0`, and `=0` records no side.
 #[test]
 fn matches_left_out_before_their_chunk_give_the_same_report() {
     let inputs = Inputs::new("ended", &[1, 20], 1_000);
     let (reference, _) = inputs.tblastn(2, 1, &[OFF]);
     assert!(!reference.is_empty(), "no hits");
-    for (threads, side) in [(1, (false, true)), (2, (true, true)), (4, (true, true))] {
+    for (threads, side) in [(1, (false, true)), (2, (true, false)), (4, (true, false))] {
         let (off, off_side) = inputs.tblastn(2, threads, &[OFF]);
         assert_eq!(off_side, (false, false), "threads {threads}: =0's side");
         assert_eq!(off, reference, "threads {threads}: =0 against one thread");

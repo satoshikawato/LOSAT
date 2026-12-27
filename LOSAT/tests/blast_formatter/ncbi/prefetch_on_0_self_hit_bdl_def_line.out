@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: 6h_n.fa
+           2 sequences; 900 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 qn test nucleotide query                                      521     5e-152
+
+
+>Query_1 qn test nucleotide query
+Length=300
+
+ Score = 521 bits (282),  Expect = 5e-152
+ Identities = 35/300 (12%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGTTTCACAGGAAAAGGGAGCTACATTACATCCACTTCGAATGGTCGGGGAAGTTACTT  60
+                     |          |   |        |   |          |    | ||   
+Sbjct  101  TCCACCACGATTGGGCATTCGTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGA  160
+
+Query  61   CAATTCGAAATACCAAAACCCCCTAATTACGCTCATATGGTCCACCACGATTGGGCATTC  120
+                    ||   | |        |          |    ||   | |    |       
+Sbjct  161  ACCAAGCTAAATGCGACGAATGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAA  220
+
+Query  121  GTCGCCCATGGCGCTTGTATTCCTAATTGTTTTGCTATGAACCAAGCTAAATGCGACGAA  180
+             | |        |||        |       |    |          |        ||| 
+Sbjct  221  CTAGATACCCTGGCTACGGCAATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAG  280
+
+Query  181  TGGAACGATTATCATTTGCATCAGGCCCACCGGCATCCAACTAGATACCCTGGCTACGGC  240
+                  |||                                                   
+Sbjct  281  GCATGAGATCCGACGGGTAT----------------------------------------  340
+
+Query  241  AATTGGCAAAGTCAGAAGCGGTATTATTTCCCTGAGCGAGGCATGAGATCCGACGGGTAT  300
+                                                                        
+Sbjct  341  ------------------------------------------------------------  400
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 673920
+
+
+  Database: 6h_n.fa
+    Posted date:  Dec 7, 2026  11:27 PM
+  Number of letters in database: 900
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

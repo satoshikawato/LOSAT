@@ -35,7 +35,7 @@
 //! report line by line.
 
 use super::read::{Post, PostSink, NO_TYPE};
-use super::{type_info, EnumValue, Kind, Member};
+use super::{resolved, type_info, EnumValue, Kind, Member};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::is_space;
 use crate::report::serial::asn_input::{
@@ -291,19 +291,13 @@ fn skip_stack_tag_char<'t>(
 
 /// `FindEmpty`: the first variant whose type is a container (`eTypeFamilyContainer`, through the
 /// pointers of aliases), which an empty choice element holds empty: an anonymous SEQUENCE OF or
-/// SET OF (a named one is a class of its own, `CSeq_descr` and the like).
+/// SET OF (a named one is a class of its own, `CSeq_descr` and the like). The type after its
+/// aliases is the table's ([`resolved`]: `Facts::target`).
 // NCBI reference (598d8ae6): c++/src/serial/memberlist.cpp:406-430
 pub(super) fn find_empty(variants: &[Member]) -> Option<usize> {
     variants.iter().position(|variant| {
-        let mut ty = variant.ty;
-        loop {
-            let info = type_info(ty);
-            match info.kind {
-                Kind::Alias(target) => ty = target,
-                Kind::List { .. } => return info.name().is_empty(),
-                _ => return false,
-            }
-        }
+        let info = resolved(variant.ty);
+        matches!(info.kind, Kind::List { .. }) && info.name().is_empty()
     })
 }
 

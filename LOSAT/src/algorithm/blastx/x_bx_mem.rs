@@ -1,6 +1,6 @@
 //! BLASTX's memory at many threads: the diagonal tables of the pool's workers kept one per thread
 //! (`LOSAT_X_BXDIAGKEEP`), and at most K query batches or chunks searched at a time
-//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0` or `LOSAT_X_DEFAULT=0`);
+//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0`);
 //! the third part, the lookup tables' neighbour lists shared by all threads and their vectors
 //! kept between builds, was `LOSAT_X_BXLUTPOOL` (graduated 2026-10-27, no variable;
 //! `tblastx/lookup/x_lut_direct.rs`).
@@ -196,30 +196,26 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// No NCBI counterpart: whether `LOSAT_X_BXDIAGKEEP` is on.
-fn diag_keep_on() -> bool {
+/// No NCBI counterpart: whether the pool's workers keep one diagonal table per thread
+/// (`LOSAT_X_BXDIAGKEEP`, on unless `=0`; module comment), and so may run on a table another chunk
+/// or batch used. No rule of its own: the places that keep tables (the subject flow, `run` and
+/// `run_chunks` of `x_subject_flow.rs`, and the cap's chunk tasks, `chunk_subjects_on_pool`) run
+/// only where `x_subject_flow::offsets_stay_below_2_30` holds (`x_subject_flow::fits`,
+/// `keeps_tables`).
+pub(crate) fn diag_keep() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXDIAGKEEP"))
 }
 
-/// No NCBI counterpart: `diag_keep`'s rule, without recording a side.
+/// No NCBI counterpart: whether `LOSAT_X_BXUNITCAP`'s units may keep tables: the workers keep them
+/// (`diag_keep`) and no diagonal offset passes 2^30 (`x_subject_flow::offsets_stay_below_2_30`, the
+/// bound the subject flow requires; the cap's chunk tasks run on kept tables).
 fn keeps_tables(options: &ResolvedOptions, subjects: Subjects<'_>) -> bool {
-    diag_keep_on()
+    diag_keep()
         && super::x_subject_flow::offsets_stay_below_2_30(
             options.window_size,
             subjects.longest_length(),
         )
-}
-
-/// No NCBI counterpart: whether the pool's workers keep one diagonal table per thread
-/// (`LOSAT_X_BXDIAGKEEP`, module comment), and so may run on a table another chunk or batch used.
-pub(crate) fn diag_keep(options: &ResolvedOptions, subjects: Subjects<'_>) -> bool {
-    if !diag_keep_on() {
-        return false;
-    }
-    let own = keeps_tables(options, subjects);
-    crate::utils::xreach::x_reach!("LOSAT_X_BXDIAGKEEP", own);
-    own
 }
 
 /// No NCBI counterpart: the built-in K of `LOSAT_X_BXUNITCAP` (units searched at a time).
@@ -535,7 +531,7 @@ pub(crate) fn build_parts(
 }
 
 /// No NCBI counterpart (scheduling only, `LOSAT_X_BXBUILDPAR`): the parts of each chunk's lookup
-/// table in the flow across chunks (`LOSAT_X_BXCHUNKCROSS`, `x_subject_flow::run_chunks`): one per
+/// table in the flow across chunks (`LOSAT_X_BXCHUNKFLOW`, `x_subject_flow::run_chunks`): one per
 /// thread (the direct builder of word sizes 2 and 3 at most `X_MOST_PARTS` = 8, `x_lut_direct.rs`).
 /// Each chunk's table is built when the loop's thread reaches the chunk, its parts taken by that
 /// thread and by the flow's helpers that wait for the chunk's setup (`XBuildBoard`,
@@ -770,8 +766,7 @@ pub(super) fn chunk_subjects_on_pool(
     x_containment: bool,
 ) -> Result<Vec<(usize, SubjectComputation)>> {
     use rayon::prelude::*;
-    // The cap acts only where the workers keep their tables (`unit_cap`).
-    crate::utils::xreach::x_reach!("LOSAT_X_BXDIAGKEEP", true);
+    // The cap acts only where the workers keep their tables (`unit_cap`, `keeps_tables`).
     let last = batch.contexts.last().expect("BLASTX contexts");
     let length = last.offset + last.length;
     let n = subjects.len();

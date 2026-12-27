@@ -11,6 +11,7 @@ import HelpTip from './HelpTip.vue';
 import ParameterField from './ParameterField.vue';
 import ParameterPair from './ParameterPair.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = withDefaults(defineProps<{ model: FormModel; testId?: string }>(), { testId: 'parameter-form' });
 const prefix = computed(() => props.model.idPrefix ?? 'param');
@@ -26,7 +27,14 @@ const extraRefused = computed(() => props.model.refusal?.extra === true);
 const refusalId = computed(() => props.model.refusalId ?? REFUSAL_ID);
 const conffileName = computed(() => props.model.conffileName);
 const conffile = computed(() => props.model.conffile);
-const conffileInput = ref<HTMLInputElement | null>(null);
+/** The -conffile row's file field and its input, in the sections' v-for: lists, of the one row of the last section. */
+const conffilePick = ref<HTMLElement[]>([]);
+const conffileInput = ref<HTMLInputElement[]>([]);
+/** The file's Remove goes as it is pressed: the focus on it goes to Choose file…, and not to the page's body (WA2-AX-04). */
+useKeepFocus(
+  (focus) => conffilePick.value.find((pick) => pick.contains(focus)),
+  (pick) => pick.querySelector<HTMLElement>('button')?.focus(),
+);
 
 function onConffile(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -126,8 +134,8 @@ function onConffile(event: Event): void {
           <span class="flag">-conffile</span> <span :data-testid="`${prefix}-conffile-argv`">{{ conffileName }}</span>
         </span>
         <div class="param-control">
-          <span class="file-pick">
-            <button type="button" :aria-describedby="`${prefix}-conffile-label`" :data-testid="`${prefix}-conffile-choose`" @click="conffileInput?.click()">
+          <span ref="conffilePick" class="file-pick">
+            <button type="button" :aria-describedby="`${prefix}-conffile-label`" :data-testid="`${prefix}-conffile-choose`" @click="conffileInput[0]?.click()">
               {{ conffile ? 'Change file…' : 'Choose file…' }}
             </button>
             <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->

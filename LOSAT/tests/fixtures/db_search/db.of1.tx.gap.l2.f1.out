@@ -1,0 +1,67 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/of1/txgapq2.fa).
+           1 sequences; 125 total letters
+
+
+
+Query= gap1 one record with a gap line
+
+Length=125
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+gap1 one record with a gap line                                       102     3e-28  1
+
+
+
+For reading frame +1 of query sequence:
+
+gap1  1    AKDNYITYTSARNLLAQCESXXLRVK*V*CIRLYLLCPPHR  123
+
+For reading frame +2 of query sequence:
+
+gap1  2    LKTIT*HTRQHETCWPSVNRXX*GLSKCDAYAFTCCVHPIG  124
+
+For reading frame +3 of query sequence:
+
+gap1  3    *RQLHNIHVSTKLVGPV*IXXLKG*VSVMHTPLLAVSTPSD  125
+
+For reading frame -1 of query sequence:
+
+gap1  125  VRWGGHSK*RRMHHTYLTLKXXDSHWANKFRADVYVM*LSL  3
+
+For reading frame -2 of query sequence:
+
+gap1  124  SDGVDTASKGVCITLT*PLXXXIHTGPTSFVLTCMLCNCL*  2
+
+For reading frame -3 of query sequence:
+
+gap1  123  PMGWTQQVKAYASHLLNP*XXRFTLGQQVSC*RVCYVIVFS  1
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 1024
+
+
+  Database: User specified sequence set (Input: tests/db_search/of1/txgapq2.fa).
+    Posted date:  Unknown
+  Number of letters in database: 125
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -311,12 +311,11 @@ where
                     let subject = subjects.read(s_idx)?;
                     let subject_raw = subject.residues();
                     let ctx = &contexts[entry.q_idx];
-                    let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
                     let query_nomask = query_nomask_sequence(ctx);
                     let query_workspace =
                         workspaces[entry.q_idx - batch.start].get_or_insert_with(|| {
                             build_query_workspace(
-                                query_raw,
+                                &ctx.aa_seq,
                                 ctx.aa_len as i32,
                                 search_spaces[entry.q_idx].length_adjustment as i32,
                                 search_spaces[entry.q_idx].effective_space,
@@ -997,14 +996,14 @@ mod par {
     /// the window before it; a redo at the replay's (`sw_c0_replay`), with the heaps as the replay
     /// left them and `before` 0.
     #[allow(clippy::too_many_arguments)]
-    fn run_match(
-        inputs: &SwC0WorkerInputs<'_>,
+    fn run_match<'a>(
+        inputs: &SwC0WorkerInputs<'a>,
         unadjusted: &AdjustedProteinMatrix,
         lists: &[Option<BlastpHitList>],
         heaps: &[BlastCompoHeap],
         entry: SwC0Entry,
         before: usize,
-        workspaces: &[OnceLock<BlastpKappaQueryWorkspace>],
+        workspaces: &[OnceLock<BlastpKappaQueryWorkspace<'a>>],
         scratch: &mut SwC0Scratch,
     ) -> SwC0Computed {
         let SwC0Kind::Kept { position } = entry.kind else {
@@ -1032,9 +1031,8 @@ mod par {
         let subject_raw = subject.residues();
         let ctx = &inputs.contexts[q_idx];
         let query_workspace = workspaces[q_idx].get_or_init(|| {
-            let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
             build_query_workspace(
-                query_raw,
+                &ctx.aa_seq,
                 ctx.aa_len as i32,
                 inputs.search_spaces[q_idx].length_adjustment as i32,
                 inputs.search_spaces[q_idx].effective_space,

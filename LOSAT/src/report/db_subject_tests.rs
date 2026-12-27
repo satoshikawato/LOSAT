@@ -5652,7 +5652,7 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.failed_prefetch([(1, &s1), (2, &s2), (0, &s0)]);
     assert_eq!(walk.load(&s2), HitLoad::Loaded);
-    assert_eq!(walk.load(&s1), shown(None, ShownBy::Order));
+    assert_eq!(walk.load(&s1), shown(Some(0), ShownBy::Order));
     assert_eq!(walk.load(&s0), shown(Some(1), ShownBy::Order));
 
     // A single-subject failed prefetch is still uncertain (`end == start + 1`): a definite load
@@ -13119,9 +13119,11 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
             "-sorthits {hits}"
         );
-        // The hit of the two records reads them in turn, the first one's first.
-        let at = reads.iter().position(|&s| s == 0).unwrap();
-        assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
+        // The hit of the two records reads them in turn, in the order of its sorted Seq-aligns:
+        // -sorthits 3 puts subject 1's first and takes the identity of the best score, subject 0's
+        // 50 %, for the hit's.
+        let sorted = if hits == 3 { [2, 1, 0] } else { [0, 1, 2] };
+        assert_eq!(reads, sorted, "-sorthits {hits}");
         if hits == 3 {
             assert_eq!(model(&as_copy), [1, 2, 0]);
         }

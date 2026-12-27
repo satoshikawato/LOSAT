@@ -7692,7 +7692,9 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
 // Line RG-KB item 12i-d2 and line WQA item D63 (rows bp_pn_m, pn_r3): the description line of a hit
 // that shows a Bioseq by another id than the one that loaded it has the display id of that id's
 // line and the title that the second lookup gives, while every other reader keeps the subject's own
-// id.
+// id. The loader makes the Bioseq of `pir|AB12|` of the line of `lcl|AB12`, the id's local form
+// (`DeflineSet::bioseq_defline`): NCBI BLAST+ 2.17.0 writes `pir|AB12| other loc` and `AB12 other
+// loc` (row kb12id2_al3_0).
 #[test]
 fn a_record_describes_a_hit_by_the_hits_own_id() {
     let id = |text: &str| {
@@ -7718,12 +7720,13 @@ fn a_record_describes_a_hit_by_the_hits_own_id() {
     let (pir, local) = (id("pir|AB12|"), id("lcl|AB12"));
     let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
     let text = |record: &ParsedSubject| record.description(true).1.text;
-    assert_eq!(text(&subject), b"other acc");
+    assert_eq!(subject.bioseq_line(), 0);
+    assert_eq!(text(&subject), b"other loc");
     // Its own id with its own title is its own record.
     let own = subject.describing(&pir, DescribedTitle::Own).unwrap();
     assert_eq!(own, subject);
-    let by_local = subject.describing(&local, DescribedTitle::Line(0)).unwrap();
-    assert_eq!(text(&by_local), b"other loc");
+    let by_local = subject.describing(&local, DescribedTitle::Line(1)).unwrap();
+    assert_eq!(text(&by_local), b"other acc");
     assert_eq!(by_local.described_id(), &local);
     assert_ne!(
         by_local.description_ids().unwrap().0,
@@ -7739,7 +7742,7 @@ fn a_record_describes_a_hit_by_the_hits_own_id() {
     );
     // The title of the Bioseq that the id found, and of another Bioseq.
     let held = subject.describing(&local, DescribedTitle::Own).unwrap();
-    assert_eq!(text(&held), b"other acc");
+    assert_eq!(text(&held), b"other loc");
     let other = ParsedSubject::new(DeflineSet {
         deflines: vec![line(b"a held one", vec![id("gb|AAA00001.1|")])],
         utf8: false,

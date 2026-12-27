@@ -117,7 +117,10 @@ WHNEVDWCYHSVQM"
           numseg 1,
           ids {
             local str "Query_1",
-            genbank { accession "AAA00005", version 1 }
+            genbank {
+              accession "AAA00005",
+              version 1
+            }
           },
           starts {
             0,
@@ -170,7 +173,11 @@ WHNEVDWCYHSVQM"
           numseg 1,
           ids {
             local str "Query_1",
-            genbank { name "NAMEA", accession "AAA00005", version 1 }
+            genbank {
+              name "NAMEA",
+              accession "AAA00005",
+              version 1
+            }
           },
           starts {
             0,
@@ -223,7 +230,11 @@ WHNEVDWCYHSVQM"
           numseg 1,
           ids {
             local str "Query_1",
-            genbank { name "NAMEA", accession "AAA00005", version 1 }
+            genbank {
+              name "NAMEA",
+              accession "AAA00005",
+              version 1
+            }
           },
           starts {
             0,

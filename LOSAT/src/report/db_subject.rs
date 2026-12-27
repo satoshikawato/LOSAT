@@ -21,8 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
-    TabularId,
+    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id,
+    BioseqLines, Sic, TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -656,6 +656,10 @@ pub struct BlobKeys {
     /// Line index for each entry in `handles`; empty when every line `0..handles.len()` holds
     /// exactly one handle (the common case, where handle `i` belongs to line `i`).
     handle_lines: Box<[u32]>,
+    /// The entries of `handles` (by their index, ascending) by which a load makes the Bioseq of
+    /// another line than the one that holds the handle, with that line ([`NO_LINE`]: the load
+    /// makes none), [`BlobKeys::line_of`]; empty for nearly every sequence.
+    other_lines: Box<[(u32, u32)]>,
     /// The ends of each line's keys (two per line: of its scope keys, then of its kind keys, as
     /// offsets into this slice), then each line's `defline_set::scope_keys` followed by its
     /// `id_scope::kind_keys`: one box for both kinds of keys of every line (a walk builds one
@@ -673,6 +677,8 @@ impl BlobKeys {
         let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
+        let bioseq_lines = BioseqLines::new(deflines);
+        let mut other_lines = Vec::new();
         // One scope key and at most two kind keys for standard ids (`kind_keys`: an accession's
         // kind and one name key; an ASN.1 id with a custom release can add one more), after the
         // two ends of each line.
@@ -681,7 +687,14 @@ impl BlobKeys {
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
             for id in &defline.ids {
-                handles.extend(handle_key(id));
+                if let Some(handle) = handle_key(id) {
+                    let line = bioseq_lines.of(&loader_seq_id(id));
+                    if line != Some(line_idx) {
+                        let line = line.map_or(NO_LINE, line_number);
+                        other_lines.push((handles.len() as u32, line));
+                    }
+                    handles.push(handle);
+                }
                 crate::seqid::defline_set::scope_keys(id, &mut keys);
             }
             keys[2 * line_idx] = keys.len() as u64;
@@ -708,6 +721,7 @@ impl BlobKeys {
             target,
             handles: handles.into_boxed_slice(),
             handle_lines: handle_lines.into_boxed_slice(),
+            other_lines: other_lines.into_boxed_slice(),
             keys: keys.into_boxed_slice(),
             lines,
         }
@@ -734,10 +748,26 @@ impl BlobKeys {
         &self.handles
     }
 
-    /// The first line of this sequence that holds an id of the handle `handle`: the line of the
-    /// Bioseq that a load by that handle makes (`GetBioseq` with that target).
+    /// Whether a line of this sequence holds an id of the handle `handle`.
+    fn holds(&self, handle: HandleKey) -> bool {
+        self.handles.contains(&handle)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+    /// The line of the Bioseq that a load by the handle `handle` makes: the first that holds the
+    /// Seq-id of that handle (`GetBioseq` with it as its target, `DeflineSet::bioseq_defline`),
+    /// which can come before the line of the id that has the handle (`gb|X.1|NAME` is found on a
+    /// line `gb||NAME`). `None` where no line of this sequence has the handle, or the load makes
+    /// no Bioseq.
     fn line_of(&self, handle: HandleKey) -> Option<usize> {
         let pos = self.handles.iter().position(|&h| h == handle)?;
+        let other = self
+            .other_lines
+            .binary_search_by_key(&(pos as u32), |&(at, _)| at);
+        if let Ok(other) = other {
+            let (_, line) = self.other_lines[other];
+            return (line != NO_LINE).then_some(line as usize);
+        }
         Some(if self.handle_lines.is_empty() {
             pos
         } else {
@@ -2674,7 +2704,7 @@ impl ScopeRecord {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
     /// Where `m_Ids` before this note holds the Seq-align id of `subject` for another sequence
     /// than its lookup's blob `blob` (step 3 of [`ScopeWalk::load`], which the lookup follows):
-    /// `Ok(Some)` that sequence's blob by its first line that holds the id, where `m_Ids` surely
+    /// `Ok(Some)` that sequence's blob by the line of a load by the id, where `m_Ids` surely
     /// holds it and LOSAT holds that sequence's keys (a holder that a batch before loaded, which
     /// the reports of the later batches write too: line DBID hr2c2, rows `db.hr2.mb.slH.*`);
     /// `Err` the handle with that sequence where LOSAT does not know whether the load gives it;
@@ -2711,9 +2741,7 @@ impl ScopeRecord {
             return Err((handle, sequence));
         }
         if subject.own(sequence) {
-            let line = subject
-                .line_of_handle(handle)
-                .unwrap_or(subject.target as usize);
+            let line = subject.bioseq_line();
             return Ok(Some(LoadedBlobRef::Own { sequence, line }));
         }
         let keys = self.loader_blobs.get(&sequence.ordinal());
@@ -3338,8 +3366,8 @@ impl ScopeWalk {
     }
 
     /// The place that `m_Ids`' registrant `registrant` gives for `handle`: its blob by that
-    /// handle, whose Bioseq's line is the first of its lines that holds the handle
-    /// (`CSeqDBVol::GetBioseq`'s target; [`NO_LINE`] where LOSAT does not hold its keys).
+    /// handle, whose Bioseq's line is that of the load by it ([`BlobKeys::line_of`],
+    /// `CSeqDBVol::GetBioseq`'s target; [`NO_LINE`] where LOSAT does not hold its keys).
     fn place(&self, registrant: Registrant, handle: HandleKey) -> Resolved {
         match registrant.sure {
             true => Resolved::Blob(
@@ -3351,7 +3379,8 @@ impl ScopeWalk {
         }
     }
 
-    /// The first line of `sequence` that holds `handle`, where LOSAT holds its keys.
+    /// The line of the Bioseq that a load of `sequence` by `handle` makes ([`BlobKeys::line_of`]),
+    /// where LOSAT holds its keys.
     fn registered_line(&self, sequence: DbSequence, handle: HandleKey) -> u32 {
         self.blob_of(sequence)
             .and_then(|keys| keys.line_of(handle))
@@ -3556,9 +3585,9 @@ impl ScopeWalk {
     /// before may have registered ([`ScopeHolders::loader`]), else the lookup
     /// ([`ScopeResolution`]): its blob, which registers its lines, a failure (`Throws`), or
     /// nothing (no blob: the lookup gives none). A blob of the subject's own record
-    /// ([`ParsedSubject::own`]) enters the scope by the subject's line of the handle; another
-    /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
-    /// ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
+    /// ([`ParsedSubject::own`]) enters the scope by the line of the Seq-align id
+    /// ([`ParsedSubject::bioseq_line`]); another sequence's, also the holder that the lookup
+    /// gives, by the line of a load by the handle ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
     /// gives (`kept` false, [`ScopeWalk::report_load`]), the lookup serves nothing: no blob, no
     /// handle added.
     fn loader(
@@ -3598,13 +3627,11 @@ impl ScopeWalk {
                 }
                 if subject.own(registrant.sequence) {
                     // The subject's own blob, loaded before in the run: its Bioseq enters this
-                    // scope by the line of the handle, where a later load finds it (review 4 of
+                    // scope by the line of the Seq-align id, where a later load finds it (review 4 of
                     // line DBID pfoff-4, `pq.zr1.V.U1.b1.0`: a description's load, then a failing
                     // lookup's alignment that this Bioseq holds weakly); it registers its lines
                     // only where its blob id is new (`load_subject_blob`).
-                    let line = subject
-                        .line_of_handle(handle)
-                        .unwrap_or(subject.target as usize);
+                    let line = subject.bioseq_line();
                     self.load_subject_blob(subject, registrant.sequence, line, Some(handle));
                     if subject.lookup_gives_other_than(registrant.sequence) {
                         let keys = subject.blob_keys_as(registrant.sequence);
@@ -3679,7 +3706,7 @@ impl ScopeWalk {
 
     /// Where step 3 gave another sequence than `subject`'s own record, `holder`, for the handle
     /// `handle`: its new blob (by that handle) registers its lines again and puts its Bioseq into
-    /// the scope by its line of the handle ([`ScopeWalk::holder_blob`]), where LOSAT holds its
+    /// the scope by the line of that load ([`ScopeWalk::holder_blob`]), where LOSAT holds its
     /// keys (the lookup's, the walk's or the record's). The blob's keys and that line, where it
     /// loaded it.
     fn held_blob(
@@ -4340,7 +4367,7 @@ impl ScopeWalk {
     /// The blob that a load of `subject` by the loader would give without the scope's index
     /// ([`ScopeWalk::loader`] without its records): none where the scope's cache resolved its
     /// Seq-align id, the blob of the sequence that the loader registered for its handle last (by
-    /// the first line that holds it), else its lookup's.
+    /// the line of a load by it), else its lookup's.
     fn first_blob(&self, subject: &ParsedSubject) -> Option<LoadedBlobRef> {
         if let Some(handle) = subject.id_handle() {
             if self.cached(handle).is_some() {
@@ -4352,10 +4379,9 @@ impl ScopeWalk {
                         // Its Bioseq's build throws again: no blob (`load_throws_by_id`).
                         return None;
                     }
-                    let line = subject.line_of_handle(handle)?;
                     return Some(LoadedBlobRef::Own {
                         sequence: registrant.sequence,
-                        line,
+                        line: subject.bioseq_line(),
                     });
                 }
                 let (blob, line) = self.holder_blob(subject, registrant.sequence, handle)?;
@@ -4401,7 +4427,7 @@ impl ScopeWalk {
     /// handle `handle` of `subject`'s Seq-align id, puts its Bioseq into the scope: for the holder
     /// that `subject`'s lookup gives, the lookup's line (the Bioseq that NCBI's loader builds for
     /// the id, `BlobKeys::target`: the same blob whether `m_Ids` or the lookup gives it, review
-    /// hr2br of line DBID hr-2a, H1), else the first line that holds the handle.
+    /// hr2br of line DBID hr-2a, H1), else that of the load by the handle ([`BlobKeys::line_of`]).
     fn holder_blob(
         &self,
         subject: &ParsedSubject,
@@ -4557,9 +4583,7 @@ impl ScopeWalk {
                     };
                 }
                 let blob_load = if subject.own(registrant.sequence) {
-                    let line = subject
-                        .line_of_handle(handle)
-                        .unwrap_or(subject.target as usize);
+                    let line = subject.bioseq_line();
                     Some(self.plan_alone_blob(registrant.sequence, line, Some(handle), None))
                 } else {
                     self.holder_blob(subject, registrant.sequence, handle)
@@ -4735,7 +4759,7 @@ impl ScopeWalk {
                                 continue;
                             }
                             // The line of that blob's Bioseq does not move the answer: the same
-                            // holder by its first line that holds the handle.
+                            // holder by the line of the load ([`BlobKeys::line_of`]).
                             let later = Self::answer(
                                 subject,
                                 Some(Resolved::Blob(seq, ShownBy::Holder, NO_LINE)),
@@ -5506,7 +5530,7 @@ impl ParsedSubject {
     /// its lookup gives ([`ParsedSubject::lookup_gives_holder`]), whose blob registers and shows
     /// its own lines (`ScopeWalk::holder_keys`; review hr2br of line DBID hr-2a, H1). The
     /// subject's own record is `HitLoad::Loaded` (or refused by the lookup's answer); another
-    /// sequence's is a holder, by its first line that holds the Seq-align id's handle. Two paths
+    /// sequence's is a holder, by the line of a load by the Seq-align id's handle. Two paths
     /// keep `mine` on purpose (review 2 of line DBID hr-2a phase B, L2): the scope's match by a
     /// failed prefetch's load alone (`ScopeWalk::resolve`), which takes the scope's answer only
     /// where the loader's is the same answer, line included, so the lookup's holder is checked
@@ -5603,12 +5627,9 @@ impl ParsedSubject {
             .filter_map(handle_key)
     }
 
-    /// First definition line of this subject that holds `handle`, without allocation.
-    fn line_of_handle(&self, handle: HandleKey) -> Option<usize> {
-        self.set
-            .deflines
-            .iter()
-            .position(|defline| defline.ids.iter().any(|id| handle_key(id) == Some(handle)))
+    /// Whether a definition line of this subject holds `handle`, without allocation.
+    fn holds_handle(&self, handle: HandleKey) -> bool {
+        self.line_handles().any(|held| held == handle)
     }
 
     /// The exact handle key of this subject's Seq-align id, without allocating `IdKeys`.
@@ -5646,8 +5667,8 @@ impl ParsedSubject {
         let sequence = blob.sequence();
         match self.id_handle() {
             Some(handle) => match blob {
-                LoadedBlobRef::Own { .. } => other.line_of_handle(handle).map(|_| sequence),
-                LoadedBlobRef::External { blob, .. } => blob.line_of(handle).map(|_| sequence),
+                LoadedBlobRef::Own { .. } => other.holds_handle(handle).then_some(sequence),
+                LoadedBlobRef::External { blob, .. } => blob.holds(handle).then_some(sequence),
             },
             None => Some(sequence),
         }

@@ -1424,24 +1424,30 @@ fn sh1_id(text: &str) -> ParsedSeqId {
 /// prefetch `gb|AAA00005.1|NAMEA` loads `e`'s sequence by its line `L1` and `gb|AAA00005.1|` by
 /// `L2`, whose display id is the first again: NCBI BLAST+ 2.17.0 writes `line L1` for the hit
 /// `gb|AAA00005.1|` (row `sh1_ids_namel_sh1`), and `line L2` where no load came before that hit's
-/// (`sh1_ids_namel_nphs3`).
+/// (`sh1_ids_namel_nphs3`). The other id loads the sequence out of the loader's ids, which the
+/// first load registered: its Bioseq is that of the first line that its id matches (`gb||NAMEA`, `L1`),
+/// not of the line that holds the id (`ParsedSubject::bioseq_line`). So it is for the hit
+/// `gb|AAA00005|`, whose display id is the same (rows `sh1_ids_mix_*`).
 #[test]
 fn a_hits_title_is_that_of_the_second_lookup() {
     let (named, bare) = (sh1_id("gb|AAA00005.1|NAMEA"), sh1_id("gb|AAA00005.1|"));
+    let unversioned = sh1_id("gb|AAA00005|");
     with_sh1_ids("e", |inputs, scope| {
-        let mut subjects = Subjects::default();
-        subjects.prefetch(inputs, scope, &[&named, &bare]).unwrap();
-        let loaded = subjects.index_of(inputs, scope, &named).unwrap();
-        let index = subjects.index_of(inputs, scope, &bare).unwrap();
-        assert_ne!(index, loaded);
-        assert!(subjects.describes_apart(index, &bare));
-        let title = subjects.hit_title(inputs, scope, index, &bare).unwrap();
-        let expected = HitTitle {
-            of: TitleOf::Line(0),
-            held: Some(loaded),
-            loaded: None,
-        };
-        assert_eq!(title, expected);
+        for bare in [&bare, &unversioned] {
+            let mut subjects = Subjects::default();
+            subjects.prefetch(inputs, scope, &[&named, bare]).unwrap();
+            let loaded = subjects.index_of(inputs, scope, &named).unwrap();
+            let index = subjects.index_of(inputs, scope, bare).unwrap();
+            assert_ne!(index, loaded);
+            assert!(subjects.describes_apart(index, bare));
+            let title = subjects.hit_title(inputs, scope, index, bare).unwrap();
+            let expected = HitTitle {
+                of: TitleOf::Line(0),
+                held: Some(loaded),
+                loaded: None,
+            };
+            assert_eq!(title, expected, "{bare:?}");
+        }
     });
     with_sh1_ids("e", |inputs, scope| {
         let mut subjects = Subjects::default();

@@ -174,3 +174,8 @@ sh1_ids_namem_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_namem.asn -outfmt 0
 sh1_ids_pair_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 0
 sh1_ids_pair_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 5
 sh1_ids_pair_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 15
+# Rows sh1_ids_mix_* (#2271, I-2271r6fix5 of ad-WQA-116, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); inputs by web-qa-20261119/wqa116/I-2271r6fix4/mk.py: in/sh1_ids_namel.asn (database e) with the ids of its three Seq-aligns of one sequence changed, a letter each: n gb|AAA00005.1|NAMEA, a gb|AAA00005.1|, u gb|AAA00005|. A load of the sequence registers the ids of both its lines, and a later load by gb|AAA00005.1|NAMEA makes the Bioseq of the first line that this id matches (gb||NAMEA, line L1), not of the line that holds it (L2).
+sh1_ids_mix_nau	-archive in/sh1_ids_mix_nau.asn -outfmt 0
+sh1_ids_mix_nua	-archive in/sh1_ids_mix_nua.asn -outfmt 0
+sh1_ids_mix_nun_sh1	-archive in/sh1_ids_mix_nun.asn -outfmt 0 -sorthits 1
+sh1_ids_mix_una	-archive in/sh1_ids_mix_una.asn -outfmt 0

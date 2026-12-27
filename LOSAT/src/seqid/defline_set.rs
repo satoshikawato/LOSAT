@@ -177,14 +177,8 @@ impl DeflineSet {
     /// Seq-align id): the first that holds it (`s_SeqDB_SeqIdIn`, or a local id of its content
     /// label). Its ids and title are the Bioseq's (tabular `sseqid`, `sacc`, ...). `None` when
     /// no definition line holds it (NCBI throws).
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2898-2916
-    // `TruncateSpaces_Unsafe` (`eTrunc_Both`) is `ncbi_str::truncate_spaces`; `SetStrOrId` gives
-    // an integer tag for a label that reads as one, which `compare` treats as the same tag.
     pub fn bioseq_defline(&self, target: &ParsedSeqId) -> Option<usize> {
-        let mut label = Vec::new();
-        content(target, true, &mut label);
-        let acc = crate::ncbi_str::truncate_spaces(&label);
-        let local = ParsedSeqId::Local(ObjectId::Str(acc.to_vec()));
+        let local = local_form(target);
         self.deflines
             .iter()
             .position(|defline| seqid_in(&defline.ids, target) || seqid_in(&defline.ids, &local))
@@ -468,6 +462,73 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window == needle)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1343
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2898-2916
+// `TruncateSpaces_Unsafe` (`eTrunc_Both`) is `ncbi_str::truncate_spaces`; `SetStrOrId` gives
+// an integer tag for a label that reads as one, which `compare` treats as the same tag.
+/// The local id of the content label of `target`, by which `GetBioseq` takes a definition line
+/// for the target's as well (`DeflineSet::bioseq_defline`).
+fn local_form(target: &ParsedSeqId) -> ParsedSeqId {
+    let mut label = Vec::new();
+    content(target, true, &mut label);
+    let acc = crate::ncbi_str::truncate_spaces(&label);
+    ParsedSeqId::Local(ObjectId::Str(acc.to_vec()))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+/// [`DeflineSet::bioseq_defline`] of the definition lines `deflines` for many targets (every id
+/// of a sequence that the data loader registers): the same line as its scan gives, found by the
+/// ids' keys ([`MatchIndex`]), so a sequence of many lines is not scanned for each of its ids.
+pub(crate) struct BioseqLines<'a> {
+    deflines: &'a [BlastDefline],
+    /// The lines under the keys of their ids; none for a single line.
+    index: Option<MatchIndex>,
+    /// Whether a line holds a local id, the only ids that a [`local_form`] matches.
+    local: bool,
+}
+
+impl<'a> BioseqLines<'a> {
+    pub(crate) fn new(deflines: &'a [BlastDefline]) -> Self {
+        let index = (deflines.len() > 1).then(|| {
+            let mut index = MatchIndex::with_capacity(deflines.len());
+            for (line, defline) in deflines.iter().enumerate() {
+                for id in &defline.ids {
+                    index.add(id, line);
+                }
+            }
+            index
+        });
+        let local = deflines
+            .iter()
+            .flat_map(|defline| &defline.ids)
+            .any(|id| matches!(id, ParsedSeqId::Local(_)));
+        BioseqLines {
+            deflines,
+            index,
+            local,
+        }
+    }
+
+    /// The first line that holds `id` itself (`s_SeqDB_SeqIdIn`).
+    fn holding(&self, id: &ParsedSeqId) -> Option<usize> {
+        let holds = |line: usize| seqid_in(&self.deflines[line].ids, id);
+        match &self.index {
+            Some(index) => index.first(id, holds),
+            None => (0..self.deflines.len()).find(|&line| holds(line)),
+        }
+    }
+
+    /// [`DeflineSet::bioseq_defline`] of `target`.
+    pub(crate) fn of(&self, target: &ParsedSeqId) -> Option<usize> {
+        let own = self.holding(target);
+        if own == Some(0) || !self.local {
+            return own;
+        }
+        let local = self.holding(&local_form(target));
+        [own, local].into_iter().flatten().min()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1031-1052

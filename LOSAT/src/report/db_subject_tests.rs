@@ -314,6 +314,41 @@ fn sequence(ids: Vec<ParsedSeqId>, ordinal: u32) -> ParsedSubject {
         .in_database(DbSequence::of_unrestricted(ordinal))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359
+// Line WQA item D63-sh1 (row `sh1_ids_mix_nau`): a load by a registered handle makes the Bioseq of
+// the first line that its Seq-id matches: a line of the name alone before the id's own line, a
+// line with the accession without a version; none where the first comparable id of the only line
+// that has it is another (NCBI's loader throws).
+#[test]
+fn a_load_by_a_registered_handle_takes_the_first_line_that_its_id_matches() {
+    let named = |accession: Option<&str>, version, name: &str| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: accession.map(|accession| accession.as_bytes().to_vec()),
+            name: Some(name.as_bytes().to_vec()),
+            version,
+            ..Default::default()
+        })
+    };
+    let subject = lines(vec![
+        vec![named(None, None, "NAMEA")],
+        vec![named(Some("AAA00005"), Some(1), "NAMEA")],
+        vec![gb_unversioned("AAA00006")],
+        vec![gb("AAA00006", 2)],
+        vec![gb("AAA00007", 1), gb("AAA00007", 2)],
+        vec![gb("AAA00005", 1)],
+    ]);
+    let keys = subject.blob_keys_as(DbSequence::of_unrestricted(0));
+    let line = |id: &ParsedSeqId| keys.line_of(handle_key(id).unwrap());
+    assert_eq!(line(&named(None, None, "NAMEA")), Some(0));
+    assert_eq!(line(&named(Some("AAA00005"), Some(1), "NAMEA")), Some(0));
+    assert_eq!(line(&gb("AAA00005", 1)), Some(1));
+    assert_eq!(line(&gb("AAA00006", 2)), Some(2));
+    assert_eq!(line(&gb("AAA00007", 1)), Some(4));
+    assert_eq!(line(&gb("AAA00007", 2)), None);
+    assert!(keys.holds(handle_key(&gb("AAA00007", 2)).unwrap()));
+    assert_eq!(line(&gb("AAA00005", 2)), None);
+}
+
 /// The loads before reports of the query batch `batch`: a run's record of the loads `loads` of
 /// the query batch `noted` ([`ScopeRecord::note`]), after calls of which no record holds anything
 /// where `unrecorded`.

@@ -4,8 +4,8 @@
 //! the operations of `setup.tsv`) and gives NCBI's standard output, standard error (in LOSAT's
 //! words, `losat::wording`; the run's directory replaced by `<RUN>`), exit status
 //! (`ncbi/<row>.{out,err,rc}`) and, for each file the run made or changed, its size and FNV-1a
-//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25; README.md of the
-//! directory). NCBI is not run here.
+//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25) or as README.md
+//! of the directory says. NCBI is not run here.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1-1560
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped

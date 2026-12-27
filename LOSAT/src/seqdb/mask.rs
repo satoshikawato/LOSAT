@@ -362,6 +362,31 @@ impl ColumnAlgorithms {
     }
 }
 
+/// The filtering algorithm that a search's database mask names (`-db_soft_mask`,
+/// `-db_hard_mask`; `blastinput::db_mask::FilteringAlgorithm::choice`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskChoice<'a> {
+    /// By its database-wide id.
+    Id(i32),
+    /// By its name, which the database looks up (`MaskAlgorithms::id_of`).
+    Name(&'a [u8]),
+}
+
+impl MaskChoice<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:195-231
+    /// The database-wide id of the algorithm (`GetFilteringAlgorithm`), a name's from the
+    /// database's table `table`: `None`, a search without masks, for a name that the table does
+    /// not have (or without a table) and for the id -1. The one lookup of the search
+    /// (`DbMaskOption::resolve_id`) and of the count of its files (`SeqDb::on_demand_files`).
+    pub(crate) fn id_in(self, table: Option<&MaskAlgorithms>) -> Option<i32> {
+        let id = match self {
+            MaskChoice::Id(id) => Some(id),
+            MaskChoice::Name(name) => table.and_then(|table| table.id_of(name).ok()),
+        };
+        id.filter(|&id| id != -1)
+    }
+}
+
 impl MaskAlgorithms {
     /// The table of the mask columns of `volumes` (`x_BuildMaskAlgorithmList`,
     /// `ColumnAlgorithms::build`).
@@ -852,12 +877,17 @@ impl SeqDb {
     /// sequence's place in the database ([`MaskedSequence`]). No NCBI
     /// counterpart: a check of the masks before the search for LOSAT's refusals
     /// (`blastinput::db_mask`, series NP, M4a-2b), with either mask option. The masks are read
-    /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks or length
-    /// cannot be read ends the walk without a finding (the search meets that read error first,
-    /// as `searches_a_blob_of`).
+    /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks do not read
+    /// there is read alone (a damaged entry fails the rest of its block). One whose masks or
+    /// length cannot be read ends the walk without a finding, and `unread` gets its ordinal id: a
+    /// search that reads it ends with that error. Passed over are a sequence that the search does
+    /// not scan (`scanned`, by OID: a MegaBLAST index's volume, whose masks are read for its hits
+    /// alone) and one of a length of 0 or less, which the search skips.
     pub fn first_searched_masks<T>(
         &self,
         algo_id: i32,
+        scanned: &dyn Fn(u32) -> bool,
+        unread: &mut Option<u32>,
         mut test: impl FnMut(
             &[(u32, u32)],
             Option<(usize, usize)>,
@@ -868,6 +898,7 @@ impl SeqDb {
         const WALK_BLOCK: u32 = 4096;
         let protein = self.seqtype() == super::SeqType::Protein;
         let mut block = MaskBlock::default();
+        let mut alone = MaskBlock::default();
         let mut ordinal = 0u32;
         let end_ordinal = self.num_seqs();
         while let Some(run) =
@@ -879,12 +910,30 @@ impl SeqDb {
             let mut bounds: Option<Vec<Option<(usize, usize)>>> = None;
             for vol_oid in run.first..run.end {
                 let seq_ordinal = run.first_ordinal + (vol_oid - run.first);
-                let masks = match block.ranges(vol_oid) {
+                let read = match block.ranges(vol_oid) {
+                    Err(_) => {
+                        let one = BlockRange {
+                            first: vol_oid,
+                            end: vol_oid + 1,
+                            first_ordinal: seq_ordinal,
+                            ..run
+                        };
+                        self.read_mask_block(one, algo_id, &mut alone);
+                        alone.ranges(vol_oid)
+                    }
+                    read => read,
+                };
+                let oid = self.volume_ranges[run.volume].oid(vol_oid);
+                let masks = match read {
                     Ok(BlockMasks::Ranges(masks)) => masks,
                     // No masks; an algorithm not in the volume is refused before
                     // (`check_search_masks`).
                     Ok(BlockMasks::NoMaskData | BlockMasks::AlgorithmNotInVolume) => continue,
-                    Err(_) => return None,
+                    Err(_) if !scanned(oid) => continue,
+                    Err(_) => {
+                        *unread = Some(seq_ordinal);
+                        return None;
+                    }
                 };
                 if masks.is_empty() {
                     continue;
@@ -895,7 +944,8 @@ impl SeqDb {
                         if protein {
                             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
                             // A protein whose NCBI 32-bit length is not positive (`0` or `>= 2^31`)
-                            // is skipped by the search (`s_SeqDbGetSequence` returns error).
+                            // is skipped by the search (`s_SeqDbGetSequence` returns error), as is
+                            // a nucleotide of a length of 0 or less (below).
                             volume
                                 .x_protein_lengths_i32(run.first, run.end)
                                 .map(|lengths| {
@@ -917,11 +967,14 @@ impl SeqDb {
                     .get((vol_oid - run.first) as usize)
                     .copied()
                     .flatten();
-                if protein && length_bounds.is_none() {
-                    if let Ok(len) = self.protein_length_i32(seq_ordinal) {
-                        if len <= 0 {
-                            continue;
-                        }
+                if length_bounds.is_none_or(|(low, _)| low == 0) {
+                    let length = if protein {
+                        self.protein_length_i32(seq_ordinal).map(i64::from)
+                    } else {
+                        volume.nucleotide_letters_len(vol_oid, oid)
+                    };
+                    if length.is_ok_and(|length| length <= 0) {
+                        continue;
                     }
                 }
                 let length = || {
@@ -931,11 +984,16 @@ impl SeqDb {
                             .filter(|&length| length > 0)
                             .map(|length| length as usize)
                     } else {
-                        self.nucleotide_length(seq_ordinal).ok()
+                        // (the search reads a sequence whose ambiguity offset lies past its data
+                        // with NCBI's length)
+                        self.nucleotide_length(seq_ordinal).ok().or_else(|| {
+                            let letters = volume.nucleotide_letters_len(vol_oid, oid).ok()?;
+                            usize::try_from(letters).ok().filter(|&letters| letters > 0)
+                        })
                     }
                 };
                 let sequence = MaskedSequence {
-                    oid: self.volume_ranges[run.volume].oid(vol_oid),
+                    oid,
                     volume,
                     vol_oid,
                 };
@@ -944,7 +1002,11 @@ impl SeqDb {
                     Ok(Some(found)) => {
                         return Some((sequence.oid, volume.base().to_path_buf(), found))
                     }
-                    Err(()) => return None,
+                    Err(()) if !scanned(oid) => {}
+                    Err(()) => {
+                        *unread = Some(seq_ordinal);
+                        return None;
+                    }
                 }
             }
             ordinal = run.end_ordinal();

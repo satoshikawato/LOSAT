@@ -229,7 +229,7 @@ fn make_case_with(rng: &mut Lcg, subject_len: usize, q_len: usize) -> Case {
         s_len,
         seq_ranges: vec![(0, s_len as i32)],
         masked: false,
-        score_matrix: build_blastna_matrix(2, -3),
+        score_matrix: *build_blastna_matrix(2, -3),
         nucl_score_table: build_nucl_score_table(2, -3),
     }
 }

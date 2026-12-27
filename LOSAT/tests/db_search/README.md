@@ -949,8 +949,12 @@ The queries of its reviews put x001 in one query batch and a query that does not
 `lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
-`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
-(`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
+`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses, in the formats that read its load, a subject that a batch of
+its call finds as its query and whose lookup throws (`db.thr.tblastn.*.reject`); `-outfmt 18` and `6 qseqid evalue` read
+nothing of it, and like BLASTX's `-outfmt 18` they are written without the prefetch's warning (`db.thr.tblastn.py.f18`,
+`.f6q`; `db.thr.blastx.nby.f18`). TBLASTX writes NCBI's report there (`db.thr.tblastx.{txy,txyr}.*` of outfmt 0, 1 and 3;
+`thr_nqyr.fna` is `thr_nqy.fna` reversed; line RG-KB, PR #2070). The rows `db.thr.psiblast.it2.*`, `it3.*` and
+`db.thr.deltablast.it2.*`
 run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
 (but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).
 The rows `db.thr.psiblast.phi.*` run `-phi_pattern` (`tests/fixtures/phi/qwca.pat`, one occurrence in x001 and in
@@ -2040,6 +2044,18 @@ most 9 in BLOSUM62).
   `../fasta/rps/nolet_mid.faa` (a record without letters between two plain queries) by `Sequence contains no data`
   (row `db.dl.emptyaux.nolet_mid.6`): deltablast's domain search fails before its PSSM engine. Line RL4 item
   deltablast-rpsdb-nomatrix-row, 2026-12-23.
+  `rps_mini_nameonly.aux` is the line `BLOSUM62` alone (an `.aux` that is not NCBI's text, which LOSAT refuses). With
+  composition-based statistics NCBI's set-up opens `.freq` after `.rps` and before it uses the `.aux` values: a `.freq`
+  left out, or replaced by `rps_mini.aux.gz` (a wrong magic number), gives NCBI's `.freq` error over this file and over
+  `empty.aux` (rows `db.dl.eanf.6`, `db.dl.ntnf.6`, `db.dl.m3v.eanf.6`, `db.rps.eabf.6`, `db.rps.ntbf.6`,
+  `db.rpstbn.eanf.6`, `db.rpstbn.ntnf.6`). Line RL4 item deltablast-rpsdb-multivol-first-errors, fix 1, 2026-12-25.
+  `abc.bin` is the 3 bytes `abc` and `magic2.bin` the 2 bytes `16 1e`: NCBI reads the magic number of a `.loo`, `.rps` or
+  `.freq` through the file's mapping, a file of 1 to 3 bytes with the zeros of its page. As any of the three, `abc.bin`
+  is not NCBI's magic number: NCBI's error (rows `db.rps.s3loo.6`, `db.rps.s3rps.6`, `db.rps.s3freq.6`, `db.dl.s3freq.6`,
+  `db.dl.s3loo.6`, `db.rpstbn.s3freq.6`); `magic2.bin` as the `.freq` is NCBI's `0x1e16`, and NCBI reads the rows past
+  the file's end, which LOSAT refuses (row `db.rps.rej.m2freq.6`). `empty.aux` as the `.freq` or `.loo` is an empty file,
+  whose magic number NCBI reads through a null pointer (it crashes), which LOSAT refuses (rows `db.rps.rej.e0freq.6`,
+  `db.rps.rej.e0loo.6`, `db.dl.rej.e0freq.6`, `db.rpstbn.rej.e0freq.6`). Fix 2, 2026-12-25.
   `rps_mini_k0.aux`, `rps_mini_kneg0.aux`, `rps_mini_kneg.aux` and `rps_mini_knegmax.aux` are `rps_mini.aux` with its
   last K (profile 103) `0`, `-0`, `-4.163980e-02` and `-1e400` (read as the most negative double), and
   `rps_mini_k0all.aux` with every K `0` (rows `db.rps.auxk0*`, `db.rps.auxkneg*`, `db.rpstbn.auxk*`: NCBI searches with
@@ -2048,6 +2064,14 @@ most 9 in BLOSUM62).
   `rps_mini3v02_kneg.aux` are the `.aux` files of the volumes `rps_mini3v.01` and `.02` with the K `0` or the negative
   K of their profile (rows `db.rps.auxk0.v3.6`, `db.rps.auxkneg.v3.6`: the merge of the volumes). Line RL4 item
   aux-k-zero-search, 2026-12-23.
+  `rps_mini_s531.aux` and `rps_mini_s531.rps.gz` are those files of `rps_mini` built by `rps/build.sh`'s steps with
+  `makeprofiledb -scale 531` (NCBI BLAST+ 2.17.0; the other files are the same but `.loo`, which the rows leave at the
+  scale 100): 0.267 / 531 * 531 is not 0.267 (rows `db.rps.s531.*`, `db.rpstbn.s531.*`). Line RL4 item
+  rps-late-lambda-reproduce, 2026-12-26. `rps_mini_const.obsr` is a `.obsr` for `rps_mini` with one constant count per
+  profile (twelve `Int4`: the header and offsets of the format, then 1000 over 190, 180 and 190 columns); the row
+  `db.dl.s531.sh.8` puts it and `rps_mini.freq.gz` as the `.wcounts` in place, without which deltablast opens no `-rpsdb`.
+  That `.wcounts` has columns of zero counts in the profiles 101 and 102, which NCBI's PSSM leaves undefined where a domain
+  hit covers them (LOSAT refuses such a hit), so the row's query is q649.faa, whose one hit is on the profile 103.
   `rps_wide_knegmax.aux` is `rps_wide.aux` with the K `-1e400` and `rps_wide_tiled.freq.gz` a `.freq` for `rps_wide`
   (`build_wide.py tile-freq`: the rows of `rps_mini.freq`'s first profile tiled 700 times; 136 KB, a 15 MB file), both put
   in place by the rows `db.rps.auxknegmax.nan.*` and `db.dl.auxknegmax.nan.*`
@@ -3718,6 +3742,13 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   `db.x73.rps.weak_unver.mp1d.*` (`../db_search_manifest/rpsblast.x73.tsv`; review B1 of X7-3 PR-B, F3, 2026-12-05,
   against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
   the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
+- `bx_punct_q.fna` (`>lcl|kco1 , ,`, the letters of `bx_rt1_q.fna`): row `db.x73.bx.own_lcl.punct.f0.reject`
+  (`../db_search_manifest/blastx.x73.tsv`; line RG-KB item X7-3 PR-D review fix f1c, 2026-12-07, review D4 NEW
+  MEDIUM-1), BLASTX against `../kb12c/kcp`: NCBI's scope finds the query for `kco1`, and NCBI BLAST+ 2.17.0 crashes on
+  its title (exit status 139). LOSAT refuses it in BLASTX and RPSTBLASTN, whose databases hold proteins: approved
+  exception 2 of PD-LOSAT-NCBI-DEFECTS, which lets a nucleotide title of punctuation stop at the end of the string, is
+  BLASTN's, TBLASTX's and TBLASTN's, and the title's cleaning follows its Bioseq's molecule (DECISIONS KB-F1-5,
+  Owner-delegated under the standing rule of 2026-09-29 and 2026-10-07; rejected: extending exception 2 to BLASTX).
 - `dbsm1`, `dbsm2` (with `dbsm1.fa`, `dbsm2.fa`; one sequence `ref|NM_912002.1|` each, DUST masks stored) and the
   queries `q_bn_dbsm1.fna`, `q_bn_dbsm2.fna` of the same id: rows `db.x73.bn.dbsm.{a1,a2,a2m}.{f0,f0h}`
   (`../db_search_manifest/blastn.x73.tsv`; line RG-KB item dbsm, 2026-12-22; `-db_soft_mask 11 -parse_deflines
@@ -3787,7 +3818,8 @@ that walk can end at two records (their order in memory decides).
 - Still refused, where NCBI writes the record: the same accession with and without its version in BLASTN (`u1`, `1u`),
   a name with and without an accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, in any program), `pir||KCPIR7` beside
   `gb|KCPIR7.1|` in BLASTP (handles of two trees), and these ids in `tblastn` and `blastx` (a protein query with the
-  id of a DNA database sequence, made-up input). No row is frozen for them.
+  id of a DNA database sequence, made-up input) with `-outfmt` `5`, `6`, `7`, `10`, `13` to `16` and `20`; their
+  `-outfmt` `0` to `4` are written. No row is frozen for them.
 
 Row `db.b5psi.dl.cdd0.it2` (`../db_search_manifest/deltablast.b5psi.tsv`; review R4-4 of PR 2011, 2026-12-24), frozen
 from NCBI BLAST+ 2.17.0 with `-rpsdb ../delta/deltatest -evalue 1e-10 -parse_deflines -num_iterations 2
@@ -3981,6 +4013,113 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+Line DBID item pig-rps-range (2026-12-24): a reported profile that an alias of `dpig` leaves out, whose Seq-align id NCBI's
+lookup throws on. `dpig_r23.pal` (`DBLIST dpig`, `FIRST_OID 2`, `LAST_OID 3`) and `dpig_ol.pal` (`DBLIST dpig`, `OIDLIST
+dpig_ol.msk`, whose bytes `00 00 00 02 60` keep OIDs 1 and 2) leave OID 0, `gnl|PIG|abc`, out. `qab.faa` with rpsblast against
+`-db dpig_r23` (`db.dlz.rpig.r23.f0`, `.f5`, `.f11`, `.f15`, `.f18`, `.f6.reject`) or `-db dpig_ol` (`db.dlz.rpig.ol.f0`,
+`.f5`), and `qnr.fna` (`lcl|qn`, `lcl|qa`'s 24 residues back-translated) with rpstblastn against `-db dpig_r23`
+(`db.dlz.rtpig.r23.f0`, `.f5`): RPS-BLAST searches every profile of the volume, and NCBI's reports look the reported
+`gnl|PIG|abc` up, whose lookup throws on the id itself (`CObject_id::GetId`) before the range counts, so NCBI writes it as
+over `dpig` itself (outfmt 0: `PIG:abc Unknown`, then the exception, exit status 255; 5, 11, 15, 18: `Unknown`, exit
+status 0; 6: a null pointer exception, which LOSAT refuses as over `dpig`). The OID list changes only the statistics.
+`dtie` holds one 36-letter sequence three times, as `gnl|PIG|abc`, `lcl|tin` and `gnl|PIG|xyz` (sequence files:
+`makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of `dtie.faa`; RPS files `.aux .freq .loo .rps`: `makeprofiledb
+-dbtype rps -threshold 9.82 -scale 100` of three copies of `../../fixtures/makeprofiledb/in/pc.smp` with the local ids `pc`,
+`pd`, `pe`), and `dtie_r.pal` (`FIRST_OID 2`, `LAST_OID 2`) keeps `lcl|tin` only. With `qtie.faa` (the 36 letters) the
+three hits tie in E-value and score, and NCBI orders them by OID downwards, `gnl|PIG|xyz`, `lcl|tin`, `gnl|PIG|abc`, the two
+out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`); rpstblastn with `qtn.fna` (`lcl|qtn`, the 36
+letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). dev before the item ended each with
+LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
+`R/ad130/pigr/`).
+
+Review 1 of the item (B1 and S1, 2026-12-24): deltablast's domain search over an alias whose range moves its ordinal ids off
+its OIDs. `dmx2` holds `dm2`'s RPS files (`.aux .freq .loo .obsr .rps .wcounts`, the same bytes) under the sequence ids
+`lcl|one`, `gnl|PIG|abc` and `lcl|two` (sequence files: `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`dmx2.faa`), and `dmx2_f3.pal` (`DBLIST dmx2`, `FIRST_OID 3`) keeps OID 2, `lcl|two`, only. `zq.faa` against `pc` with
+`-rpsdb dmx2_f3` (`db.dlz.dlr.mx2.f6`, `.f5`, `.f0` with `-show_domain_hits`) has one domain hit, OID 1, `gnl|PIG|abc`, which
+the range leaves out and the reports name by an ordinal id past the included ones (1 + 1 = 2): NCBI's Seq-align names it by
+its OID's header, and the PSSM input's lookup of `gnl|PIG|abc` throws `CObject_id::GetId`'s exception (exit status 255; outfmt
+0 after the prolog). `-rpsdb dtie_r` (`db.dlz.dlr.tie.f6`, `.f0`) and `dtie_l2.pal` (`DBLIST dtie`, `LAST_OID 2`;
+`db.dlz.dlr.tiel2.f6`) with `qtie.faa`: the three tied hits, one or two of them left out by the range, reach the PSSM input,
+which opens the profile files first, and `dtie` has no `.wcounts` (exit status 3, `Cannot memory map`). The rows
+`db.dlz.dlr.dtf2.*` and `.dtf3.*` take `../delta/dt_f2.pal` and `dt_f3.pal` (`../delta/README.md`). The PR head before the fix
+read the hit list's ordinal id as an OID: `lcl|two`'s PSSM (exit status 0) over `dmx2_f3`, `OID not found` (exit status 1)
+over `dtie_r` and `dtie_l2` (probes in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
+
+Review 1 of the item (S2, 2026-12-25): a profile that the range leaves out past the formatter's cut. `dbone` holds one
+profile, `lcl|one`, of `qtie.faa`'s 36 letters (sequence files: `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4`
+of `dbone.faa`; RPS files `.aux .freq .loo .rps`: makeprofiledb of `../../fixtures/makeprofiledb/in/pc.smp`, the same
+`.aux` numbers as `dtie`'s), and `x13.pal` (`DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`) leaves the alias's OID 3,
+`dtie`'s `gnl|PIG|xyz`, out. With `-max_target_seqs 1` the hits of `qtie.faa` tie; the merge of the two volumes' lists
+keeps `lcl|one` first, which the formatter reports alone, and `gnl|PIG|xyz` past the cut, whose Seq-align id NCBI's
+prefetch still looks up: the lookup throws on the id and the prefetch warns `Error pre-fetching sequence data` (rpsblast
+`db.dlz.rpig.x13.mts1.f6s`, `.f7s`, `.f0`; rpstblastn with `qtn.fna`, `db.dlz.rtpig.x13.mts1.f6s`, `.f0`). The PR head
+before the fix dropped that list without the lookup: no warning (probes `x13.*` in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
+rpstblastn over the two volumes without an alias (`-db "dbone dtie"`, `qtn.fna`, `-max_target_seqs 1`; 2026-12-26) writes
+`lcl|one` with the same warning (`db.dlz.rtpig.two.mts1.f0`, `.f6s`, `.f6x` with `staxid`). The organism report takes every
+hit list, not the cut ones (`CBlastFormat::x_PrintTaxReport`), and writes its table empty with exit status 0
+(`db.dlz.rtpig.two.mts1.f18`, `db.dlz.rtpig.x13.mts1.f18`). `qtxyz.fna` (`gnl|PIG|xyz`) and `qtin.fna` (`lcl|tin`) hold
+`qtn.fna`'s letters under the Seq-id of a profile past the cut: with `-parse_deflines` NCBI's scope finds the query for it,
+loads nothing of the profile, and the report is as without the clash; no prefetch warning where the query hides
+`gnl|PIG|xyz` (`db.dlz.rtpig.two.qxyz.mts1.f0`, `.f6s`; `db.dlz.rtpig.two.qtin.mts2.f6s`). LOSAT before the fix refused
+each of these with exit status 1 (probes in `blastdb-ids-20261021/R/ad135/pigr/f9/probe/` and `R/ad136/pigr/f11/probe/`).
+`qtxb.fna` holds these letters twice, as `gnl|PIG|xyz` and then `lcl|qb`, and `qtbx.fna` in the other order. With
+`BATCH_SIZE=1` each query is a batch, and in outfmt 5 NCBI's scope keeps the queries of the batches before: over
+`qtxb.fna` the prefetch of the second batch finds the first's query for the profile and does not warn
+(`db.dlz.rtpig.two.qtxb.b1.mts1.f5`); over `qtbx.fna` the first batch does not have the query after it yet and warns
+once (`db.dlz.rtpig.two.qtbx.b1.mts1.f5`). LOSAT at 365d314482 warned over `qtxb.fna` too (probes in
+`blastdb-ids-20261021/R/ad137/pigr/rv2/work/`).
+
+Line DBID item dlz-alias-sl (2026-12-24): alias files whose `SEQIDLIST` throws on a subject's id. `dpigsl.txt` holds a
+line of two form feeds (NCBI's warning `  is not a valid seqid string.`) and `abc`; `dpigsl.pal` and `dpigsls.pal` are
+alias files over `dpig` with it, `dpigsl` with `NSEQ 1` and `LENGTH 22` (NCBI builds its OID list at the list's first
+use: one warning), `dpigsls` without them (NCBI scans it at its open: two). `npig` is `makeblastdb -dbtype nucl
+-parse_seqids -blastdb_version 4` of `npig.fna` (`gnl|PIG|abc` with `qn.fna`'s 72 nt, `gnl|PIG|xyz`, `gnl|PIG|loc`; `.nhr
+.nin .njs .nog .nsd .nsi .nsq`), and `npigsl.nal` (`NSEQ 1`, `LENGTH 72`) and `npigsls.nal` are the same alias files over
+it. The list's check of the ids of a subject whose header NCBI reads throws `CObject_id::GetId`'s exception on
+`gnl|PIG|abc` (exit status 255): `db.dlz.pigsl.*` and `db.dlz.pigsls.*` of `deltablast.dlz.tsv` (`-db pc -rpsdb dpigsl`,
+the domain search), and of `blastp`, `psiblast`, `rpsblast`, `rpstblastn` and `blastx.dlz.tsv` (`-db dpigsl`, query
+`qab.faa`, or `qn.fna` for the translated ones), and `db.dlz.npigsl.*` of `blastn`, `tblastn` and `tblastx.dlz.tsv`
+(`-db npigsl`): the warning of the list's build comes before the exception, also where the first-use alias builds the
+list at that read; rpsblast's scanned alias writes a third, the open of the database by the batch's RPS search. The
+guards `db.dlz.npigsl.tn.g11.f6`, `db.dlz.pigsl.bx.g11.f6` (`-gapopen 1 -gapextend 1`, exit status 1) and
+`db.dlz.npigsl.tx.mx.f6` (`-matrix FOO`, exit status 3) fail in the set-up, before the search asks for OIDs: no warning
+(probes in `blastdb-ids-20261021/R/ad129/dlzal/`).
+
+Where the volume's sequences cannot be read: `dnq` (`.phr .pin .pjs .pog .psd .psi`, `dpig`'s files without its `.psq`)
+and `nnq` (`.nhr .nin .njs .nog .nsd .nsi`, `npig`'s without its `.nsq`), with the first-use alias files `nqa.pal`
+(`DBLIST dnq`, `SEQIDLIST dpigsl.txt`, `NSEQ 1`, `LENGTH 22`) and `nna.nal` (`DBLIST nnq`, the same list, `NSEQ 1`, `LENGTH 72`). NCBI
+builds the OID list at the search's first request of OIDs, before its first read of a sequence, so the list's warning
+comes before the read's error: `db.dlz.nqa.*` (`blastp` and `blastx`: `Database memory map file error`, exit status 3;
+`psiblast` and `deltablast -rpsdb dm2`, also `-show_domain_hits`: the missing `dnq.psq`, exit status 2, and at 4
+threads `Database memory map file error - Database memory map file error`, the freezes of `n4/`) and `db.dlz.nna.*`
+(`tblastn`, `tblastx` with outfmt 0, 6 and 15, `blastn`: `Database memory map file error`). The guard
+`db.dlz.nqa.rp.f6` (`rpsblast -db nqa`, no RPS files) fails at the open of the auxiliary file: no warning. `nsh.nal`
+(over `npig`) and `nqh.nal` (over `nnq`) have `NSEQ 100` and `LENGTH 72`: an average subject length of 0, which NCBI's
+set-up of `blastn` and `tblastx` refuses before the search's request of OIDs (`The average subject length is too
+short`, exit status 3, no warning; `db.dlz.nsh.bn.f6`, `.tx.f6`, `db.dlz.nqh.bn.f6`, `.tx.f6`: also before the read
+of the unreadable `nnq`); `tblastn`'s set-up has no such check (`db.dlz.nsh.tn.f6`: the warning, then the exception
+of the list's check, exit status 255). `qnn.fna` (`lcl|qN`, 72 `N`) has no valid context: NCBI's search makes no
+request of OIDs, so `db.dlz.npigsl.bn.kn.f6` and `db.dlz.npigsl.tx.kn.f6` have the Karlin-Altschul warning and no
+list warning (exit status 0). Probes in `blastdb-ids-20261021/R/ad129/dlzal/f4/p7/`, `R/ad131/dlzal/f7/`,
+`R/ad133/dlzal/f8/` and `R/ad134/dlzal/f9/`.
+
+Rows `db.dlz.fs.*` (2026-12-26, first 12 rows, frozen from NCBI 2.17.0): searches that fail after or before the build of the
+OID list, one for each way to fail. `dm1.pal` (`DBLIST dm2`, `SEQIDLIST dm1.txt`: a line of two form feeds and `dm2`'s
+three ids; `NSEQ 3`, `LENGTH 60`) with `qabe.faa` and `qne.fna` (a query with a hit, then a query without letters) at
+`BATCH_SIZE=1`: the RPS search of the empty query's batch adds no warning. `dmh` is `dm2` and `nph` is `npig` with every
+byte of the `.phr` or `.nhr` set to 0xff, a header that does not decode, under the first-use alias files `dmh1.pal` (`dm1.txt`)
+and `nph1.nal` (`dpigsl.txt`): the warning, then the exception. `nqs.pal` is `nqa.pal` without `NSEQ` and `LENGTH`
+(`rpsblast`, no RPS files: three warnings, then the error of the auxiliary file). `psh.pal` (over `dpig`) and `pqh.pal`
+(over `dnq`) have `NSEQ 100` and `LENGTH 22`: `blastx -searchsp 1000` stops in its set-up, no warning. `qxab.faa` (40
+`X`, then `qab.faa`'s first query) at `BATCH_SIZE=1` on `nqa`: the first batch is not searched, the second has the warning.
+Eight rows more (2026-12-27): a search before which LOSAT itself looks through the headers, which writes no warning:
+`.tax.` (`BLASTDB=tests/seqdb/taxdb/good`, a taxonomy database with more than two entries per sequence, outfmt 5 and
+15) and `.blocks.` (`../tm_psi_qbig.faa`, more than 50,000 letters of queries). And `deltablast -db dm1`: `.q2.`
+(`q0a.faa` with `-rpsdb dpig`: the second query's look-up throws after the first query's search), outfmt 11, and
+`.dm1v.` (`-rpsdb dm1v`, which is `dm1` with a first line of three form feeds in `dm1v.txt`: the order of the
+warnings of the two databases).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes
@@ -4173,6 +4312,45 @@ The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` ref
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
 
+## `kbx73/` variant sets and the `kb12c/` mixed-molecule queries (line RG-KB item X7-3 PR-D)
+
+The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_search_manifest/{blastx,tblastn,tblastx,rpstblastn}.x73.tsv`
+(NCBI BLAST+ 2.17.0 official, 2026-12-05; probe `remaining-gaps-20261112/K/kb/ix73/d3/`: `p_d3.py` prep/run/sum, `job_d3.sh`,
+1,099 cells, each run twice, all deterministic). Rows are made from the probe's `cells.tsv` and `ncbi_d3.tgz` by `ix73/d0/rows_d.py`.
+
+- `kb12c/qpn_<k>_{1,2,x}.fna` (blastx queries: nucleotides that translate to the protein `kcp` record of kind `<k>`), `kb12c/qnp_<k>_{1,2,x}.faa`
+  (tblastn queries: proteins, searched in the nucleotide database `kcn`), `kb12c/qnn_<k>_*.fna` (tblastx queries) for the kinds
+  `own_lcl own_ref own_pdb weak_unver weak_name weak_alone weak_pir disp ctl_none` that `kb12c/` did not have: copies of the probe's
+  `fx/` files (the same record forms as the existing `qpp_*`/`qnn_*`; the `_x` files are the holder queries, named `... holder`, whose
+  record carries the id of a database record). `kb12c/rq_gnl.fna` is the `rpstblastn` query `gnl|CDD|101 rps query holding the first profile's id`. Made by the
+  probe's `fx` generator of item X7-3 (`ix73/ws/fx`); the databases `kcp`/`kcn` are the existing `kb12c/kcp.*`, `kb12c/kcn.*`.
+- `kbx73/kcm_n.*` and `kbx73/kcm_p.*` (`kcm_n.fa`: `lcl|kcm1 kcm minus subject`, the reverse complement of the `kcn` record;
+  `kcm_p.fa`: `lcl|kcm1 kcm protein subject`, the protein of `lcl|kco1`): made by `p_d3.py prep` and then, in `job_d3.sh`,
+  `makeblastdb -in kcm_n.fa -dbtype nucl -parse_seqids -out kcm_n -title kcm_n` and
+  `makeblastdb -in kcm_p.fa -dbtype prot -parse_seqids -out kcm_p -title kcm_p` (official 2.17.0, 2026-12-05 18:07).
+  `kcm1_n.fna` (blastx query, the minus-strand nucleotides of `kcm1`, rows `v_minus`), `tbn_{p300,p359,p480}.faa` and
+  `tbn_{m160,m300,m480}.faa` (tblastn queries of 300/359/480 and 160/300/480 residues of the plus-strand `kco1` and minus-strand
+  `kcm1` records, rows `v_p*`/`v_m*`: a clipped slice that is not whole codons), `tbx_short.fna` (tblastx query: a 300-base holder
+  of `kco1` and a reporter, rows `v_short`).
+  `tbn_m300seg.faa` (tblastn query `lcl|kcm1 q minus len300 seg`: `tbn_m300.faa` with residues 151-170 replaced by 20 `Q`, a
+  stretch that SEG masks, rows `db.x73.tbn.v_m300seg.*`: a mask that misses the found pair's query row and meets its subject
+  row, past the query's length all fills; line RG-KB review rv2070b LOW-1, 2026-12-24).
+- `kbx73/rep_bx.fna`, `rep_bx_s.fna`, `rep_tbn_s.faa`, `rep_tbx_s.fna`, `rep_rtbn.fna`: the record of `kb12c/qpn_own_lcl_2.fna`
+  (`rep_bx*`), `qnp_own_lcl_2.faa`, `qnn_own_lcl_1.fna` and `rq_gnl.fna` twice in one file, in the `_s` files the second time as
+  `... shorter`, cut to its first two thirds (rows `db.x73.{bx,tbn,tbx,rtbn}.rep.*`: a repeated Seq-id that a database sequence
+  has too). `kbx73/skv_n.*` and `skv_p.*` (`>gi|91|gb|AAQ00001| subject_title` with the letters of `lcl|kco1` of `kb12c/kcn`,
+  `kcp`): `makeblastdb -in skv_n.fa -dbtype nucl -parse_seqids -out skv_n -title skv_n`, `makeblastdb -in skv_p.fa -dbtype prot
+  -parse_seqids -out skv_p -title skv_p` (official 2.17.0, 2026-12-26). `kbx73/skv_nq.fna` (blastx, tblastx) and `skv_pq.faa`
+  (tblastn): `gb|AAQ00001.2| skipped` (5 letters), `gb|AAQ00001.1| one` (the third record's letters reversed), `lcl|qh hits` (rows
+  `db.x73.{bx,tn,tx}.disp.skip2.f0`). PR #2070, review rv2070r LOW-3.
+- `kbx73/thr_nqy.fna` (blastx) and `kbx73/thr_qy.faa` (tblastn): `lcl|qb query B`, then `gnl|PIG|x001 other query` with the same
+  letters, the nucleotides (protein) of the `t5/ppig1` (`t5/npig1`) record `gnl|PIG|x001`, whose lookup by that id throws (`t5/`
+  above): rows `db.x73.{bx,tbn}.thr.f<0-4>.reject` (line RG-KB fx70thr, 2026-12-23; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`
+  and `qy.faa`, the inputs of probe `K/kb/m78/pr70thr`).
+  `kbx73/thr_qy_rev.faa` (tblastn): the same two records in the other order (`gnl|PIG|x001 other query`, then `lcl|qb query B`),
+  rows `db.x73.tbn.thr_rev.b1.f<0-4>.reject` (with `thr_qy.faa`'s rows `db.x73.tbn.thr.b1.*`: `BATCH_SIZE=1`, line DBID review S4,
+  2026-12-24).
+
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 
 Rows `HELD_ID` and `HELD_PRF` of `ROUNDS` in `tests/psiblast_archive_join.rs` (`held_*_18_11`: outfmt
@@ -4187,6 +4365,22 @@ run is the archive's call alone, without the call's other formats, whose PSSM re
 subjects in their order and take the holder's letters as a call of `-outfmt 11` alone does (with the
 pairwise report's format in that run, they were refused). Each format of the call is that of a call
 of it alone, which NCBI BLAST+ 2.17.0 writes too, but for the version lines.
+
+## `psiblast_line_apart/`: an id that the first format's prefetch and the archive's own run read as two sequences
+
+Rows `APART`, `APART_IT3`, `APART_POSTS` and `FOUND_QUERY` of `ROUNDS` in `tests/psiblast_archive_join.rs`. Letters made for
+these rows; databases made in this folder by NCBI BLAST+ 2.17.0 (2026-12-27):
+
+    for d in v0 v1 w0 w1 x0 x1; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 4 -out $d; done
+    makeblastdb -in ../x7d/kcm.fa -dbtype prot -parse_seqids -blastdb_version 4 -out kcm
+
+- `w0 w1` with `w_q.faa` (three queries), `v0 v1` with `v_q.faa` (two, the byte 0xE9 in the second one's title): the first
+  sequence of the second database (`gb|TTT00001.1|`) holds `gb|SSS00001.1|` too, the id of the first sequence of the
+  first. With `-inclusion_ethresh 1e-60` query 1 reports it without including it, so the first format's prefetch loads it
+  and no PSSM reads it; the next PSSM of query 2 reads `gb|SSS00001.1|`, as the prefetched sequence there and as its own in
+  a run of `-outfmt 11`, which prefetches nothing.
+- `x0 x1` with `x_q.faa` (three queries): nine sequences, six of them with a second id that is another's; three rounds.
+- `kcm`: `../x7d/kcm.fa` as a database, for the query `../x7d/qs1.faa` found by `-parse_deflines`.
 
 ## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
 

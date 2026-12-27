@@ -1,0 +1,123 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: 6h_f.fa
+           4 sequences; 2,000 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000012.1 present one                                                527     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        377     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      294     3e-83 
+
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+Query= qnone no hits
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+Query= qrc reverse complement
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000012.1 present one                                                527     2e-153
+m2 Unknown                                                            521     1e-151
+77 Unknown                                                            499     5e-145
+SRA:m4 Unknown                                                        460     2e-133
+m7 Unknown                                                            383     5e-110
+p6 present six                                                        377     2e-108
+sra:m5 Unknown                                                        366     5e-105
+p8 present eight                                                      294     3e-83 
+
+
+
+Query_3     1    ATACCCGTCGGATCTCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  60
+AB000012.1  400  ATACCCGTCGGATCCCATGCCTCGCTCAGGGAAATAATACCGCTTCTGACTTTGCCAATT  341
+p6          400  ATACCCGTCGGATCTCCTGTCTTGCTCACGGAAATAATACCGGTTCTGACTTTGCCAATT  341
+p8          400  ATAACCGTGGCATTTCATGCCGCGTTCAGTAAGGTAATACCGCTTCTGACTTTGCCGATT  341
+
+Query_3     61   GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAATCGTTCCA  120
+AB000012.1  340  GCCGTAGCCAGGGTATCTAGTTGGATGCCGGTGGGCCTGATGCAAATGATAAACGTTCCA  281
+p6          340  GCCGTAGCCAGGGTATCTAGTTGGATGCCAGTGGGCCCGATGCAACTGATAATCCTTCCA  281
+p8          340  GCCGTAGCCAGGGTATCGCGATGGATGCAGGTGAACCAGATGCAAATGATAATCGTTCCA  281
+
+Query_3     121  TTCGTCGCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  180
+AB000012.1  280  TTCGTCCCATTTAGCTTGGTTCATAGCAAAACAATTAGGAATACAAGCGCCATGGGCGAC  221
+p6          280  TCCGTCGCTCTTACCCTGGTTCATAGCAAAAAAACTAGCACTAGAAGGACCATGGGCGAC  221
+p8          280  TACGTCGCATTGGGCTACGTTCTTAGCAAAACATTTAGGGATACAAGCGCCATGGGCGAC  221
+
+Query_3     181  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  240
+AB000012.1  220  GAATGCCCAATCGTGGTGGACCATATGAGCGTAATTAGGGGGTTTTGGTATTTCGAATTG  161
+p6          220  GAATGCCCAAACGTGGTGGACCTTATGAGCGTAATTAGGGGGTTTTCGTATTTCGAATTG  161
+p8          220  GAACGCCTTATCTTAGTGGTCCATATGGGCGTCATTAGGTGCTTATGGTTTCTCGAATTG  161
+
+Query_3     241  AAGTAACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCCTTTTCCTGTGAAACAT  300
+AB000012.1  160  AAGTTACTTCCCCGACCATTCGAAGTGGATGTAATGTAGCTCCTTTTTCCTGTGAAACAT  101
+p6          160  AAGTTACAGCCCCAACCATCCGAAGCGGAGGTAATGTAGCTCCCTTTTCCTGTGACACAT  101
+p8          160  GAGTGACTTCGGCAACCATTTGAAGTGGATGTAATGTAGCTCCCTTTTCCTTGGAAACAT  101
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1329671
+
+
+  Database: 6h_f.fa
+    Posted date:  Dec 8, 2026  1:03 AM
+  Number of letters in database: 2,000
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

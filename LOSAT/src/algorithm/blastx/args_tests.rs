@@ -289,7 +289,10 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
             _: &ResolvedOptions,
             _: Option<&crate::algorithm::blastx::database::BlastxDatabase>,
             _: &mut crate::algorithm::blastx::native::QueryBatchReader<'_>,
-            _: &mut dyn std::io::Write,
+            _: (
+                &mut dyn std::io::Write,
+                Option<&crate::report::archive::ArchiveHandle>,
+            ),
             _: &dyn Fn(anyhow::Error) -> anyhow::Error,
             _: &mut crate::algorithm::blastx::native::BatchRender<'_>,
             _: &mut dyn FnMut(

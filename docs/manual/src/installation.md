@@ -16,13 +16,13 @@ Not published on Homebrew, Docker Hub, or npm.
 
 ## System requirements
 
-Requirements of the published v0.2.0 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
+Requirements of the v0.2.1 downloads (for the WASI modules, see [Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
 
 | Download | Requirements |
 |:---|:---|
-| Linux archives (`x86_64`, `aarch64`) | glibc 2.34 or later and `libgcc_s.so.1` |
+| Linux archives (`x86_64`, `aarch64`) | glibc 2.17 or later; `libgcc_s.so.1` is not needed (v0.2.0: glibc 2.34 or later and `libgcc_s.so.1`) |
 | macOS archives (`x86_64`, `arm64`) | macOS 10.12 or later (`x86_64`), macOS 11.0 or later (`arm64`) |
-| Windows archive (`x86_64`) | Windows 10 or Windows Server 2016, or later (Universal CRT), and `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) |
+| Windows archive (`x86_64`) | Windows 10 or Windows Server 2016, or later; no other software to install (v0.2.0: also `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe)) |
 | Bioconda | Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.13 or later (`x86_64`), 11.0 or later (`arm64`) |
 | `pylosat` wheels | CPython 3.10 or later (not free-threaded); Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.12 or later (`x86_64`), 11.0 or later (`arm64`); Windows 10 or Windows Server 2016, or later (`x64`; Python brings `VCRUNTIME140.dll`, so no separate redistributable is needed) |
 
@@ -94,6 +94,8 @@ gh attestation verify LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz --repo satoshi
 ## Build from source
 
 Requires [Rust](https://rustup.rs/) (Rust 1.92 or later; repository pins `1.92.0`) and the linker that Rust uses: `cc` of GCC or Clang on Linux (Debian and Ubuntu: `sudo apt install build-essential`), the Xcode command line tools on macOS (`xcode-select --install`), or [Visual Studio's C++ build tools](https://rust-lang.github.io/rustup/installation/windows-msvc.html) on Windows. LOSAT itself has no C or C++ code to compile.
+
+Avoid Rust 1.97.0 as a precaution: `cargo install --locked losat` accepts it, but 1.97.0 has a [compiler bug](https://github.com/rust-lang/rust/issues/159035) that makes some comparisons of nested optional values give the wrong answer (fixed in 1.97.1). Run `rustc --version` first; if it shows 1.97.0, run `rustup update stable` to install the newest Rust (Rust 1.92 to 1.96 and 1.97.1 or later do not have the bug).
 
 From crates.io (`--locked` uses the release build's dependency versions; without it Cargo picks the newest compatible ones; installs to `~/.cargo/bin`):
 

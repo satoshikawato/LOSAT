@@ -878,7 +878,7 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            listed: false,
+            listed: Listed::No,
         };
         let (lists, segment_list) = self.sam_lists();
         let mut has_score = false;

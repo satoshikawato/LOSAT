@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
+import type { DatasetRevision } from '../../src/domain/dataset';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -1497,7 +1498,6 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     await expect(data.checkInput(NUCLEOTIDE, ids)).rejects.toMatchObject({ name: 'InputTooLargeError' });
   });
 
-  // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.6 GB.
   /**
    * A service whose checker reads the input, logs "<name> read" (the letter of its first defline), and ends when `end` says so.
    * `ask` starts the check of the inputs of those names, `until` waits for a line of the log.
@@ -1533,6 +1533,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     };
   }
 
+  // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.8 GB.
   it('checks the inputs larger than one piece one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
     const { log, ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']);
     const failed = new Error('the check of a failed');

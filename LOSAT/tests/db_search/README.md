@@ -3995,7 +3995,7 @@ Line DBID item pig-rps-range (2026-12-24): a reported profile that an alias of `
 lookup throws on. `dpig_r23.pal` (`DBLIST dpig`, `FIRST_OID 2`, `LAST_OID 3`) and `dpig_ol.pal` (`DBLIST dpig`, `OIDLIST
 dpig_ol.msk`, whose bytes `00 00 00 02 60` keep OIDs 1 and 2) leave OID 0, `gnl|PIG|abc`, out. `qab.faa` with rpsblast against
 `-db dpig_r23` (`db.dlz.rpig.r23.f0`, `.f5`, `.f11`, `.f15`, `.f18`, `.f6.reject`) or `-db dpig_ol` (`db.dlz.rpig.ol.f0`,
-`.f5`), and `qn.fna` (`lcl|qn`, `lcl|qa`'s 24 residues back-translated) with rpstblastn against `-db dpig_r23`
+`.f5`), and `qnr.fna` (`lcl|qn`, `lcl|qa`'s 24 residues back-translated) with rpstblastn against `-db dpig_r23`
 (`db.dlz.rtpig.r23.f0`, `.f5`): RPS-BLAST searches every profile of the volume, and NCBI's reports look the reported
 `gnl|PIG|abc` up, whose lookup throws on the id itself (`CObject_id::GetId`) before the range counts, so NCBI writes it as
 over `dpig` itself (outfmt 0: `PIG:abc Unknown`, then the exception, exit status 255; 5, 11, 15, 18: `Unknown`, exit
@@ -4047,6 +4047,56 @@ each of these with exit status 1 (probes in `blastdb-ids-20261021/R/ad135/pigr/f
 (`db.dlz.rtpig.two.qtxb.b1.mts1.f5`); over `qtbx.fna` the first batch does not have the query after it yet and warns
 once (`db.dlz.rtpig.two.qtbx.b1.mts1.f5`). LOSAT at 365d314482 warned over `qtxb.fna` too (probes in
 `blastdb-ids-20261021/R/ad137/pigr/rv2/work/`).
+
+Line DBID item dlz-alias-sl (2026-12-24): alias files whose `SEQIDLIST` throws on a subject's id. `dpigsl.txt` holds a
+line of two form feeds (NCBI's warning `  is not a valid seqid string.`) and `abc`; `dpigsl.pal` and `dpigsls.pal` are
+alias files over `dpig` with it, `dpigsl` with `NSEQ 1` and `LENGTH 22` (NCBI builds its OID list at the list's first
+use: one warning), `dpigsls` without them (NCBI scans it at its open: two). `npig` is `makeblastdb -dbtype nucl
+-parse_seqids -blastdb_version 4` of `npig.fna` (`gnl|PIG|abc` with `qn.fna`'s 72 nt, `gnl|PIG|xyz`, `gnl|PIG|loc`; `.nhr
+.nin .njs .nog .nsd .nsi .nsq`), and `npigsl.nal` (`NSEQ 1`, `LENGTH 72`) and `npigsls.nal` are the same alias files over
+it. The list's check of the ids of a subject whose header NCBI reads throws `CObject_id::GetId`'s exception on
+`gnl|PIG|abc` (exit status 255): `db.dlz.pigsl.*` and `db.dlz.pigsls.*` of `deltablast.dlz.tsv` (`-db pc -rpsdb dpigsl`,
+the domain search), and of `blastp`, `psiblast`, `rpsblast`, `rpstblastn` and `blastx.dlz.tsv` (`-db dpigsl`, query
+`qab.faa`, or `qn.fna` for the translated ones), and `db.dlz.npigsl.*` of `blastn`, `tblastn` and `tblastx.dlz.tsv`
+(`-db npigsl`): the warning of the list's build comes before the exception, also where the first-use alias builds the
+list at that read; rpsblast's scanned alias writes a third, the open of the database by the batch's RPS search. The
+guards `db.dlz.npigsl.tn.g11.f6`, `db.dlz.pigsl.bx.g11.f6` (`-gapopen 1 -gapextend 1`, exit status 1) and
+`db.dlz.npigsl.tx.mx.f6` (`-matrix FOO`, exit status 3) fail in the set-up, before the search asks for OIDs: no warning
+(probes in `blastdb-ids-20261021/R/ad129/dlzal/`).
+
+Where the volume's sequences cannot be read: `dnq` (`.phr .pin .pjs .pog .psd .psi`, `dpig`'s files without its `.psq`)
+and `nnq` (`.nhr .nin .njs .nog .nsd .nsi`, `npig`'s without its `.nsq`), with the first-use alias files `nqa.pal`
+(`DBLIST dnq`, `SEQIDLIST dpigsl.txt`, `NSEQ 1`, `LENGTH 22`) and `nna.nal` (`DBLIST nnq`, the same list, `NSEQ 1`, `LENGTH 72`). NCBI
+builds the OID list at the search's first request of OIDs, before its first read of a sequence, so the list's warning
+comes before the read's error: `db.dlz.nqa.*` (`blastp` and `blastx`: `Database memory map file error`, exit status 3;
+`psiblast` and `deltablast -rpsdb dm2`, also `-show_domain_hits`: the missing `dnq.psq`, exit status 2, and at 4
+threads `Database memory map file error - Database memory map file error`, the freezes of `n4/`) and `db.dlz.nna.*`
+(`tblastn`, `tblastx` with outfmt 0, 6 and 15, `blastn`: `Database memory map file error`). The guard
+`db.dlz.nqa.rp.f6` (`rpsblast -db nqa`, no RPS files) fails at the open of the auxiliary file: no warning. `nsh.nal`
+(over `npig`) and `nqh.nal` (over `nnq`) have `NSEQ 100` and `LENGTH 72`: an average subject length of 0, which NCBI's
+set-up of `blastn` and `tblastx` refuses before the search's request of OIDs (`The average subject length is too
+short`, exit status 3, no warning; `db.dlz.nsh.bn.f6`, `.tx.f6`, `db.dlz.nqh.bn.f6`, `.tx.f6`: also before the read
+of the unreadable `nnq`); `tblastn`'s set-up has no such check (`db.dlz.nsh.tn.f6`: the warning, then the exception
+of the list's check, exit status 255). `qnn.fna` (`lcl|qN`, 72 `N`) has no valid context: NCBI's search makes no
+request of OIDs, so `db.dlz.npigsl.bn.kn.f6` and `db.dlz.npigsl.tx.kn.f6` have the Karlin-Altschul warning and no
+list warning (exit status 0). Probes in `blastdb-ids-20261021/R/ad129/dlzal/f4/p7/`, `R/ad131/dlzal/f7/`,
+`R/ad133/dlzal/f8/` and `R/ad134/dlzal/f9/`.
+
+Rows `db.dlz.fs.*` (2026-12-26, first 12 rows, frozen from NCBI 2.17.0): searches that fail after or before the build of the
+OID list, one for each way to fail. `dm1.pal` (`DBLIST dm2`, `SEQIDLIST dm1.txt`: a line of two form feeds and `dm2`'s
+three ids; `NSEQ 3`, `LENGTH 60`) with `qabe.faa` and `qne.fna` (a query with a hit, then a query without letters) at
+`BATCH_SIZE=1`: the RPS search of the empty query's batch adds no warning. `dmh` is `dm2` and `nph` is `npig` with every
+byte of the `.phr` or `.nhr` set to 0xff, a header that does not decode, under the first-use alias files `dmh1.pal` (`dm1.txt`)
+and `nph1.nal` (`dpigsl.txt`): the warning, then the exception. `nqs.pal` is `nqa.pal` without `NSEQ` and `LENGTH`
+(`rpsblast`, no RPS files: three warnings, then the error of the auxiliary file). `psh.pal` (over `dpig`) and `pqh.pal`
+(over `dnq`) have `NSEQ 100` and `LENGTH 22`: `blastx -searchsp 1000` stops in its set-up, no warning. `qxab.faa` (40
+`X`, then `qab.faa`'s first query) at `BATCH_SIZE=1` on `nqa`: the first batch is not searched, the second has the warning.
+Eight rows more (2026-12-27): a search before which LOSAT itself looks through the headers, which writes no warning:
+`.tax.` (`BLASTDB=tests/seqdb/taxdb/good`, a taxonomy database with more than two entries per sequence, outfmt 5 and
+15) and `.blocks.` (`../tm_psi_qbig.faa`, more than 50,000 letters of queries). And `deltablast -db dm1`: `.q2.`
+(`q0a.faa` with `-rpsdb dpig`: the second query's look-up throws after the first query's search), outfmt 11, and
+`.dm1v.` (`-rpsdb dm1v`, which is `dm1` with a first line of three form feeds in `dm1v.txt`: the order of the
+warnings of the two databases).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

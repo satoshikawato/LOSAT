@@ -891,8 +891,8 @@ struct ZstdFrames {
     /// (`FrameDecoderState::new`: `DecoderScratch::new` with `window_size`, whose
     /// `DecodeBuffer::new` reserves nothing, src/decoding/decode_buffer.rs:35-44), 121-134
     /// (`FrameDecoderState::reset`: the reset of `decoder_scratch` with `window_size`),
-    /// decode_buffer.rs:46-49 (`DecodeBuffer::reset`: the reserve of `self.window_size` in
-    /// `self.buffer`), ringbuffer.rs:64-100 (`reserve`, `reserve_amortized`: the doubling).
+    /// src/decoding/decode_buffer.rs:46-49 (`DecodeBuffer::reset`: the reserve of `self.window_size`
+    /// in `self.buffer`), src/decoding/ringbuffer.rs:64-100 (`reserve`, `reserve_amortized`: the doubling).
     reserved: bool,
     /// makeblastdb's calls of libzstd on the current frame (`StreamCalls`), from the frame's
     /// start, where they decide what the data gives: from its first block on where that is not
@@ -986,7 +986,7 @@ const ZSTD_CONTENT_SIZE_FIELD: u8 = 0xE0;
 ///
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:450-462 (the magic number:
 /// a skippable frame, any other refused), 466-467 (the whole header first), 480-481 (the Reserved
-/// bit, before the window log at 483-489), 1979 (the streaming decoder's header)
+/// bit, before the window log at 483-489), :1979 (the streaming decoder's header)
 ///
 /// The bit is tested first, so that a frame without it pays that one test. The refusal is the
 /// zero-sized `ReservedBit`: its `io::Error` is built out of line (the `#[cold]` `From`), only

@@ -1,6 +1,6 @@
 //! `LOSAT_X_PSIARCH` (`BlastpApp::search_cuts` and `BlastpArgs::archive_joins`,
 //! `src/algorithm/blastp/args.rs`) through the library API (`run_collect`) and the grouping that
-//! the Web adapter reads (`web_adapter::psiblast_search_cuts`). With the switch on (the default),
+//! the Web adapter reads (`web_adapter::search_groups`). With the switch on (the default),
 //! psiblast's archive (outfmt 11) after a format that cuts a copy of the hit lists after the
 //! round's PSSM joins that format's search, which keeps the lists before the cut for it
 //! (`report_prep::UncutLists`), where the options' rule holds (any number of rounds, no PSSM file,
@@ -28,7 +28,7 @@ use std::process::Command;
 use losat::api::{
     read_fasta, read_inputs, run, run_collect, validate, Inputs, Outcome, Program, Role, Search,
 };
-use losat::web_adapter::{psiblast_search_cuts, try_parse_cli, Commands};
+use losat::web_adapter::{search_groups, try_parse_cli, Commands};
 
 mod reach_support;
 mod temp_support;
@@ -63,7 +63,7 @@ const CASE_OPTIONS: [(&[&str], &[&[&str]]); 4] = [
     (&["-sorthsps", "1"], &[&["4", "6", "11"]]),
 ];
 const ITERATIONS: [&str; 3] = ["1", "2", "3"];
-/// The options whose grouping each child writes, with `CUT_LISTS` (`cuts<o>-<n>`).
+/// The options whose grouping each child writes, with `CUT_LISTS` (`groups<o>-<n>`).
 const CUT_OPTIONS: [&[&str]; 3] = [&[], &["-num_iterations", "3"], &["-line_length", "80"]];
 const CUT_LISTS: [&[i32]; 4] = [&[6, 11], &[11, 6], &[6, 11, 18], &[0, 11]];
 /// The calls of `child_reach`: outfmt 6 and the archive at one round and at three, where the rule
@@ -891,7 +891,7 @@ fn child_test_name(test: &str) -> String {
 }
 
 /// The calls of one child process (`CHILD` holds the directory to write to): the grouping of each
-/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`cuts<o>-<n>`), and of each case (`case<n>-`) the
+/// of `CUT_LISTS` with each of `CUT_OPTIONS` (`groups<o>-<n>`), and of each case (`case<n>-`) the
 /// reports (`report<i>`), the diagnostics and the rest of the outcome (`rest`, its `Debug` text);
 /// without `CHILD` it does nothing.
 #[test]
@@ -905,8 +905,8 @@ fn child_outcomes() {
         let command = command(options);
         for (index, numbers) in CUT_LISTS.into_iter().enumerate() {
             write(
-                &format!("cuts{option_index}-{index}"),
-                format!("{:?}", psiblast_search_cuts(&command, numbers)).as_bytes(),
+                &format!("groups{option_index}-{index}"),
+                format!("{:?}", search_groups(&command, numbers, None)).as_bytes(),
             );
         }
     }
@@ -1132,47 +1132,45 @@ fn child_reach() {
 
 #[test]
 fn the_archive_joining_a_search_changes_no_output() {
-    use losat::web_adapter::ListCut::{AfterPssm as After, Uncut};
     let joined = Child::run("joined", "child_outcomes", None, &[]);
     let own = Child::run("own", "child_outcomes", Some("0"), &[]);
     // The default joins the archive to the search of the format before it where the options'
     // rule holds; `=0` does not.
-    let cuts =
-        |child: &Child, options: usize, list: usize| child.text(&format!("cuts{options}-{list}"));
-    let after_after = format!("{:?}", [After, After]);
-    let after_uncut = format!("{:?}", [After, Uncut]);
-    let uncut_after = format!("{:?}", [Uncut, After]);
-    let with_organisms = format!("{:?}", [After, Uncut, Uncut]);
+    let groups =
+        |child: &Child, options: usize, list: usize| child.text(&format!("groups{options}-{list}"));
+    let one_search = format!("{:?}", vec![vec![0usize, 1]]);
+    let apart = format!("{:?}", vec![vec![0usize], vec![1]]);
+    let with_organisms = format!("{:?}", vec![vec![0usize], vec![1, 2]]);
     for options in 0..CUT_OPTIONS.len() {
         assert_eq!(
-            cuts(&own, options, 0),
-            after_uncut,
+            groups(&own, options, 0),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         assert_eq!(
-            cuts(&own, options, 3),
-            after_uncut,
+            groups(&own, options, 3),
+            apart,
             "=0 {:?}",
             CUT_OPTIONS[options]
         );
         // The archive first, or with the organism report: its own search either way.
         for child in [&joined, &own] {
-            assert_eq!(cuts(child, options, 1), uncut_after);
-            assert_eq!(cuts(child, options, 2), with_organisms);
+            assert_eq!(groups(child, options, 1), apart);
+            assert_eq!(groups(child, options, 2), with_organisms);
         }
     }
     // One round: joined after format 6 and after format 0.
-    assert_eq!(cuts(&joined, 0, 0), after_after);
-    assert_eq!(cuts(&joined, 0, 3), after_after);
+    assert_eq!(groups(&joined, 0, 0), one_search);
+    assert_eq!(groups(&joined, 0, 3), one_search);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
     // (Q-PSIARCH-ROUNDS=A, `api::alone`).
-    assert_eq!(cuts(&joined, 1, 0), after_after);
-    assert_eq!(cuts(&joined, 1, 3), after_after);
+    assert_eq!(groups(&joined, 1, 0), one_search);
+    assert_eq!(groups(&joined, 1, 3), one_search);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the
     // archive's (it saves those of `-outfmt 11` alone).
-    assert_eq!(cuts(&joined, 2, 0), after_after);
-    assert_eq!(cuts(&joined, 2, 3), after_after);
+    assert_eq!(groups(&joined, 2, 0), one_search);
+    assert_eq!(groups(&joined, 2, 3), one_search);
     for (index, case) in cases().into_iter().enumerate() {
         let context = &case.context;
         for (report_index, outfmt) in case.formats.iter().enumerate() {

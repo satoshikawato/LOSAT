@@ -1918,7 +1918,7 @@ describe('ResultsBrowser', () => {
     });
     await results.open('r1');
     expect(results.state.get().subjects.find((s) => s.sIdx === 1)!.values?.query_cover).toBeNull();
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     const cell = (sIdx: number, field: string) => {
       const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
       const at = row.indexOf(`data-field="${field}"`);

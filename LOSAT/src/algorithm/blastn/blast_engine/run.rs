@@ -10436,13 +10436,14 @@ fn loads_scope<'a>(
     (batch, earlier): (&[FastaRecord], &crate::report::query_bioseq::EarlierQueries),
     grown: &'a crate::blastinput::query_batch::GrownScope,
 ) -> crate::blastinput::query_batch::ScopeQueries<'a> {
-    use crate::blastinput::query_batch::{index_of_shown_records, ScopeQueries};
+    use crate::blastinput::query_batch::ScopeQueries;
     match (queries, xml_scope) {
         (x_query_stream::Queries::Records { input, .. }, _) if xml => {
             ScopeQueries::of_run(grown.of(&input[..input_end.min(input.len())]))
         }
         (_, Some(kept)) => ScopeQueries::of_run(kept),
-        _ => ScopeQueries::of_batch(index_of_shown_records(batch))
+        _ => grown
+            .of_batch(false, batch, 0..batch.len())
             .and(xml.then(|| grown.of(earlier.records()))),
     }
 }

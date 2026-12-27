@@ -1913,7 +1913,12 @@ fn loads_scope_of_searched<'g>(
     (xml, grown): (bool, &'g crate::blastinput::query_batch::GrownScope),
 ) -> crate::blastinput::query_batch::ScopeQueries<'g> {
     match pssm {
-        Some(psi) => crate::blastinput::query_batch::ScopeQueries::of_batch(psi.query_scope()),
+        Some(_) => crate::blastinput::query_batch::ScopeQueries::of_batch(scope_of_searched(
+            batches,
+            span,
+            (pssm, input_records),
+            xml,
+        )),
         None => grown.of_batch(xml, input_records, input_of_searched(batches, span)),
     }
 }

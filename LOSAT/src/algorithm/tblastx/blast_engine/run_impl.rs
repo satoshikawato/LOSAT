@@ -5129,7 +5129,7 @@ fn run_batch_loop(
     };
     // The same as the loads of the batch's titles ask it: in outfmt 5 one index of the run.
     let grown = crate::blastinput::query_batch::GrownScope::default();
-    let loads_scope = |input| grown.of_batch(xml_scope, &query_runs.input_records, input);
+    let loads_scope = |input| grown.of_batch(xml_scope, query_runs.input_records, input);
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
     let first_report = outputs

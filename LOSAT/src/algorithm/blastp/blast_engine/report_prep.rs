@@ -3326,9 +3326,12 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
 /// (`HitLoads::held_loads`) and its walk's order (`WalkIds::into_batches`, by batch). The next
 /// block's walks and prefetch stops then start from the loader's `m_Ids` and the scope that the
 /// search of all queries' one walk holds at that block's first batch (`TaxdbRun::loads_before`).
-/// A block call has no held report (blastp's `-db` reports are not held,
-/// `blast_xml2::records::reports_held`) and no other call of its batches (`HitLoads::batch_pass`:
-/// deltablast's), so `arrived` and the batch's pass are empty.
+/// blastp's `-db` reports are not held (`blast_xml2::records::reports_held`). psiblast's one round
+/// holds its reports in outfmt 13 to 16, and a block hands its last one on to the next block: what
+/// its `Hit`s load there is among the loads of the block that hands it on
+/// (`HitLoads::hand_held_on`), and the arrival notes none (`arrived` is of the calls of psiblast's
+/// and deltablast's rounds). No other call holds a block's batches (`HitLoads::batch_pass`:
+/// deltablast's). So `arrived` and the batch's pass are empty.
 fn record_block_loads<I: Iterator<Item = (usize, usize)>>(
     (database, record): (&database::BlastpDatabase, usize),
     (batch_base, batches, titles): (usize, &[Range<usize>], Option<&database::ListedTitles<'_>>),
@@ -3340,7 +3343,7 @@ fn record_block_loads<I: Iterator<Item = (usize, usize)>>(
 ) {
     debug_assert!(
         arrived.is_empty() && hit_loads.batch_pass().is_empty(),
-        "a block call holds no held report and no other call's batch"
+        "a block call notes no arrived report and no other call's batch"
     );
     let mut orders = walk.map_or_else(Vec::new, crate::report::db_subject::WalkIds::into_batches);
     // The subjects, made at the first note that reads them (none without parsed Seq-ids,

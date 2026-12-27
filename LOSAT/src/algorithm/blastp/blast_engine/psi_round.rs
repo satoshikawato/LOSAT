@@ -1500,6 +1500,8 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// The query's moved effective lengths of that search (`DeltaRun::cdd_domains`).
+    moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
     /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
     /// the two loaders (`DomainResults::scope_next`).
     scope_next: Option<(
@@ -1638,6 +1640,7 @@ impl DomainCall<'_> {
             domain_results: Some(super::DomainResults {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
+                moved_lengths: self.moved_lengths,
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
                 db_walk,
@@ -1785,7 +1788,7 @@ fn search_delta_batch(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
-    let domains = delta.cdd_domains(
+    let (domains, moved_lengths) = delta.cdd_domains(
         &cdd_queries,
         query_input.range_length,
         pool,
@@ -2107,6 +2110,8 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                moved_lengths: (moved_lengths.iter())
+                    .find_map(|&(moved, lengths)| (moved == index).then_some(lengths)),
                 scope_next,
                 xml2_carries,
                 record_hits,

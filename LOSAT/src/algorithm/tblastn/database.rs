@@ -677,6 +677,13 @@ pub(super) struct CallReads<'a> {
     title_loads: std::sync::Mutex<Vec<(usize, shared::TitleLoads)>>,
 }
 
+/// How the loads of a batch's titles ask its scope (`shared::LoadScope`): whether the scope holds
+/// its queries by their own ids, and the scope of the batch of the given searched queries.
+pub(super) type TitleScope<'g> = (
+    bool,
+    &'g dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::ScopeQueries<'g>,
+);
+
 impl<'a> CallReads<'a> {
     /// The reads of a call of `database` (`None`: the subjects are records) whose batches
     /// `batches` makes (each with its searched queries), whose reports read the subjects'
@@ -822,10 +829,7 @@ impl<'a> CallReads<'a> {
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
-        (named, batch_scope): (
-            bool,
-            &'g dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::ScopeQueries<'g>,
-        ),
+        (named, batch_scope): TitleScope<'g>,
     ) -> Option<anyhow::Error> {
         let database = self.database?;
         let fetched = self

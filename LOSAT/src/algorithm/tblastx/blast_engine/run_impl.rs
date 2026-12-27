@@ -19,7 +19,7 @@ use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryScopes};
+use crate::blastinput::query_batch::{scope_of_input, BatchCount, LoopBatchSizes, QueryScopes};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -5123,10 +5123,7 @@ fn run_batch_loop(
     let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    let batch_scope = |input: std::ops::Range<usize>| {
-        let input = if xml_scope { 0..input.end } else { input };
-        crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
-    };
+    let batch_scope = |input| scope_of_input(xml_scope, query_runs.input_records, input);
     // The same as the loads of the batch's titles ask it: in outfmt 5 one index of the run.
     let grown = crate::blastinput::query_batch::GrownScope::default();
     let loads_scope = |input| grown.of_batch(xml_scope, query_runs.input_records, input);

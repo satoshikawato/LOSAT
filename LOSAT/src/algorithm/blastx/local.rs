@@ -1026,10 +1026,7 @@ fn write_run(
                 search_subjects,
                 results,
                 search_options.gapped,
-                asks,
-                &super::native::BatchScopes::loads_of(queries, &|| {
-                    batch_scopes.queries_of(queries)
-                }),
+                (asks, Some((&batch_scopes, queries))),
                 (&mut *diagnostics, archive),
             )?,
             // `-subject`: the remap of the batch's Seq-aligns may stop the run here

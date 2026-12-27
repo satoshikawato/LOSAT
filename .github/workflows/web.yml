@@ -187,11 +187,12 @@ jobs:
         run: node --test web/tools/test_web_deploy_tools.js
 
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
-  # in the Chromium job), and the E2E tests in one job per browser. Until 2026-11-12 one job ran
+  # in the Chromium job), and the E2E tests that need the FakeEngine (web/app/tests/e2e/support/fake-engine.ts)
+  # in one job per browser. The browser-engine jobs run every other E2E test on the build that the site
+  # ships; until 2026-12-27 the app jobs ran those tests too (Owner's decision). Until 2026-11-12 one job ran
   # the three browsers (13.1 min, p50 of 7 runs), which became the longest path once the
   # reactors, native and browser-engine jobs were cut; `--project` selects the tests that the
-  # browser ran there. Each job has Chromium as well (the image holds all three), for the storage tests' Chromium
-  # profile (tests/e2e/support/profile.ts).
+  # browser ran there.
   app:
     name: app (${{ matrix.project }})
     needs: [changes]
@@ -268,7 +269,7 @@ jobs:
             [ "$tag" = "$want" ] || { echo "::error::the container image is playwright:$tag, but @playwright/test installs $want: change the tag and the digest in .github/workflows/web.yml"; exit 1; }
             [ "$tag" != "$image" ] || { echo "::error::the container image playwright:$image has no @sha256 digest: pin it as the actions are pinned"; exit 1; }
           done
-      - run: npm run e2e -- --project=${{ matrix.project }}
+      - run: npm run e2e -- --project=${{ matrix.project }} --grep @fake-engine
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -561,10 +562,11 @@ jobs:
           path: ${{ runner.temp }}/npm-package/
           retention-days: 7
       # One process per reactor, at once (`--engines`): the serial reactor runs each search with 1
-      # thread, the threaded one with 1, 2 and 4, and each process runs the CLI for its own
-      # comparisons. In one process, one reactor after the other, the step took 11.6 min (p50 of
-      # 69 runs, 2026-11-12/13; serial 43 %, threaded 57 %) and was the longest path of the
-      # workflow in 46 of them. The first process to fail ends the step and stops the other.
+      # thread, the threaded one with 1, 2 and 4, from the last search to the first, and each
+      # reads the CLI's outputs of a search that the other has already run (`--native-outputs`).
+      # In one process, one reactor after the other, the step took 11.6 min (p50 of 69 runs,
+      # 2026-11-12/13; serial 43 %, threaded 57 %) and was the longest path of the workflow in 46
+      # of them. The first process to fail ends the step and stops the other.
       # The package carries each module compressed with gzip (build/reactors.ts, engineFile); the
       # modules that V-ABI runs are those files decompressed.
       - name: V-ABI (quick suite) on the package's reactors
@@ -578,7 +580,8 @@ jobs:
             node web/adapter/tests/v_abi.js --native "$RUNNER_TEMP/native/losat" \
               --serial "$RUNNER_TEMP/package-reactors/losat-web-serial.wasm" \
               --threads "$RUNNER_TEMP/package-reactors/losat-web-threads.wasm" \
-              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" &
+              --cases "$RUNNER_TEMP/v-abi-cases.json" --engines "$engine" \
+              --native-outputs "$RUNNER_TEMP/v-abi-native" &
           done
           wait -n || { kill $(jobs -p) 2>/dev/null; exit 1; }
           wait -n

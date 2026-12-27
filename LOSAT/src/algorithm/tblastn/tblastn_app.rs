@@ -3204,16 +3204,17 @@ fn search(
         let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
             outputs.formats.iter().map(|format| format.outfmt),
         );
+        let scope_records = (pssm.as_deref(), input_records);
         // The query records that NCBI's scope holds for the batch of the searched queries `span`.
         let batch_scope = |span: &std::ops::Range<usize>| {
-            let queries = (pssm.as_deref(), input_records);
-            scope_of_searched(&ranged_batches, span, queries, xml_scope)
+            scope_of_searched(&ranged_batches, span, scope_records, xml_scope)
         };
         let grown = Default::default();
         let loads_scope = |span: &std::ops::Range<usize>| {
-            let queries = (pssm.as_deref(), input_records);
-            loads_scope_of_searched(&ranged_batches, span, queries, (xml_scope, &grown))
+            loads_scope_of_searched(&ranged_batches, span, scope_records, (xml_scope, &grown))
         };
+        let title_scope: super::database::TitleScope<'_> =
+            (args.parse_deflines || pssm.is_some(), &loads_scope);
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -3348,12 +3349,7 @@ fn search(
             )?;
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
-                Some(_) => reads.titles(
-                    &mut batch_results,
-                    &range,
-                    &mut titles,
-                    (args.parse_deflines || pssm.is_some(), &loads_scope),
-                ),
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles, title_scope),
                 None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));

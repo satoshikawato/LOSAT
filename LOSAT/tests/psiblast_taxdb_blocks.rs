@@ -23,11 +23,23 @@ const BIN: &str = env!("CARGO_BIN_EXE_losat");
 /// of a query set), without the other variables that change a search; `home` is an empty
 /// directory for HOME (no `~/.ncbirc`).
 fn psiblast(query: &str, taxdb: &str, block: &str, args: &[&str], home: &str) -> Output {
+    psiblast_of("tm_psi_u", query, taxdb, block, args, home)
+}
+
+/// [`psiblast`] of the database `tests/db_search/<db>`.
+fn psiblast_of(
+    db: &str,
+    query: &str,
+    taxdb: &str,
+    block: &str,
+    args: &[&str],
+    home: &str,
+) -> Output {
     let mut command = Command::new(BIN);
     command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("psiblast")
-        .args(["-db", "tests/db_search/tm_psi_u"])
+        .args(["-db", &format!("tests/db_search/{db}")])
         .args(["-query", &format!("tests/db_search/{query}")])
         .args(["-num_threads", "1"])
         .args(args);
@@ -144,6 +156,70 @@ fn blocks_write_the_prefetch_messages_of_the_search_of_all_queries() {
                     "{label}"
                 );
             }
+        }
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// The files of the folder `dir`, by name, which are removed.
+fn take_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+// psiblast's one round holds the report of a query until the next query's result, the last one
+// until the epilog, in outfmt 13 to 16 (`report::blast_xml2::records::reports_held`): a block hands
+// its last report on to the next block, and the last block's call makes its own at the epilog.
+// Review 4 of PR #2201, H0: the last block handed it on too, and the run ended with "the held
+// report keeps 1 Hits where NCBI makes 0 with 0 answers", with parsed Seq-ids (`tm_psi`,
+// `tm_psi_c150`) and without (`tm_psi_u`). The last query of `tm_psi_qb.faa` and
+// `tm_psi_qbig.faa` has hits, that of `tm_psi_q.faa` weak ones; the 366 queries of the second are
+// two blocks of the default size.
+#[test]
+fn blocks_make_the_last_held_report_of_one_round_at_the_epilog() {
+    let home = home("held");
+    let dir = std::path::Path::new(&home).join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("o");
+    let cases = [
+        ("tm_psi", "tm_psi_qb.faa", "1", 2),
+        ("tm_psi", "tm_psi_q.faa", "1", 3),
+        ("tm_psi_u", "tm_psi_qb.faa", "1", 2),
+        ("tm_psi_u", "tm_psi_q.faa", "1", 3),
+        ("tm_psi_c150", "tm_psi_qbig.faa", "50000", 2),
+    ];
+    for (db, query, block, blocks) in cases {
+        for outfmt in ["13", "14", "15", "16"] {
+            let args = ["-outfmt", outfmt, "-out", out.to_str().unwrap()];
+            let label = format!("{db} {query} outfmt {outfmt}");
+            let reference = psiblast_of(db, query, "good", "0", &args, &home);
+            let reference_files = take_files(&dir);
+            let run = psiblast_of(db, query, "good", block, &args, &home);
+            let files = take_files(&dir);
+            assert!(
+                reference.status.success(),
+                "{label}: {}",
+                messages(&reference)
+            );
+            assert!(run.status.success(), "{label}: {}", messages(&run));
+            assert_eq!(searches(&reference), 1, "{label}");
+            assert_eq!(searches(&run), blocks, "{label}: the block search ran");
+            assert_eq!(messages(&run), messages(&reference), "{label}");
+            assert!(
+                files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > 0
+                    && files == reference_files,
+                "{label}: the files differ"
+            );
         }
     }
     std::fs::remove_dir_all(&home).unwrap();

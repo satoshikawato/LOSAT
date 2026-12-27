@@ -2676,6 +2676,67 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// Review 4 of PR #2201, H5: LOSAT refuses a batch of a later block (the search space of 3,000
+// letters with `-dbsize 6100000000000000` is past `Int8`), so the block's batches before it are
+// searched again, and with them the taxonomy database is opened again. NCBI writes the text of
+// opening one with a wrong magic number once a run, and so do the blocks, as the search of all
+// queries (queries N have no hits; A is the first to open it). One to three queries a block.
+#[test]
+fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once() {
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-magic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Letters without a hit in `tm_psi` (a linear congruential generator).
+    let letters = |seed: u32, len: usize| -> String {
+        let mut state = seed;
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACDEFGHIKLMNPQRSTVWY"[(state >> 16) as usize % 20])
+        })
+        .take(len)
+        .collect()
+    };
+    // The first 60 letters of the query q1 of `tm_psi_q.faa`, which `tm_psi` holds.
+    let hit = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH".to_owned();
+    let db = [OsStr::new("-db"), OsStr::new("tests/db_search/tm_psi")];
+    let mut args = outfmt("6 qseqid sseqid sscinames").to_vec();
+    args.extend(["-evalue", "1e-10", "-dbsize", "6100000000000000"].map(OsString::from));
+    for order in ["NNAL", "NNNAL", "NNNNAL"] {
+        let records: String = (1u32..)
+            .zip(order.chars())
+            .map(|(number, kind)| {
+                let record = match kind {
+                    'A' => hit.clone(),
+                    'L' => letters(number, 3000),
+                    _ => letters(number, 60),
+                };
+                format!(">q{number}\n{record}\n")
+            })
+            .collect();
+        let query = write_file(&dir, "q.faa", &records);
+        let run = |block: &str| {
+            let vars = [
+                ("BATCH_SIZE", "1"),
+                ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
+                ("LOSAT_X_BPQBLOCK", block),
+            ];
+            blastp(&query, &db, 1, &vars, &os(&args))
+        };
+        let reference = run("0");
+        assert!(!reference.success, "{order}: the search space overflows");
+        assert!(!reference.stdout.is_empty(), "{order}: A is reported");
+        for block in ["1", "61", "121"] {
+            let blocks = run(block);
+            let what = format!("{order}, LOSAT_X_BPQBLOCK={block}: {}", blocks.stderr);
+            assert_eq!(blocks.code, reference.code, "{what}");
+            assert!(blocks.stdout == reference.stdout, "{what}");
+            assert_eq!(blocks.stderr, reference.stderr, "{what}");
+            let opened = blocks.stderr.matches("wrong magic number").count();
+            assert_eq!(opened, 1, "{what}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The multi-batch blastp rows (`BATCH_SIZE`) where blocks of one batch (`LOSAT_X_BPQBLOCK=1`)
 /// wrote other bytes than the search of all queries before review 1 of PR #2201 (line RG-X item
 /// BP-MANYQ-MEM, F1 and F2) or after its first fix (fix round 1, the probe on ws of f4273493cc:

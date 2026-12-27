@@ -970,8 +970,7 @@ fn run_inner(
                 search_subjects,
                 results,
                 options.gapped,
-                asks,
-                &BatchScopes::loads_of(queries, &|| batch_scopes.queries_of(queries)),
+                (asks, Some((&batch_scopes, queries))),
                 (&mut posts, None),
             )
             .inspect_err(drop_held)?,
@@ -1382,8 +1381,7 @@ pub(super) fn batch_titles(
     search_subjects: Subjects<'_>,
     results: &mut [BatchResults],
     gapped: bool,
-    asks: ReportedAsks,
-    scope: &crate::algorithm::common::database::LoadScope<'_>,
+    (asks, scope): (ReportedAsks, Option<(&BatchScopes<'_>, &[FastaRecord])>),
     (diagnostics, archive): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
@@ -1451,8 +1449,15 @@ pub(super) fn batch_titles(
             return Err(reported_error(error));
         }
     };
+    let queries_of = || {
+        scope.map_or_else(Default::default, |(scopes, queries)| {
+            scopes.queries_of(queries)
+        })
+    };
+    let named = scope.is_some_and(|(_, queries)| BatchScopes::named(queries));
+    let scope = crate::algorithm::common::database::LoadScope::new(named, &queries_of);
     database
-        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), scope)?
+        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), &scope)?
         .write(diagnostics, archive)?;
     Ok(Some(titles))
 }
@@ -1827,15 +1832,6 @@ impl<'a> BatchScopes<'a> {
         queries
             .first()
             .is_some_and(|record| record.believed().is_some())
-    }
-
-    /// The scope `make` ([`BatchScopes::queries_of`]) as the loads of the batch of the records
-    /// `queries` ask it.
-    pub(super) fn loads_of<'s>(
-        queries: &[FastaRecord],
-        make: &'s dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'s>,
-    ) -> crate::algorithm::common::database::LoadScope<'s> {
-        crate::algorithm::common::database::LoadScope::new(Self::named(queries), make)
     }
 
     /// The batch of the records `queries` was reported: in outfmt 5 its records stay in the scope

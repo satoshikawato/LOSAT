@@ -58,6 +58,8 @@ pub(super) fn x_bn_hand_any() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNHANDANY"))
 }
 
+use crate::utils::xahead::Padded;
+
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
 /// to be handed over. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
@@ -71,24 +73,28 @@ pub(super) struct WaitingBound<'a> {
 
 /// No NCBI counterpart (scheduling only): items `0..n`, the next one to claim, the count the
 /// pass has handed over, and a ring of `window` slots for the results waiting to be handed over
-/// (item `i` in slot `i % window`).
+/// (item `i` in slot `i % window`). `next` and `handed` are written for every item (and, with
+/// LOSAT_X_BNHANDANY, `handing`, `wakes` and `sleepers`), and every thread reads `n`, `window` and
+/// the addresses of the slots for every item: the counters have cache lines of their own, so that a
+/// write does not take those fields from the threads' caches, wherever the window lies on the
+/// stack.
 struct Window<'a, R> {
     n: usize,
     window: usize,
     assist: bool,
     bound: Option<WaitingBound<'a>>,
-    next: AtomicUsize,
-    handed: AtomicUsize,
+    next: Padded<AtomicUsize>,
+    handed: Padded<AtomicUsize>,
     slots: Vec<Mutex<Option<R>>>,
     ready: Vec<AtomicBool>,
     failed: AtomicBool,
     /// LOSAT_X_BNHANDANY: a thread holds the hand-over (`hand_over_ready`).
-    handing: AtomicBool,
+    handing: Padded<AtomicBool>,
     /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item
     /// handed over, a hand-over that lowered the waiting bytes, a failed search).
-    wakes: AtomicUsize,
+    wakes: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: the threads in `sleep`, and their count.
-    sleepers: AtomicUsize,
+    sleepers: Padded<AtomicUsize>,
     parked: Mutex<Vec<std::thread::Thread>>,
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`), with
     /// which a thread of the pass runs a pending job of the pool before it claims an item while a
@@ -158,14 +164,14 @@ impl<'a, R> Window<'a, R> {
             window,
             assist,
             bound,
-            next: AtomicUsize::new(0),
-            handed: AtomicUsize::new(0),
+            next: Padded(AtomicUsize::new(0)),
+            handed: Padded(AtomicUsize::new(0)),
             slots: (0..window).map(|_| Mutex::new(None)).collect(),
             ready: (0..window).map(|_| AtomicBool::new(false)).collect(),
             failed: AtomicBool::new(false),
-            handing: AtomicBool::new(false),
-            wakes: AtomicUsize::new(0),
-            sleepers: AtomicUsize::new(0),
+            handing: Padded(AtomicBool::new(false)),
+            wakes: Padded(AtomicUsize::new(0)),
+            sleepers: Padded(AtomicUsize::new(0)),
             parked: Mutex::new(Vec::new()),
             units: None,
             source: None,
@@ -190,8 +196,8 @@ impl<'a, R> Window<'a, R> {
             return;
         };
         let claimable = || {
-            let next = self.next.load(Ordering::SeqCst);
-            next < self.n && self.has_room(next, self.handed.load(Ordering::SeqCst))
+            let next = self.next.0.load(Ordering::SeqCst);
+            next < self.n && self.has_room(next, self.handed.0.load(Ordering::SeqCst))
         };
         loop {
             let on = claimable();
@@ -213,7 +219,7 @@ impl<'a, R> Window<'a, R> {
     /// The next item, if it is fewer than `window` items past the `handed` items handed over
     /// (its slot is then empty: the thread that handed item `i - window` over emptied it first).
     fn claim(&self, handed: usize) -> Claim {
-        let mut next = self.next.load(Ordering::Relaxed);
+        let mut next = self.next.0.load(Ordering::Relaxed);
         loop {
             if next >= self.n {
                 return self.nothing_to_claim(Claim::Done);
@@ -221,7 +227,7 @@ impl<'a, R> Window<'a, R> {
             if !self.has_room(next, handed) {
                 return self.nothing_to_claim(Claim::Full);
             }
-            match self.next.compare_exchange_weak(
+            match self.next.0.compare_exchange_weak(
                 next,
                 next + 1,
                 Ordering::Relaxed,
@@ -259,9 +265,9 @@ impl<'a, R> Window<'a, R> {
     /// waiting bytes; `next` only grows, a search only adds waiting bytes), and a run's last step
     /// always looks, so a sleeper that is not woken had nothing to claim.
     fn wake_for_items(&self, woken: &mut Option<usize>) {
-        let next = self.next.load(Ordering::SeqCst);
+        let next = self.next.0.load(Ordering::SeqCst);
         // Only the holder moves `handed`.
-        let handed = self.handed.load(Ordering::SeqCst);
+        let handed = self.handed.0.load(Ordering::SeqCst);
         if *woken == Some(next) || (next < self.n && !self.has_room(next, handed)) {
             return;
         }
@@ -275,7 +281,7 @@ impl<'a, R> Window<'a, R> {
 
     /// LOSAT_X_BNHANDANY: whether the item at the start of the window has its result stored.
     fn head_is_ready(&self) -> bool {
-        let handed = self.handed.load(Ordering::SeqCst);
+        let handed = self.handed.0.load(Ordering::SeqCst);
         handed < self.n && self.ready[handed % self.window].load(Ordering::SeqCst)
     }
 
@@ -297,6 +303,7 @@ impl<'a, R> Window<'a, R> {
         while self.head_is_ready() {
             if self
                 .handing
+                .0
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
             {
@@ -311,7 +318,7 @@ impl<'a, R> Window<'a, R> {
                 let mut woken = None;
                 loop {
                     // Only the holder moves `handed`.
-                    let handed = self.handed.load(Ordering::SeqCst);
+                    let handed = self.handed.0.load(Ordering::SeqCst);
                     if handed >= self.n {
                         break;
                     }
@@ -325,7 +332,7 @@ impl<'a, R> Window<'a, R> {
                         .take()
                         .expect("search_in_order: a ready slot holds its result");
                     self.ready[slot].store(false, Ordering::SeqCst);
-                    self.handed.store(handed + 1, Ordering::SeqCst);
+                    self.handed.0.store(handed + 1, Ordering::SeqCst);
                     self.note_source();
                     self.wake_for_items(&mut woken);
                     (*hand_over)(handed, result);
@@ -337,18 +344,18 @@ impl<'a, R> Window<'a, R> {
                 }
             }
             guard.done = true;
-            self.handing.store(false, Ordering::SeqCst);
+            self.handing.0.store(false, Ordering::SeqCst);
         }
     }
 
     /// LOSAT_X_BNHANDANY: wakes the threads in `sleep`.
     fn wake(&self) {
-        self.wakes.fetch_add(1, Ordering::SeqCst);
+        self.wakes.0.fetch_add(1, Ordering::SeqCst);
         // the threads that sleep on the registry's wakeup (`Window::participant`)
         if let Some(units) = self.units {
             units.wake();
         }
-        if self.sleepers.load(Ordering::SeqCst) > 0 {
+        if self.sleepers.0.load(Ordering::SeqCst) > 0 {
             for thread in self.parked.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 thread.unpark();
             }
@@ -366,11 +373,11 @@ impl<'a, R> Window<'a, R> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(me.clone());
-        self.sleepers.fetch_add(1, Ordering::SeqCst);
-        if self.wakes.load(Ordering::SeqCst) == seen && !self.failed.load(Ordering::SeqCst) {
+        self.sleepers.0.fetch_add(1, Ordering::SeqCst);
+        if self.wakes.0.load(Ordering::SeqCst) == seen && !self.failed.load(Ordering::SeqCst) {
             nap(micros);
         }
-        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+        self.sleepers.0.fetch_sub(1, Ordering::SeqCst);
         let mut parked = self.parked.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(at) = parked.iter().position(|thread| thread.id() == me.id()) {
             parked.swap_remove(at);
@@ -409,7 +416,7 @@ impl<'a, R> Window<'a, R> {
             if self.failed.load(Ordering::SeqCst) {
                 return;
             }
-            let seen = self.wakes.load(Ordering::SeqCst);
+            let seen = self.wakes.0.load(Ordering::SeqCst);
             // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): while a claimant job of a subject's chunks
             // is spawned and not yet started (`x_bnunits::x_claim_chunks`), a pending job of the
             // pool first (the claimant, or another job queued with it), then a new item; with
@@ -429,7 +436,7 @@ impl<'a, R> Window<'a, R> {
                     continue;
                 }
             }
-            match self.claim(self.handed.load(Ordering::SeqCst)) {
+            match self.claim(self.handed.0.load(Ordering::SeqCst)) {
                 Claim::Item(i) => {
                     idle = 0;
                     micros = 20;
@@ -457,7 +464,7 @@ impl<'a, R> Window<'a, R> {
                         // until the registry or the window wakes it (`Window::wake` wakes the
                         // registry's sleepers too), at most 1 ms
                         units.wait(units_seen, || {
-                            self.wakes.load(Ordering::SeqCst) != seen
+                            self.wakes.0.load(Ordering::SeqCst) != seen
                                 || self.failed.load(Ordering::SeqCst)
                         });
                     } else {
@@ -481,7 +488,7 @@ impl<'a, R> Window<'a, R> {
             if self.failed.load(Ordering::Acquire) {
                 return;
             }
-            match self.claim(self.handed.load(Ordering::Acquire)) {
+            match self.claim(self.handed.0.load(Ordering::Acquire)) {
                 Claim::Item(i) => {
                     idle = 0;
                     nap = 20;
@@ -535,7 +542,7 @@ impl<'a, R> Window<'a, R> {
                     .take()
                     .expect("search_in_order: a ready slot holds its result");
                 self.ready[slot].store(false, Ordering::Relaxed);
-                self.handed.store(handed + 1, Ordering::Release);
+                self.handed.0.store(handed + 1, Ordering::Release);
                 self.note_source();
                 hand_over(handed, result);
                 if self.bound.is_some() {
@@ -729,7 +736,7 @@ fn drive<S, R: Send>(
             });
             // A result left behind would drop a subject's hits without a word.
             assert_eq!(
-                shared.handed.load(Ordering::SeqCst),
+                shared.handed.0.load(Ordering::SeqCst),
                 n,
                 "search_in_order: every item is handed over"
             );
@@ -750,7 +757,7 @@ fn drive<S, R: Send>(
     if hand_any {
         shared.participant(init, search, &Mutex::new(hand_over));
         assert_eq!(
-            shared.handed.load(Ordering::SeqCst),
+            shared.handed.0.load(Ordering::SeqCst),
             n,
             "search_in_order: every item is handed over"
         );

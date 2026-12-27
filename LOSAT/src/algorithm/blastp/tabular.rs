@@ -159,8 +159,9 @@ pub(super) enum TabularSubjects<'a> {
         /// (`report::query_bioseq::CaughtLength`: the domain database of deltablast's
         /// `-show_domain_hits` first, in a `-db` report or a domain section), which the rows that
         /// read nothing else of that subject show as `slen` (`TabularSpec::light_length`): after
-        /// the `catch` where its load throws (`CaughtLengthRead::thrown`), else where the scope of
-        /// the report's batch holds nothing for it (`CaughtLengthRead::light`).
+        /// the `catch` where its load throws (`CaughtLengthRead::thrown`), where its handle is empty
+        /// (`CaughtLengthRead::given`), else where the scope of the report's batch holds nothing
+        /// for it (`CaughtLengthRead::light`).
         caught: &'a dyn CaughtLengthRead,
         /// The union of the inclusion sets of the query's rounds before the report's
         /// (`IterationState::ever_found`; psiblast's and deltablast's rounds after one with a set,
@@ -849,15 +850,17 @@ struct ParsedLength<'r, 'a> {
 
 impl<'a> ParsedLength<'_, 'a> {
     /// `GetSequenceLength`'s, by the Seq-align id, of the sequence whose record in its place is
-    /// `subject`: that of a subject whose load throws, whose Bioseq NCBI's scope never holds, in a
-    /// row that reads nothing else of it (no load, so no throw recorded) is read as after the
-    /// `catch` (`CaughtLengthRead::thrown`: the domain database's first); that of another subject
+    /// `subject`: that of a subject whose Bioseq NCBI's scope never holds, whatever a prefetch or a
+    /// PSSM asked before, as its load throws (no load in a row that reads nothing else of it, so
+    /// no throw recorded) or gives an empty handle (`ParsedSubject::empty_handle`), in a row that
+    /// reads nothing else of it, is the loaders', the domain database's first
+    /// (`CaughtLengthRead::given`); that of another subject
     /// in such a row, the Bioseq's that the scope of the report's batch holds, else the domain
     /// database's first (`CaughtLengthRead::light`, where the scope has one:
     /// `LightLength::domain`; else the length that the report reads). 0 where no field shows it.
     fn of(self, subject: &'a ParsedSubject, spec: &TabularSpec, program: &str) -> Result<usize> {
-        if self.light.alone && subject.throw_keeps_length() {
-            self.caught.thrown(subject, self.own, program)
+        if self.light.alone && (subject.throw_keeps_length() || subject.empty_handle()) {
+            Ok(self.caught.given(subject, program)?.unwrap_or(self.own))
         } else if self.light.domain {
             self.caught.light(
                 &|| Cow::Borrowed(subject.alignment_id()),
@@ -875,14 +878,14 @@ impl<'a> ParsedLength<'_, 'a> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
 /// The tabular ids (`sseqid`, `sacc`, `saccver`) of a database sequence's record `subject` (its
-/// own or a holder's): none where the scope gets no Bioseq (`scope_finds_none`) or the lookup gives
+/// own or a holder's): none where the scope gets no Bioseq (`empty_handle`) or the lookup gives
 /// none (`ParsedSubject::tabular_ids`); empty ones where it throws and no table `reads` the
 /// subject; else the problem, which LOSAT refuses.
 pub(super) fn parsed_tabular_ids(
     subject: &ParsedSubject,
     reads: bool,
 ) -> std::result::Result<Option<[Vec<u8>; 3]>, &'static str> {
-    if subject.scope_finds_none() {
+    if subject.empty_handle() {
         return Ok(None);
     }
     match subject.tabular_ids(true) {

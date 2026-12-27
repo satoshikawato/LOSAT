@@ -674,13 +674,16 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
 }
 
 /// The library API takes several formats in one call. Outfmt 5 writes the report that a
-/// `-subject` XML2 or JSON document holds back, so with outfmt 5 among the formats that report's
-/// title (here the one that NCBI cannot make) is refused before either format writes a byte; with
-/// outfmt 16 alone it is not.
+/// `-subject` XML2 or JSON document holds back, so with outfmt 5 among the formats the call's
+/// search refuses that report's title (here the one that NCBI cannot make) before either format
+/// writes a byte; with outfmt 16 alone it is not. Each format that the call's search cannot serve
+/// is its run alone (line RG-XT X7-2h unit U1b, `api::alone`; the call was refused until then): the
+/// call fails as its first format alone, with that run's error and bytes, and the other format
+/// holds what the call's search wrote of it, the start of its own run alone.
 /// (BLASTP's default batches of 10,000 letters make a batch of each 10,000-residue query; the
 /// last batch has no letters, which NCBI fails.)
 #[test]
-fn a_library_call_with_outfmt_5_refuses_the_held_title_before_any_format_writes() {
+fn a_library_call_with_outfmt_5_fails_as_its_first_format_alone_at_the_held_title() {
     use losat::api::{read_inputs, run, validate, Inputs, Program};
     let proteins = random_proteins(3, 10_000);
     let query = format!(
@@ -719,14 +722,31 @@ fn a_library_call_with_outfmt_5_refuses_the_held_title_before_any_format_writes(
         1,
         "16 alone: qa's report"
     );
+    // Each format alone: its error and its bytes.
+    let alone = |format: &str| {
+        let (result, mut sinks) = call(&[format]);
+        let error = result.expect_err("the format alone fails").to_string();
+        (error, sinks.remove(0))
+    };
     for formats in [["16", "5"], ["5", "16"]] {
         let (result, sinks) = call(&formats);
-        let message = result.expect_err("the refusal").to_string();
-        assert!(message.contains(REFUSAL), "{formats:?}: {message}");
+        let message = result.expect_err("the call fails").to_string();
+        let ((first_error, first_bytes), (_, later_bytes)) = (alone(formats[0]), alone(formats[1]));
+        assert_eq!(
+            message, first_error,
+            "{formats:?}: the first format's error alone"
+        );
         assert!(
-            sinks.iter().all(Vec::is_empty),
-            "{formats:?}: wrote {:?} bytes",
-            sinks.iter().map(Vec::len).collect::<Vec<_>>()
+            sinks[0] == first_bytes,
+            "{formats:?}: the first format's bytes alone ({} bytes, alone {})",
+            sinks[0].len(),
+            first_bytes.len()
+        );
+        assert!(
+            later_bytes.starts_with(&sinks[1]),
+            "{formats:?}: the later format holds a start of its bytes alone ({} bytes, alone {})",
+            sinks[1].len(),
+            later_bytes.len()
         );
     }
 }

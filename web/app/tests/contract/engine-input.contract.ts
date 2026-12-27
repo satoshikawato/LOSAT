@@ -3,7 +3,7 @@
 // and stops the run, before searching and before any output, if they differ. The
 // FakeEngine runs it in Vitest; S09 runs it against the real EngineGateway and Engine worker
 // with real FASTA inputs.
-import type { RecordKey } from 'losat/domain';
+import { recordKeys, type RecordKey } from 'losat/domain';
 import type { EngineGateway, EngineRunRequest, RunOutputMessage, RunOutputSink } from 'losat/ports';
 import { check, rejects, same, type ContractCase } from './contract';
 
@@ -54,12 +54,12 @@ async function request(
   return {
     runId,
     argv: env.argv,
-    query: { bytes: env.query, sha256: await sha256(env.query), revisionIds: ['query'], records: change.query ?? env.queryRecords },
+    query: { bytes: env.query, sha256: await sha256(env.query), revisionIds: ['query'], records: recordKeys(change.query ?? env.queryRecords) },
     subject: {
       bytes: env.subject,
       sha256: await sha256(env.subject),
       revisionIds: ['subject'],
-      records: change.subject ?? env.subjectRecords,
+      records: recordKeys(change.subject ?? env.subjectRecords),
     },
     requestedThreads: env.threads ?? 1,
   };

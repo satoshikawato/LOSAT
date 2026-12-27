@@ -1788,6 +1788,91 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588
+/// Review 9 M-10 of line RG-F3 item WKF-L3 (cells `f_l83_32_min` and `m10b`, NCBI BLAST+ 2.17.0
+/// rc 0, each twice): a description line looks its hit's subject id up, then the display id of
+/// the Bioseq found (`SubjectScope::line_lookups`), and the object notes a line whose second
+/// lookup gives another Bioseq (`shows_other`): an earlier `-subject` Bioseq that the display id
+/// was bound to before, or a query Bioseq. None is noted where the display id is the id looked up
+/// or where it finds the Bioseq that the first lookup found.
+#[test]
+fn a_description_line_looks_its_title_up_by_the_display_id() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let gb = |acc: &str| format!("genbank {{ accession \"{acc}\", version 1 }}");
+    let seq = |ids: &[&str], title: &str| {
+        let ids: Vec<String> = ids.iter().map(|acc| gb(acc)).collect();
+        format!(
+            "seq {{ id {{ {} }}, descr {{ title \"{title}\" }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}",
+            ids.join(", ")
+        )
+    };
+    let seqs = [
+        seq(&["AB000051"], "S0"),
+        seq(&["AB000051", "AB000021"], "S1"),
+        seq(&["AB000051"], "own A"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let item = |n: usize| {
+        let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+        Bioseq::of(item.choice().1)
+    };
+    let subjects = [item(0), item(1)];
+    let queries = [QueryEntry::new(item(2), true)];
+    let ids: Vec<&ParsedSeqId> = subjects[1].ids().collect();
+    let (best, other) = (ids[0], ids[1]);
+    let held = ScopeHeld {
+        subjects: &subjects,
+        queries: &queries,
+        queries_hold: None,
+    };
+    let scope = || {
+        let index = scope_index(&subjects, OwnKeys::of);
+        SubjectScope::with_handles(None, (index, Handles::default()), subjects.len(), None)
+    };
+    let one = |at| Ok(Some(Finds::One(at)));
+
+    // `f_l83_32_min`: a lookup before (a location's) has bound the display id to S0; the hit on
+    // S1 by its other id shows S0's title.
+    let mut bound = scope();
+    assert_eq!(bound.find(held, best), one(0));
+    bound.line_lookups(held, other);
+    assert!(bound.shows_other);
+    assert_eq!(bound.find(held, best), one(0));
+    assert_eq!(bound.find(held, other), one(1));
+    // The same hit alone: the display id finds the Bioseq found before, S1, and is bound to it.
+    let mut alone = scope();
+    alone.line_lookups(held, other);
+    assert!(!alone.shows_other);
+    let entry = alone.id_entry(best);
+    assert!(alone.keeps(&entry));
+    assert_eq!(alone.find(held, best), one(1));
+    // A hit by its best id: the one lookup.
+    let mut by_best = scope();
+    by_best.line_lookups(held, best);
+    assert!(!by_best.shows_other);
+    assert_eq!(by_best.find(held, best), one(0));
+    // `m10b`: the display id is a query Bioseq's, whose data source answers first.
+    let holds =
+        |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| (id == best).then_some(Finds::One(0));
+    let queried = ScopeHeld {
+        queries_hold: Some(&holds),
+        ..held
+    };
+    let mut self_hit = scope();
+    self_hit.line_lookups(queried, other);
+    assert!(self_hit.shows_other);
+    assert_eq!(
+        self_hit.find_after_queries(queried, best),
+        Err(Finds::One(0))
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
 /// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
 /// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs

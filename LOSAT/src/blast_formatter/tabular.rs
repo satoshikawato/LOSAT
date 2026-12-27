@@ -2296,6 +2296,59 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .unwrap_or(Some(Finds::Several))
     }
 
+    /// Whether a description line of the object can show the title of another Bioseq than its
+    /// hit's Bioseq of the request ([`Self::line_shows`]): what the object's replay found
+    /// (`SubjectScope::shows_other`); `true` in a run without one (a database's).
+    pub(super) fn lines_show_others(&self) -> bool {
+        (self.subject_scope.as_ref()).is_none_or(|scope| scope.shows_other)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// The other Bioseq of the request whose title the description line of a hit shows, where the
+    /// Bioseq that the hit's subject id `id` found (`source`) is the request's: the line looks its
+    /// title up by the display id of that Bioseq ([`display_id`]), which a query Bioseq or an
+    /// earlier `-subject` Bioseq can hold too. `None` where the second lookup gives the hit's own
+    /// Bioseq, as where the display id is `id`, and for a source that is no Bioseq of the request
+    /// (a database's: [`Self::display_holding`]). The lookups are a row's
+    /// (`queries_holding_own`, then `row_subjects_holding`, which notes the later untitled holders
+    /// of the display id: the caller asks before the titles are made). `Err`: LOSAT's words of a
+    /// refusal. Line RG-F3 item WKF-L3, review 9 M-10 (cells `f_l83_32_min` and `m10b`, NCBI
+    /// BLAST+ 2.17.0 rc 0, each twice).
+    pub(super) fn line_shows(
+        &self,
+        source: &SubjectSource,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<LineBioseq<'r>>, Cow<'static, str>> {
+        let bioseq = match *source {
+            SubjectSource::Bioseq(at) => Some(self.subjects[at]),
+            SubjectSource::Query(at) => self.queries[at].bioseq(),
+            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
+        };
+        let Some(bioseq) = bioseq else {
+            return Ok(None);
+        };
+        let Some(display) = display_id(bioseq).filter(|&display| display != id) else {
+            return Ok(None);
+        };
+        let several = |what: &str| -> Cow<'static, str> { Cow::Owned(display_by_address(what)) };
+        let entry = self.id_entry(display);
+        let queries = self.queries_holding_own(&entry, display);
+        let found = match queries.map_err(|miss| miss.words())? {
+            Some(Finds::One(query)) => self.queries[query].bioseq().map(|found| (found, None)),
+            Some(Finds::Several) => return Err(several("query Bioseqs")),
+            None => {
+                let subjects = self.row_subjects_holding(&entry, display);
+                match subjects.map_err(|miss| miss.words())? {
+                    Some(Finds::One(at)) => Some((self.subjects[at], Some(at))),
+                    Some(Finds::Several) => return Err(several("-subject Bioseqs")),
+                    // The hit's own Bioseq holds the id: only an id without a handle (`giim`).
+                    None => None,
+                }
+            }
+        };
+        Ok(found.filter(|(found, _)| found.place() != bioseq.place()))
+    }
+
     /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
     /// the first added of those that hold it, an earlier one equal to it where it repeats one
     /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_added`) do.
@@ -5272,6 +5325,24 @@ pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
     !matches!(bioseq.molecule(), 1 | 2 | 4)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
+/// The display id of the Bioseq `bioseq` of the request, which has no definition lines
+/// (`GetDisplayIds`: `FindBestChoice` of its ids by `CSeq_id::WorstRank`), by which its
+/// description line looks its title up; `None` where no id ranks.
+fn display_id(bioseq: Bioseq<'_>) -> Option<&ParsedSeqId> {
+    crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score)
+}
+
+/// A Bioseq of the request, with its position where it is a `-subject` one
+/// ([`ScopeBioseqs::line_shows`]).
+pub(super) type LineBioseq<'r> = (Bioseq<'r>, Option<usize>);
+
+/// LOSAT's words for a display id that several `what` of the request hold, of which NCBI's scope
+/// picks one by memory addresses for the title of a description line.
+pub(super) fn display_by_address(what: &str) -> String {
+    format!("a display id that names several {what} of the request, {PICKED_BY_ADDRESS}")
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2254,2273
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:925-926
@@ -6675,6 +6746,25 @@ struct ScopeHeld<'h, 'r> {
     queries_hold: Option<&'h dyn Fn(&OwnKeys, &ParsedSeqId, NameBlockers<'_>) -> Option<Finds>>,
 }
 
+impl<'r> ScopeHeld<'_, 'r> {
+    /// The Bioseq that the lookup `answer` ([`SubjectScope::find_after_queries`]) found: `None`
+    /// for none, `Some(None)` for several (which the report refuses).
+    fn bioseq_of(
+        self,
+        answer: std::result::Result<ScopeAnswer, Finds>,
+    ) -> Option<Option<Bioseq<'r>>> {
+        match answer {
+            Err(Finds::One(query)) => Some(self.queries[query].bioseq()),
+            Ok(answer) => match answer.or_else(SubjectMiss::taken) {
+                Ok(Some(Finds::One(at))) => Some(Some(self.subjects[at])),
+                Ok(Some(Finds::Several)) => Some(None),
+                Ok(None) | Err(_) => None,
+            },
+            Err(Finds::Several) => Some(None),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126, 3280-3330
 /// The one map of the handles that XML2/JSON's one scope has resolved, each with what it is
@@ -6803,6 +6893,10 @@ pub(super) struct SubjectScope {
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
+    /// Whether the second lookup of a printed description line gave another answer than the
+    /// line's own Bioseq ([`Self::line_lookups`]): the report's reader asks which
+    /// ([`ScopeBioseqs::line_shows`]) only then.
+    shows_other: bool,
 }
 
 /// What [`SubjectScope`] keeps for a handle: the `-subject` Bioseqs' answer
@@ -7129,6 +7223,7 @@ impl SubjectScope {
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
+            shows_other: false,
         }
     }
 
@@ -7573,16 +7668,7 @@ impl SubjectScope {
             if previous.skipped(id).is_some() {
                 continue;
             }
-            // The Bioseq found, `Some(None)` for several (which the report refuses).
-            let found = match self.find_after_queries(held, id) {
-                Err(Finds::One(query)) => Some(held.queries[query].bioseq()),
-                Ok(answer) => match answer.or_else(SubjectMiss::taken) {
-                    Ok(Some(Finds::One(at))) => Some(Some(held.subjects[at])),
-                    Ok(Some(Finds::Several)) => Some(None),
-                    Ok(None) | Err(_) => None,
-                },
-                Err(Finds::Several) => Some(None),
-            };
+            let found = held.bioseq_of(self.find_after_queries(held, id));
             previous.step_ended(id, (), found);
         }
         true
@@ -7598,7 +7684,8 @@ impl SubjectScope {
     /// `s_IsGlobalSeqAlign`): `x_InitDefline` looks up the query id of the first Seq-align and
     /// reads the subject id of each Seq-align up to the end of the `descriptions`-th run of
     /// matching ids (`previous_id`, set at every Seq-align), then `x_DisplayDefline` the subject
-    /// id of each run's first Seq-align; then the alignment display's, the query and subject ids
+    /// id of each run's first Seq-align and at once the display id of the Bioseq found
+    /// ([`Self::line_lookups`]); then the alignment display's, the query and subject ids
     /// of each Seq-align of the first `alignments` subjects (`PruneSeqalign` of the ordered
     /// Seq-aligns). `false` where a read throws.
     fn pairwise_rows(
@@ -7634,7 +7721,7 @@ impl SubjectScope {
                 previous = Some(id);
             }
             for id in described {
-                let _ = self.find(held, id);
+                self.line_lookups(held, id);
             }
         }
         let cut = u32::try_from(alignments).unwrap_or(u32::MAX);
@@ -7642,6 +7729,27 @@ impl SubjectScope {
             return false;
         };
         self.walk_rows(held, aligns[..kept].iter().copied(), RowIds::QuerySubject)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498, 1588
+    /// The lookups of the description line of a hit whose subject id is `id`
+    /// (`x_GetDeflineInfo`): `id`, then, for the line's title, the display id of the Bioseq found
+    /// ([`display_id`]), noted where it gives another answer than that Bioseq (`shows_other`).
+    /// Where the display id is `id`, the second lookup is the first one's and is not made again.
+    fn line_lookups(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) {
+        let Some(Some(bioseq)) = held.bioseq_of(self.find_after_queries(held, id)) else {
+            return;
+        };
+        let Some(display) = display_id(bioseq).filter(|&display| display != id) else {
+            return;
+        };
+        let answer = self.find_after_queries(held, display);
+        // A miss (also an untitled tie, whose later holders the reader notes) is the reader's to
+        // judge.
+        let own = !matches!(answer, Ok(Err(_)))
+            && (held.bioseq_of(answer).flatten())
+                .is_some_and(|found| found.place() == bioseq.place());
+        self.shows_other |= !own;
     }
 }
 

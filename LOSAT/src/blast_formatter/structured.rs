@@ -30,9 +30,10 @@ use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BindAnswer, BioseqKey,
-    Handles, KeptAnswers, LetterCache, LetterEnd, LoaderRun, MadeMaps, ObjectInputs,
-    PrefetchAligns, PrefetchRead, QueryBinds, QueryEntry, QueryIds, QueryLookups, QueryPick,
-    RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    DatabaseBioseq, Handles, KeptAnswers, LetterCache, LetterEnd, LoaderRun, LocatedHandles,
+    MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead, QueryBinds, QueryEntry, QueryIds,
+    QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs, SubjectRead,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1971,7 +1972,7 @@ impl Document {
             });
             self.held_iters = kept.collect();
         }
-        if is_xml2 && inputs.seq_loc_list && self.obj1_queries.is_none() {
+        if is_xml2 && !last && inputs.seq_loc_list && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
             // A `-subject` location of the reports held past the object is looked up at their
@@ -1981,23 +1982,33 @@ impl Document {
             let tail = sets.len().saturating_sub(self.held_iters.len());
             let located = (queries.iter().enumerate())
                 .filter(|(_, query)| query.found())
-                .filter_map(|(q, query)| Some((q, query.location()?, query.bioseq())))
-                .filter(|&(q, id, bioseq)| {
+                .filter_map(|(q, query)| Some((q, query.location()?, query)))
+                .filter(|&(q, id, query)| {
                     let kept = |key: ScopeHandle| self.bindings.answers.contains(&key);
-                    q < tail || bioseq.is_none() || ScopeHandle::of(id).is_some_and(kept)
-                })
-                .map(|(_, id, bioseq)| (id, bioseq));
+                    q < tail || query.bioseq().is_none() || ScopeHandle::of(id).is_some_and(kept)
+                });
             let mut obj1_located = FxHashMap::default();
+            let mut obj1_sequences = FxHashMap::default();
             let subject_places = PlaceIndex::default();
-            for (id, bioseq) in located {
-                let taken = bioseq.and_then(|bioseq| {
+            for (_, id, query) in located {
+                let taken = query.bioseq().and_then(|bioseq| {
                     subject_places.at(bioseq, subject_bioseqs.iter().copied().enumerate())
                 });
                 if let Some(key) = ScopeHandle::of(id) {
                     obj1_located.entry(key).or_insert((id.clone(), taken));
+                    if let Some(sequence) = query.database_bioseq() {
+                        obj1_sequences.entry(sequence).or_insert(id.clone());
+                    }
                 }
             }
             self.scope_ids.obj1_located = obj1_located;
+            self.scope_ids.obj1_sequences = obj1_sequences;
+        }
+        if !last {
+            // Of each object before the last, object 1 too; nothing without a database's
+            // locations in object 1.
+            let handles = lookups.handles_of(&scope, &subjects, &self.scope_ids.obj1_sequences);
+            self.scope_ids.keep(handles);
         }
         Ok(())
     }
@@ -2293,7 +2304,7 @@ impl Document {
             &subjects,
             &self.head,
         )?;
-        let (made, table) = made_at_error(
+        let (made, table, handles) = made_at_error(
             reports,
             &self.head,
             (&earlier, sources.as_ref(), &self.scope_ids, table),
@@ -2319,6 +2330,7 @@ impl Document {
         if let Some(sources) = &sources {
             self.bindings.touched = sources.touched.take();
         }
+        self.scope_ids.keep(handles);
         Ok(())
     }
 
@@ -2617,7 +2629,35 @@ struct ScopeIds {
     /// its own, whose lookup is made (cells `g_50`, `class_g50_a`, `class_g50_e`, `k_37` and
     /// `class_k37_d`, NCBI BLAST+ 2.17.0 rc 0, stderr empty, each twice: the later object's query
     /// Bioseq). An id without a handle of its own ([`ScopeHandle::of`]) keeps none.
+    /// With a database, also the handles that any object's lookups resolved to one of
+    /// `obj1_sequences` ([`Self::keep`]), each with that location's Seq-id.
     obj1_located: FxHashMap<ScopeHandle, (ParsedSeqId, Option<usize>)>,
+    /// The database Bioseqs that object 1's query locations found, each with the Seq-id of the
+    /// first location of it; empty without a database or where no object follows object 1.
+    obj1_sequences: FxHashMap<DatabaseBioseq, ParsedSeqId>,
+}
+
+impl ScopeIds {
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+    /// Keeps the handles `handles` that an object's or a flush's lookups resolved to a database
+    /// sequence of object 1's query locations ([`QueryLookups::handles_of`]), each with that
+    /// location's Seq-id: NCBI's scope keeps every handle that it resolved, by whatever Seq-id of
+    /// the sequence, and none that no lookup asked, so a later object's query Bioseq of such a
+    /// Seq-id is the database's sequence (line RG-F3 item WKF-L3, NCBI BLAST+ 2.17.0 rc 0, each
+    /// twice, with and without the prefetch: rows `wkfl3_dbask_15`, `wkfl3_dbgi_15`,
+    /// `wkfl3_dbfam_15`, and `wkfl3_dbmid_15`, asked by object 2 alone; `wkfl3_dbunask_15`, never
+    /// asked).
+    ///
+    /// Not kept here: the handles that the lookups resolved to any other database sequence (a
+    /// Seq-align's subject, another definition line's Bioseq of a location's ordinal id, a
+    /// location of an object 2..N) and all of an archive whose object 1 has query Bioseqs. A
+    /// later query Bioseq of such a Seq-id is the database's too in NCBI, here still its own (item
+    /// f3-dbbound: it needs a record of every object's lookups).
+    fn keep(&mut self, handles: LocatedHandles) {
+        for (key, location) in handles {
+            self.obj1_located.entry(key).or_insert((location, None));
+        }
+    }
 }
 
 /// What a report's lookup of its query finds ([`QueryScope::query_lookup`]).
@@ -3057,7 +3097,7 @@ impl<'a> OwnQueries<'a> {
         // the scope finds where it found it before: a Seq-id whose handle one of object 1's
         // query locations resolved is that sequence (`ScopeIds::obj1_located`, the location's
         // lookup again): the first of object 1's queries whose scope found it
-        // (`QueryEntry::found`) and whose location has the handle.
+        // (`QueryEntry::found`) and whose location has the handle that `located` gives.
         let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, FxHashMap<ScopeHandle, usize>)> = None;
         let mut entries = Vec::with_capacity(self.bioseqs.len());
         // The own Bioseqs whose query is another Bioseq of the scope: the object's query
@@ -3065,8 +3105,8 @@ impl<'a> OwnQueries<'a> {
         // them (rows `wkfl3_L2Ggpi_*`), as queries without a result set, after the rest.
         let mut unshown = Vec::new();
         for (&bioseq, &[first, best]) in self.bioseqs.iter().zip(&self.ids) {
-            let kept = first.and_then(|id| Some((id, query_scope.located(id)?)));
-            if let (Some((id, (kept, taken))), Some(obj1)) = (kept, obj1) {
+            let kept = first.and_then(|id| query_scope.located(id));
+            if let (Some((kept, taken)), Some(obj1)) = (kept, obj1) {
                 // A `-subject` Bioseq that object 1's location took: the scope's kept handle.
                 if let Some(at) = taken {
                     let entry = QueryEntry::new(subject_bioseqs[at], believe);
@@ -3095,7 +3135,9 @@ impl<'a> OwnQueries<'a> {
                         obj1_entries.insert((located, index))
                     }
                 };
-                if let Some(&at) = ScopeHandle::of(id).and_then(|key| index.get(&key)) {
+                // By the location's handle: with a database `id` can be another Seq-id of the
+                // location's sequence (`ScopeIds::keep`).
+                if let Some(&at) = ScopeHandle::of(kept).and_then(|key| index.get(&key)) {
                     entries.push(located[at].kept());
                     unshown.push(QueryEntry::new(bioseq, believe));
                     continue;
@@ -5031,7 +5073,8 @@ fn make_held<'g, 'r, 'n>(
 /// then grouped and made (`make_held`, `HspMaker::fill_hits`) with the document's `head` and the
 /// run's inputs `run` (cells `Fe1_15`, `Fe1_16` of WKFL3-17c of line RG-F3 item WKF-L3, NCBI
 /// BLAST+ 2.17.0, rc 0, twice: the `catch`'s `Hit`). With the object's table, which it takes:
-/// the reports' lookups of their queries read it (`flush_held_iters`).
+/// the reports' lookups of their queries read it (`flush_held_iters`). And the handles that the
+/// flush's lookups resolved to a database sequence of object 1's locations ([`ScopeIds::keep`]).
 fn made_at_error<'q>(
     reports: Vec<HeldReport<'q>>,
     head: &DocHead,
@@ -5044,7 +5087,7 @@ fn made_at_error<'q>(
     kept: &mut ScopeBindings,
     ties: &mut Vec<usize>,
     run: RunInputs<'_>,
-) -> Result<(Vec<HeldIter<'q>>, Handles)> {
+) -> Result<(Vec<HeldIter<'q>>, Handles, LocatedHandles)> {
     let values = HeldValues::of(&reports);
     // Without a result set kept past its object (only Error objects' reports), the scope is read
     // only for the length of a whole `-subject` location (`HeldReport::flushed_len`).
@@ -5057,7 +5100,7 @@ fn made_at_error<'q>(
                 report.made(len, Vec::new(), HitData::default())
             })
             .collect();
-        return Ok((made, table));
+        return Ok((made, table, Vec::new()));
     }
     let sets = values.sets();
     let subject_bioseqs = (head.subjects.as_ref())
@@ -5182,7 +5225,8 @@ fn made_at_error<'q>(
         let hits = maker.fill_hits(groups, &object_subjects, &mut tax_printer, None, data)?;
         Ok(hits.into_iter().map(HeldHit::into_owned).collect())
     })?;
-    Ok((made, scope.into_table()))
+    let handles = lookups.handles_of(&scope, &subjects, &scope_ids.obj1_sequences);
+    Ok((made, scope.into_table(), handles))
 }
 
 /// Where the report of a query whose `Hit`s were made before it (`HspMaker::fill_hits`) goes

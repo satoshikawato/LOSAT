@@ -629,6 +629,24 @@ enum ScopeSequence {
     Unresolved(UnresolvedKey),
 }
 
+/// A database sequence's Bioseq in NCBI's scope: its ordinal id and the index of its definition
+/// line (`ScopeSequence::Database`).
+pub(super) type DatabaseBioseq = (u32, usize);
+
+/// Handles that lookups resolved to database Bioseqs of query locations, each with the location's
+/// Seq-id ([`QueryLookups::handles_of`]).
+pub(super) type LocatedHandles = Vec<(ScopeHandle, ParsedSeqId)>;
+
+impl ScopeSequence {
+    /// The Bioseq of a database sequence; `None` for any other.
+    fn database(&self) -> Option<DatabaseBioseq> {
+        match *self {
+            ScopeSequence::Database { ordinal, line } => Some((ordinal, line)),
+            ScopeSequence::Bioseq(_) | ScopeSequence::Unresolved(_) => None,
+        }
+    }
+}
+
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
 /// the database sequence (its ordinal id) that the scope's loader of the database gives for its
 /// Seq-id (the queries' own scope has no loader, blast_formatter.cpp:197).
@@ -836,6 +854,12 @@ impl<'r> QueryEntry<'r> {
             (QuerySequence::Database(ordinal), Some(subject)) => Some((ordinal, subject)),
             _ => None,
         }
+    }
+
+    /// The Bioseq of a database sequence that NCBI's scope gives for the query; `None` for any
+    /// other query.
+    pub(super) fn database_bioseq(&self) -> Option<DatabaseBioseq> {
+        self.scope_sequence().database()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
@@ -4196,6 +4220,33 @@ impl<'r> QueryLookups<'r> {
             }
         }
         self.subject_keys = subjects.keys.len();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+    /// The handles of the query ids and of the Seq-align subject ids (`subjects`) that the
+    /// object's lookups resolved to one of the database Bioseqs `located`, each with the Seq-id
+    /// that `located` gives for its Bioseq. By the Bioseq found, not by the Seq-ids: any Seq-id
+    /// of the Bioseq is one that a lookup can ask, and one that merely matches another names what
+    /// the database's loader gave for it (`structured::ScopeIds::keep`).
+    pub(super) fn handles_of(
+        &self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        subjects: &Subjects<'_>,
+        located: &FxHashMap<DatabaseBioseq, ParsedSeqId>,
+    ) -> LocatedHandles {
+        if located.is_empty() {
+            return Vec::new();
+        }
+        let kept = |sequence: ScopeSequence| located.get(&sequence.database()?).cloned();
+        let of_queries = self.found.iter().filter_map(|(key, &at)| {
+            let query = self.entry(scope.queries, at);
+            Some((key.clone(), kept(query.scope_sequence())?))
+        });
+        let of_subjects = subjects.keys.iter().filter_map(|(id, at)| {
+            let location = kept(subjects.sources[*at].sequence(scope))?;
+            Some((ScopeHandle::of(id)?, location))
+        });
+        of_queries.chain(of_subjects).collect()
     }
 
     /// The row's query of the `-subject` Bioseq at `at` of the scope `scope`, which no query

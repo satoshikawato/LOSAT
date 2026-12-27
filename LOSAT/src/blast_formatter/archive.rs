@@ -24,7 +24,7 @@ use std::path::Path;
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
-use super::refusals::{self, Refusal};
+use super::refusals::{self, Refusal, STRUCTURED_FORMATS};
 use super::scope_adds::{add_queries, check_added};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
@@ -987,6 +987,8 @@ impl<'r, 'o> Run<'r, 'o> {
     /// object): NCBI's loop gives the object a scope of its own (`-outfmt 5`) or adds it to the
     /// open one, with the first object's database, whose loader keeps the ids of the earlier
     /// objects' loads (line RG-F3 item WKF, review R-WKF-1 H2, archive MG0 at `-outfmt 5`).
+    /// NCBI's loop adds the object's queries after its results are read (`add_queries`); the
+    /// subjects stay the first object's.
     fn structured_object(
         &mut self,
         document: &mut super::structured::Document,
@@ -1029,6 +1031,9 @@ impl<'r, 'o> Run<'r, 'o> {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
+        check_queries(&request.queries)?;
+        let loaders_added = &mut self.query_loaders_added;
+        add_queries(&request.queries, loaders_added, Some(STRUCTURED_FORMATS))?;
         let alignments = search.results.alignments();
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
@@ -1160,7 +1165,7 @@ impl<'r, 'o> Run<'r, 'o> {
         sam_check(&formatting.choice, program.blastn)?;
         let request = &search.request;
         check_queries(&request.queries)?;
-        let added = add_queries(&request.queries, &mut self.query_loaders_added)?;
+        let added = add_queries(&request.queries, &mut self.query_loaders_added, None)?;
         let database = match &self.database {
             Some((name, protein)) => Some(opened_database_checked(
                 &mut self.opened,
@@ -1830,7 +1835,7 @@ const QUERY_WITHOUT_ID: &str = "the first id of a query that has no id";
 fn check_subjects(subject: &Subject, queries: &[Bioseq<'_>]) -> anyhow::Result<()> {
     let bioseqs = subject.bioseqs();
     for (at, bioseq) in bioseqs.iter().enumerate() {
-        check_added(*bioseq, [queries, &bioseqs[..at]])?;
+        check_added(*bioseq, [queries, &bioseqs[..at]], None)?;
         if bioseq.best_id().is_none() {
             return Err(Refusal::Undecided("the best id of a subject that has none").into());
         }

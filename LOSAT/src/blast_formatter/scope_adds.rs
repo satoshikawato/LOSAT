@@ -3,13 +3,15 @@
 
 use std::collections::HashSet;
 
+use super::refusals::FormatsName;
+use super::tabular::refused_in;
 use crate::cli::NativeError;
 use crate::report::archive::read::queries::{duplicate_bioseq_id, REPR_VIRTUAL};
 use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::serial::asn_types::table::member;
 use crate::seqid::label::fasta;
 use crate::seqid::mask_handle::{
-    handle_seq_id, handle_tree, mask_handle_key, mask_info_key, GiimTree,
+    handle_fasta_is_own, handle_seq_id, handle_tree, mask_handle_key, mask_info_key, GiimTree,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -17,10 +19,11 @@ use crate::seqid::ParsedSeqId;
 /// The query Bioseqs of `queries` that NCBI adds to the queries' scope, in order, each checked as
 /// it is added (`check_added`); none for query locations. The first query Bioseq of a run without
 /// letters of its own (`has_raw_sequence`) is not added: NCBI adds the data loaders in its place,
-/// once in the process (`loaders_added`).
+/// once in the process (`loaders_added`). `kept`: as `check_added`'s.
 pub(super) fn add_queries<'a>(
     queries: &'a Queries,
     loaders_added: &mut bool,
+    kept: Option<FormatsName>,
 ) -> anyhow::Result<Vec<Bioseq<'a>>> {
     let mut added = Vec::new();
     for bioseq in queries.bioseqs() {
@@ -28,7 +31,7 @@ pub(super) fn add_queries<'a>(
             *loaders_added = true;
             continue;
         }
-        check_added(bioseq, [&added, &[]])?;
+        check_added(bioseq, [&added, &[]], kept)?;
         added.push(bioseq);
     }
     Ok(added)
@@ -41,10 +44,12 @@ pub(super) fn add_queries<'a>(
 /// earlier id of the Bioseq has the handle of a later one, as `lcl|SH` and `lcl|sh`, or one
 /// accession as GenBank's and as EMBL's. The message spells each id as its handle does, by the
 /// first id of the object that made the handle's record (`handle_seq_id`): the handles of an
-/// archive's earlier object are gone by then.
+/// archive's earlier `-subject` object are gone by then. In the document of the formats `kept`,
+/// which spans the archive's objects, they are not: refused where they can decide.
 pub(super) fn check_added<'a>(
     bioseq: Bioseq<'a>,
     earlier: [&[Bioseq<'a>]; 2],
+    kept: Option<FormatsName>,
 ) -> anyhow::Result<()> {
     let mut trees = 0u32;
     let shares_tree = bioseq.ids().any(|id| {
@@ -57,10 +62,22 @@ pub(super) fn check_added<'a>(
         // Ids of different trees have different handles.
         return Ok(());
     }
+    if let Some(formats) = kept.filter(|_| holds_giims(bioseq)) {
+        return Err(refused_in(
+            formats,
+            "a query with two Giimport-ids after the archive's first object",
+        ));
+    }
     let earlier = || earlier.into_iter().flatten().flat_map(|added| added.ids());
     let Some(repeated) = repeated_id(bioseq, earlier()) else {
         return Ok(());
     };
+    if let Some(formats) = kept.filter(|_| !bioseq.ids().all(handle_fasta_is_own)) {
+        return Err(refused_in(
+            formats,
+            "a query that holds one Seq-id twice, spelled by an earlier object's id",
+        ));
+    }
     let text = |id: &ParsedSeqId| {
         let info = mask_info_key(id).ok().flatten();
         let first = info.and_then(|info| {

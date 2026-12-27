@@ -161,3 +161,33 @@ fn only_two_giim_ids_ask_for_the_ids_of_the_earlier_bioseqs() {
     assert_eq!(asked(&a), (0, false));
     assert_eq!(asked(&[&a[..], &a].concat()), (2, true));
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:478-489
+/// Review 17 of PR #2182, M3: the formats of one document for all objects add a later object's
+/// queries before its report (rows `d75_q2_5`, `d75_q2_15`); a message that an earlier object's
+/// ids can spell is refused.
+#[test]
+fn a_later_query_of_a_structured_document_that_holds_a_seq_id_twice_throws() {
+    let first = archive("", "");
+    let then = |query: &str, outfmt| run(&[first.clone(), archive(query, "")].concat(), outfmt);
+    let shared = ", giim { id 7 }, giim { id 7, release \"b\" }";
+    for outfmt in ["5", "15"] {
+        let twice = then(", local str \"query_1\"", outfmt);
+        throws(&twice, "lcl|query_1", "lcl|Query_1 | lcl|query_1");
+        // The report ends as it stood after the first object.
+        if outfmt == "15" {
+            assert_eq!(twice.1, b"{\n\"BlastOutput2\": [\n");
+        } else {
+            let whole = run(&first, outfmt).1;
+            assert!(whole.starts_with(&twice.1) && twice.1.ends_with(b"</Iteration>"));
+        }
+        for (query, what) in [
+            (&[GB, EMB].concat()[..], "spelled by an earlier object's id"),
+            (shared, "two Giimport-ids"),
+        ] {
+            let (status, _, err) = then(query, outfmt);
+            assert_eq!(status, 1, "{err}");
+            assert!(err.contains(what), "{err}");
+        }
+    }
+}

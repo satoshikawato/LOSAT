@@ -1,0 +1,103 @@
+name: pylosat PyPI download audit
+on:
+  push:
+    branches: ['analysis/pylosat-pypi-20261227']
+    paths: ['.github/workflows/pylosat-downloads.yml']
+
+permissions: {}
+
+jobs:
+  counts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Count public ClickPy downloads and environment combinations
+        shell: python
+        run: |
+          # No checkouts, tokens or installs. ClickPy's public, read-only demo endpoint.
+          import collections, datetime, json, os, time
+          import urllib.error, urllib.parse, urllib.request
+
+          def query(sql):
+              params = urllib.parse.urlencode({'user': 'demo', 'query': sql.strip() + ' FORMAT JSON'})
+              url = 'https://sql-clickhouse.clickhouse.com/?' + params
+              req = urllib.request.Request(url, headers={'User-Agent': 'pylosat-stats/1.0'})
+              for i in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          payload = json.load(resp)
+                      if 'exception' in payload or len(payload['data']) < int(payload.get('rows_before_limit_at_least', 0)):
+                          raise ValueError('Incomplete result')
+                      return payload['data']
+                  except urllib.error.HTTPError as exc:
+                      print('HTTP', exc.code, repr(exc.read(500)))
+                      if exc.code not in (429, 500, 502, 503, 504) or i == 2:
+                          raise
+                  except (TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+                      if i == 2:
+                          raise
+                      print('Retrying:', repr(exc))
+                  time.sleep(3 + i * 5)
+
+          print('UTC retrieval', datetime.datetime.now(datetime.timezone.utc).isoformat())
+          period = "date BETWEEN '2026-12-22' AND '2026-12-27'"
+          rows = query(f"""
+              SELECT date, installer, toString(ci) AS flag, country_code, system,
+                     python_minor, filename, toString(libc) AS runtime, count() AS n
+              FROM pypi.pypi
+              WHERE project = 'pylosat' AND {period}
+              GROUP BY ALL ORDER BY date, installer, flag, country_code, system, filename
+          """)
+          def kind(r):
+              if r['flag'] == 'true':
+                  return 'reported_ci'
+              if r['installer'].lower() not in ('pip', 'uv', 'poetry', 'pdm'):
+                  return 'other_clients'
+              if r['filename'].endswith('.whl'):
+                  return 'wheel'
+              return 'source_or_other'
+
+          def count_by(items, *columns):
+              counts = collections.Counter()
+              for r in items:
+                  counts[tuple(r[c] for c in columns)] += int(r['n'])
+              return sorted(counts.items())
+
+          for r in rows:
+              r['kind'] = kind(r)
+          print('CLIENTS', count_by(rows, 'installer', 'flag'))
+          print('DAILY', count_by(rows, 'date', 'kind'))
+          print('CI', count_by([r for r in rows if r['kind'] == 'reported_ci'], 'date', 'system', 'python_minor'))
+          print('TOTAL', sum(int(r['n']) for r in rows))
+          lines = ['### pylosat downloads, 22–27 Dec 2026 (UTC)', '',
+                   'Only dates with observations are shown. The last day can be incomplete.',
+                   'CI status is self-reported. Candidates are downloads by pip, uv, Poetry or PDM without a positive CI flag.',
+                   'A combination of settings can represent several people, or one person can have several combinations.',
+                   '', '|Date|All|Reported CI|Other clients|Candidate wheels|Candidate other|',
+                   '|---|---:|---:|---:|---:|---:|']
+          for d in sorted({r['date'] for r in rows}) + ['Total']:
+              x = dict((k[0], n) for k, n in count_by([r for r in rows if d == 'Total' or d == r['date']], 'kind'))
+              nums = [sum(x.values())] + [x.get(k, 0) for k in ('reported_ci','other_clients','wheel','source_or_other')]
+              lines.append('|' + d + '|' + '|'.join(map(str, nums)) + '|')
+          candidates = [r for r in rows if r['kind'] in ('wheel','source_or_other')]
+          for r in candidates:
+              print('CANDIDATE_GROUP', json.dumps(r, ensure_ascii=True, sort_keys=True))
+          for label, group in [('All candidates', candidates), ('Wheel candidates', [r for r in candidates if r['kind']=='wheel'])]:
+              fields = ['country_code', 'system', 'python_minor']
+              for add in [[], ['filename'], ['installer','runtime']]:
+                  fields.extend(add)
+                  n = len(count_by(group,*fields))
+                  print('SETUPS', label, fields, n)
+                  lines.append(f"\n{label} grouped by {', '.join(fields)} — {n} combinations.")
+          # A high-volume reference package distinguishes missing dates from quiet days.
+          try:
+              coverage = query(f"""
+                  SELECT date, sum(count) AS volume FROM pypi.pypi_downloads_per_day
+                  WHERE project = 'pip' AND {period} GROUP BY date ORDER BY date
+              """)
+              print('COVERAGE', json.dumps(coverage))
+              lines.append('\nDates with pip data in ClickPy (UTC) — ' + ', '.join(r['date'] for r in coverage))
+          except Exception as exc:
+              print('Coverage unavailable:', repr(exc))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print('\n'.join(lines), file=summary)

@@ -92,3 +92,41 @@ databases, the same refusals with exit status 1 (`PD-LOSAT-DATABASE-SEARCH`, `-i
 the 9 files of the probes of 2026-12-25
 (`losat-baselines/release-v020-20261025/work/v021/compressed-cut-gz-bz2/rv3/gzprobe/` and
 `fix2/gzprobe/`).
+
+## Damaged files: the format test's warning (probe of 2026-12-27)
+
+Line RL4, item compressed-cut-gz-bz2 (`losat-baselines/release-v020-20261025/work/v021/compressed-cut-gz-bz2/b9_damaged/`:
+`gen.py`, `gen_b10.py`, `gen_b10b.py` and `gen_zw.py` write the 38 inputs of `in/`; `ncbi.txt` has
+makeblastdb 2.17.0's exit status and whether it warned, `o/` its output). Damaged, not cut short:
+makeblastdb refuses every one (`BLAST failed to write output`, exit status 6; LOSAT in its own words,
+exit status 1). `Input file x does NOT appear to be FASTA (processing anyway)` comes before that
+where the format test (`CFormatGuess`, which asks for 8,096 bytes) meets the fault:
+
+| File | Fault | Warning |
+| :-- | :-- | :-- |
+| `.bz2`, one block of 8,415 bytes (`one_block.fa.bz2`) | the block's CRC | yes |
+| `.bz2`, blocks of 98 KB (`cut_blocks.fa.bz2`) | the first block's magic number | yes |
+| the same | the first block's CRC, met after 98,146 bytes | no |
+| `.bz2`, a block of 3,000 or 5,000 bytes, then one of 3,000 or 9,000, all in the file's first 16 KiB and in 16 KiB of output | the second block's CRC | yes |
+| `.bz2`, a block of 5,000 bytes, then one of 15,000; one of 17,000, then one of 5,000 | the second block's CRC, met after 16 KiB of output | no |
+| `.bz2`, a block of 5,000 bytes, then one of 90,000 | inside the second block, 16,500, 20,000 or 30,000 bytes into the file | yes |
+| `.gz`, deflated | an invalid block after 20, 33, 5,000, 8,096 or 12,000 bytes | yes |
+| the same | after 16,384, 16,385, 20,000 or 70,000 bytes | no |
+| `.gz`, one stored block | an invalid block after 8,000, 12,000 or 16,000 bytes | yes |
+| the same | after 16,384 or 20,000 bytes | no |
+| `.zst`, raw blocks, window 2 MiB or 1 KiB | a block of the reserved type after 20, 33, 5,000, 8,096 or 12,000 bytes (1 KiB: 20, 5,000 or 12,000) | yes |
+| the same | after 16,384, 16,385, 20,000 or 70,000 bytes (1 KiB: 16,384 or 20,000) | no |
+
+So the test sees no byte at all where one of the calls of the decompressor that it makes fails (16 KiB
+of the file, 16 KiB of output each; a `.gz` file's first 4 KiB in a call of their own), also where
+the calls before gave some: the failing call throws out of `istream::read`
+(`c++/src/util/compress/api/streambuf.cpp:377-441`), whose `gcount()` is then 0
+(`c++/src/util/format_guess.cpp:650-657`). LOSAT kept the bytes before the fault and gave no warning
+for most of the `.gz` and `.bz2` files above. Its test now makes the same calls
+(`CompressedInput::appears_fasta` in `LOSAT/src/writedb/makeblastdb.rs`) and warns for the same
+`.gz` and `.bz2` files.
+
+`.zst` is unchanged and still differs in both directions, since LOSAT's zstd decoder does not give its
+bytes in libzstd's calls: with the 2 MiB window LOSAT also warns after 16,384 to 70,000 bytes, where
+makeblastdb does not, and with the 1 KiB window it gives no warning after 5,000 and 12,000 bytes,
+where makeblastdb does. The build is refused in both.

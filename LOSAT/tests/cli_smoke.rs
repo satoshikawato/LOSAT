@@ -1129,42 +1129,89 @@ fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836
 // NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-// The test of the format reads makeblastdb's calls of libbzip2 (16 KiB of output), of which a
-// failing one gives no byte: a damaged file whose fault lies in the first call "does NOT appear to
-// be FASTA", one whose fault comes after it gets no such warning; both fail the build. makeblastdb
-// 2.17.0, 2026-12-27 (line RL4, item compressed-cut-gz-bz2), exit status 6 in all three; LOSAT's
-// refusal has its own words and exit status 1.
+// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
+// The test of the format reads makeblastdb's calls of the decompressor (16 KiB of the file, 16 KiB
+// of output) until it has its 8,096 bytes. A call that fails throws out of `istream::read`, which
+// then gives no byte, whatever the calls before it gave: the file "does NOT appear to be FASTA".
+// A fault that only a later call meets gives no such warning. Both fail the build. makeblastdb
+// 2.17.0, 2026-12-27 (line RL4, item compressed-cut-gz-bz2), exit status 6 in all; LOSAT's refusal
+// has its own words and exit status 1.
 #[test]
-fn makeblastdb_reads_damaged_bzip2_data_in_the_format_test_as_makeblastdb_does() {
-    let dir = temp_path("makedb_bzip2_damaged", "dir");
+fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_does() {
+    let dir = temp_path("makedb_compressed_damaged", "dir");
     fs::create_dir_all(&dir).unwrap();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
-    for (fixture, at, warned) in [
-        // The first block's CRC, met after its 8,415 bytes.
-        ("one_block.fa.bz2", 11, true),
-        // The first block's magic number.
-        ("cut_blocks.fa.bz2", 5, true),
-        // The first block's CRC, met after its 98,146 bytes.
-        ("cut_blocks.fa.bz2", 11, false),
-    ] {
+    let flipped = |fixture: &str, at: usize| {
         let mut bytes = fs::read(fixtures.join(fixture)).unwrap();
         bytes[at] ^= 0x10;
-        fs::write(dir.join("damaged.fa.bz2"), bytes).unwrap();
+        bytes
+    };
+    let mut state = 11_u32;
+    let mut fasta = |len: usize| {
+        let mut text = b">r\n".to_vec();
+        while text.len() < len {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            text.push(match text.len() % 61 {
+                0 => b'\n',
+                _ => b"ACGTRYSWKMBDHVN"[(state >> 16) as usize % 15],
+            });
+        }
+        text
+    };
+    // A block of 5,000 bytes, which the first call gives, then one of 90,000 bytes, which lies
+    // across the file's 16 KiB reads, damaged after the first of them.
+    let mut second_read = Vec::new();
+    let mut encoder = bzip2::write::BzEncoder::new(&mut second_read, bzip2::Compression::new(1));
+    std::io::Write::write_all(&mut encoder, &fasta(5_000)).unwrap();
+    std::io::Write::flush(&mut encoder).unwrap();
+    std::io::Write::write_all(&mut encoder, &fasta(90_000)).unwrap();
+    encoder.finish().unwrap();
+    assert!(second_read.len() > 40_000, "{}", second_read.len());
+    second_read[20_000..20_040].fill(0);
+    // A gzip member of one stored block, then a block of the invalid type 3.
+    let mut stored = |len: u16| {
+        let mut bytes = b"\x1f\x8b\x08\0\0\0\0\0\0\x03\0".to_vec();
+        bytes.extend(len.to_le_bytes());
+        bytes.extend((!len).to_le_bytes());
+        bytes.extend(fasta(usize::from(len)));
+        bytes.push(0x07);
+        bytes.extend([0xff; 40]);
+        bytes
+    };
+    for (name, bytes, warned) in [
+        // The first block's CRC, met after its 8,415 bytes.
+        ("crc.fa.bz2", flipped("one_block.fa.bz2", 11), true),
+        // The first block's magic number.
+        ("magic.fa.bz2", flipped("cut_blocks.fa.bz2", 5), true),
+        // The first block's CRC, met after its 98,146 bytes.
+        ("long.fa.bz2", flipped("cut_blocks.fa.bz2", 11), false),
+        ("second.fa.bz2", second_read, true),
+        ("stored12000.fa.gz", stored(12_000), true),
+        ("stored20000.fa.gz", stored(20_000), false),
+    ] {
+        fs::write(dir.join(name), bytes).unwrap();
         let run = clean_losat_command()
             .current_dir(&dir)
-            .args(["makeblastdb", "-dbtype", "nucl", "-in", "damaged.fa.bz2"])
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", name])
             .output()
             .expect("run makeblastdb");
         let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-        assert_eq!(run.status.code(), Some(1), "{fixture} {at}: {stderr}");
+        assert_eq!(run.status.code(), Some(1), "{name}: {stderr}");
         assert_eq!(
-            stderr.contains("Input file damaged.fa.bz2 does NOT appear to be FASTA"),
+            stderr.contains(&format!("Input file {name} does NOT appear to be FASTA")),
             warned,
-            "{fixture} {at}: {stderr}"
+            "{name}: {stderr}"
         );
+        let (suffix, format) = if name.ends_with(".gz") {
+            (".gz", "gzip")
+        } else {
+            (".bz2", "bzip2")
+        };
         assert!(
-            stderr.contains("'damaged.fa.bz2' is named .bz2 but is not bzip2 data"),
-            "{fixture} {at}: {stderr}"
+            stderr.contains(&format!(
+                "'{name}' is named {suffix} but is not {format} data"
+            )),
+            "{name}: {stderr}"
         );
     }
     let _ = fs::remove_dir_all(&dir);

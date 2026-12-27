@@ -6,3 +6,8 @@
   its header or first block gives none: `No sequences added`). LOSAT stopped such a file as one
   that is not bzip2 data. A second or later stream cut short, which `makeblastdb` does not read,
   gives its blocks by the same rule. Damaged bzip2 data still stops the file.
+- `makeblastdb -in` on a damaged `.gz` or `.bz2` file now also prints NCBI BLAST+'s warning
+  `Input file x.gz does NOT appear to be FASTA (processing anyway)` in the cases where NCBI's
+  `makeblastdb` prints it: where the damage is met while the format of the file is tested. LOSAT
+  printed only its error. The build stops as before, and the first compressed file of `-in` is no
+  longer decompressed twice at its start.

@@ -457,7 +457,7 @@ and `NAME=VALUE` (its README.md), which `freeze` and `check` run alike and `chec
 the Web's checks above take only the rows of outfmt 0, 6 and 7, so they never reach those formats. The
 library's own tests (`src/api/run_tests.rs`) compare each `-html` format of a call of several formats with
 that format alone, and the Web's end-to-end test (`web/app/tests/e2e/results.spec.ts`) runs one search
-with `-html -outfmt 1` (line RG T4b). The fixture directories carry a `.gitattributes` with `-text` for the binary `.out` files. `--jobs` overlaps independent
+with `-html -outfmt 1` (line RG T4b). The `.gitattributes` at the repository root keeps the committed bytes of every file in every checkout (`* -text`). `--jobs` overlaps independent
 comparison processes; it does not change a search's requested thread count.
 The frozen runner uses a 3600-second per-search deadline, configurable with a
 positive `--timeout-seconds`; long genome cases can exceed a 900-second limit.
@@ -580,6 +580,15 @@ Those versions read the value with C's atoi: the number at its start, whatever f
 there and 7 since Git 2.48), and for a number outside C's int a result that C does not define
 (with glibc, `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
 not fail.
+
+## Review record of a change of `.github/`
+
+`check_review_record.py --repo <owner/name> --pr <number>` (tested by `test_check_review_record.py`)
+fails the job `review record` of `ci.yml`, and with it `rust`, when a pull request changes `.github/`
+and its description has no line
+`Review record: <full SHA of the reviewed commit>, 0 open findings`, or when its change of `.github/`
+is no longer the one at that commit. It reads GitHub through `gh api`, not the working tree; its
+docstring has the rules and the exceptions.
 
 ## Python tool tests
 

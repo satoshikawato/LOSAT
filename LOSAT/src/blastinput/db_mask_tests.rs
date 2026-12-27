@@ -328,6 +328,7 @@ fn the_archive_writes_the_key_of_a_name_or_the_id() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        unread: Default::default(),
     };
     let params = |mask: &ResolvedMask| {
         mask.archive_params()
@@ -375,6 +376,7 @@ fn a_hard_masked_search_refuses_the_masks_that_ncbi_s_chunks_do_not_handle() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        unread: Default::default(),
     };
     let refusal = |db: &SeqDb, id, word| {
         mask(MaskKind::Hard, id)
@@ -606,6 +608,7 @@ fn the_strategy_keeps_a_name_the_database_does_not_know() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        unread: Default::default(),
     };
     assert_eq!(
         names(soft("+11").strategy_params(Some(&mask))),
@@ -1784,6 +1787,7 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        unread: Default::default(),
     };
     let scan = |lead| HardScan::Nucleotide {
         scanned_word: 28,
@@ -1818,6 +1822,52 @@ fn a_start_before_a_sequence_is_checked_for_each_batch() {
     assert!(covered.before.get().is_none());
 }
 
+// A sequence whose masks cannot be read ends the check, which keeps its ordinal id: the search ends
+// with that read error, as NCBI's. One that the search does not scan (a volume that a MegaBLAST index
+// covers) is passed over: the sequences after it are searched, so they are checked.
+#[test]
+fn a_mask_that_cannot_be_read_ends_the_check_where_the_search_reads_it() {
+    let dir = crate::utils::test_dir::TempDir::unique("db-mask-damaged");
+    for ext in ["nhr", "nin", "nsq", "naa", "nab", "nac"] {
+        let mut bytes = std::fs::read(dbmask(&format!("past/past.{ext}"))).unwrap();
+        if ext == "nac" {
+            // OID 0's blob: one algorithm, its id 11, two masks; now a count past the blob's end.
+            assert_eq!(bytes[..12], [0, 0, 0, 1, 0, 0, 0, 11, 0, 0, 0, 2]);
+            bytes[9] = 0x40;
+        }
+        std::fs::write(dir.join(format!("past.{ext}")), bytes).unwrap();
+    }
+    let (db, _) = open(&[dir.join("past")]);
+    for kind in [MaskKind::Soft, MaskKind::Hard] {
+        let mask = ResolvedMask {
+            kind,
+            id: 11,
+            key: None,
+            shown: Vec::new(),
+            starts: Default::default(),
+            before: Default::default(),
+            unread: Default::default(),
+        };
+        let stopped = mask.clone();
+        let covered = ResolvedMask {
+            unread: Default::default(),
+            ..mask
+        };
+        stopped
+            .check_losat_limits(&db, "BLASTN", blastn_scan(11))
+            .unwrap();
+        assert_eq!(stopped.unread.get(), Some(&0));
+        let error = covered
+            .check_losat_limits_where(&db, "BLASTN", blastn_scan(11), &|oid| oid != 0)
+            .unwrap_err();
+        assert!(covered.unread.get().is_none());
+        assert!(
+            error.to_string().contains("the sequence of OID 5 (volume "),
+            "{error:#}"
+        );
+    }
+}
+
 // One owner writes both refusals of a masked search (`ResolvedMask::mask_refusal`): the option
 // from the masking's kind, the OID, the volume and the program; a scan past the letters adds the
 // range and, for a translated search, the frame.
@@ -1830,6 +1880,7 @@ fn the_masks_refusals_share_one_text() {
         shown: Vec::new(),
         starts: Default::default(),
         before: Default::default(),
+        unread: Default::default(),
     };
     let volume = Path::new("db/v.00");
     let shape = HardMaskShape::Inverted { start: 9, end: 4 };

@@ -66,7 +66,7 @@ use crate::algorithm::blastn::alignment::x_greedy_prelim::{hard_letters, XPrelim
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
 use crate::algorithm::blastn::x_subject_store::x_blastna_into;
-use crate::blastinput::db_mask::MaskKind;
+use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::threading::SearchPool;
 
@@ -168,14 +168,14 @@ pub(super) struct PrelimBatch<'a> {
     /// The subject best-hit filter (`-subject_besthit`).
     pub(super) subject_besthit: bool,
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
-    /// `-db_hard_mask`, the database, the algorithm whose masks a database sequence's search reads
-    /// and the kind, and the first error of those reads by ordinal id (the batch returns it after
+    /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
+    /// sequence's search reads, and the kind), and the first error of those reads by ordinal id (the batch returns it after
     /// the preliminary stage). The same cell holds the chunk-merge refusals
     /// (`record_batch_chunk_merge_error`) and the out-of-memory report of a full list of initial
     /// hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
-    pub(super) db_mask: Option<(&'a database::BlastnDatabase, i32, MaskKind)>,
+    pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
     /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
     /// index is already its sequence number), used to name a sequence by OID in chunk-merge
     /// refusals (`record_batch_chunk_merge_error`).
@@ -1644,11 +1644,10 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // The read is out of line (`read_db_seq_ranges`, cold): a search without the options
     // pays one test of `db_mask` per sequence and keeps its registers.
     let db_masked = db_mask.is_some();
-    if let (true, Some((database, algo_id, kind))) = (db_masked, db_mask) {
+    if let (true, Some((database, mask))) = (db_masked, db_mask) {
         match read_db_seq_ranges(
             database,
-            algo_id,
-            kind,
+            mask,
             subject.block,
             s_idx,
             s_len_full,
@@ -1691,7 +1690,7 @@ pub(super) fn prelim_subject<const UNGAPPED: bool>(
     // and worker of this subject). Off unless the search uses the greedy aligner.
     // With `-db_hard_mask` a chunk is as long as its range (the worker's `db_hard_split` holds
     // them), which can end past the sequence.
-    let hard = matches!(db_mask, Some((_, _, MaskKind::Hard)));
+    let hard = db_mask.is_some_and(|(_, mask)| mask.is_hard());
     let x_letters = if hard {
         let ranges = &subject_scratch.db_hard_split.ranges;
         hard_letters(s_seq_packed_full, s_len_full, ranges)

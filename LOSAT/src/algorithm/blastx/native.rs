@@ -1792,6 +1792,7 @@ impl<'a> BatchScopes<'a> {
         Self {
             database: database.filter(|database| xml && database.parsed_seqids()),
             before: Default::default(),
+            unread: Default::default(),
             keeps: Default::default(),
         }
     }

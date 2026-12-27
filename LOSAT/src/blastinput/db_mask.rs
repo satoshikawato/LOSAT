@@ -156,6 +156,11 @@ pub struct ResolvedMask {
     /// ([`ScanReach::Before`]), from the walk of `ResolvedMask::check_losat_limits`, for each query
     /// batch's `ResolvedMask::check_batch_scan` (shared by the clones of the masking).
     pub(crate) before: std::sync::Arc<std::sync::OnceLock<EarlyScan>>,
+    /// The first scanned sequence, by ordinal id, whose masks or length
+    /// `ResolvedMask::check_losat_limits` could not read: the ones after it are not checked, so
+    /// BLASTN's search, which ends with that read error, does not scan them (shared by the clones
+    /// of the masking).
+    pub(crate) unread: std::sync::Arc<std::sync::OnceLock<u32>>,
 }
 
 /// A scanned range that starts before its sequence, with the sequence's OID and volume.
@@ -269,6 +274,7 @@ impl DbMaskOption {
             shown,
             starts: Default::default(),
             before: Default::default(),
+            unread: Default::default(),
         })
     }
 }
@@ -334,31 +340,37 @@ impl ResolvedMask {
     ) -> Result<()> {
         db.check_search_masks(self.id)
             .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
+        let mut unread = None;
         if self.kind == MaskKind::Soft {
             let mut before: Option<EarlyScan> = None;
-            let past = db.first_searched_masks(self.id, |masks, bounds, length, sequence| {
-                if !scanned(sequence.oid) {
-                    return Ok(None);
-                }
-                let mapped = || sequence.mapped_bytes();
-                Ok(searched_past_scan(
-                    masks,
-                    bounds,
-                    length,
-                    &mapped,
-                    scan,
-                    true,
-                    &mut |range| {
-                        if before.as_ref().map_or(0, |kept| kept.range.left) > range.left {
-                            before = Some(EarlyScan {
-                                oid: sequence.oid,
-                                volume: sequence.volume_path().to_path_buf(),
-                                range,
-                            });
-                        }
-                    },
-                ))
-            });
+            let past = db.first_searched_masks(
+                self.id,
+                scanned,
+                &mut unread,
+                |masks, bounds, length, sequence| {
+                    if !scanned(sequence.oid) {
+                        return Ok(None);
+                    }
+                    let mapped = || sequence.mapped_bytes();
+                    Ok(searched_past_scan(
+                        masks,
+                        bounds,
+                        length,
+                        &mapped,
+                        scan,
+                        true,
+                        &mut |range| {
+                            if before.as_ref().map_or(0, |kept| kept.range.left) > range.left {
+                                before = Some(EarlyScan {
+                                    oid: sequence.oid,
+                                    volume: sequence.volume_path().to_path_buf(),
+                                    range,
+                                });
+                            }
+                        },
+                    ))
+                },
+            );
             if let Some((oid, volume, past)) = past {
                 return Err(self.past_scan_refusal(oid, &volume, past, program));
             }
@@ -390,17 +402,22 @@ impl ResolvedMask {
                         Refused(HardMaskShape),
                         Walked,
                     }
-                    let first = db.first_searched_masks(self.id, |masks, bounds, length, _| {
-                        if let Some(shape) =
-                            HardMaskShape::of_scan(masks, bounds, length, scan, None)?
-                        {
-                            return Ok(Some(FirstPass::Refused(shape)));
-                        }
-                        if translated_walked(masks) {
-                            return Ok(Some(FirstPass::Walked));
-                        }
-                        Ok(None)
-                    });
+                    let first = db.first_searched_masks(
+                        self.id,
+                        scanned,
+                        &mut unread,
+                        |masks, bounds, length, _| {
+                            if let Some(shape) =
+                                HardMaskShape::of_scan(masks, bounds, length, scan, None)?
+                            {
+                                return Ok(Some(FirstPass::Refused(shape)));
+                            }
+                            if translated_walked(masks) {
+                                return Ok(Some(FirstPass::Walked));
+                            }
+                            Ok(None)
+                        },
+                    );
                     match first {
                         None => None,
                         Some((oid, volume, FirstPass::Refused(shape))) => {
@@ -421,8 +438,11 @@ impl ResolvedMask {
                         Past(PastScan),
                         Shape(HardMaskShape),
                     }
-                    let found =
-                        db.first_searched_masks(self.id, |masks, bounds, length, sequence| {
+                    let found = db.first_searched_masks(
+                        self.id,
+                        scanned,
+                        &mut unread,
+                        |masks, bounds, length, sequence| {
                             let mapped = || sequence.mapped_bytes();
                             if let Some(past) = searched_past_scan(
                                 masks,
@@ -437,7 +457,8 @@ impl ResolvedMask {
                             }
                             Ok(HardMaskShape::of_scan(masks, bounds, length, scan, None)?
                                 .map(Found::Shape))
-                        });
+                        },
+                    );
                     match found {
                         Some((oid, volume, Found::Past(past))) => {
                             return Err(self.past_scan_refusal(oid, &volume, past, program));
@@ -450,6 +471,10 @@ impl ResolvedMask {
             if let Some((oid, volume, shape)) = found {
                 return Err(self.mask_refusal(oid, &volume, shape.text(), program));
             }
+        }
+        if let Some(unread) = unread {
+            // A second check of the same masking stops at the same sequence.
+            let _ = self.unread.set(unread);
         }
         Ok(())
     }

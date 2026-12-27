@@ -877,12 +877,16 @@ impl SeqDb {
     /// sequence's place in the database ([`MaskedSequence`]). No NCBI
     /// counterpart: a check of the masks before the search for LOSAT's refusals
     /// (`blastinput::db_mask`, series NP, M4a-2b), with either mask option. The masks are read
-    /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks or length
-    /// cannot be read ends the walk without a finding (the search meets that read error first,
-    /// as `searches_a_blob_of`).
+    /// 4,096 sequences at a time (`SeqDb::read_mask_block`), and a sequence whose masks do not
+    /// read there alone: one damaged entry fails the whole read. One whose masks or length cannot
+    /// be read ends the walk without a finding, as the search ends with that read error, and
+    /// `unread` gets its ordinal id; one that the search does not scan (`scanned`, by OID: a
+    /// MegaBLAST index's volume, whose masks are read for its hits alone) is passed over.
     pub fn first_searched_masks<T>(
         &self,
         algo_id: i32,
+        scanned: &dyn Fn(u32) -> bool,
+        unread: &mut Option<u32>,
         mut test: impl FnMut(
             &[(u32, u32)],
             Option<(usize, usize)>,
@@ -893,6 +897,7 @@ impl SeqDb {
         const WALK_BLOCK: u32 = 4096;
         let protein = self.seqtype() == super::SeqType::Protein;
         let mut block = MaskBlock::default();
+        let mut alone = MaskBlock::default();
         let mut ordinal = 0u32;
         let end_ordinal = self.num_seqs();
         while let Some(run) =
@@ -904,12 +909,30 @@ impl SeqDb {
             let mut bounds: Option<Vec<Option<(usize, usize)>>> = None;
             for vol_oid in run.first..run.end {
                 let seq_ordinal = run.first_ordinal + (vol_oid - run.first);
-                let masks = match block.ranges(vol_oid) {
+                let read = match block.ranges(vol_oid) {
+                    Err(_) => {
+                        let one = BlockRange {
+                            first: vol_oid,
+                            end: vol_oid + 1,
+                            first_ordinal: seq_ordinal,
+                            ..run
+                        };
+                        self.read_mask_block(one, algo_id, &mut alone);
+                        alone.ranges(vol_oid)
+                    }
+                    read => read,
+                };
+                let oid = self.volume_ranges[run.volume].oid(vol_oid);
+                let masks = match read {
                     Ok(BlockMasks::Ranges(masks)) => masks,
                     // No masks; an algorithm not in the volume is refused before
                     // (`check_search_masks`).
                     Ok(BlockMasks::NoMaskData | BlockMasks::AlgorithmNotInVolume) => continue,
-                    Err(_) => return None,
+                    Err(_) if !scanned(oid) => continue,
+                    Err(_) => {
+                        *unread = Some(seq_ordinal);
+                        return None;
+                    }
                 };
                 if masks.is_empty() {
                     continue;
@@ -956,11 +979,16 @@ impl SeqDb {
                             .filter(|&length| length > 0)
                             .map(|length| length as usize)
                     } else {
-                        self.nucleotide_length(seq_ordinal).ok()
+                        // (the search reads a sequence whose ambiguity offset lies past its data
+                        // with NCBI's length)
+                        self.nucleotide_length(seq_ordinal).ok().or_else(|| {
+                            let letters = volume.nucleotide_letters_len(vol_oid, oid).ok()?;
+                            usize::try_from(letters).ok().filter(|&letters| letters > 0)
+                        })
                     }
                 };
                 let sequence = MaskedSequence {
-                    oid: self.volume_ranges[run.volume].oid(vol_oid),
+                    oid,
                     volume,
                     vol_oid,
                 };
@@ -969,7 +997,10 @@ impl SeqDb {
                     Ok(Some(found)) => {
                         return Some((sequence.oid, volume.base().to_path_buf(), found))
                     }
-                    Err(()) => return None,
+                    Err(()) => {
+                        *unread = Some(seq_ordinal);
+                        return None;
+                    }
                 }
             }
             ordinal = run.end_ordinal();

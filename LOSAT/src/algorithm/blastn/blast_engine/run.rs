@@ -12888,7 +12888,7 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
 // `SubjectScratch::db_masks`)
 /// The ranges of database sequence `s_idx` (length `s_len_full`) of a search with `-db_soft_mask`
-/// or `-db_hard_mask` (the algorithm `algo_id`, the kind `kind`): the complement of its stored
+/// or `-db_hard_mask` (the masking `mask`): the complement of its stored
 /// masks, read with the masks of its block (`BlastnDatabase::seq_ranges_into`) into the worker's
 /// buffer, as its soft ranges (`-db_soft_mask`), or as its hard ranges in the worker's
 /// `db_hard_split` (`HardSplitState::start`) with no soft ranges (`-db_hard_mask`,
@@ -12897,22 +12897,31 @@ fn check_batch_window(args: &BlastnArgs, records: &[FastaRecord]) -> Result<()> 
 /// back after the sequence's chunks and ends the hard ones (`HardSplitState::end`). A read error
 /// goes to `error_cell` at the sequence's ordinal id and offset 0
 /// (`prelim_subject::record_first_error`: the first, which the batch returns after the
-/// preliminary stage), and `None` ends the sequence's search. Out of line and cold: the
+/// preliminary stage), and `None` ends the sequence's search. So does a sequence after the one at
+/// which the check before the search stopped (`ResolvedMask::unread`): its masks are not checked, and
+/// the run ends with the read error of the one before it, or with this one's. Out of line and cold: the
 /// per-sequence path of a search without the options only tests them.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn read_db_seq_ranges(
     database: &database::BlastnDatabase,
-    algo_id: i32,
-    kind: crate::blastinput::db_mask::MaskKind,
+    mask: &crate::blastinput::db_mask::ResolvedMask,
     block: Option<&crate::seqdb::BlockRange>,
     s_idx: usize,
     s_len_full: usize,
     subject_scratch: &mut SubjectScratch,
     error_cell: &prelim_subject::ErrorCell,
 ) -> Option<Vec<(i32, i32)>> {
-    let hard = kind == crate::blastinput::db_mask::MaskKind::Hard;
+    if let Some(&unread) = mask.unread.get().filter(|&&unread| s_idx as u32 > unread) {
+        let error = anyhow::anyhow!(
+            "LOSAT did not search database sequence {s_idx}: the masks or the length of sequence \
+             {unread} could not be read before the search"
+        );
+        prelim_subject::record_first_error(error_cell, (s_idx as u32, 0), error);
+        return None;
+    }
+    let hard = mask.is_hard();
     let mut ranges = std::mem::take(if hard {
         &mut subject_scratch.db_hard_split.ranges
     } else {
@@ -12922,8 +12931,8 @@ fn read_db_seq_ranges(
         Some(&block) => database.seq_ranges_into(
             block,
             s_idx as u32,
-            algo_id,
-            kind,
+            mask.id,
+            mask.kind,
             s_len_full,
             &mut subject_scratch.db_masks,
             &mut ranges,
@@ -13960,23 +13969,22 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
-    // the database, the algorithm whose masks every database sequence's preliminary search reads
-    // (`BlastnDatabase::seq_ranges_into`) and the kind, and the first error of those reads by
+    // the database, the masking whose masks every database sequence's preliminary search reads
+    // (`BlastnDatabase::seq_ranges_into`), and the first error of those reads by
     // ordinal id, which the batch returns after the preliminary stage (`search_subject` returns
     // nothing).
     let db_mask: Option<(
         &database::BlastnDatabase,
-        i32,
-        crate::blastinput::db_mask::MaskKind,
+        &crate::blastinput::db_mask::ResolvedMask,
     )> = match (subjects, args.db_mask_resolved.as_ref()) {
-        (SubjectSource::Database(database), Some(mask)) => Some((database, mask.id, mask.kind)),
+        (SubjectSource::Database(database), Some(mask)) => Some((database, mask)),
         _ => None,
     };
     // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
     // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
     let db_hard_mask: Option<i32> = db_mask
-        .filter(|&(_, _, kind)| kind == crate::blastinput::db_mask::MaskKind::Hard)
-        .map(|(_, algo_id, _)| algo_id);
+        .filter(|(_, mask)| mask.is_hard())
+        .map(|(_, mask)| mask.id);
     let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the

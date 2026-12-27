@@ -2497,21 +2497,19 @@ fn window_masker_counts(command: &Commands) -> Option<Arc<dyn CountsSource>> {
 /// (`window_masker_counts`), for BLASTN's `-filtering_db` the repeat search that looks its
 /// database up with the run's settings, the run's settings by which a search looks up the file of
 /// a `-matrix` that NCBI's tables do not have, and for a `-subject` search the run's settings,
-/// through which its reports look for the taxonomy database. `databases` are the run's, whose
-/// repeat search each search of the run shares.
+/// through which its reports look for the taxonomy database.
 fn give_run_resources(
     command: &mut Commands,
     counts: Option<&Arc<dyn CountsSource>>,
     settings: &ApplicationSettings,
-    databases: &mut RunDatabases,
 ) {
     if let (Commands::Blastn(args), Some(counts)) = (&mut *command, counts) {
         give_blastn_counts(args, counts, settings);
     }
     // The repeat search of `-filtering_db`, for a `-db` and a `-subject` search alike (a `-db`
-    // search takes the same one of the run's databases itself, `run_database`).
+    // search's entry makes the same call).
     if let Commands::Blastn(args) = &mut *command {
-        losat::web_adapter::resolve_blastn_repeat_filter(args, settings, databases);
+        losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
     }
     // The file of a `-matrix` that NCBI's tables do not have, looked up in the `data` folder of the
     // run's directory and the folder of a registered registry's `[NCBI] Data`, as the command line
@@ -2954,8 +2952,8 @@ fn search_all(
         .collect();
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
-    // The databases of the argv (`-db`, `-filtering_db`), which every search of the run reads: the
-    // first opens them, as the command line's run opens them once.
+    // The database of the argv (`-db`), which every search of the run reads: the first opens it, as
+    // the command line's run opens it once.
     let mut databases = RunDatabases::default();
     let mut command = Some(command);
     // The warnings of the argv's own search go to `diagnostics` whatever the outcome: as the first
@@ -2990,7 +2988,7 @@ fn search_all(
                 losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
                 command = Commands::Blastp(blastp);
             }
-            give_run_resources(&mut command, counts.as_ref(), settings, &mut databases);
+            give_run_resources(&mut command, counts.as_ref(), settings);
             let file = match position == own {
                 true => strategy.take(),
                 false => {
@@ -4941,8 +4939,8 @@ pub(crate) mod tests {
     }
 
     // A `-db` run of two hit list sizes (`-num_alignments 5`: 5 for outfmt 6 and 7, 500 for outfmt
-    // 0) searches twice on one opening of its databases (`RunDatabases`, line LIB-SESSION `Held`),
-    // BLASTN's `-filtering_db` among them: each format has the same bytes in the run that asks for
+    // 0) searches twice on one opening of its database (`RunDatabases`, line LIB-SESSION `Held`),
+    // BLASTN with `-filtering_db` too: each format has the same bytes in the run that asks for
     // it, whose first search writes it, and in the runs that ask for another.
     #[test]
     fn a_database_run_of_two_searches_gives_each_format_its_own_runs_bytes() {

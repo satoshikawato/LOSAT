@@ -16,8 +16,8 @@
 //!   database's files and the search's options (the `-db` name, its lists and masks, which a
 //!   held database's searches share: one `Search`), and never by a search; or read from the
 //!   files at first use and the same for every later read (`lookup_files`, `lookup_isams`,
-//!   `mask_algorithms`, `included_length`, `parsed_seqids`, `taxdb`, the volumes' lazily opened files): `seqtype`,
-//!   `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`, `counts`,
+//!   `mask_algorithms`, `included_length`, `parsed_seqids`, `taxdb`, the volumes' lazily opened
+//!   files): `seqtype`, `volumes`, `volume_ranges`, `num_oids`, `title`, `date`, `num_seqs`, `counts`,
 //!   `stats_num_seqs`, `stats_total_length`, `printed_num_seqs`, `printed_total_length`,
 //!   `volume_set_length`, `included_length`, `alias_totals`, `all_bits_shape`, `list_applied`,
 //!   `alias_scanned`, `alias_range`, `oid_list_error`, `oid_list_fails_scan`, `listed_tree`,
@@ -30,8 +30,8 @@
 //!   and masks; a later search's read of them gives the first read's lines and errors again
 //!   without opening the names (`SeqDb::read_name_records`), and a read that failed kept nothing.
 //!   `opened_names`, what the opening of a `-db` list read of each name, is taken by the first read
-//!   of those records (the room for the files counts from it before that, at the opening): where that
-//!   read failed, the next one resolves the names and reads their files again, as a fresh
+//!   of those records (the room for the files counts from it before that, at the opening): where
+//!   that read failed, the next one resolves the names and reads their files again, as a fresh
 //!   opening's.
 //! - Search state ([`SearchState`]): written while a search runs, read by the same search
 //!   later (message-once flags of NCBI's run, the models of its caches, the lines of the

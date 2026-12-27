@@ -23,28 +23,6 @@ fn search_args_are_the_repeat_options() {
     assert!(args.filtering_db.is_none());
 }
 
-// No NCBI counterpart: NCBI opens the repeats database for each batch's search.
-#[test]
-fn a_held_filter_serves_its_own_database_only() {
-    let settings = ApplicationSettings::default();
-    let mut args = RepeatFilter::new(OsString::from("query_db"), settings.clone())
-        .search_args("both", 1)
-        .expect("valid arguments");
-    let mut held = None;
-    let mut resolve = |name: &str| {
-        args.filtering_db = Some(OsString::from(name));
-        args.resolve_held_repeat_filter(&settings, &mut held);
-        let filter = args.repeat_filter.clone().expect("a repeat filter");
-        assert_eq!(filter.database(), name);
-        filter
-    };
-    let first = resolve("rpt");
-    assert!(Arc::ptr_eq(&first, &resolve("rpt")));
-    let other = resolve("rpt2");
-    assert!(!Arc::ptr_eq(&first, &other));
-    assert!(Arc::ptr_eq(&other, &resolve("rpt2")));
-}
-
 #[test]
 fn lower_case_next_to_the_interval() {
     // The interval is letters 6..10 ("ACGT"); lower case 1 and 5 letters before it, and 3

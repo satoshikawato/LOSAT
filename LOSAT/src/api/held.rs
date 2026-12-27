@@ -9,7 +9,9 @@
 //! (`ReportOutputs::search_spans_apart`) and each query batch of `api::run_batches`. A run of
 //! LOSAT Web shares them in the same way over the searches of its format groups and its archive's
 //! search alone (`web_adapter::RunDatabases`). NCBI's application opens one `CSeqDB` and one
-//! `CLocalDbAdapter` per run, which each query batch reads.
+//! `CLocalDbAdapter` per run, which each query batch reads. The database of `-filtering_db` is not
+//! among them: each repeat search opens it and closes it again, as NCBI's
+//! (`blastn::blast_engine::repeat_search_hits`).
 //!
 //! Each program's database type has its slot, typed (no `Any`), of the one held type
 //! (`algorithm::common::held_database::HeldDatabase`); the slot is filled by the
@@ -39,9 +41,4 @@ pub struct HeldDatabases {
     /// TBLASTX's, and that of a TBLASTX strategy run by another application, with the total that
     /// BLASTN's mixer reads there (`tblastx::blast_engine::HeldTblastx`).
     pub(crate) tblastx: crate::algorithm::tblastx::blast_engine::HeldTblastx,
-    /// BLASTN's repeat search of `-filtering_db` with the database it holds
-    /// (`blastn::repeat_filter::RepeatFilter`), made by the run's first search
-    /// (`BlastnArgs::resolve_held_repeat_filter`) and read by every batch and chunk of each.
-    pub(crate) repeats:
-        Option<std::sync::Arc<crate::algorithm::blastn::repeat_filter::RepeatFilter>>,
 }

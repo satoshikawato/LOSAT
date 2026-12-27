@@ -1084,17 +1084,16 @@ fn assert_batches_and_groups_open_the_database_once(
 }
 
 // BLASTN's repeat search of `-filtering_db` (`blastn::repeat_filter`) opens the database of
-// repeats once per call (line LIB-SESSION `Held`, `api::held::HeldDatabases::repeats`): the first
-// batch's search takes the opening that checked the alias files' counts, and every later batch,
-// format group and search apart reads it. `run_batches` of two batches (`BATCH_SIZE=1`) searches
-// the call's database and the repeats once per batch, with two openings; `run_collect` of two
-// format groups and each call of `CALLS` with the first record long (searches apart) open two
-// databases; each format writes as its run alone. Until then each repeat search opened the
-// database twice (the check, then the search), and NCBI makes a `CLocalBlast` of it per batch,
-// whose messages it drops (`repeats_filter_cxx.cpp:374-399`), so no output shows the openings.
+// repeats once for each search of it, which closes it at its end, as NCBI's `CLocalBlast` of each
+// batch (`repeats_filter_cxx.cpp:374-399`), so its files do not add to those that the search's
+// scan holds; the call's own database opens once (line LIB-SESSION `Held`). `run_batches` of two
+// batches (`BATCH_SIZE=1`), `run_collect` of two format groups and each call of `CALLS` with the
+// first record long (searches apart); each format writes as its run alone. Red on dev: each repeat
+// search opened the database twice (the check of the alias files' counts, then the search), which
+// no output shows.
 #[test]
-fn a_blastn_call_with_filtering_db_opens_its_repeats_once() {
-    let test = "a_blastn_call_with_filtering_db_opens_its_repeats_once";
+fn a_blastn_call_with_filtering_db_opens_its_repeats_once_for_each_repeat_search() {
+    let test = "a_blastn_call_with_filtering_db_opens_its_repeats_once_for_each_repeat_search";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -1121,20 +1120,25 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once() {
         });
     });
     assert_eq!(batches, 2, "one batch per query");
-    assert_eq!(
-        opened[0], 2,
-        "the batches open the database and the repeats once"
-    );
     assert_eq!(searched, 2 * batches, "each batch searches both");
+    assert_eq!(
+        opened[0],
+        1 + batches,
+        "the batches open the database once and the repeats once each"
+    );
     let search = validate(
         Program::Blastn,
         &["-num_alignments", "5", repeats[0], repeats[1]],
     );
-    let opened = openings(|| {
-        let groups = ["0", "6"];
-        run_collect(&search.unwrap(), Inputs::database(&queries, db), &groups).unwrap();
+    let search = search.unwrap();
+    let searched = searches(|| {
+        opened = openings(|| {
+            run_collect(&search, Inputs::database(&queries, db), &["0", "6"]).unwrap();
+        });
     });
-    assert_eq!(opened[0], 2, "two format groups open two databases");
+    // The searches of the call's database, one for each group; the others are the repeats'.
+    assert!(searched >= 4, "each group searches both: {searched}");
+    assert_eq!(opened[0], 1 + searched - 2, "two format groups");
     let long = records[0].1.repeat(5000 / records[0].1.len() + 1);
     let fasta = TempFasta::new(
         "scope_spans_repeat_openings.fna",
@@ -1144,14 +1148,22 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once() {
         ],
     );
     let query = fasta.0.display().to_string();
-    let mut argv = argv_of("blastn", db, &query).to_vec();
-    argv.extend_from_slice(&repeats);
+    let without = argv_of("blastn", db, &query).to_vec();
+    let argv = [&without[..], &repeats[..]].concat();
     for formats in CALLS {
-        let call = openings(|| {
-            let (result, _, _) = search_refusing(&argv, formats);
-            assert_eq!(result, Ok(()), "the call of {formats:?}");
-        });
-        assert_eq!(call[0], 2, "the call of {formats:?} opens two databases");
+        let count = |argv: &[&str]| {
+            let mut opened = [0; 2];
+            let searched = searches(|| {
+                opened = openings(|| {
+                    let (result, _, _) = search_refusing(argv, formats);
+                    assert_eq!(result, Ok(()), "the call of {formats:?}");
+                });
+            });
+            (opened[0], searched)
+        };
+        let ((_, own), (opened, searched)) = (count(&without), count(&argv));
+        assert!(searched > own, "{formats:?}: the repeats are searched");
+        assert_eq!(opened, 1 + searched - own, "the call of {formats:?}");
     }
     assert_calls_as_alone(&argv);
 }
@@ -1596,7 +1608,7 @@ fn the_batches_of_a_psiblast_call_open_its_database_once() {
 // a static): its checks, its lookups and the readers of parsed Seq-ids (where another volume holds
 // the same record as a subject, `HeaderReader::copy_of`: `LookupTexts::of`) read the held
 // database's (`SeqDb::taxdb`), in every batch. Those openings write nothing, so no output shows
-// them. Red before: three openings in the first batch, and one more in each batch on the list.
+// them. Red on dev for three batches: one opening in each.
 #[test]
 fn the_openings_of_the_taxonomy_database_on_parsed_seq_ids() {
     let test = "the_openings_of_the_taxonomy_database_on_parsed_seq_ids";
@@ -1665,9 +1677,9 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
 // A run of LOSAT Web searches its format groups one after another, each with its own parse of the
 // argv, on one set of databases (`web_adapter::RunDatabases`, `api::run::search_database`; line
 // LIB-SESSION `Held`): two hit list sizes (`-num_alignments 5`: the tables' 5, the pairwise
-// report's 500) open the database of `-db` once, and that of `-filtering_db` once, and each group
-// writes the report, the posts and the hits of its search on databases of its own. Until then each
-// group of a run opened both.
+// report's 500) open the database of `-db` once, and that of `-filtering_db` once for each group's
+// repeat search, and each group writes the report, the posts and the hits of its search on
+// databases of its own. Until then each group of a run opened the database of `-db`.
 #[test]
 fn the_searches_of_a_web_run_open_their_databases_once() {
     let test = "the_searches_of_a_web_run_open_their_databases_once";
@@ -1698,7 +1710,8 @@ fn the_searches_of_a_web_run_open_their_databases_once() {
             });
         });
         let context = format!("{program} {more:?}");
-        assert_eq!(opened[0], databases, "{context}: the openings of the run");
+        let opened_by_repeats = 2 * (databases - 1);
+        assert_eq!(opened[0], 1 + opened_by_repeats, "{context}: the openings");
         assert_eq!(searched, 2 * databases, "{context}: both groups search");
         for (group, called) in groups.into_iter().zip(called) {
             let alone = search_called(&argv, group, true, None, None);

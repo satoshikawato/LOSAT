@@ -13,7 +13,7 @@
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:236-390
 
 use std::ffi::{OsStr, OsString};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::algorithm::common::database::OpenedDatabase;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -111,27 +111,16 @@ const SEARCH_OPTIONS: [&str; 20] = [
     "11",
 ];
 
-/// The repeat search of `-filtering_db`: the name of the database, as the option gives it, the
-/// settings that look it up (`BLASTDB`, the registry), the caller's (`BlastnArgs::resolve_repeat_filter`),
-/// and the database of the run's repeat searches (line LIB-SESSION `Held`): opened by the first
-/// and read by each later one, of every batch and chunk of every search of the run
-/// (`blast_engine::repeat_search_hits`; a library call keeps this filter for its searches,
-/// `api::held::HeldDatabases`).
+/// The repeat search of `-filtering_db`: the name of the database, as the option gives it, and the
+/// settings that look it up (`BLASTDB`, the registry), the caller's (`BlastnArgs::resolve_repeat_filter`).
+#[derive(Debug)]
 pub struct RepeatFilter {
     database: OsString,
     settings: ApplicationSettings,
-    /// The run's repeat searches come one after another (each batch's and chunk's masks, each
-    /// search of a call), so nothing waits on the lock.
-    held: std::sync::Mutex<super::blast_engine::HeldBlastn>,
-}
-
-impl std::fmt::Debug for RepeatFilter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RepeatFilter")
-            .field("database", &self.database)
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
+    /// The database's opening made before the threads of the search whose queries it masks start
+    /// (`open_before_threads`), its error too, until the first repeat search takes it
+    /// (`take_opening`): its one owner.
+    opened: Mutex<Option<OpenedDatabase>>,
 }
 
 /// Why the repeat search of a batch or chunk failed.
@@ -153,15 +142,8 @@ impl RepeatFilter {
         Self {
             database,
             settings,
-            held: Default::default(),
+            opened: Mutex::new(None),
         }
-    }
-
-    /// The database of the run's repeat searches (`RepeatFilter`), for one search.
-    pub(crate) fn held(&self) -> std::sync::MutexGuard<'_, super::blast_engine::HeldBlastn> {
-        self.held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     // No NCBI counterpart: NCBI opens the database at each repeat search, the first in the set-up
@@ -170,62 +152,56 @@ impl RepeatFilter {
     // changes no message.
     /// Opens the database where the search whose queries it masks is about to start its threads
     /// (`blast_engine::search_after_formatter`: after NCBI's check of the XInclude formats, so that
-    /// a search that ends there reads no file of it, line D35-E1), hands the opening, its error too,
-    /// to the first repeat search (`HeldDatabase::hand_opening`), and makes the room for the files
-    /// that the search opens whatever its hits while its threads run (`SeqDb::on_demand_files`):
-    /// the sum of the files of two databases, as this one stays open for the run's later repeat
-    /// searches while the search's scan opens its own database's.
+    /// a search that ends there reads no file of it, line D35-E1), held for the first repeat search
+    /// (`take_opening`), and makes the room for the files that the search opens whatever its hits
+    /// while its threads run (`SeqDb::reserve_on_demand_files`), as the larger of two rooms, not
+    /// their sum, as the two databases' files are never open at the same time in the first query
+    /// batch: the first repeat search, in that batch's set-up, closes this database's files before
+    /// the search's scan opens its own database's.
     /// - The search's own database `beside` (with the algorithm of its mask; `None` for a search of
-    ///   `-subject`): its files not open yet.
-    /// - This database: each volume's header file, which the check of the first headers where the
-    ///   repeat search makes its formatter reads (`BlastnDatabase::read_at_formatter`), and its
-    ///   sequence file, which the repeat search's scan reads (it applies no list; it looks up no
-    ///   Seq-id and no taxonomy name).
+    ///   `-subject`): its files not open yet (`SeqDb::on_demand_files`), from the lowest free
+    ///   descriptor before this opening, as its scan opens them once this database's have closed.
+    /// - This database: what the search's own database holds then (below the room) and this
+    ///   opening's files, with each volume's header file, which the check of the first headers
+    ///   where the repeat search makes its formatter reads (`BlastnDatabase::read_at_formatter`),
+    ///   and its sequence file, which the repeat search's scan reads (it applies no list; it looks
+    ///   up no Seq-id and no taxonomy name).
     ///
-    /// A database that does not open keeps its error for the first repeat search and makes no room
-    /// of its own. Nothing where a repeat search of the run holds the database already (a later
-    /// search of a library call): the room was made before that search.
+    /// Each repeat search after the first opens the database again once the one before has closed
+    /// it, while the search's own database holds the files its scan opened: there the table grows
+    /// as it would without the room. A database that does not open keeps its error for the first
+    /// repeat search and makes no room of its own.
     pub(crate) fn open_before_threads(
         &self,
         beside: Option<(&crate::seqdb::SeqDb, Option<crate::seqdb::MaskChoice<'_>>)>,
     ) {
-        let mut held = self.held();
-        if held.holds_database() {
-            return;
+        if let Some((database, mask)) = beside {
+            database.reserve_on_demand_files(mask, crate::seqdb::SearchProfiles::None);
         }
-        let opened = self.opening(&mut held);
-        if cfg!(unix) {
-            let none = crate::seqdb::SearchProfiles::None;
-            let own = beside.map_or(0, |(database, mask)| database.on_demand_files(mask, none));
-            let repeats = opened
-                .as_ref()
-                .map_or(0, |database| database.on_demand_files(None, none));
-            crate::seqdb::file::reserve_descriptors(own.saturating_add(repeats));
-        }
-        self.hand_opening(&mut held, opened);
-    }
-
-    /// An opening of the database for the next repeat search: the one that waits for it in `held`
-    /// (`open_before_threads`), its error too, else a new one.
-    pub(crate) fn opening(&self, held: &mut super::blast_engine::HeldBlastn) -> OpenedDatabase {
-        held.take_opening().unwrap_or_else(|| {
+        let mut slot = self
+            .opened
+            .lock()
+            .expect("the opening of the repeat database");
+        let opened = slot.get_or_insert_with(|| {
             crate::algorithm::common::database::open_search_database(
                 &crate::utils::os_bytes::os_str_bytes(&self.database),
                 crate::seqdb::SeqType::Nucleotide,
                 &self.settings,
             )
-        })
+        });
+        if let Ok(database) = opened {
+            database.reserve_on_demand_files(None, crate::seqdb::SearchProfiles::None);
+        }
     }
 
-    /// Hands `opened` to the next repeat search in `held`, by the name that the search asks for,
-    /// as its `-db` value is read (`BlastnArgs::database_name`).
-    pub(crate) fn hand_opening(
-        &self,
-        held: &mut super::blast_engine::HeldBlastn,
-        opened: OpenedDatabase,
-    ) {
-        let name = crate::utils::os_bytes::os_str_bytes(&self.database);
-        held.hand_opening(crate::seqdb::db_argument_name_bytes(&name), opened);
+    /// The opening of the database made before the search's threads started
+    /// (`open_before_threads`), which the first repeat search takes; `None` after it, and for a
+    /// caller that did not open it before (each later search opens the database itself).
+    pub(crate) fn take_opening(&self) -> Option<OpenedDatabase> {
+        self.opened
+            .lock()
+            .expect("the opening of the repeat database")
+            .take()
     }
 
     /// The settings that look the database up.
@@ -432,26 +408,10 @@ impl BlastnArgs {
     /// `-filtering_db`'s repeat search (`repeat_filter`), with the caller's `settings`; nothing
     /// without the option.
     pub(crate) fn resolve_repeat_filter(&mut self, settings: &ApplicationSettings) {
-        self.resolve_held_repeat_filter(settings, &mut None);
-    }
-
-    /// `resolve_repeat_filter` of a search of a library call that keeps the filter of its first
-    /// search in `held` (`api::held::HeldDatabases`), so the call's searches read one database of
-    /// repeats (`RepeatFilter`). A filter held for another `-filtering_db` is not taken: a new one
-    /// is made and held in its place.
-    pub(crate) fn resolve_held_repeat_filter(
-        &mut self,
-        settings: &ApplicationSettings,
-        held: &mut Option<Arc<RepeatFilter>>,
-    ) {
-        self.repeat_filter = self.filtering_db.clone().map(|database| {
-            let filter = held
-                .take()
-                .filter(|filter| filter.database == database)
-                .unwrap_or_else(|| Arc::new(RepeatFilter::new(database, settings.clone())));
-            *held = Some(Arc::clone(&filter));
-            filter
-        });
+        self.repeat_filter = self
+            .filtering_db
+            .clone()
+            .map(|database| Arc::new(RepeatFilter::new(database, settings.clone())));
     }
 }
 

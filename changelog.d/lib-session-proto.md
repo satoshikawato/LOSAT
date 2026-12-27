@@ -11,4 +11,4 @@
 - losat library and pylosat: the archive (`-outfmt 11`) that a `psiblast -in_pssm` call writes after another output format holds
   the whole warning about a `-seqidlist` file, as the command line's does. It could hold the warning's
   first words alone.
-- LOSAT Web: a run with several output formats opens its database, and the one of `-filtering_db`, once.
+- LOSAT Web: a run with several output formats opens its database once.

@@ -262,9 +262,9 @@ where
             .build()
             .with_context(|| unbuilt(program, requested))?;
         let start_threads = || start_waiting(scope, &waiting);
-        // SAFETY: `start_threads` and `waiting` live until this closure returns, after slot zero's loop, in
-        // which every use of `threads` is made (`with_run_pool` keeps it only while its `work`
-        // runs).
+        // SAFETY: `start_threads` and `waiting` live until this closure returns, after slot zero's
+        // loop, in which every use of `threads` is made (`with_run_pool` keeps it only while its
+        // `work` runs).
         let threads = unsafe { ThreadStart::new(&start_threads, &waiting) };
         if start == Start::Now {
             // SAFETY: as above, on this thread.
@@ -563,7 +563,8 @@ fn run_pool() -> Option<RunPool> {
     RUN_POOL.with(std::cell::Cell::get)
 }
 
-/// The test-only count of the pools that `pooled`, the one function that builds a pool, has built in this process (a test reads it in a child process of its own).
+/// The test-only count of the pools that `pooled`, the one function that builds a pool, has built
+/// in this process (a test reads it in a child process of its own).
 #[cfg(all(test, feature = "parallel"))]
 pub(crate) static POOLS_BUILT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -609,7 +610,7 @@ fn adopt_diag(
 /// (the pool thread), which runs `with_run_pool(requested, ..)` and serves each call handed to it
 /// ([`PoolHandle::run`]): every search of every call finds that one pool, as the searches of one
 /// `with_run_pool` find it, and the pool's threads take each call's diagnostic stream at the
-/// call's start. With 1 thread, or a build without threads, it holds no pool and no thread, and
+/// call's start once they all run, and the workers as they start (`start_waiting`). With 1 thread, or a build without threads, it holds no pool and no thread, and
 /// each call runs on its caller's thread. [`HeldPool::end`], or dropping it, ends the pool thread
 /// and joins it, after the pool's workers. The threads belong to the process that started them: in
 /// a process forked from it, which has none of them, a call fails and the end joins nothing.

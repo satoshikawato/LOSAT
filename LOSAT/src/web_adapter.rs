@@ -916,22 +916,15 @@ pub fn blastn_report_counts(
 }
 
 // The databases of a run, which its searches (one per format group, and an archive's alone) share:
-// the first search opens the database of `-db` and that of `-filtering_db`, and each later one
-// reads them, as the searches of a library call do. A run makes one (`Default`), of the one argv
-// whose databases it holds.
+// the first search opens the database of `-db`, and each later one reads it, as the searches of a
+// library call do. A run makes one (`Default`), of the one argv whose database it holds.
 pub use crate::api::held::HeldDatabases as RunDatabases;
 
-/// Gives the BLASTN search of records `args` its `-filtering_db`'s repeat search with the run's
-/// `settings` (the lookup of the database as of `-db`: the run's working directory and registry),
-/// the one of the run's `databases`; nothing without the option
-/// (`BlastnArgs::resolve_held_repeat_filter`). A `-db` search takes the same one itself
-/// ([`run_database`]).
-pub fn resolve_blastn_repeat_filter(
-    args: &mut BlastnArgs,
-    settings: &ApplicationSettings,
-    databases: &mut RunDatabases,
-) {
-    args.resolve_held_repeat_filter(settings, &mut databases.repeats);
+/// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the
+/// database as of `-db`: the run's working directory and registry), as the command line does
+/// before a search; nothing without the option (`BlastnArgs::resolve_repeat_filter`).
+pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &ApplicationSettings) {
+    args.resolve_repeat_filter(settings);
 }
 
 /// One search of the records `query` against the database of `-db` of `command`, opened by name

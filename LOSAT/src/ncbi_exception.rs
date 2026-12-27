@@ -781,8 +781,9 @@ impl MainDiag {
 
     /// A thread that works for a run takes that run's stream, and keeps it until it takes
     /// another's or ends: a worker of a pool as it starts (`utils::threading::start_waiting`:
-    /// `current` on the thread that starts it), and the threads of a pool that a library call holds for its
-    /// batches (`utils::threading::HeldPool`) before each batch after the first.
+    /// `current` on the thread that starts it), and the threads of a pool that a library call
+    /// holds for its batches (`utils::threading::HeldPool`), once they all run, before each batch
+    /// after the first.
     #[cfg(feature = "parallel")]
     pub(crate) fn adopt(diag: Option<std::sync::Arc<MainDiag>>) {
         CURRENT.with(|current| *current.borrow_mut() = diag);

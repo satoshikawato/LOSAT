@@ -254,8 +254,9 @@ impl CallStart {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
     // NCBI keeps one diagnostic stream per thread; what LOSAT's workers post is its main thread's.
     /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
-    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
-    /// call is entered before its pool is built.
+    /// pool's workers post to the stream that the calling thread has when they start, at the call's
+    /// first search (`utils::threading::start_waiting`), so the call is entered for the whole of
+    /// its pool.
     pub(super) fn with_pool<R>(
         entered: crate::ncbi_exception::MainDiagGuard,
         threads: usize,

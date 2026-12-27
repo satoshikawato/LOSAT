@@ -259,8 +259,8 @@ fn a_held_pool_of_one_thread_runs_its_calls_in_place() {
 
 // No NCBI counterpart (scheduling only; `HeldPool`, `MainDiag`): each run has its own diagnostic
 // stream (cited at `ncbi_exception::COMMAND_LINE`).
-/// Two calls of one held pool, each with the stream of a run of its own: what a worker of the pool posts
-/// goes to its call's stream, not the other's.
+/// Two calls of one held pool, each with the stream of a run of its own: what a worker of the pool
+/// posts goes to its call's stream, not the other's.
 #[test]
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 fn the_workers_of_a_held_pool_post_to_each_calls_stream() {

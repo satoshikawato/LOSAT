@@ -4236,8 +4236,9 @@ impl SeqDb {
     /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
     /// the room of `-db` holds its files (`DOMAIN_FILES`), and its own room comes after LOSAT's
     /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
-    /// Blastn's `-filtering_db` repeat database opens after this and before the threads start, and
-    /// stays open for the run: the room is then made again for the files of both databases
+    /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
+    /// files and the search's own database's are never open at the same time in the first query
+    /// batch, so the table holds the larger of their two rooms, not their sum
     /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).

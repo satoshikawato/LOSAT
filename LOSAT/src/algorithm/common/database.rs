@@ -324,8 +324,8 @@ pub(crate) fn restrict_database(
     // CLI's too: deltablast's domain database, at its first round, whose files the room of `-db`
     // holds (`seqdb::DOMAIN_FILES`; its own room comes after LOSAT's refusal of several volumes,
     // `SearchProfiles::DomainDatabase`), and blastn's `-filtering_db` repeat search, whose
-    // database opens before the search's threads start, with the room for its files and those that the
-    // search's own database still opens (`RepeatFilter::open_before_threads`).
+    // database opens and makes its room before the search's threads start, the larger of its room
+    // and the room that the search's own database still needs (`RepeatFilter::open_before_threads`).
     if profiles != crate::seqdb::SearchProfiles::DomainDatabase {
         db.reserve_on_demand_files(mask.map(|mask| mask.algorithm.choice()), profiles);
     }
@@ -8547,8 +8547,9 @@ enum RunPrefix {
 /// A later search of a held database ([`TaxdbRun::begin_search`]) keeps what the searches before
 /// read of the taxonomy database's files here, and makes the records of its own lookups and loads
 /// again. The files themselves are the database's (`SeqDb::taxdb`), open once for its searches and
-/// their readers. The texts of opening come once per run: a later query batch of the run goes on where the batches before left them ([`OpeningBefore`]); a
-/// search that stands for a run of its own (another format's) gets them again.
+/// their readers. The texts of opening come once per run: a later query batch of the run goes on
+/// where the batches before left them ([`OpeningBefore`]); a search that stands for a run of its
+/// own (another format's) gets them again.
 #[derive(Default)]
 pub(crate) struct TaxdbRun {
     lazy: std::sync::OnceLock<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>>,

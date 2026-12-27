@@ -924,11 +924,7 @@ pub(crate) fn search_database(
         Commands::Tblastn(args) => {
             run_local_database_tblastn(args, query, end, settings, &mut databases.tblastn, outputs)
         }
-        Commands::Blastn(mut args) => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-372
-            // The database of `-filtering_db` is looked up as the database of `-db` (the
-            // run's settings); the run's searches read one opening of it (`api::held`).
-            args.resolve_held_repeat_filter(&settings, &mut databases.repeats);
+        Commands::Blastn(args) => {
             run_local_database_blastn(args, query, end, settings, &mut databases.blastn, outputs)
         }
         Commands::Tblastx(args) => {
@@ -997,11 +993,10 @@ fn run_local_entry(
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-372
             // The database of `-filtering_db` is looked up as the database of `-db` (the call's
-            // settings), by the repeat search of each query batch; the call's searches read one
-            // opening of it (`api::held`).
+            // settings), by the repeat search of each query batch.
             if args.filtering_db.is_some() {
                 let settings = start.settings();
-                args.resolve_held_repeat_filter(&settings, &mut start.databases().repeats);
+                args.resolve_repeat_filter(&settings);
             }
             run_local_blastn(args, query, end, subject, outputs)
         }

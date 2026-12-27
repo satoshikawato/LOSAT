@@ -119,9 +119,9 @@ fn a_call_with_threads_makes_the_room_for_its_files_before_they_start() {
 // blastn's `-filtering_db` repeat database was prepared at each query batch's repeat search, in the
 // pool of the search, threads and all (#2162, review 6, B1: one of the three preparations made
 // while a pool runs): its room grew the table of open files while the threads ran. It opens before
-// they start now, and the table holds its room and that of `-db`: one copy against `-db` (its room
-// of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the repeat database
-// (their room of 44, beside the 23 index files, past it).
+// they start now, and the table holds the larger of its room and that of `-db`: one copy against
+// `-db` (its room of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the
+// repeat database (their room of 44, beside the 23 index files, past it).
 #[test]
 fn a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start() {
     let test = "a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start";
@@ -265,14 +265,18 @@ fn a_call_in_a_host_with_a_thread_and_no_hit_makes_no_room_for_the_lookups() {
     the_calls_keep_the_table(&PARSED, QUERY, 0);
 }
 
-// The files of blastn's `-filtering_db` repeat database stay open for the run's later repeat
-// searches (line LIB-SESSION `Held`) while the search's scan opens its own database's, so the table
-// holds the rooms of both (`RepeatFilter::open_before_threads`), and no more: `edge` copies against
-// `-db` and one copy as the repeat database, whose index, header and sequence files end together at
-// the end of the table after the process's descriptors and `/dev/null` for the rest.
+// The room of blastn's `-filtering_db` repeat database held its files and the files that the
+// search's own database had not opened yet, their sum (#2162, ENG3Z2B): in the first query batch
+// the first repeat search closes the repeat database's files before the search's scan opens its
+// own database's, so a call in a process with a thread of its own grew the table of 64 where the
+// files never reached its end together (`RepeatFilter::open_before_threads`). The table holds the
+// larger of the two rooms: `edge` copies against `-db` whose index, header and sequence files end
+// at the end of the table after the process's descriptors and `/dev/null` for the rest, and one
+// copy as the repeat database (its index file, then its room of 2, inside the room of `-db`); the
+// sum (3 files more) passed it.
 #[test]
-fn a_call_in_a_host_with_a_thread_holds_the_rooms_of_its_two_databases() {
-    let test = "a_call_in_a_host_with_a_thread_holds_the_rooms_of_its_two_databases";
+fn a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases() {
+    let test = "a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases";
     if !lib_child_support::in_child_of_small_process(module_path!(), test) {
         return;
     }
@@ -292,11 +296,12 @@ fn a_call_in_a_host_with_a_thread_holds_the_rooms_of_its_two_databases() {
         "the call against one copy grew the table"
     );
     let own = open_descriptors();
-    // The 3 files of each copy, and the 3 of the repeat database.
-    let edge = (before - own) / 3 - 1;
+    let edge = (before - own) / 3;
+    // With 3 copies or more the scan's files (3 for each) are also dev's peak, which opens the
+    // files at their first use: in the repeat search's phase it holds each copy's index and header
+    // file and the repeat database's 3, fewer; the table stays at dev's size.
     assert!(edge >= 3, "{edge} copies");
-    let files = 3 * (edge + 1);
-    let _rest: Vec<File> = (own..before - files)
+    let _rest: Vec<File> = (own..before - 3 * edge)
         .map(|_| File::open("/dev/null").expect("/dev/null"))
         .collect();
     assert_eq!(
@@ -309,7 +314,7 @@ fn a_call_in_a_host_with_a_thread_holds_the_rooms_of_its_two_databases() {
         before,
         "the call against {edge} copies with one copy as the repeat database, whose files end at \
          the end of the table after {} held, grew the table of {before}",
-        before - files
+        before - 3 * edge
     );
     drop(stop);
     host.join().expect("the host's thread");

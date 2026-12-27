@@ -14,8 +14,8 @@
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
 //!   proof of its fields is `seqdb::held`'s, with what a later query batch of the run keeps);
 //! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
-//!   a new run would read again to the same answers, and the prefix of the posts. The files are open
-//!   once for the held database's searches and their readers (`SeqDb::taxdb`), as in NCBI's
+//!   a new run would read again to the same answers, and the prefix of the posts. The files are
+//!   open once for the held database's searches and their readers (`SeqDb::taxdb`), as in NCBI's
 //!   process. The records of the run's lookups and loads, and what `keeping_scope` sets, are
 //!   made again as a fresh opening makes them. The texts of opening the files come again where the
 //!   search stands for a run of its own, as with a fresh opening. In a later query batch of the run
@@ -75,8 +75,8 @@ pub(crate) struct HeldDatabase<D> {
     name: Vec<u8>,
     opened: Option<Opened<D>>,
     /// The opening made before the run's first search, for the mixer's size (`open_for_total`) or
-    /// for a check of the alias files' counts ([`HeldDatabase::hand_opening`]), which that search
-    /// takes ([`HeldDatabase::open`]), its error too.
+    /// for a repeat search's check of the alias files' counts ([`HeldDatabase::hand_opening`]),
+    /// which that search takes ([`HeldDatabase::open`]), its error too.
     sized: Option<OpenedDatabase>,
     /// The total length of the mixer's first size ([`HeldDatabase::total_length`]), once read: the
     /// name records' sum (`names_total_length`: each name opened alone, without the list), the
@@ -222,21 +222,14 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         self.held().is_some()
     }
 
-    /// Hands `opened`, an opening of the database `name` made before the search
-    /// (`-filtering_db`'s, before the threads start, `RepeatFilter::open_before_threads`, or at
-    /// its check of the alias files' counts, `blastn`'s `repeat_search_hits`), its error too, to
-    /// the next search of that name, which takes it as it takes the opening of the mixer's size
+    /// Hands `opened`, an opening of the database `name` made before the search (`-filtering_db`'s,
+    /// after its check of the alias files' counts, `blastn`'s `repeat_search_hits`), to the next
+    /// search of that name, which takes it as it takes the opening of the mixer's size
     /// ([`HeldDatabase::open`]).
     pub(crate) fn hand_opening(&mut self, name: &[u8], opened: OpenedDatabase) {
         self.hold_for(name);
         debug_assert!(!self.holds_database(), "a held database opened again");
         self.sized = Some(opened);
-    }
-
-    /// Takes back the opening handed to the next search ([`HeldDatabase::hand_opening`]), its
-    /// error too, where no search has taken it.
-    pub(crate) fn take_opening(&mut self) -> Option<OpenedDatabase> {
-        self.sized.take()
     }
 
     /// The database that the next search reads, where a search opened it and gave it back.

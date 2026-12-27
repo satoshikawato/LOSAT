@@ -7660,7 +7660,11 @@ fn run_local_formats(
     // them, `api::run`; the WebAssembly adapter, `web_adapter::resolve_blastn_repeat_filter`);
     // a caller of `run_local` that has not resolved it (`BlastnArgs::resolve_repeat_filter`) has
     // no repeat search; ABI v1 refuses the option earlier (`parse_blastn_args` in `web_api.rs`).
-    repeat_filter_resolved(&args)?;
+    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
+        anyhow::bail!(
+            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
+        );
+    }
     // The command line has checked `-strand` when it read it (NCBI's argument reader); a caller of
     // `run_local` has not.
     QueryStrand::parse(&args.strand)?;
@@ -7712,17 +7716,6 @@ fn run_local_formats(
     )
 }
 
-/// The refusal of a search with `-filtering_db` whose caller has not resolved its repeat search
-/// (`BlastnArgs::resolve_repeat_filter`), which would else search without the repeats' masks.
-fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
-    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
-        anyhow::bail!(
-            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
-        );
-    }
-    Ok(())
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
 /// Runs one BLASTN search of the records `query_records` against the database of `args` and
@@ -7737,8 +7730,6 @@ fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
 /// The searches of one run (a library call or a run of LOSAT Web) share their
 /// database (`held`, `api::held`): every search of the run reads the database that its first
 /// opened, or that the mixer's size opened (`HeldBlastn::total_length`).
-/// The caller has resolved `-filtering_db`'s repeat search with its settings
-/// (`BlastnArgs::resolve_held_repeat_filter`; `api::run::search_database` does).
 pub(crate) fn run_local_database(
     args: BlastnArgs,
     query_records: &[FastaRecord],
@@ -7863,37 +7854,37 @@ pub(crate) fn repeat_search_hits(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
-    // NCBI makes a `CLocalBlast` of the repeats database for each batch's search and drops its
-    // messages; the run's repeat searches read one opening (`RepeatFilter`, line LIB-SESSION
-    // `Held`), which gives each search the database as a fresh opening (`BlastnDatabase::open_held`).
-    let mut held = filter.held();
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`). A held database passed them
-    // where it was opened (the counts are the alias files', the same at each opening); else the
-    // search takes the opening that passed (the one made before the threads started,
-    // `RepeatFilter::open_before_threads`, its error too, or one made here).
-    if !held.holds_database() {
-        let failed = match filter.opening(&mut held) {
-            Ok(database) => match database.check_alias_values() {
-                Ok(()) => {
-                    filter.hand_opening(&mut held, Ok(database));
-                    None
-                }
-                Err(error) => Some(error),
-            },
-            Err(error) => Some(error),
-        };
-        if let Some(error) = failed {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
-            // The set-up of each query posts the exception's `GetMsg()`.
-            match (error.ncbi_exception(), error.ncbi_message()) {
-                (Some(exception), _) => {
-                    return Err(RepeatError::Posted(exception.get_msg().to_vec()))
-                }
-                (None, Some(text)) => return Err(RepeatError::Posted(text)),
-                (None, None) => {}
+    // opens the database (`common::database::restrict_database`). The first repeat search takes the
+    // opening made before the threads started, its error too (`RepeatFilter::open_before_threads`);
+    // the search reads the opening checked here. It closes at the end of this search, as with
+    // NCBI's `CLocalBlast` of each batch: the search's scan needs its files' places.
+    let name = crate::utils::os_bytes::os_str_bytes(filter.database());
+    let opened = filter.take_opening().unwrap_or_else(|| {
+        crate::algorithm::common::database::open_search_database(
+            &name,
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        )
+    });
+    let mut held = HeldBlastn::default();
+    let failed = match opened {
+        Ok(database) => match database.check_alias_values() {
+            Ok(()) => {
+                held.hand_opening(crate::seqdb::db_argument_name_bytes(&name), Ok(database));
+                None
             }
+            Err(error) => Some(error),
+        },
+        Err(error) => Some(error),
+    };
+    if let Some(error) = failed {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
+        // The set-up of each query posts the exception's `GetMsg()`.
+        match (error.ncbi_exception(), error.ncbi_message()) {
+            (Some(exception), _) => return Err(RepeatError::Posted(exception.get_msg().to_vec())),
+            (None, Some(text)) => return Err(RepeatError::Posted(text)),
+            (None, None) => {}
         }
     }
     // The search writes a tabular report, which nothing reads (as the library's batches do,
@@ -7988,9 +7979,7 @@ fn search_database(
     args.resolve_dust()?;
     args.window_masker_registry = Some(settings.window_masker_registry.clone());
     args.resolve_window_masker()?;
-    // The caller resolved `-filtering_db` (`api::run::search_database`, the run's held filter:
-    // `api::held`); the repeat search's own arguments have none.
-    repeat_filter_resolved(&args)?;
+    args.resolve_repeat_filter(&settings);
     let query_range = parse_query_range(&args)?;
     process_options(&mut args, outputs)?;
     let database = open_search_database(
@@ -8359,9 +8348,10 @@ fn search_after_formatter(
         args.num_threads
     };
     // The database of `-filtering_db` opens here, where the threads of the search are about to
-    // start, and the table holds its files and those of the search's own database, which are open
-    // together (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A
-    // run without a search (no prolog, below) opens none.
+    // start, and the table holds the larger of its room and the room of the search's own database,
+    // whose files are never open with its own in the first query batch
+    // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
+    // without a search (no prolog, below) opens none.
     if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
         let mask = args.db_mask.option();
         let mask = mask.as_ref().map(|mask| mask.algorithm.choice());

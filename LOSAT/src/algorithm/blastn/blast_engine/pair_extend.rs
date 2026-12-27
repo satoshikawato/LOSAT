@@ -195,7 +195,10 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
-#[inline(always)]
+/// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
+/// of one form's loop put values of the other's on the stack (callgrind, `-task blastn-short`: +3
+/// instructions a pair); the call is one per batch.
+#[inline(never)]
 fn extend_pairs_in<const EXT_FIRST: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -254,6 +257,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
+    // What the caller tested for `EXT_FIRST`, stated here for the compiler: that form's loop has no
+    // test of the small-query table, of the diagnostics or of the two word lengths per pair.
+    assert!(!EXT_FIRST || word_length > lut_word_length);
+    let small_na_word = if EXT_FIRST { &None } else { small_na_word };
+    let debug_enabled = !EXT_FIRST && debug_enabled;
+    let blastn_trace_enabled = !EXT_FIRST && blastn_trace_enabled;
+    let debug_window = if EXT_FIRST { None } else { debug_window };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -360,15 +370,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             continue;
         }
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
-        // This value is used only for seed trace output before the
-        // word-length extension below adjusts q_off/s_off.
-        let lookup_diag = if use_array_indexing {
-            (kmer_start as isize + diag_array_length - q_off0 as isize) & diag_mask
-        } else {
-            kmer_start as isize - q_off0 as isize
-        };
-
         // Check if this seed is in the debug window
         let s_pos = kmer_start + chunk.offset;
         let in_window = if let Some((q_start, q_end, s_start, s_end)) = debug_window {
@@ -398,6 +399,17 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 ctx.frame,
             )
         {
+            // The values that only this line prints are made here, not for every pair: `format!`
+            // takes them by reference, which kept them (and the whole of `pair`) in memory.
+            let lookup_index = q_off0;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
+            // The diagonal of the lookup hit, before the word-length extension below adjusts
+            // q_off/s_off.
+            let lookup_diag = if use_array_indexing {
+                (kmer_start as isize + diag_array_length - q_off0 as isize) & diag_mask
+            } else {
+                kmer_start as isize - q_off0 as isize
+            };
             blastn_trace::log(
                 "seed",
                 format!(
@@ -408,7 +420,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     q_pos_usize,
                     kmer_start.saturating_add(chunk.offset),
                     lut_word_length,
-                    pair.q_off,
+                    lookup_index,
                     lookup_diag
                 ),
             );

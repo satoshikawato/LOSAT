@@ -867,8 +867,8 @@ static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
 ))]
 impl Drop for XUnits {
     // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`), and the
-    // board's scratches freed now: a helper job still queued in the pool holds the board into the
-    // next batch (every loop of this one has ended, so none runs on one).
+    // board's scratches freed now, whatever still holds the board (every loop of this batch has
+    // ended, so no scratch is in use; a helper job still queued holds only its loop and the count).
     fn drop(&mut self) {
         self.board.x_clear_slots();
         AHEAD_SCRATCH_MAX.fetch_max(

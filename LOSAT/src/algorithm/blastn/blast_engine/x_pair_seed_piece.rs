@@ -335,13 +335,21 @@ pub(super) struct Store {
 
 impl Store {
     /// The tests' way to a store that holds memory, and to what it holds.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn room_for_test(&mut self) {
         self.seeds.reserve(1_000);
         self.pos.reserve(1_000);
     }
 
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn capacity_for_test(&self) -> usize {
         self.seeds.capacity() + self.pos.capacity()
     }

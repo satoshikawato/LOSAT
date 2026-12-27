@@ -433,7 +433,7 @@ fn run_loop_helper_stays_over_an_empty_window() {
         let mut left = Vec::new();
         loops.board.x_each_slot(|scratch| left.push(*scratch));
         assert_eq!(left, [6u64]);
-        // A search that ends frees them while a queued helper job still holds the board.
+        // A query batch that ends frees them while the board itself is still held (here by the test).
         loops.board.x_clear_slots();
         loops
             .board

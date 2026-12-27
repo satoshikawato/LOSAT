@@ -367,8 +367,7 @@ impl<W> XAheadBoard<W> {
         }
     }
 
-    /// Frees every scratch not borrowed now (a search that ends before its last queued helper job,
-    /// which holds the board: `x_bnunits::XUnits`).
+    /// Frees every scratch not borrowed now (the end of a query batch, `x_bnunits::XUnits`).
     // (blastn's batch board is made only in a pool build)
     #[cfg(all(
         feature = "parallel",

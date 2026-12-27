@@ -928,8 +928,10 @@ fn the_claim_takes_the_chunks_after_a_full_batch() {
 
 /// A chunk whose gapped loop takes its initial hits in more than one piece
 /// (`prelim_hsp_list::x_give_back_hits`: 65,536 at a time): a query of 30 copies of a 200-letter
-/// unit and a subject of 2,300, each copy followed by 50 pseudo-random letters, so that every pair
-/// of copies is an HSP of its own (69,000, which the report's lines show). Catches a hit lost, read
+/// unit and a subject of 2,300, so that every pair of copies is an HSP of its own (69,000, which
+/// the report's lines show). Pseudo-random letters follow each copy, 50 in the query and 100 in the
+/// subject: with as many in both, the next pair of copies lies on the same diagonal and the
+/// traceback's extension joins the two. Catches a hit lost, read
 /// twice or taken out of order where one piece ends and the next begins.
 #[test]
 fn more_initial_hits_than_the_gapped_loop_takes_at_once() {
@@ -943,10 +945,12 @@ fn more_initial_hits_than_the_gapped_loop_takes_at_once() {
             .collect()
     };
     let unit = random(200);
-    let mut copies = |n: usize| -> String { (0..n).map(|_| unit.clone() + &random(50)).collect() };
+    let mut copies = |n: usize, between: usize| -> String {
+        (0..n).map(|_| unit.clone() + &random(between)).collect()
+    };
     let (query, subject) = (
-        subject_file(&[("copies30", copies(30))]),
-        subject_file(&[("copies2300", copies(2_300))]),
+        subject_file(&[("copies30", copies(30, 50))]),
+        subject_file(&[("copies2300", copies(2_300, 100))]),
     );
     let search = Search {
         query: &query,

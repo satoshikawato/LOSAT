@@ -205,6 +205,32 @@ fn another_answers_prefetch_comes_after_the_readers_messages() {
     assert_eq!(led[0].text(), expected);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// The texts of the other answer's reads one by one (`Posts::reads_after_results`) come after the
+// query's result warnings, its prefetch's before them: in a later format's own lines, and in the
+// first written format's. A format without result warnings writes the reads alone.
+#[test]
+fn another_answers_reads_one_by_one_come_after_the_result_warnings() {
+    let mut run = Posts::of_lines(b"prefetch\n".to_vec());
+    run.reads_after_results(&Posts::of_lines(b"read\n".to_vec()));
+    let mut posts = Posts::of_lines(b"reader\n".to_vec());
+    posts.other_answer(1, &run);
+    posts.later(b"result\n");
+    let own = |results| {
+        let (mut text, reads) = (Vec::new(), std::sync::Arc::default());
+        (posts.write_own(Some(&reads), results, Some(1), &mut text)).unwrap();
+        String::from_utf8(text).unwrap()
+    };
+    assert_eq!(own(true), "prefetch\nresult\nread\n");
+    assert_eq!(own(false), "prefetch\nread\n");
+    let led = |results| String::from_utf8(posts.led_by(Some(1), results).text()).unwrap();
+    assert_eq!(led(true), "reader\nprefetch\nresult\nread\n");
+    assert_eq!(led(false), "reader\nprefetch\nread\n");
+    let mut none = Posts::new();
+    none.reads_after_results(&Posts::new());
+    assert!(none.is_empty());
+}
+
 // NCBI's warning that comes once per process, at the search's read, where the run alone of the
 // throw answer 1 posted it at a load before (`Posts::once`): a line of the diagnostics that the
 // first format's receiver takes (it is not shared) and that each later format writes as its own,

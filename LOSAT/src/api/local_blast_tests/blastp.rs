@@ -2093,6 +2093,42 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// The order of a later format's lines where its reports load the subjects one by one beside a
+// first format that reads none: the query's result warning, which the report writes when it
+// starts, then the texts of its loads, as in its run alone (rows `db.tm.bp.off0.6` and
+// `db.tm.psi.off0.6`, NCBI BLAST+ 2.17.0; `Posts::reads_after_results`). The call's
+// diagnostics hold no line, so each receiver is the whole standard error of its run alone.
+#[test]
+fn a_later_formats_result_warnings_come_before_the_texts_of_its_reports_loads() {
+    let test = "a_later_formats_result_warnings_come_before_the_texts_of_its_reports_loads";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    let env = [("BLASTDB", taxdb.as_str()), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &env) {
+        return;
+    }
+    let (query, database) = ("tests/db_search/tm_psi_qw.faa", "tests/db_search/tm_psi");
+    for program in ["blastp", "psiblast"] {
+        let argv = ["losat", program, "-query", query, "-db", database];
+        for formats in [["8", "6"], ["12", "7"], ["8", "0"]] {
+            let later = assert_later_receivers_as_alone(&argv, &formats);
+            let (_, _, _, alone) = search_refusing_posts(&argv, &[(formats[1], false)]);
+            let own = String::from_utf8_lossy(&later[1]);
+            assert_eq!(
+                own,
+                String::from_utf8_lossy(&alone),
+                "{program} {formats:?}"
+            );
+            let place = |text: &str| own.find(text).expect(text);
+            assert!(
+                place("One or more O characters") < place("wrong magic number"),
+                "{program} {formats:?}: {own}"
+            );
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
 // The BLAST archive after a table that shows nothing of the subjects and prefetches them, at one

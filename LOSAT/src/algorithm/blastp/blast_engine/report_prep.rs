@@ -2886,8 +2886,8 @@ type ReportReads<'r> =
 /// loads, by the query, as `one_by_one` reads them (`report_reads` of the answer's first format,
 /// its report, rows and throw answer; none where the call's held reports make the loads), in
 /// that run's state as the call's own reads one by one (point 4 (a), 2026-12-26). They go before
-/// the query's report, where the call's first format places its own only where it reads each
-/// subject: a later format's receiver is counted line by line (LOSAT Web's stream 3). Second, the
+/// the query's report, after its result warnings (`Posts::reads_after_results`), where the call's
+/// first format places its own only where it reads each subject. Second, the
 /// texts of the loads of psiblast's PSSMs in that run (`other_answers_texts`), of the
 /// queries whose batch reads one by one there, each after its query's report, as the call's.
 /// `held`: the PSSM's reads that another sequence holds in that run (`ListedTitles::pssm_held`).
@@ -2965,7 +2965,9 @@ fn other_answer_prefetch_posts(
                         read.into_iter().filter(|&rank| !walk.found(query, rank)),
                     )?;
                     if !texts.is_empty() {
-                        posts.push((query, crate::report::diag_log::Posts::of_lines(texts)));
+                        let mut reads = crate::report::diag_log::Posts::new();
+                        reads.reads_after_results(&crate::report::diag_log::Posts::of_lines(texts));
+                        posts.push((query, reads));
                     }
                 }
             }

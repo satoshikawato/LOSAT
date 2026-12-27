@@ -509,7 +509,14 @@ impl Posts {
                     led.first_format(&posts.own_of_lead(by_other.is_none(), results));
                 }
                 Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
-                    led.first_format(posts);
+                    let mut posts = posts.clone();
+                    // The place of the result warnings among them (`reads_after_results`).
+                    if let Some(Post::Result(lines)) =
+                        (posts.0.iter_mut()).find(|post| matches!(post, Post::Result(_)))
+                    {
+                        *lines = std::mem::take(&mut later);
+                    }
+                    led.first_format(&posts);
                 }
                 Post::ArchiveAlone { lines, posted_by }
                     if by_other.is_some() && Self::posts_at_read(posted_by, by_other) =>
@@ -569,6 +576,18 @@ impl Posts {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+    /// Adds `reads`, the texts of the reads that a query's report makes one by one, to the posts of
+    /// another answer's run (`other_answer`): the report writes the query's result warnings before
+    /// it reads a subject, so their place comes first (`Post::Result` without a line, where
+    /// `write_own` and `led_by` write those that are kept).
+    pub fn reads_after_results(&mut self, reads: &Posts) {
+        if !reads.is_empty() {
+            self.0.push(Post::Result(Vec::new()));
+            self.append(reads);
+        }
+    }
+
     /// The lines of the later posts (`later`), in order.
     fn later_text(&self) -> Vec<u8> {
         let mut text = Vec::new();
@@ -581,7 +600,7 @@ impl Posts {
     }
 
     /// `write_own`'s texts of the first format's own posts (or of the other answer's reads,
-    /// `Post::OtherAnswer`): where `ledger` is given, its reads' texts, its loads placed in that
+    /// `Post::OtherAnswer`, `reads_after_results`): where `ledger` is given, its reads' texts, its loads placed in that
     /// ledger; the later lines in place of its result warnings.
     fn write_reads(
         &self,

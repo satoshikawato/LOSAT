@@ -204,7 +204,9 @@ impl AnswerBatch<'_> {
                 &mut reads,
             )?;
             for (query, reads) in posts.iter_mut().zip(reads) {
-                query.loads(reads);
+                let mut loads = Posts::new();
+                loads.loads(reads);
+                query.reads_after_results(&loads);
             }
         }
         Ok(posts)

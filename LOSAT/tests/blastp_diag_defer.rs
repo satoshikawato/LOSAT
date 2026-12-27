@@ -5,8 +5,8 @@
 //!
 //! `LOSAT_X_BPDEFER` is in the strict set (`src/utils/xswitch.rs`): on unless `=0`. It acts only
 //! where `LOSAT_X_BPDIAG`'s AVX2 batch runs (the fused seed loop, a CPU with AVX2, not
-//! `LOSAT_X_BPDIAG_SIMD=0`), on every lookup table. The tests compare the reports of the default
-//! and of `LOSAT_X_BPDEFER=0` (the AVX2 batch with the calls per batch) with the per-hit fused
+//! `LOSAT_X_BPDIAG_SIMD=0`), on every standard lookup table. The tests compare the reports of the
+//! default and of `LOSAT_X_BPDEFER=0` (the AVX2 batch with the calls per batch) with the per-hit fused
 //! loop's (`LOSAT_X_BPDIAG=0`) on a generated pair (long lookup cells from repeats, related
 //! proteins for two-hit extensions) at one and four threads, on a short query (about one hit per
 //! used cell) at 1 to 16 and on the fixture pair at four, and check from the

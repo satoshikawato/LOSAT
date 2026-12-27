@@ -2940,8 +2940,8 @@ Rebuilding less:
   where `LOSAT_X_BPDIAG`'s AVX2 batch runs, not with `LOSAT_X_BPDIAG_SIMD=0` or
   without AVX2) the candidates of a lookup cell are called after the cell's last batch instead of at the end
   of each batch (`blastp/x_seed_fused.rs` `x_cell_avx2_overlap`, exactness argument in its doc comment). It is
-  the one AVX2 form for every standard lookup table (the compressed tables of blastp-fast and word sizes 5 to 7
-  have no AVX2 batches), also in psiblast and deltablast. The candidates go into a buffer (their lanes are moved to
+  the one AVX2 form for every standard lookup table (the compressed tables of word sizes 5 to 7,
+  blastp-fast's default among them, have no AVX2 batches), also in psiblast and deltablast. The candidates go into a buffer (their lanes are moved to
   the front of the register, so the batch loop has no branch on them) and the closure is called for the
   buffer in order. `=0` is the off arm: the batches call their candidates at once. With
   `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=avx2-defer`, with the counts of the AVX2 batch. Measured

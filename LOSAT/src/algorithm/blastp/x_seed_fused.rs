@@ -65,7 +65,8 @@
 //! candidate do not change what its call reads or writes, and the calls keep their order
 //! (the batches' order, then the lanes'); a candidate's entry still holds the value its test read.
 //! Every standard lookup table takes one form (`x_cell_avx2_overlap`), chosen by the cell's number
-//! of hits only; the compressed tables (blastp-fast, word sizes 5 to 7) have no AVX2 batches.
+//! of hits only; the compressed tables (word sizes 5 to 7, blastp-fast's default among them) have no
+//! AVX2 batches.
 //! blastx's fused loop (`blastx/x_seed_diag.rs`) takes the same test with a value of
 //! LOSAT_X_BXDIAG or LOSAT_X_BXDIAGSHADOW where LOSAT_X_BXCROSS's cell test does not run.
 //! `LOSAT_X_BPDEFER` is a switch of the strict set: on unless it is `0`.

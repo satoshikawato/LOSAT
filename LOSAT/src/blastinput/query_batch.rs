@@ -3525,7 +3525,10 @@ impl QueryScopes {
             // Whether an earlier id of the scope may be one of the record's in another form.
             let mut other_form = false;
             if let Some(believed) = believed {
-                if self.span == QueryScopeSpan::Run && self.reading.query_range.is_some() {
+                // No key to take back in a run whose range has skipped no record so far.
+                let notes = !(is_searched && self.only_skipped.is_empty())
+                    && self.reading.query_range.is_some();
+                if self.span == QueryScopeSpan::Run && notes {
                     note_only_skipped(
                         &mut self.only_skipped,
                         &scope.index,

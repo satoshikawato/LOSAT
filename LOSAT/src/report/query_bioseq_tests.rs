@@ -196,7 +196,7 @@ fn a_skipped_record_of_any_batch_of_the_run_scope_is_held() {
             ordinal,
             (&keys(found), &id(found)),
             None,
-            (span, 0..usize::MAX),
+            (span, 0..usize::MAX, std::convert::identity),
             (record, Some(skipped)),
             true,
             (OfSeveral::FirstAdded, NoteTo::Notes),
@@ -394,7 +394,7 @@ fn the_holders_read_a_callers_skipped_records_once() {
             ordinal,
             (&keys("lcl|qs1"), &id("lcl|qs1")),
             None,
-            (span.clone(), 0..usize::MAX),
+            (span.clone(), 0..usize::MAX, std::convert::identity),
             (upto(1), Some(first)),
             true,
             (OfSeveral::FirstAdded, NoteTo::Notes),
@@ -408,7 +408,7 @@ fn the_holders_read_a_callers_skipped_records_once() {
             ordinal,
             (&keys("lcl|ks2"), &id("lcl|ks2")),
             None,
-            (span.clone(), 0..usize::MAX),
+            (span.clone(), 0..usize::MAX, std::convert::identity),
             (upto(2), Some(later)),
             true,
             (OfSeveral::FirstAdded, NoteTo::Notes),
@@ -680,6 +680,7 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
                     .map(|()| seen.described_query(query, 4).map(FoundBioseq::length))
             } else {
                 let keys = (reported.reported_keys(), reported.alignment_id());
+                let run = (run.0, run.1, std::convert::identity);
                 seen.note_found((query, None), 4, keys, None, run, held, false, to_found)
                     .map(|()| seen.of(query, 4).map(FoundBioseq::length))
             });
@@ -704,7 +705,7 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
 /// A span that ends before a searched query that the caller holds (the records that NCBI's scope
-/// holds at a sequence's first lookup, `FoundShown::several_span`) ends with the batch of its last
+/// holds at a sequence's first lookup, `FoundShown::note_found`) ends with the batch of its last
 /// query, which that query filled: the skipped records after that query are the next batch's, not
 /// the span's. Of a caller whose batch ends with the span, the skipped records after its last
 /// query are the batch's.
@@ -4483,7 +4484,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // (the error ends the call before the round's reports, as both parents of the merge refused such
 // a call), and passes it where it makes none; the same letters, of other queries too, pass.
 // outfmt 5's walk notes a find of several queries as the sequence's first lookup takes it among
-// the queries that NCBI's scope holds there (`FoundShown::several_span`, decision KB-84-2011-B1),
+// the queries that NCBI's scope holds there (`FoundShown::note_found`, decision KB-84-2011-B1),
 // and the comparison reads that note.
 #[test]
 fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
@@ -7660,7 +7661,56 @@ fn a_display_id_that_one_query_has_reads_no_other_query() {
         assert!(seen.described_query(1, 0).is_some(), "{queries:?}");
         assert_eq!(made, [wanted], "{queries:?}");
         assert_eq!(!seen.holders.is_empty(), holders, "{queries:?}");
-        assert_eq!(seen.dusted.read > 0, holders, "{queries:?}");
+        let read = seen.dusted.as_ref().unwrap().read;
+        assert_eq!(read > 0, holders, "{queries:?}");
+    }
+}
+
+// Line RG-XT item qloc-ownid, P4 of the finds: a database sequence that one query has is looked up
+// once among the queries of its scope (each lookup asks for the query after those read), whatever
+// the number of its finds; only one that several match weakly is looked up again, among the queries
+// that NCBI's scope holds at its first lookup.
+#[test]
+fn a_find_of_one_query_looks_its_scope_up_once() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let writers = blastn_writers(FoundWriter::Table(None));
+    let oid = || crate::seqdb::OidMap::unrestricted().oid(7);
+    let fasta = b">gb|KCW91004.1| q\nACGTACGT\n>lcl|r q\nACGTACGT\n>gb|KCW91005.1| q\nACGTACGT\n\
+                  >gb|KCW91005.2| q\nACGTACGT\n";
+    let read = parsed_queries(fasta);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+    scopes.add_batch(&read, &[false; 4], 0).unwrap();
+    let after = std::cell::Cell::new(0);
+    let record = |h: usize| {
+        after.set(after.get() + usize::from(h == read.len()));
+        read.get(h).map(QueryRecordRef::of)
+    };
+    let run = one_batch_run(&record, &writers);
+    let mut seen = FoundShown::default();
+    for (ordinal, id, lookups) in [
+        (0, "gb|KCW91004.1|", 1),
+        (1, "gb|KCW91004.1|", 1),
+        (2, "gb|KCW91004|", 1),
+        (3, "gb|KCW91005|", 2),
+    ] {
+        after.set(0);
+        check(
+            &mut seen,
+            &subject(id),
+            Named::Database(&oid),
+            (1, ordinal),
+            &ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            },
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        )
+        .unwrap();
+        assert!(seen.of(1, ordinal).is_some(), "{id}");
+        assert_eq!(after.get(), lookups, "{ordinal} {id}");
     }
 }
 
@@ -7706,7 +7756,7 @@ fn a_display_id_first_looked_up_before_its_queries_reads_none() {
     .unwrap();
     assert!(seen.described_query(3, 0).is_none());
     assert!(seen.holders.is_empty());
-    assert_eq!(seen.first_reports.read_picks.len(), 1);
+    assert_eq!(seen.first_reports.displays.unwrap().read_picks.len(), 1);
 }
 
 // Line RG-XT item qloc-ownid, P4 of the finds: the reports that look no display id up check no pair

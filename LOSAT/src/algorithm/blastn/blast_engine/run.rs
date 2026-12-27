@@ -8350,8 +8350,8 @@ fn search_after_formatter(
     // The database of `-filtering_db` opens here, where the threads of the search are about to
     // start, and the table holds the larger of its room and the room of the search's own database,
     // whose files are never open with its own in the first query batch, or lie below the room where
-    // an earlier search of a held database opened them (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
-    // without a search (no prolog, below) opens none.
+    // an earlier search of a held database opened them (`RepeatFilter::open_before_threads`); its
+    // first repeat search takes the opening. A run without a search (no prolog, below) opens none.
     if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
         let mask = args.db_mask.option();
         let mask = mask.as_ref().map(|mask| mask.algorithm.choice());

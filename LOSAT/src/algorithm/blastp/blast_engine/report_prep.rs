@@ -2552,7 +2552,7 @@ fn call_title_posts(
                 reports.delta_result.map(|result| result.title_loads),
                 (!args.app.prunes_after_traceback())
                     .then_some(&mut run_read as &mut dyn FnMut(usize) -> RankReads),
-                &|query| loads_subjects(prep, prep.format_plans, batch_prefetch, query),
+                &loads_subject(prep, prep.format_plans, batch_prefetch),
             )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).
@@ -3991,18 +3991,27 @@ fn call_title_reads<'f>(
     )
 }
 
-/// Whether the run loads the subjects of the call's query `query`: its batch's prefetch
-/// (`batches`), a report of `format_plans` or the call's PSSM reads them. The Seq-annots, the
+/// Whether the run loads the subject of a rank for the call's queries of a range, which are of one
+/// batch: the batch's prefetch (`batches`), a report of `format_plans` or the PSSM of one of the
+/// queries, which reads the subjects it includes alone (`PssmReads::loaded`). The Seq-annots, the
 /// archive and a table of fields that read nothing of a subject load none.
-fn loads_subjects(
-    prep: &ReportPrep<'_, '_>,
+fn loads_subject<'a>(
+    prep: &'a ReportPrep<'_, '_>,
     format_plans: &[BlastpReport],
-    batches: &BatchPrefetch,
-    query: usize,
-) -> bool {
-    batches.prefetches(query)
-        || prep.pssm_making.made
-        || format_plans.iter().any(|plan| plan.reads_subjects())
+    batches: &'a BatchPrefetch,
+) -> impl Fn(Range<usize>, usize) -> bool + 'a {
+    let reports = format_plans.iter().any(|plan| plan.reads_subjects());
+    let pssm = std::cell::OnceCell::new();
+    move |queries, rank| {
+        reports
+            || batches.prefetches(queries.start)
+            || prep.pssm_making.made
+                && pssm
+                    .get_or_init(|| prep.pssm_reads.loaded())
+                    .range((rank, queries.start)..(rank, queries.end))
+                    .next()
+                    .is_some()
+    }
 }
 
 /// The refusals of the reports `format_plans` (the formats of one throw answer of the call, or the
@@ -4060,8 +4069,9 @@ fn check_answer_reports(
         let first = crate::algorithm::common::database::batch_first(batch_ranges, query);
         hit_loads.reaches_batch(first, None)
     };
-    titles.check_loaded_titles(db, reported_lists, hit_loads, &|query| {
-        reached(query) && loads_subjects(prep, format_plans, batches, query)
+    let loads_subject = loads_subject(prep, format_plans, batches);
+    titles.check_loaded_titles(db, reported_lists, hit_loads, &|query, rank| {
+        reached(query) && loads_subject(query..query + 1, rank)
     })?;
     // The same reads, for the shown titles that the pairwise reports check apart, each format's
     // (`blast_engine::check_pairwise_shown_titles`; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in

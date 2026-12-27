@@ -1170,11 +1170,13 @@ impl ReportedSubjects {
                 let seen_by_scope = written.seen_by_scope(
                     parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
                 );
+                // Asked of the reported subject and its own load, whose sequence may be the holder
+                // that is written.
                 if reports && (reads || prefetched) {
                     shared::check_loaded_title(
                         &database.db,
-                        subject,
-                        load,
+                        &parsed[&oid],
+                        loads.load(oid),
                         seen_by_scope,
                         database.program,
                     )?;

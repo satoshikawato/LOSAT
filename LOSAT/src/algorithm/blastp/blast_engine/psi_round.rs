@@ -75,6 +75,7 @@ pub(super) fn search_rounds(
     subject_source: BlastpSubjectSource<'_>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     let mut batches = batches;
     // deltablast's batch that its PSSM engine stops, which runs its steps up to the failing query
@@ -173,6 +174,7 @@ pub(super) fn search_rounds(
                                     xml2_carries: &xml2_carries,
                                     record_hits: &record_hits,
                                     apart: &[],
+                                    pssm_scope,
                                 };
                                 search_stop_batch(
                                     &run, delta, stop, span, &mut files, &mut None, &mut 0, outputs,
@@ -254,6 +256,7 @@ pub(super) fn search_rounds(
                 requests.as_ref(),
                 &mut files,
                 stop_set_up,
+                pssm_scope,
             )
         })?;
         // Where every format has failed alone (`formats_all_failed`: at a call, where
@@ -496,6 +499,8 @@ struct RoundsRun<'r> {
     record_hits: &'r super::RunRecords,
     /// Each format's rounds apart from the run's counts (`BlastpReports::x_queries_apart`).
     apart: &'r [isize],
+    /// The queries that the check of the run's PSSM files counts (`check_psiblast_pssm_files`).
+    pssm_scope: &'r crate::algorithm::psiblast::pssm::PssmCheckScope,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -1349,8 +1354,41 @@ fn batch_pass(
     let first = 0;
     let calls = held.len();
     let (taker, later) = held.split_at_mut(first + 1);
+    let (taker_call, taker) = &mut taker[first];
+    // Each call's share of the batch's one prefetch, with the finds of the batch's scope
+    // (`call_share`), from its reports' values (`round_reports`).
+    let share = |call: &DeltaCall<'_>,
+                 searched: &mut super::SearchedCall<'_>,
+                 pass: (Option<&mut std::collections::HashSet<u32>>, bool)| {
+        let reports = round_reports(
+            &[],
+            (call.formatted, run.apart),
+            &call.io,
+            run.batches,
+            call.query,
+            run.searched_queries,
+            scope_records,
+            Some(run.xml2_carries),
+            run.record_hits,
+        );
+        super::call_share(
+            searched,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            (database, xml),
+            (&call.ranges(run.query_records), &reports),
+            formats,
+            pass,
+        )
+    };
+    // Whether the first call's subjects fail the batch's prefetch, with its finds: asked only
+    // where a lookup of one throws on its id (`may_fail_prefetch`); its own prefetch decides its
+    // warning (`shared_prefetch`).
+    let mut fails = vec![false; calls];
+    if may_fail_prefetch(taker) {
+        fails[first] = share(&*taker_call, &mut *taker, (None, false))?.1;
+    }
     // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
-    let taker = &taker[first].1;
+    let taker = &*taker;
     let mut skip: std::collections::HashSet<u32> = if parsed {
         taker
             .listed_subjects
@@ -1368,31 +1406,30 @@ fn batch_pass(
     // own prefetch decides where it is.
     let mut warns = vec![false; calls];
     let mut pass = Vec::new();
-    for ((call, searched), share) in later.iter_mut().zip(&mut warns[first + 1..]) {
-        let reports = round_reports(
-            &[],
-            (call.formatted, run.apart),
-            &call.io,
-            run.batches,
-            call.query,
-            run.searched_queries,
-            scope_records,
-            Some(run.xml2_carries),
-            run.record_hits,
-        );
-        let (call_warns, subjects) = super::call_share(
-            searched,
-            std::slice::from_ref(&run.searched_queries[call.query]),
-            (database, xml),
-            (&call.ranges(run.query_records), &reports),
-            formats,
-            parsed.then_some(&mut skip),
-        )?;
-        *share = call_warns;
+    for (((call, searched), call_warns), call_fails) in later
+        .iter_mut()
+        .zip(&mut warns[first + 1..])
+        .zip(&mut fails[first + 1..])
+    {
+        let (warning, failure, subjects) =
+            share(call, searched, (parsed.then_some(&mut skip), true))?;
+        (*call_warns, *call_fails) = (warning, failure);
         pass.extend(subjects);
     }
-    let others = shared_prefetch(&mut *held, &warns);
+    let others = shared_prefetch(&mut *held, (&warns, &fails));
     Ok((first, pass, others))
+}
+
+/// Whether a call's reported subjects (`searched`) hold one whose lookup throws on its id, before
+/// any find (`shared::BatchPrefetch::prefetch_fails_among`): where none does, the call fails no
+/// batch's prefetch, whatever the batch's scope finds, and `call_share` need not ask.
+fn may_fail_prefetch(searched: &super::SearchedCall<'_>) -> bool {
+    searched.titles.as_ref().is_some_and(|titles| {
+        crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
+            super::database::ListedTitles::reported_ranks(&searched.hit_lists)
+                .map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
+        )
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
@@ -1409,27 +1446,18 @@ fn batch_pass(
 /// not open, of a subject that no query of the batch's scope takes; the first call has no reported
 /// subject where it is not the writer), with parsed Seq-ids or without. Returns, for each call,
 /// what the other calls give its prefetch's loads (`BlastpReports::batch_others`): whether a
-/// subject of theirs throws on its id, after which the reports load what it did not
-/// (`shared::BatchPrefetch::loads_one_by_one`, which a load that throws on the taxonomy database
-/// leaves as it is in every call: such a load writes no text).
+/// subject of theirs throws on its id (`fails`, 1:1 with the calls: `blast_engine::call_share` of
+/// each call, the first's too, with the same finds: not a subject that a query of the batch's
+/// scope takes, whose lookup NCBI never makes; line DBID dlz-thr-f0), after which the reports load
+/// what it did not (`shared::BatchPrefetch::loads_one_by_one`, which a load that throws on the
+/// taxonomy database leaves as it is in every call: such a load writes no text).
 fn shared_prefetch<C>(
     held: &mut [(C, super::SearchedCall<'_>)],
-    warns: &[bool],
+    (warns, fails): (&[bool], &[bool]),
 ) -> Vec<super::BatchOthers> {
     use super::database::ListedTitles;
-    use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
-    let own: Vec<bool> = held
-        .iter()
-        .map(|(_, searched)| {
-            let ranks = ListedTitles::reported_ranks(&searched.hit_lists);
-            searched.titles.as_ref().is_some_and(|titles| {
-                BatchPrefetch::prefetch_fails_among(
-                    ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
-                )
-            })
-        })
-        .collect();
-    let others = super::BatchOthers::of_calls(&own);
+    use crate::algorithm::common::database::PrefetchWarning;
+    let others = super::BatchOthers::of_calls(fails);
     let writer = held.iter().position(|(_, searched)| {
         searched.titles.is_some()
             && ListedTitles::reported_ranks(&searched.hit_lists)
@@ -1659,7 +1687,7 @@ fn round_one_scope<'r>(
 /// query's first result's (`RoundOne`). `calls` counts the result sets formatted in the run.
 ///
 /// A batch whose PSSM engine fails (`stop`, `QueryBatches::stop_set_up`) runs the same steps up to
-/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::stop_set_up`),
+/// the failing query (`SetUpStop::at`): the set-up of its domain search (`DeltaRun::batch_set_up`),
 /// the domain search, then each query before the failing one, and the failing query's profile
 /// input (`DeltaRun::cdd_stop`); `None` then, and the caller returns the engine's error (NCBI
 /// 2.17.0 probes of fix round 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows
@@ -1692,6 +1720,7 @@ fn search_delta_batch(
         xml2_carries,
         record_hits,
         apart,
+        pssm_scope,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1736,23 +1765,19 @@ fn search_delta_batch(
             outputs,
         )
     };
-    // The set-up of a stopping batch's domain search, with the run's scopes
-    // (`DeltaRun::stop_set_up`).
-    let stop_at = match stop {
-        Some(stop) => {
-            delta.stop_set_up(
-                args,
-                (
-                    &searched_queries[batch_queries.clone()],
-                    crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
-                    batch_queries.start,
-                ),
-                &mut *outputs.diagnostics,
-            )?;
-            Some(stop.at)
-        }
-        None => None,
-    };
+    // The set-up of the batch's domain search that its search does not run, with the run's scopes
+    // (`DeltaRun::batch_set_up`: a stopping batch's, a domain database of several volumes').
+    delta.batch_set_up(
+        args,
+        (
+            &searched_queries[batch_queries.clone()],
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            batch_queries.start,
+        ),
+        stop.is_some(),
+        &mut *outputs.diagnostics,
+    )?;
+    let stop_at = stop.map(|stop| stop.at);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
@@ -1927,13 +1952,32 @@ fn search_delta_batch(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-156
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
-        // search and CDD PSSM, and before `SavePssmToFile` or report formatting.
-        if let Some(failure) = call
-            .call_source
-            .database()
+        // search and CDD PSSM, and before `SavePssmToFile` or report formatting. The setup's
+        // checks, which the search's call reports, come before the unopenable `.psq`.
+        let database = call.call_source.database();
+        if let Some(failure) = database
             .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
+            .filter(|failure| {
+                failure.precedes_setup_checks()
+                    || super::split_steps::setup_checks(&round_args, database, &[], true).is_ok()
+            })
         {
             return Err(failure.error(args.app.name()));
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353 and 405
+        // NCBI saves the first batch's PSSM once `CDeltaBlast::Run` has returned, so its errors of
+        // the first query's domain stage (`NULL alignments` of a query of X alone) and PSSM, of
+        // `-db` and of round 1's set-up for the subjects (`first_batch_fails_set_up`) come before
+        // LOSAT's refusals of the files; a batch that stops saves none. (The refusals come before
+        // an error of a later query's PSSM or of round 1's search after its set-up.)
+        if index == 0 && *calls == 0 && stop_at.is_none() {
+            super::check_psiblast_pssm_files(
+                args,
+                (query_records, searched_queries),
+                batches,
+                (subject_source.database(), &subjects.records),
+                pssm_scope,
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // A batch that stops makes no report, which writes the posts of the search's first
@@ -2145,14 +2189,24 @@ fn search_delta_batch(
             // written once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
             let others = match domain.subject_source().database() {
                 Some(database) if one_round && domain_held.len() > 1 => {
-                    // Each later section's share, with the finds of the batch's prefetch on the
+                    // Each section's share, with the finds of the batch's prefetch on the
                     // domain database (`call_share`), which NCBI makes before any section's
                     // report: also where every live report of the section is an XML2 or JSON
                     // report made after the drop, whose own `prefetch_call` makes none.
+                    // The first section's share asks no warning (its own prefetch decides it),
+                    // and is asked only where a lookup of its subjects throws on its id
+                    // (`may_fail_prefetch`).
                     let mut warns = vec![false; domain_held.len()];
-                    for ((call, searched), share) in domain_held.iter_mut().zip(&mut warns).skip(1)
+                    let mut fails = vec![false; domain_held.len()];
+                    for (at, ((call, searched), (call_warns, call_fails))) in domain_held
+                        .iter_mut()
+                        .zip(warns.iter_mut().zip(&mut fails))
+                        .enumerate()
                     {
-                        *share = super::call_share(
+                        if at == 0 && !may_fail_prefetch(searched) {
+                            continue;
+                        }
+                        (*call_warns, *call_fails, _) = super::call_share(
                             searched,
                             std::slice::from_ref(&searched_queries[call.query]),
                             (database, xml),
@@ -2161,11 +2215,10 @@ fn search_delta_batch(
                                 &call.reports(batches, searched_queries, scope_records, None),
                             ),
                             &outputs.formats,
-                            None,
-                        )?
-                        .0;
+                            (None, at > 0),
+                        )?;
                     }
-                    shared_prefetch(&mut domain_held, &warns)
+                    shared_prefetch(&mut domain_held, (&warns, &fails))
                 }
                 _ => Vec::new(),
             };
@@ -2497,6 +2550,7 @@ fn run_queries(
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
     files: &mut RoundFiles,
     stop: Option<crate::blastinput::query_batch::SetUpStop>,
+    pssm_scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
 ) -> Result<()> {
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
@@ -2643,6 +2697,7 @@ fn run_queries(
                     xml2_carries: &xml2_carries,
                     record_hits: &record_hits,
                     apart: &apart_rounds,
+                    pssm_scope,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -3227,6 +3282,7 @@ fn run_queries(
             xml2_carries: &xml2_carries,
             record_hits: &record_hits,
             apart: &apart_rounds,
+            pssm_scope,
         };
         return search_stop_batch(
             &run,

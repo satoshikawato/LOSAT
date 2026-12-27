@@ -55,6 +55,7 @@ pub(crate) fn write() {
     crate::core::composition_adjustment::adjust_scores::x_newtonexact_print_stats();
     crate::algorithm::tblastx::x_seed_bucket::print_summary();
     crate::algorithm::tblastx::blast_engine::x_pair_par_print_summary();
+    crate::algorithm::tblastx::subjects::x_resolve_print_summary();
     crate::algorithm::tblastx::blast_engine::x_seed_release_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_hsp_inplace_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_sort_print_summary();
@@ -69,6 +70,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::x_subject_store_print_summary();
     crate::algorithm::blastn::x_query_dust_par_print_summary();
     crate::algorithm::blastn::x_greedy_row_print_summary();
+    crate::algorithm::blastn::x_ungap_count::seed_bound_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
@@ -90,6 +92,8 @@ pub(crate) fn write() {
     crate::algorithm::blastx::seed::x_seed_scan::print_shadow_stats();
     crate::utils::x_logclone::print_shadow_stats();
     crate::core::composition_adjustment::smith_waterman::x_swinc_print_summary();
+    crate::algorithm::pssm_search::lookup::x_pssm_cell_print_summary();
+    crate::algorithm::rps_search::x_pair::x_rpspair_print_summary();
     crate::algorithm::blastn::coordination::x_archive_dust_print_summary();
     crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).

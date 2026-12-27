@@ -742,7 +742,9 @@ struct SearchRunFiles {
 ///   `-window_masker_taxid` (`windowmasker/<taxid>/wmasker.obinary`) when registered as kind 1,
 ///   and the kind-2 registry files of `registry` that this run's start reads (`.ncbirc`, and
 ///   without a version word either the registered file of `-conffile` or `<program>.ini`);
-/// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
+/// - `read`: the files of the run's directory that psiblast and tblastn read in place of a query
+///   (`-in_pssm`, `-in_msa`) and psiblast's PHI-BLAST pattern file (`-phi_pattern`), unless `-`;
+///   with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
@@ -828,7 +830,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
                 push_input(&mut queries, value);
             }
             "subject" => push_input(&mut registered, value),
-            "in_pssm" | "in_msa" if read => push_input(&mut read_always, value),
+            "in_pssm" | "in_msa" | "phi_pattern" if read => push_input(&mut read_always, value),
             "window_masker_db" if is_blastn => push_counts(&mut registered, value),
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
             "db" => dbs.push(value.to_string()),
@@ -1443,7 +1445,6 @@ fn check_arguments(
             .and_then(|()| {
                 with_own(&mut args.outfmt);
                 let blastp = args.into_blastp_args()?;
-                losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
                 losat::web_adapter::check_blastp_options(&blastp)?;
                 Ok(blastp)
             })
@@ -1555,6 +1556,14 @@ struct RecordedPart {
     /// The values of NCBI's description table of the hit list's subjects
     /// (`FormatObserver::subject_scores`).
     subject_scores: Vec<losat::web_adapter::SubjectScores>,
+    /// psiblast's PHI-BLAST call (`-phi_pattern`): the result that reports each HSP of the hit
+    /// list, its query and pattern occurrence (1-based), by its index there
+    /// (`FormatObserver::phi_occurrences`); `None` otherwise.
+    occurrences: Option<Vec<losat::web_adapter::PhiOccurrence>>,
+    /// psiblast's PHI-BLAST call: the 1-based positions of every occurrence of the pattern in
+    /// each searched query batch, by the engine's index of the query that heads the batch's
+    /// report (`FormatObserver::phi_pattern_positions`).
+    pattern_positions: Vec<(usize, Vec<u64>)>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
     out0_subject: Vec<Option<(u64, u64)>>,
@@ -1568,10 +1577,18 @@ impl RecordedPart {
             database_oids: None,
             found: Vec::new(),
             subject_scores: Vec::new(),
+            occurrences: None,
+            pattern_positions: Vec::new(),
             out6: Vec::new(),
             out0: Vec::new(),
             out0_subject: Vec::new(),
         }
+    }
+
+    /// The pattern occurrence (1-based) of the HSP `index` of the hit list; `None` outside a
+    /// PHI-BLAST round.
+    fn occurrence(&self, index: HspIndex) -> Option<u32> {
+        Some(self.occurrences.as_ref()?.get(index)?.number)
     }
 
     fn subject_index(&self, hit_s_idx: u32) -> u32 {
@@ -1710,6 +1727,20 @@ impl FormatObserver for RangeRecorder {
 
     fn subject_scores(&mut self, scores: Vec<losat::web_adapter::SubjectScores>) {
         self.current_mut().subject_scores = scores;
+    }
+
+    // The records name each PHI-BLAST HSP's occurrence (`emit_hit_records`), as the library's
+    // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
+    fn phi_occurrences(&mut self, occurrences: Vec<losat::web_adapter::PhiOccurrence>) {
+        self.current_mut().occurrences = Some(occurrences);
+    }
+
+    // With them the records give each occurrence's position, and the occurrences without HSPs,
+    // whose description tables NCBI's outfmt 0 writes empty.
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.current_mut()
+            .pattern_positions
+            .push((query, positions));
     }
 
     fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -2362,15 +2393,20 @@ fn search(
     })
 }
 
-/// The HSPs of one (query, subject) pair, in the list's order.
-type Pairs = std::collections::HashMap<(u32, u32), Vec<usize>>;
+/// The HSPs of one (query, subject) pair, in the list's order; in a PHI-BLAST round, of one (query,
+/// subject, pattern occurrence).
+type Pairs = std::collections::HashMap<(u32, u32, Option<u32>), Vec<usize>>;
 
 fn pairs(hits: &[PairwiseHit], part: &RecordedPart, only: impl Fn(usize) -> bool) -> Pairs {
     let mut pairs = Pairs::new();
     for (index, record) in hits.iter().enumerate() {
         if only(index) {
             pairs
-                .entry((record.hit.q_idx, part.subject_index(record.hit.s_idx)))
+                .entry((
+                    record.hit.q_idx,
+                    part.subject_index(record.hit.s_idx),
+                    part.occurrence(index),
+                ))
                 .or_default()
                 .push(index);
         }
@@ -2417,7 +2453,9 @@ fn same_hsp(a: &PairwiseHit, a_s_idx: u32, b: &PairwiseHit, b_s_idx: u32) -> boo
 /// (`same_hsp`). A format 0 hit list
 /// of another size can keep other subjects or other HSPs of a subject (the preliminary
 /// list evicts a subject before its alignment is extended), and such a pair stays without
-/// a section. Records, rows and sections that this leaves unlinked are still correct.
+/// a section. A PHI-BLAST round's format 0 is a report per pattern occurrence, whose
+/// `-num_alignments` cuts each on its own, so its HSPs are compared per occurrence. Records, rows
+/// and sections that this leaves unlinked are still correct.
 fn link_format0(
     first_parts: &[Arc<Vec<PairwiseHit>>],
     first_recorder: &mut RangeRecorder,
@@ -2981,10 +3019,6 @@ fn search_all(
             if let Commands::Psiblast(psi) = command {
                 let mut blastp = psi
                     .into_blastp_args()
-                    .and_then(|args| {
-                        losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                        Ok(args)
-                    })
                     .map_err(|error| format!("{error:#}"))?;
                 let pssm_files = if position == own {
                     run_files.clone()
@@ -3317,7 +3351,18 @@ fn emit_hit_records(
     for (part, hits) in recorder.parts.iter().zip(parts_hits) {
         for (local_index, record) in hits.iter().enumerate() {
             let hit = &record.hit;
-            let q_idx = part.registered_query(hit.q_idx, ordinals);
+            // A PHI-BLAST HSP is the record of the query whose result reports it, with that
+            // query's length (`PhiOccurrence`: with `-query_loc` the interval's as given, which
+            // `hit.query_length` is in the other searches), as the library's `HspRecord`
+            // (decision D-78-Q1). Null: a query without letters, searched without `-query_loc`.
+            let phi = part
+                .occurrences
+                .as_ref()
+                .and_then(|occurrences| occurrences.get(local_index));
+            let (reported, query_length) = phi.map_or((hit.q_idx, hit.query_length), |phi| {
+                (phi.query, phi.query_length)
+            });
+            let q_idx = part.registered_query(reported, ordinals);
             let rank = ranks.entry((q_idx, part.round)).or_default();
             let s_idx = part.subject_index(hit.s_idx);
             let _ = write!(
@@ -3339,10 +3384,7 @@ fn emit_hit_records(
             lines.push_str(",\"subject_frame\":");
             json::optional(&mut lines, record.subject_frame);
             lines.push_str(",\"query_length\":");
-            json::optional(
-                &mut lines,
-                (hit.query_length > 0).then_some(hit.query_length),
-            );
+            json::optional(&mut lines, (query_length > 0).then_some(query_length));
             lines.push_str(",\"subject_length\":");
             json::optional(&mut lines, record.subject_length);
             lines.push_str(",\"query_aligned\":");
@@ -3361,6 +3403,23 @@ fn emit_hit_records(
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
             }
+            if let Some(phi) = phi {
+                let _ = write!(lines, ",\"occurrence\":{}", phi.number);
+                if let Some((_, positions)) = part
+                    .pattern_positions
+                    .iter()
+                    .find(|(query, _)| *query == phi.query as usize)
+                {
+                    lines.push_str(",\"occurrences\":[");
+                    for (at, position) in positions.iter().enumerate() {
+                        if at > 0 {
+                            lines.push(',');
+                        }
+                        let _ = write!(lines, "{position}");
+                    }
+                    lines.push(']');
+                }
+            }
             lines.push_str("}\n");
             if lines.len() >= crate::emit::CHUNK {
                 emit(STREAM_HITS, lines.as_bytes());
@@ -3371,10 +3430,11 @@ fn emit_hit_records(
     emit(STREAM_HITS, lines.as_bytes());
 }
 
-/// Emits one JSON object per query and subject (and round) of the HSP records on stream 15
-/// (docs/web/abi_v2.md §8), in the order of the pairs' first records and with their `q_idx`, `s_idx`
-/// and `round`: the numbers of the subject's row in NCBI's description table and, in `text`, what
-/// NCBI writes for each; all null where NCBI has no row for the subject (`SubjectScores::row`).
+/// Emits one JSON object per query and subject (and round, and PHI-BLAST pattern occurrence) of the
+/// HSP records on stream 15 (docs/web/abi_v2.md §8), in the order of the pairs' first records and
+/// with their `q_idx`, `s_idx`, `round` and `occurrence`: the numbers of the subject's row in NCBI's
+/// description table and, in `text`, what NCBI writes for each; all null where NCBI has no row for
+/// the subject (`SubjectScores::row`).
 fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
     let mut lines = String::new();
     for part in &recorder.parts {
@@ -3387,6 +3447,9 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
             );
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
+            }
+            if let Some(occurrence) = scores.occurrence {
+                let _ = write!(lines, ",\"occurrence\":{occurrence}");
             }
             let row = scores.row;
             // Each name goes out in one piece with the letters around it: a search of many
@@ -3406,8 +3469,10 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
                     None => lines.push_str("null"),
                 }
             }
+            // Null also for a query without letters (`TableRow::query_cover`), whose text is
+            // `N/A`.
             lines.push_str(",\"query_cover\":");
-            json::optional(&mut lines, row.map(|row| row.query_cover));
+            json::optional(&mut lines, row.and_then(|row| row.query_cover));
             lines.push_str(",\"text\":");
             match row.map(|row| row.text()) {
                 Some(text) => {

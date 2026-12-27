@@ -2848,7 +2848,7 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let rows = SectionRows {
+    let rows = HitRows {
         group: &group,
         aligned,
         parsed: &[],
@@ -2860,12 +2860,12 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
     assert_eq!(rows.bioseq(6, 5), rows.bioseq(6, 6));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
-    let rows = SectionRows { aligned, ..rows };
+    let rows = HitRows { aligned, ..rows };
     assert_eq!(
         [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx))),
         [0, 0, 0]
     );
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: None,
         ..rows
     };
@@ -2899,7 +2899,7 @@ fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
     let aligned = group.aligned(5);
     assert_eq!(aligned, [0, 2]);
     let held = crate::report::db_subject::HitLoads::with_held_rows(&[(1, 1)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         group: &group,
         aligned,
         parsed: &[],
@@ -2910,12 +2910,12 @@ fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
     assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
     // Copies of one record: the hit's row.
     let copies = crate::report::db_subject::HitLoads::with_joined_copies(&[(1, 0)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: Some((&copies, 0)),
         ..rows
     };
     assert_eq!(rows.bioseq(0, 1), 0);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: None,
         ..rows
     };
@@ -2951,7 +2951,7 @@ fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
     let aligned = group.aligned(5);
     assert_eq!(aligned, [0, 2]);
     let none = HitLoads::with_held_rows(&[]);
-    let rows = SectionRows {
+    let rows = HitRows {
         group: &group,
         aligned,
         parsed: &[],
@@ -2961,7 +2961,7 @@ fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
     assert_eq!(rows.row(rows.bioseq(0, 1)), 0);
     // The hit's own subject in another subject's row: the other subjects of its hit with it.
     let head = HitLoads::with_held_rows(&[(0, 2)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: Some((&head, 0)),
         ..rows
     };
@@ -2969,7 +2969,7 @@ fn a_subject_shown_in_a_hit_whose_loads_give_it_no_row_is_in_the_hit_s_row() {
     assert_eq!(rows.row(rows.bioseq(0, 1)), 2);
     // A row noted for it: that row.
     let own = HitLoads::with_held_rows(&[(1, 1)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: Some((&own, 0)),
         ..rows
     };
@@ -3005,7 +3005,7 @@ fn a_subject_shown_in_a_hit_whose_prefetched_loads_give_it_no_row_has_its_own_ro
     let aligned = group.aligned(5);
     assert_eq!(aligned, [0, 2]);
     let none = HitLoads::with_prefetched_rows(&[]);
-    let rows = SectionRows {
+    let rows = HitRows {
         group: &group,
         aligned,
         parsed: &[],
@@ -3015,14 +3015,14 @@ fn a_subject_shown_in_a_hit_whose_prefetched_loads_give_it_no_row_has_its_own_ro
     assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
     // The hit's own subject in another subject's row: the other subject keeps its own.
     let head = HitLoads::with_prefetched_rows(&[(0, 2)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: Some((&head, 0)),
         ..rows
     };
     assert_eq!((rows.bioseq(0, 0), rows.bioseq(0, 1)), (2, 1));
     // A row noted for it (a copy of the hit's record, one handle): that row.
     let joined = HitLoads::with_prefetched_rows(&[(1, 0)]);
-    let rows = SectionRows {
+    let rows = HitRows {
         loads: Some((&joined, 0)),
         ..rows
     };
@@ -3057,7 +3057,7 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
     );
     let aligned = group.aligned(5);
     let rows = |report| {
-        let rows = SectionRows {
+        let rows = HitRows {
             group: &group,
             aligned,
             parsed: &[],

@@ -989,7 +989,8 @@ fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
         let mut hit = tblastx_hit(1);
         hit.seqalign_num_ident = num_ident;
         hit.hit.length = length;
-        let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> = [(0, vec![&hit])].into();
+        let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
+            [(0, vec![&hit])].into_iter().collect();
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,

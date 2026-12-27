@@ -1213,22 +1213,24 @@ fn a_later_format_that_ends_in_its_run_alone_has_that_runs_whole_text() {
     assert_two_batches_of_a_stopping_format(&["8", "6"], true, &[2, 1], &[false, true]);
 }
 
-/// A first format that the call's shared search cannot serve beside later ones that it does
-/// (outfmt 6 beside 8 and 11): the call's diagnostics are outfmt 6's run alone's, which ends in the
-/// first batch, so each served format has the shared search's lines of both batches with its own.
+/// Formats after a first one whose stop ends the call's shared search (outfmt 8 and 11 after 6): each
+/// ends in its run alone, so its text is that run's, with the lines of both batches, where the call's
+/// diagnostics are outfmt 6's run alone's, which ends in the first batch. Formats that the shared
+/// search goes on to serve after the first one's stop are in `later_warnings.rs`
+/// (`a_served_format_has_the_common_lines_after_the_first_formats_stop`).
 #[test]
-fn a_served_format_after_a_first_that_ends_alone_has_the_searchs_lines_too() {
+fn the_formats_after_a_first_that_ends_the_search_have_their_runs_whole_texts() {
     assert_two_batches_of_a_stopping_format(&["6", "8"], false, &[1, 2], &[true, true]);
     assert_two_batches_of_a_stopping_format(&["6", "8", "11"], false, &[1, 2, 2], &[true; 3]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp (cited at
 // `common::database::check_shown_parsed_subject`)
-/// As [`a_served_format_after_a_first_that_ends_alone_has_the_searchs_lines_too`], with a served
-/// format whose reports write lines of their own (outfmt 8's Seq-annot over `tdel`): the shared
-/// search wrote those to its diagnostics and to the format's receiver, and the text holds them once.
+/// As [`the_formats_after_a_first_that_ends_the_search_have_their_runs_whole_texts`], with a format
+/// whose reports write lines of their own (outfmt 8's Seq-annot over `tdel`): its text holds them
+/// once.
 #[test]
-fn a_served_format_after_a_first_that_ends_alone_has_its_own_lines_once() {
+fn a_format_after_a_first_that_ends_the_search_has_its_own_lines_once() {
     let text = std::fs::read("tests/db_search/seqannot/q2n_del.fa").unwrap();
     let query = hyphened_query("receivers_own_lines.fna", &text);
     let query = query.0.display().to_string();

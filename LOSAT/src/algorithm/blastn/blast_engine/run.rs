@@ -3956,28 +3956,25 @@ impl<T> XQuerySlots<T> {
                 *count += 1;
             }
         }
-        // The hits that follow one another with one query of the batch move together: the query's
-        // slot and whether its list is made are looked at once per such run, not once per hit.
+        // One test per hit, whether its query's list has room: it has none only at the query's
+        // first hit (the slot has no buffer then, and one of the query's count after it).
         let mut hits = hits.into_iter();
         while let Some(query) = hits.as_slice().first().map(&query_of) {
             let Some(slot) = slots.get_mut(query as usize) else {
                 hits.next();
                 continue;
             };
-            // Full only at the query's first run (the slot has no buffer then, and one of the
-            // query's count after it).
-            if slot.len() == slot.capacity() {
-                *slot = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
-                touched.push(query);
-            }
-            while hits
-                .as_slice()
-                .first()
-                .is_some_and(|hit| query_of(hit) == query)
-            {
+            if slot.len() < slot.capacity() {
                 if let Some(hit) = hits.next() {
                     slot.push(hit);
                 }
+            } else {
+                let mut list = Vec::with_capacity(std::mem::take(&mut counts[query as usize]));
+                if let Some(hit) = hits.next() {
+                    list.push(hit);
+                }
+                *slot = list;
+                touched.push(query);
             }
         }
         // The subject's emptied list is freed before the lists go to the hit lists.

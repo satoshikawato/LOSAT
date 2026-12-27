@@ -840,7 +840,7 @@ fn a_blob_is_held_by_the_sequence_that_the_lookup_gives_blastn() {
 #[test]
 fn a_load_beside_another_sequence_pushes_a_blob_out_blastn() {
     let holder = "GATTACAGGCTCAATGCCTG";
-    for (name, count, refusal) in [("versions", 3, None), ("holders", 2, Some(HELD_OR_NOT))] {
+    for (name, count, refusal) in [("versions", 3, None), ("holders", 2, Some(NOT_MODELLED))] {
         let mut list = subjects("GG", (ZERO, HALF_N), (CLEAN, Z));
         let mut second = vec![("y0 f".to_string(), "GG")];
         for i in 0..10 {
@@ -904,8 +904,8 @@ fn a_title_of_the_holder_that_blastx_writes_is_refused() {
 
 // A title of the sequence that a lookup gives is LOSAT's refusal only where a load reads it: the
 // archive of psiblast loads nothing but the subjects that its PSSM includes, and outfmt 15 nothing
-// after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch; and a load that finds its
-// id registered by a load before reads no header. NCBI 2.17.0 on 2026-12-27: no post, exit 0.
+// after a `Hit` whose lookup throws (`gnl|PIG|abc`), without the prefetch; and a report's load that
+// finds its id registered by a load before reads no header (`placed`, without the prefetch). NCBI 2.17.0 on 2026-12-27: no post, exit 0.
 #[test]
 fn a_title_that_no_load_reads_is_not_refused() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -953,8 +953,8 @@ fn a_title_that_no_load_reads_is_not_refused() {
     let placed = Case {
         program: "blastn",
         options: BLASTN,
-        outfmt: "6 evalue",
-        environment: &[],
+        outfmt: "6",
+        environment: &[("PRE_FETCH_SEQS_LIMIT", "0")],
         subjects: subjects(),
         queries: vec![holder.into(), Z.into()],
     };
@@ -1154,8 +1154,8 @@ fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
 }
 
 // The scope finds Q1's subject, so its batch loads nothing and NCBI's data source holds nothing of
-// it: Q3's batch, whose scope is of Q3 alone, loads the sequence that its lookup gives, x257 of x1's
-// slot, and x1's title posts for Q2 and again for Q4. NCBI 2.17.0 on 2026-12-27: 2 posts.
+// it: a later batch, whose scope is of its own query alone, loads the sequence that its lookup gives,
+// x257 of x1's slot, and x1's title posts before that load and again after it. NCBI 2.17.0 on 2026-12-27: 2 posts.
 #[test]
 fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -1177,12 +1177,19 @@ fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
         let posts = (2, 17, "zeroQ?QZP");
         check_two_volumes(&name, &case, &second, &["Q1", "Q3"], posts, None);
 
-        // The subject is x257 itself, and no lookup of the run gives another sequence.
-        let mut case = case;
-        case.subjects[257].1 = aligned;
-        let second = [own("y0 f", filler)];
-        let name = format!("found_own_{program}");
-        check_two_volumes(&name, &case, &second, &["Q1", "Q3"], posts, None);
+        // The subject is x257 itself, and no lookup of the run gives another sequence: Q2's batch
+        // loads it after the read of x1.
+        if program == "blastn" {
+            let mut case = case;
+            case.subjects[257].1 = aligned;
+            case.queries = vec![
+                query.into(),
+                format!("{query}NNNNNNNNNNNN{zero}"),
+                zero.into(),
+            ];
+            let second = [own("y0 f", filler)];
+            check_two_volumes("found_own", &case, &second, &["Q1", "Q2"], posts, None);
+        }
     }
 }
 

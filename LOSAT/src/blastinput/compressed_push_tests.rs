@@ -205,7 +205,7 @@ fn a_zstd_unit_is_decoded_in_its_piece_or_gathered_across_pieces() {
     let mut taken = 0;
     assert_eq!(
         core.gather(&header[6..], &mut taken, frame_header_len),
-        Some(Whole::Gathered)
+        Some(Whole::Gathered(9))
     );
     assert_eq!((taken, core.unit.as_slice()), (3, header));
     let whole = read(Compression::Zstd, &frames);

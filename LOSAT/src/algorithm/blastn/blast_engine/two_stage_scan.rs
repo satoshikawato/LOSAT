@@ -5,7 +5,8 @@
 //! one thread (`scan_two_stage_lookup`): the subject's words in scan order, through the
 //! discontiguous scan (`scan_subject_disc_words_with_ranges`; with LOSAT_X_DCCSR, a table laid out
 //! as CSR through `x_dc_csr::Ring`), the scan of a contiguous table laid out as CSR (LOSAT_X_BNCSR,
-//! one scan per form of its head, `x_scan_csr!`) or the contiguous scan
+//! one scan per form of its head, `x_scan_csr!`; a packed head's with LOSAT_X_BNSCANTILE,
+//! `x_scan_tiled`) or the contiguous scan
 //! (`scan_subject_kmers_with_ranges`). The lookup hits of each word, in the table's order, become
 //! offset pairs of a batch, which goes to the steps of the pairs (`pair_extend::extend_offset_pairs`:
 //! the word extension, the diagonal, the word type, the ungapped extension and the save of the
@@ -27,9 +28,10 @@
 //!
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`,
-//! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `x_mb_hit_prefetch`,
-//! `x_bn_pv_once` and `OFFSET_ARRAY_SIZE`). Its function is the statements of the branch of
-//! `prelim_chunk_hits` that were there, in their order; the strips scans of PAIRPAR
+//! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `first_scan_range`,
+//! `packed_kmer_at_seed_mask`, `mask_lookup_index`, `x_mb_hit_prefetch`, `x_bn_pv_once`,
+//! `x_bn_scan_tile` and `OFFSET_ARRAY_SIZE`). Its function is the statements of
+//! the branch of `prelim_chunk_hits` that were there, in their order; the strips scans of PAIRPAR
 //! (`x_pair_seed.rs` `scan_strip`, `x_pair_seed_disc.rs` `scan_strip_disc`) walk the lookup hits
 //! in the order `on_word` does. What the scan reads is `TwoStageScanInputs` (the batch's word
 //! finder, `prelim_subject::ScanBatch` or its copy per subject, and the chunk's own values), and
@@ -40,9 +42,10 @@ use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
+    first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_bn_pv_once, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
-    SubjectChunk, UngappedHit, OFFSET_ARRAY_SIZE,
+    x_bn_pv_once, x_bn_scan_tile, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
+    OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
 use std::mem::MaybeUninit;
@@ -505,6 +508,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // presence vector in front and tests its own bit after it, in the closure too, so a
         // word that passes the vector without a run of its cell is not kept either (the
         // vector's test first: a word it drops reads no bit of the head).
+        // EXPERIMENT (LOSAT_X_BNSCANTILE): while it is on, the scan of a packed head of any size
+        // is `x_scan_tiled` (the first arm below), and the two arms of `x_bn_pv_once` run only
+        // with it `0`.
         // A word's run is the one of the head's element the ring hands over with it
         // (`XHead::run_at`; a packed head's word is ranked once, where it enters the ring; the
         // form of LOSAT_X_BNCSR's and LOSAT_X_MBCSR's scans, LOSAT_X_BNRANKONCE before
@@ -512,12 +518,11 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // head of one element per cell), whose `emit` gets the word only.
         // `x_scan_csr!(head, |k| test)`: the scan of `head` whose per-word closure
         // keeps a word `k` for the ring when `test` holds (`XWordBatch`).
-        macro_rules! x_scan_csr {
-            ($head:expr, |$k:ident| $has:expr) => {{
-                use x_dc_csr::XHead;
-                let head = $head;
-                let mut x_on_word_csr = |(kmer_start, s_range, _index): (usize, usize, u64),
-                                         e: usize| {
+        // `x_on_word_csr!(head)`: the closure that takes a word that leaves the ring of `head`,
+        // with its run's element of the head, to the batch of offset pairs.
+        macro_rules! x_on_word_csr {
+            ($head:expr) => {
+                |(kmer_start, s_range, _index): (usize, usize, u64), e: usize| {
                     if offset_pairs_len >= OFFSET_ARRAY_SIZE {
                         pair_extend::extend_offset_pairs(
                             scan,
@@ -529,7 +534,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                             true,
                         );
                     }
-                    let run: &[u32] = head.run_at(e);
+                    let run: &[u32] = $head.run_at(e);
                     if (debug_mode || blastn_debug) && run.len() > 1000 {
                         crate::report::ostream::diag_line!(
                             "[WARN] Large matches_slice: len={} for kmer at position {}",
@@ -559,7 +564,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                             true,
                         );
                     }
-                };
+                }
+            };
+        }
+        macro_rules! x_scan_csr {
+            ($head:expr, |$k:ident| $has:expr) => {{
+                use x_dc_csr::XHead;
+                let head = $head;
+                let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut ring = head.ring::<(usize, usize, u64)>();
                 let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
                 // The per-word closure holds what it reads by value (`move`: the debug switch,
@@ -596,6 +608,32 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             }};
         }
         match csr.x_packed() {
+            // EXPERIMENT (LOSAT_X_BNSCANTILE): a packed head's scan, whatever the size of its
+            // bits, with one branch per tile of words (`x_scan_tiled`): the words of non-empty cells
+            // go to the ring in the scan's order, as through `x_scan_csr!` below. The presence
+            // vector is not read: its bit is set for every non-empty cell, so the words it keeps
+            // in front of the head's bits (a head of more than 4^11 cells) are the words of
+            // non-empty cells either way.
+            Some(packed) if x_bn_scan_tile(true) => {
+                let head = packed;
+                let mut x_on_word_csr = x_on_word_csr!(head);
+                let mut words = 0usize;
+                x_scan_tiled(
+                    head,
+                    search_seq_packed,
+                    s_len,
+                    word_length,
+                    lut_word_length,
+                    scan_step,
+                    subject_seq_ranges,
+                    subject_masked,
+                    &mut words,
+                    &mut x_on_word_csr,
+                );
+                if debug_enabled {
+                    *dbg_total_s_positions += words;
+                }
+            }
             Some(packed) if x_bn_pv_once(&packed) => {
                 x_scan_csr!(packed, |k| packed.x_present(k as usize))
             }
@@ -603,9 +641,13 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 x_scan_csr!(packed, |k| pv_view.has_hits(k)
                     && packed.x_present(k as usize))
             }
-            None => x_scan_csr!(csr, |k| pv_view.has_hits(k)),
+            None => {
+                x_bn_scan_tile(false);
+                x_scan_csr!(csr, |k| pv_view.has_hits(k))
+            }
         }
     } else {
+        x_bn_scan_tile(false);
         let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
         // A word whose chain is empty (the presence vector, which `for_each_hit` tests first)
         // adds no pair: tested here, inline in the scan, so such a word makes no call to
@@ -784,6 +826,212 @@ where
     E: FnMut((usize, usize, u64), usize),
 {
     words.keep(kmer_start, s_range, kmer);
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the scan of a subject
+/// chunk over a packed head with one branch per tile of 64 words instead of one per word. The words
+/// of a scan range are known before its scan (`first + i * scan_step`, up to `last`), so a tile is
+/// a counted loop that reads each word and takes its presence bit into the tile's mask
+/// (`XTileReads::bits`): the reads of the words that follow do not wait for that bit, and a word of
+/// an empty cell costs nothing more. A tile's words of non-empty cells then go to the head's ring in
+/// the scan's order (`XTileHits::hand_on`), and leave it through `emit`, all of them by the end: the
+/// words of `x_scan_csr!`'s scan over the same head (the presence vector, set for every non-empty
+/// cell, keeps no other word), in the same order. `total` counts every word scanned (the debug
+/// summary).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
+/// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
+/// a word with hits)
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    packed: &[u8],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    scan_step: usize,
+    subject_seq_ranges: &[(i32, i32)],
+    subject_masked: bool,
+    total: &mut usize,
+    emit: &mut E,
+) {
+    use x_dc_csr::XHead;
+    // (an unmasked subject is one range, which `first_scan_range` takes from `s_len`)
+    debug_assert!(subject_masked || subject_seq_ranges.len() <= 1);
+    let mut ring = head.ring::<(usize, usize, u64)>();
+    let mut hits = XTileHits {
+        packed,
+        lut_word_length,
+        scan_step,
+        ring: &mut ring,
+        emit: &mut *emit,
+    };
+    for range in subject_seq_ranges {
+        let range = std::slice::from_ref(range);
+        let [_, first, last] =
+            first_scan_range(range, s_len, word_length, lut_word_length, subject_masked);
+        if first < 0 || last < first {
+            continue;
+        }
+        // (the range's end is the same for all of its words)
+        let s_range = last as usize + lut_word_length;
+        debug_assert!(s_range <= s_len);
+        let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
+        *total += words;
+        let mut pos = first as usize;
+        let reads = XTileReads::new(pos, scan_step, lut_word_length);
+        while words > 0 {
+            let n = words.min(X_TILE);
+            let mask = reads.bits(head.x_bits(), packed, pos, n);
+            if mask != 0 {
+                hits.hand_on(mask, pos, s_range);
+            }
+            pos += n * scan_step;
+            words -= n;
+        }
+    }
+    x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the words of a tile
+/// (`x_scan_tiled`), one per bit of its mask.
+const X_TILE: usize = u64::BITS as usize;
+
+/// No NCBI counterpart (scheduling only): the `lut_word_length` letters from `pos` as a lookup
+/// index: one four-byte read where the subject has the four bytes, else
+/// `packed_kmer_at_seed_mask`'s shorter ones.
+#[inline(always)]
+fn x_word_at(packed: &[u8], pos: usize, lut_word_length: usize) -> u64 {
+    debug_assert!(lut_word_length <= 13);
+    let kmer = match packed
+        .get(pos / COMPRESSION_RATIO..)
+        .and_then(|p| p.first_chunk())
+    {
+        Some(&four) => u64::from(
+            u32::from_be_bytes(four) >> (32 - 2 * (pos % COMPRESSION_RATIO + lut_word_length)),
+        ),
+        None => packed_kmer_at_seed_mask(packed, pos, lut_word_length),
+    };
+    mask_lookup_index(kmer, lut_word_length)
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) how the words of one scan
+/// range are read (`x_scan_tiled`). Four steps are `scan_step` whole bytes, so the words stand at
+/// the same places in their bytes every four words: the byte each of four words starts in, counted
+/// from the first one's, and the factor that brings its last letter to bit 32 of the product with a
+/// four-byte read (which holds a word of up to 13 letters wherever it starts in its first byte).
+struct XTileReads {
+    scan_step: usize,
+    lut_word_length: usize,
+    byte: [usize; 4],
+    factor: [u64; 4],
+}
+
+/// `4^i`: the factors of `XTileReads`, a shift left by `i` letters. Read from a table so that it
+/// stays a multiplication: a shift by a count that is not constant takes x86-64 (without BMI2) more
+/// micro-operations and the count register, which the test of the cell's bit needs.
+static X_LETTERS_UP: [u64; 17] = {
+    let mut t = [1u64; 17];
+    let mut i = 1;
+    while i < t.len() {
+        t[i] = t[i - 1] << 2;
+        i += 1;
+    }
+    t
+};
+
+impl XTileReads {
+    #[inline(always)]
+    fn new(first: usize, scan_step: usize, lut_word_length: usize) -> Self {
+        debug_assert!(lut_word_length <= 13);
+        let at = |i: usize| first % COMPRESSION_RATIO + i * scan_step;
+        Self {
+            scan_step,
+            lut_word_length,
+            byte: std::array::from_fn(|i| at(i) / COMPRESSION_RATIO),
+            factor: std::array::from_fn(|i| {
+                X_LETTERS_UP[at(i) % COMPRESSION_RATIO + lut_word_length]
+            }),
+        }
+    }
+
+    /// The presence bits (`bits`: `XPacked::x_bits`) of the `n` words from `pos`, a word of the
+    /// range a multiple of four words after its first: the first word's highest.
+    #[inline(always)]
+    fn bits(&self, bits: &[u64], packed: &[u8], pos: usize, n: usize) -> u64 {
+        debug_assert!((1..=X_TILE).contains(&n));
+        let start = pos / COMPRESSION_RATIO;
+        // The rounds of four words whose reads end in `packed`: all but the words of the last
+        // bytes of a subject, and the words after the last whole round.
+        let mut rounds = n / 4;
+        while rounds > 0 && start + (rounds - 1) * self.scan_step + self.byte[3] + 4 > packed.len()
+        {
+            rounds -= 1;
+        }
+        // The mask of a cell's `>> 2` that leaves the byte of `bits` where its 64 cells start
+        // (`(cell >> 6) << 1` elements): the table has a power of four cells, 16 bytes for 64.
+        debug_assert_eq!(
+            std::mem::size_of_val(bits),
+            1 << (2 * self.lut_word_length - 2)
+        );
+        assert!(bits.len() >= 2);
+        let in_bits = std::mem::size_of_val(bits) - 16;
+        let mut mask = 0u64;
+        let mut from = packed.as_ptr().wrapping_add(start);
+        for _ in 0..rounds {
+            for i in 0..4 {
+                let at = from as usize - packed.as_ptr() as usize + self.byte[i];
+                debug_assert!(at + 4 <= packed.len());
+                // SAFETY: `from` is `start` and at most `rounds - 1` steps, and `byte[i] <=
+                // byte[3]`, so the four bytes are in `packed` (the loop above).
+                let four = unsafe { from.add(self.byte[i]).cast::<[u8; 4]>().read_unaligned() };
+                let cell = u64::from(u32::from_be_bytes(four)).wrapping_mul(self.factor[i]) >> 32;
+                // SAFETY: at most `in_bits`, 16 bytes before the end of `bits`, and a multiple of
+                // 8, as `in_bits` is.
+                let cells = unsafe { *bits.as_ptr().byte_add((cell >> 2) as usize & in_bits) };
+                // the bit of the cell's place among the 64 (`cell % 64`: the count wraps) goes to
+                // the top, and from there into the mask
+                mask = (mask << 1) | (cells.wrapping_shl(!(cell as u32)) >> 63);
+            }
+            from = from.wrapping_add(self.scan_step);
+        }
+        for i in 4 * rounds..n {
+            let cell = x_word_at(packed, pos + i * self.scan_step, self.lut_word_length) as usize;
+            mask = (mask << 1) | (bits[(cell >> 6) << 1] >> (cell & 63) & 1);
+        }
+        mask << (X_TILE - n)
+    }
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) where the tiles' words of
+/// non-empty cells go (`x_scan_tiled`), and what their positions and letters are computed from.
+struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
+    packed: &'a [u8],
+    lut_word_length: usize,
+    scan_step: usize,
+    ring: &'a mut x_dc_csr::XRingPacked<'h, (usize, usize, u64)>,
+    emit: &'a mut E,
+}
+
+impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
+    /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)
+    /// to the ring, in the scan's order. Out of line: once per tile.
+    #[inline(never)]
+    fn hand_on(&mut self, mut mask: u64, first: usize, s_range: usize) {
+        while mask != 0 {
+            let i = mask.leading_zeros();
+            mask &= !((1 << 63) >> i);
+            let kmer_start = first + i as usize * self.scan_step;
+            let kmer = x_word_at(self.packed, kmer_start, self.lut_word_length);
+            x_dc_csr::XRing::push(
+                &mut *self.ring,
+                (kmer_start, s_range, kmer),
+                |w| w.2 as usize,
+                &mut *self.emit,
+            );
+        }
+    }
 }
 
 #[cfg(test)]

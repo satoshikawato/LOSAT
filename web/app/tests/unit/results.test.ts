@@ -6,7 +6,7 @@ import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } f
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
-import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
+import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
@@ -33,7 +33,7 @@ import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveProblemParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
 import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
@@ -47,6 +47,8 @@ interface Spec {
   readonly q: number;
   readonly s: number;
   readonly round?: number;
+  /** psiblast's PHI-BLAST round: the HSP's pattern occurrence and the positions of every occurrence. */
+  readonly occurrence?: readonly [number, readonly number[]];
   readonly bits: number;
   readonly e: number;
   readonly coords: readonly [number, number, number, number];
@@ -67,21 +69,30 @@ const SPECS: readonly Spec[] = [
   { q: 0, s: 2, bits: 70, e: 1e-12, coords: [7, 7, 9, 9], shown: false },
 ];
 
-/** Stream 15 of the run: one line for each query, round and subject, in the order of their first HSPs. */
+/**
+ * Stream 15 of the run: one line for each query, round and subject, and in a PHI-BLAST round for each pattern
+ * occurrence and subject, with the occurrence, in the order of their first HSPs (as the engine writes it).
+ */
 function subjectLines(specs: readonly Spec[]): Uint8Array {
   const groups = new Map<string, Spec[]>();
   for (const spec of specs) {
-    const key = `${spec.q}:${spec.round ?? 0}:${spec.s}`;
+    const key = `${spec.q}:${spec.round ?? 0}:${spec.occurrence?.[0] ?? 0}:${spec.s}`;
     groups.set(key, [...(groups.get(key) ?? []), spec]);
   }
   const lines = [...groups.values()].map((hsps) => {
-    const { q, s, round, noValues } = hsps[0]!;
+    const { q, s, round, occurrence, noValues } = hsps[0]!;
     const best = hsps.reduce((a, b) => (b.bits > a.bits ? b : a));
     const total = hsps.reduce((sum, hsp) => sum + hsp.bits, 0);
     const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
     const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
     const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
-    return JSON.stringify({ q_idx: q, s_idx: s, ...(round === undefined ? {} : { round }), ...(noValues ? none : { ...numbers, text }) });
+    return JSON.stringify({
+      q_idx: q,
+      s_idx: s,
+      ...(round === undefined ? {} : { round }),
+      ...(occurrence === undefined ? {} : { occurrence: occurrence[0] }),
+      ...(noValues ? none : { ...numbers, text }),
+    });
   });
   return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(''));
 }
@@ -99,7 +110,8 @@ function makeRun(specs: readonly Spec[] = SPECS) {
     out6 += row;
     const shown = spec.shown ?? true;
     const round = spec.round ?? 0;
-    const key = `${spec.q}:${round}:${spec.s}`;
+    // A PHI-BLAST round's outfmt 0 has a subject's heading in each occurrence's alignments.
+    const key = `${spec.q}:${round}:${spec.occurrence?.[0] ?? 0}:${spec.s}`;
     if (shown && !headings.has(key)) {
       const heading = spec.out0?.heading ?? `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
       headings.set(key, [out0.length, out0.length + heading.length]);
@@ -131,6 +143,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       out0: shown ? [sectionStart, out0.length] : null,
       out0_subject: shown ? headings.get(key)! : null,
       ...(spec.round === undefined ? {} : { round: spec.round }),
+      ...(spec.occurrence === undefined ? {} : { occurrence: spec.occurrence[0], occurrences: spec.occurrence[1] }),
     });
   });
   return { records, scores: subjectLines(specs), out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
@@ -257,6 +270,184 @@ describe('the HSP table and its index', () => {
     expect(orientation(framed, 0, nucleotide)).toBe('reverse');
     const both = hspTable(makeRun([{ q: 0, s: 0, bits: 1, e: 1, coords: [30, 1, 90, 61], frames: [-1, -3] }]).records);
     expect(orientation(both, 0, nucleotide)).toBe('forward');
+  });
+});
+
+// psiblast's PHI-BLAST round (line WUX's WUX-WEB-PHI): the pattern has three occurrences in the query (at 20,
+// 209 and 300), the third without HSPs; subject 2 is in the first two, with other values in each. Round 2 is PSI-BLAST's.
+const PHI_AT = [20, 209, 300] as const;
+const PHI: readonly Spec[] = [
+  { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+  { q: 0, s: 2, round: 1, occurrence: [1, PHI_AT], bits: 3.6, e: 1.2, coords: [10, 40, 11, 41] },
+  { q: 0, s: 2, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81] },
+  { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 2.7, e: 2.1, coords: [205, 220, 5, 20] },
+  { q: 0, s: 1, round: 2, bits: 120, e: 1e-35, coords: [1, 52, 101, 152] },
+];
+const PHI_ARGV = ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern', 'p.pat', '-num_iterations', '2'];
+
+/** The stored result of a PHI-BLAST run, with its -outfmt 11 (stream 13). */
+const PHI_RESULT: RunView['result'] = { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 };
+
+const PHI_WHY =
+  "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive.";
+
+describe("PHI-BLAST's round: a description table per pattern occurrence", () => {
+  it('says why a subject past the stored outfmt 0 has no text and asks blast_formatter nothing; a subject shown in another occurrence keeps its description', async () => {
+    // -num_alignments cuts each occurrence: subject 2 is cut in occurrence 1 and shown in 2, subject 0 is shown in none.
+    const cut = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT, made: 'a text of another search' });
+    await results.open('r1');
+    expect(results.state.get().made).toMatchObject({ phase: 'failed', final: true });
+    results.selectRound(1);
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    const why = `The description and alignments of this subject are not shown: ${PHI_WHY}`;
+    expect(new Map(state.subjects.map((s) => [s.sIdx, [s.text, s.noHeading]]))).toEqual(
+      new Map([[1, ['stored', undefined]], [2, ['stored', undefined]], [0, ['missing', why]]]),
+    );
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored'], [0, 'missing']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
+    const plain = (html: string) => html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+    const alignments = plain(await renderHtml(AlignmentsView, { results, state: results.state.get() }));
+    expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
+    expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
+    const notice = plain(await renderHtml(ResultNotices, { state })).replace(/<[^>]*>/g, '');
+    expect(notice).toContain("The run's outfmt 0 holds the alignments of 2 subjects of this query's 3 (-num_alignments: 250 for each pattern occurrence, or");
+    expect(notice).toContain(`The description and alignments of the other subject are not shown: ${PHI_WHY}`);
+    const hidden = state.subjects.find((s) => s.sIdx === 0)!;
+    const table = (await results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 3 }).catch((error: Error) => error)) as Error;
+    expect([hidden.hspCount, table.message]).toEqual([1, PHI_WHY.slice(0, -1)]);
+    results.retryMade();
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('keeps the description of a subject that an outfmt 0 of its own search shows in one occurrence only', async () => {
+    // -num_alignments 1 makes outfmt 0 a second search, which shows the first subject of each occurrence: subject 1 in
+    // occurrence 1, subject 2 in occurrence 2 and not in 1.
+    const specs = PHI.slice(0, 3).map((spec, i) => (i === 1 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs, argv: [...PHI_ARGV, '-num_alignments', '1'], result: PHI_RESULT, made: 'a text of another search' });
+    await results.open('r1');
+    results.requestHeadings([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    // Both subjects are shown, so no notice says that some are not; the HSP of occurrence 1 says so at its Range.
+    expect(state.outfmt0Subjects).toBe(2);
+    expect(await renderHtml(ResultNotices, { state })).not.toContain('data-kind="outfmt0-partial"');
+    expect(state.ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('groups the HSPs of each occurrence, with every occurrence of the pattern in the query, those without HSPs too', () => {
+    const table = hspTable(makeRun(PHI).records);
+    const [first, second] = buildResultIndex(table).queries.get(0)!.rounds;
+    expect(first!.subjects.map((s) => s.sIdx)).toEqual([1, 2, 0]);
+    expect(first!.occurrences.map((o) => [o.occurrence, o.position, o.subjects.map((s) => s.sIdx), o.hspCount])).toEqual([
+      [1, 20, [1, 2], 2],
+      [2, 209, [2, 0], 2],
+      [3, 300, [], 0],
+    ]);
+    expect(second!.occurrences).toEqual([]);
+  });
+
+  it("lists each occurrence with its own rows of NCBI's table (stream 15) and order, and the round once for the other views", async () => {
+    const { results } = setup({ specs: PHI, argv: [...PHI_ARGV, '-max_target_seqs', '3'] });
+    await results.open('r1');
+    results.selectRound(1);
+    let state = results.state.get();
+    // The Graphic Summary, Alignments and Dot Plot show each subject once, with its HSPs of every occurrence.
+    expect(state.subjects.map((s) => [s.sIdx, s.first.bitscore, s.hspCount])).toEqual([
+      [1, '116', 1],
+      [2, '3.6', 2],
+      [0, '2.7', 1],
+    ]);
+    // Each occurrence's rows are the engine's for that occurrence: subject 2 has other values in each.
+    const tables = state.occurrences.map((o) => ({
+      occurrence: o.occurrence,
+      position: o.position,
+      total: o.total,
+      rows: o.subjects.map((s) => [s.order, s.sIdx, s.values?.occurrence, s.values?.text?.max_score, s.values?.text?.e_value]),
+    }));
+    expect(tables).toEqual([
+      { occurrence: 1, position: 20, total: 2, rows: [[1, 1, 1, '116 bits', '2e-34 E'], [2, 2, 1, '3.6 bits', '1.2 E']] },
+      { occurrence: 2, position: 209, total: 2, rows: [[1, 2, 2, '5.8 bits', '0.25 E'], [2, 0, 2, '2.7 bits', '2.1 E']] },
+      { occurrence: 3, position: 300, total: 0, rows: [] },
+    ]);
+    expect(state.occurrences[1]!.subjects.map((s) => s.values?.text?.total_score)).toEqual(['5.8 bits', '2.7 bits']);
+    // The hit list limit is the round's (NCBI cuts the query's one hit list, then splits it by occurrence): three subjects
+    // in the round with -max_target_seqs 3 reach it, though no occurrence has more than two.
+    expect(state.atSubjectLimit).toBe(true);
+    expect(await renderHtml(ResultNotices, { state })).toContain('data-kind="subject-limit"');
+    // The sort orders each table by its own values.
+    results.setSubjectSort({ key: 'max_score', descending: false });
+    expect(results.state.get().occurrences[0]!.subjects.map((s) => s.sIdx)).toEqual([2, 1]);
+    results.selectRound(2);
+    state = results.state.get();
+    expect(state.occurrences).toEqual([]);
+    expect(state.subjects.map((s) => s.sIdx)).toEqual([1]);
+  });
+
+  it("captions each table with its occurrence and position, and says that an occurrence's table has no hits", async () => {
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+    await results.open('r1');
+    results.selectRound(1);
+    const state = results.state.get();
+    const second = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[1]! });
+    expect(second).toContain('data-occurrence="2"');
+    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
+    // A space between the caption and the count: Vue drops the whitespace between two elements on separate lines.
+    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/at position 209<\/span> <span[^>]*data-testid="subject-count"[^>]*>2 shown</);
+    expect(second).not.toContain('subject-none');
+    // Every row has its values: no cell says that NCBI's table has no row for the subject.
+    expect(second).toContain('5.8 bits');
+    expect(second).not.toContain('No value');
+    // Each table's grid has a name of its own.
+    expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');
+    const third = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[2]! });
+    expect(third).toContain('No hits found for this pattern occurrence.');
+    const round = await renderHtml(SubjectTable, { results, state });
+    expect(round).not.toContain('subject-occurrence');
+    expect(round).toContain('aria-label="Subjects"');
+  });
+
+  it('says why outfmt 0 has no hits for a query whose first pattern occurrence found none, not a hit list limit', async () => {
+    // outfmt 0 writes "No hits found" for the query (NCBI's PrintPhiResult asks only the first occurrence): no HSP has a
+    // section in it, while outfmt 6 and 7 hold the HSPs of occurrences 2 and 3.
+    const LATER: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81], shown: false },
+      { q: 0, s: 1, round: 1, occurrence: [3, PHI_AT], bits: 4.1, e: 0.9, coords: [300, 320, 90, 110], shown: false },
+      { q: 0, s: 0, round: 1, occurrence: [3, PHI_AT], bits: 2.7, e: 2.1, coords: [301, 316, 5, 20], shown: false },
+    ];
+    const notices = async (argv: readonly string[]) => {
+      const { results } = setup({ specs: LATER, argv, result: PHI_RESULT });
+      await results.open('r1');
+      results.selectRound(1);
+      const state = results.state.get();
+      expect(state.outfmt0Subjects).toBe(0);
+      const html = await renderHtml(ResultNotices, { state });
+      return html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+    };
+    const html = await notices(PHI_ARGV);
+    expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
+    expect(html).toContain(
+      'outfmt 0 writes "No hits found" for this query, because the first pattern occurrence (at position 20) found no hits: outfmt 0 then shows none of the later occurrences\' hits either. Their HSPs are in outfmt 6 and 7. ' +
+        `The descriptions and alignments of this query's 2 subjects are not shown: ${PHI_WHY}`,
+    );
+    expect(html).not.toContain('data-kind="outfmt0-partial"');
+    // -num_alignments of the tabular formats' size: outfmt 0 is the same search, with the same answer.
+    expect(await notices([...PHI_ARGV, '-num_alignments', '500', '-num_descriptions', '500'])).toContain('data-kind="outfmt0-phi-no-hits"');
+    // An outfmt 0 of its own search (another hit list size) may find hits in the first occurrence: the notice of that search.
+    const separate = await notices([...PHI_ARGV, '-num_alignments', '7']);
+    expect(separate).not.toContain('outfmt0-phi-no-hits');
+    expect(separate).toContain('data-kind="outfmt0-partial"');
   });
 });
 
@@ -693,6 +884,29 @@ describe('archiveOf', () => {
     expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
   });
 
+  // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
+  it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1) };
+    for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
+      const phi = view({ argv });
+      expect(archiveOf(phi)).toEqual(unreadable);
+      expect(formatSourceOf(phi, '11')).toEqual({ output: ARCHIVE_STREAM });
+      expect(['5', '9', '6 qseqid'].map((value) => formatProblem(phi, value))).toEqual([unreadable, unreadable, unreadable]);
+      expect(['0', '6', '7', '11'].map((value) => formatProblem(phi, value))).toEqual([undefined, undefined, undefined, undefined]);
+    }
+    const lost = view({ argv: PHI_ARGV, archiveLost: { reason: 'storage-full' } });
+    // Lost too: one problem for 11 and for the others, which tells both (review 9 of #2242, L1).
+    const both = { ...unreadable, lost: { reason: 'storage-full' } };
+    expect(archiveOf(lost)).toEqual(both);
+    expect(['11', '5'].map((value) => formatProblem(lost, value))).toEqual([both, both]);
+    // A run that searched nothing (-dryrun) has none, and nothing is said of it.
+    expect(archiveOf(view({ argv: PHI_ARGV, archiveBytes: 0 }))).toBeUndefined();
+    // Any other psiblast search's is read.
+    const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
+    expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
+    expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
   it('gives none for a run that is not a completed search with a result', () => {
     // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
     expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
@@ -724,14 +938,28 @@ describe('archiveOf', () => {
   });
 
   // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
-  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+  it('archiveProblemParts: the storage was full, the archive was not written and where its error is, or it cannot be read', () => {
     const run = view();
-    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    const text = (loss: ArchiveLoss) => archiveProblemParts({ lost: loss }, run).map((part) => part.text).join('');
     expect(text({ reason: 'storage-full' })).toBe(
       'The archive of this run was not stored (storage full); run the search again to make other formats.',
     );
     expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
       'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
+    );
+    // A PHI-BLAST search's: what the user can do, with the option names as parts of their own.
+    const unreadable = archiveProblemParts(formatProblem(view({ argv: PHI_ARGV }), '5')!, run);
+    expect(unreadable.map((part) => part.text).join('')).toBe(
+      `Other formats cannot be made from this run: ${PHI_WHY} To get another format, run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search).`,
+    );
+    expect(unreadable.filter((part) => part.option).map((part) => part.text)).toEqual(['-outfmt', '-outfmt']);
+    // Its archive lost too: why 11 cannot be had comes first, and nothing says that the same search again gives the others.
+    const lostToo = (loss: ArchiveLoss) =>
+      archiveProblemParts(formatProblem(view({ argv: PHI_ARGV, archiveLost: loss }), '11')!, run).map((part) => part.text).join('');
+    const others = unreadable.map((part) => part.text).join('');
+    expect(lostToo({ reason: 'storage-full' })).toBe(`The archive of this run was not stored (storage full). ${others}`);
+    expect(lostToo({ reason: 'failed', error: 'diagnostics' })).toBe(
+      `The archive of this run was not written (its error is under Warnings in Run details). ${others}`,
     );
   });
 });

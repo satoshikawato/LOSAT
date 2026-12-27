@@ -4846,6 +4846,26 @@ impl ListedTitles<'_> {
             .cloned()
     }
 
+    /// Whether the prefetch of the batch of the call's queries `span` (their hit lists `lists`)
+    /// fails at a reported subject whose lookup throws on its id that the batch's scope does not
+    /// find as a query (`shared::BatchPrefetch::prefetch_fails_in`, with the finds noted in these
+    /// titles, `seen`, as `prefetch_warns` asks them): the `fails` of the call's
+    /// `shared::BatchPrefetch` (`report_prep::report_values`) and the call's share of a deltablast
+    /// batch's one prefetch (`blast_engine::call_share`).
+    pub(super) fn prefetch_fails(
+        &self,
+        lists: &[Option<BlastpHitList>],
+        span: std::ops::Range<usize>,
+    ) -> bool {
+        // The ordinal of a rank is read only for a subject whose lookup throws on its id (review 1
+        // of line DBID dlz-thr-f0, N3).
+        shared::BatchPrefetch::prefetch_fails_in(
+            Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
+            |rank| self.listed.ordinals[rank],
+            (self.seen(), span),
+        )
+    }
+
     /// Whether the prefetch of the call's batches `query_batches` (the call's hit lists
     /// `hit_lists`) of `database` can write NCBI's warning of its failure at all
     /// (`shared::BatchPrefetch::may_warn_among` of the batches' reported subjects, which
@@ -6222,8 +6242,9 @@ impl ListedTitles<'_> {
     /// as a query (`HitLoads::found_in`): NCBI's scope gives that query, not a loaded holder, for
     /// the subject's Seq-align id there (`CallReads::found`), so the query's record
     /// (`report_prep::HeldLetters::found`) and the holder's would both claim one (query, rank).
-    /// `HitLoads::record_scopes` leaves such scopes out; a held report loads at its arrival's
-    /// scope without that check (line DBID hlb O-3), so release builds refuse it too.
+    /// `HitLoads::record_scopes` leaves such scopes out; a held report loads in the scope of its
+    /// making without that check (line DBID hlb O-3, `CallScopes::made`), so release builds
+    /// refuse it too.
     fn keep_shown(
         &self,
         shown: &mut ShownRecords,

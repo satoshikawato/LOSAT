@@ -3270,6 +3270,9 @@ impl DisplayFinds {
                         finds.read(scope, id, source);
                     }
                 }
+                for (id, source) in &subjects.unread_finds {
+                    finds.read(scope, id, source);
+                }
             }
             Answers::Unknown => finds.set_unordered(scope, subjects),
         }
@@ -3303,6 +3306,7 @@ impl DisplayFinds {
     pub(super) fn set_unordered(&mut self, scope: &ScopeBioseqs<'_, '_>, subjects: &Subjects<'_>) {
         if self.unordered.is_none() {
             let object = subjects.sources.iter().map(|source| source.sequence(scope));
+            let object = object.chain(self.loaded.iter().cloned());
             self.unordered = Some([self.loaded.clone(), object.collect()]);
         }
     }
@@ -3764,6 +3768,9 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
+    /// The Seq-align subject ids of a prefetch that threw after its lookups, each with the Bioseq
+    /// that it found (`note_unread_finds`): the report may stop before it reads them.
+    unread_finds: Vec<(ParsedSeqId, SubjectSource)>,
     /// When NCBI's report reads the id looked up now (`index_when`).
     when: When,
     /// The subjects that the description table's reads so far have not loaded, but only the
@@ -3778,6 +3785,32 @@ pub(super) struct Subjects<'db> {
 }
 
 impl<'db> Subjects<'db> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
+    /// Notes in `unread_finds` what the prefetch's lookups found for its Seq-align subject ids
+    /// `ids`, before the length of a null handle threw: the scope keeps each answer
+    /// (`Answers::Every`), or LOSAT does not know one of them (`Answers::Unknown`).
+    fn note_unread_finds(
+        &mut self,
+        scope: &ScopeBioseqs<'_, '_>,
+        ids: &[&ParsedSeqId],
+    ) -> Answers {
+        let mut asked: FxHashSet<&ParsedSeqId> = FxHashSet::default();
+        for &id in ids.iter().filter(|&&id| asked.insert(id)) {
+            let own = OwnKeys::of(id);
+            let source = match scope.queries_holding_own(&own, id) {
+                Some(Finds::One(query)) => SubjectSource::Query(query),
+                Some(Finds::Several) => return Answers::Unknown,
+                None => match scope.subjects_holding(&own, id) {
+                    Ok(Some(Finds::One(at))) => SubjectSource::Bioseq(at),
+                    Ok(None) => continue,
+                    Ok(Some(Finds::Several)) | Err(_) => return Answers::Unknown,
+                },
+            };
+            self.unread_finds.push((id.clone(), source));
+        }
+        Answers::Every
+    }
+
     /// Whether the subject `s_idx` is a nucleotide sequence (`GetSequenceType`, `IsNa` of its
     /// Bioseq: `source_facts`).
     pub(super) fn nucleotide(&self, s_idx: usize) -> bool {
@@ -7452,10 +7485,12 @@ pub(super) fn prefetch_object<'db, 'r>(
                     "a subject id that finds several -subject Bioseqs, next to one that names none",
                 ));
             }
-            if in_pieces || (!held && !asks_servers) {
+            if in_pieces {
                 answers = Answers::Unknown;
             } else if asks_servers {
                 answers = Answers::NoneKept;
+            } else if !held {
+                answers = subjects.note_unread_finds(scope, &ids);
             }
         }
         if !held {
@@ -7516,10 +7551,11 @@ pub(super) enum Answers {
     /// `ncbi/d75_mh_0d3.out`).
     #[default]
     NoneKept,
-    /// That of every id.
+    /// That of every id, also of a prefetch that throws after its lookups, at the length of a null
+    /// handle (`Subjects::unread_finds`).
     Every,
-    /// Not modelled: of the pieces before the one that throws, or of a prefetch that throws after
-    /// its lookups.
+    /// Not modelled: of the pieces before the one that throws, or of an id whose Bioseq LOSAT does
+    /// not know.
     Unknown,
 }
 

@@ -3541,7 +3541,9 @@ fn an_id_for_the_servers_refuses_an_id_that_the_order_of_the_reads_decides() {
             assert_eq!(answers(&[one, two, nowhere], false), Answers::Every);
             assert_eq!(answers(&[one, two, servers], false), Answers::NoneKept);
             assert_eq!(answers(&[one, two, servers], true), Answers::NoneKept);
-            assert_eq!(answers(&[one, two, nowhere], true), Answers::Unknown);
+            // NCBI's throw at the null handle's length comes after the lookups of all ids.
+            assert_eq!(answers(&[one, two, nowhere], true), Answers::Every);
+            assert_eq!(answers(&[nowhere, one, two], true), Answers::Every);
             many[200] = two;
             assert_eq!(answers(&many, false), Answers::Unknown);
         });

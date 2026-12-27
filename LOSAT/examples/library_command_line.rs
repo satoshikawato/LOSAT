@@ -394,8 +394,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// that the argv does not ask for (a `-outfmt_alone 11`, LOSAT Web's stream 13) is the adapter's
 /// (`run::record_files`, `run::search` of web/adapter): the records are read for it
 /// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), and where it shares
-/// psiblast's search of rounds (`joined_archives_of`) and the search stopped it (`joined_ends`),
-/// its run alone (`rerun_archives`, the run alone of a joined archive that `api::run` and the
+/// a psiblast search that makes a PSSM (`joined_archives_of`) and the search stopped it
+/// (`joined_ends`), its run alone (`rerun_archives`, the run alone of a joined archive that `api::run` and the
 /// adapter use) writes the rest of it after the bytes the search wrote, that run's error failing
 /// it alone, and its posts being the archive's receiver. Each other format that the call cannot
 /// serve takes its run alone (`ReportOutputs::search_formats_alone`, of the argv parsed again:
@@ -479,8 +479,8 @@ fn web_call(
     let command = call_command(command, &settings, &records)
         .map_err(|error| Error::Search(error_bytes(&error)))?;
     // The archive that the argv does not ask for (`-outfmt_alone 11`): its position where it shares
-    // psiblast's search of rounds (`joined_archives_of`, the engine's one rule, which the adapter
-    // asks too); the command of its run alone is made only where it stopped (`reparsed`, below).
+    // a psiblast search that makes a PSSM (`joined_archives_of`, the engine's one rule, which the
+    // adapter asks too); the command of its run alone is made only where it stopped (`reparsed`, below).
     let unasked_archive =
         |(outfmt, alone): (&&str, &bool)| *alone && outfmt.split_whitespace().next() == Some("11");
     let numbers: Vec<i32> = call

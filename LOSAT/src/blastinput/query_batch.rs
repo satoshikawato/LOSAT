@@ -1324,6 +1324,9 @@ pub(crate) struct SubjectFinds {
     /// The records of `finds` that a query repeats, where another query matches the id weakly
     /// (their subject indices, ascending; `report::query_bioseq::Named::Twin`).
     twins: Vec<u32>,
+    /// Whether a record of `finds` is found by its Seq-align id, or is one of `twins`, which the
+    /// reports of every format check (`asked_by`).
+    asks_always: bool,
     /// The finds whose query's Bioseq the run's `-subject` archive writes in the record's place
     /// (`archived`): the record's subject index (ascending) and the query's number, the finds of
     /// one query by the Seq-align id that NCBI surely takes. Empty (no allocation) in an ordinary
@@ -1423,7 +1426,8 @@ impl SubjectFinds {
             &|writer| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters),
         );
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
-        let apart = repeats.apart(record);
+        // Made and asked only in a run that holds a repeat.
+        let apart = (!repeats.repeats.is_empty()).then(|| repeats.apart(record));
         let describes = reports(&pairwise);
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
@@ -1445,8 +1449,8 @@ impl SubjectFinds {
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries.record_found(keys);
             let unseen = found.is_none();
-            let sam_other = match subject.sam_lookup() {
-                SamLookup::Other(id) if sam => Some(id).filter(|id| queries.finds_id(id)),
+            let sam_other = match sam.then(|| subject.sam_lookup()) {
+                Some(SamLookup::Other(id)) => Some(id).filter(|id| queries.finds_id(id)),
                 _ => None,
             };
             if unseen && read.start > 0 && sam_other.is_none() {
@@ -1501,6 +1505,7 @@ impl SubjectFinds {
                         resolved.finds.push(index);
                         resolved.named.push(named);
                         resolved.twins.push(index);
+                        resolved.asks_always = true;
                         resolved.queries.extend(repeat);
                     }
                     continue;
@@ -1546,7 +1551,8 @@ impl SubjectFinds {
                     query,
                 );
             let by_display = found.is_some_and(|find| !find.own);
-            let pair = by_display && apart.display_found(keys).is_some();
+            let pair = by_display
+                && (apart.as_ref()).is_some_and(|apart| apart.display_found(keys).is_some());
             let refused = unseen
                 || sam_other.is_some()
                 || read.start == 0
@@ -1571,6 +1577,7 @@ impl SubjectFinds {
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
             resolved.finds.push(index);
             resolved.named.push(named);
+            resolved.asks_always |= !by_display;
             match (item, found) {
                 (Some(item), _) => resolved.queries.push(item),
                 // SAM writes the letters of the one of them that NCBI takes.
@@ -1609,6 +1616,15 @@ impl SubjectFinds {
     /// (query, record) of these (`report::query_bioseq::check` with `check_name`).
     pub(crate) fn finds(&self) -> &[u32] {
         &self.finds
+    }
+
+    /// Whether the reports `writers` have a pair of a found record to check
+    /// (`report::query_bioseq::check`, `check_replaced_queries`): a record found by its display id
+    /// alone is asked for by the writers that look that id up alone
+    /// (`report::query_bioseq::FoundWriters::display_lookups`); for the others its check notes and
+    /// refuses nothing, since no query of the scope has its Seq-align id.
+    pub(crate) fn asked_by(&self, writers: &crate::report::query_bioseq::FoundWriters<'_>) -> bool {
+        self.asks_always || !self.finds.is_empty() && writers.display_lookups().next().is_some()
     }
 
     /// The records found, each as `report::query_bioseq::check` names it (`check_name`): of the
@@ -1684,6 +1700,7 @@ impl SubjectFinds {
                     Ok(_) => vec![0],
                     Err(_) => Vec::new(),
                 },
+                asks_always: self.asks_always,
                 archived: Vec::new(),
             },
             None => Self::default(),
@@ -1747,6 +1764,10 @@ pub(crate) struct QueryScopes {
     /// With `QueryScopeSpan::Run`: the first searched query of each batch added (`read_span_of`) and
     /// the number of its first record in the scope (`taken_at`).
     batch_firsts: Vec<(usize, usize)>,
+    /// Whether each number of the scope is that of a searched query of the run whose record gives
+    /// the ids that the scope holds for it (`numbers_queries`): no record read is skipped, has no
+    /// ids or repeats an earlier one's (whose view gives the earlier one's).
+    numbered: bool,
     /// With `QueryScopeSpan::Run` under `-query_loc`: the own keys (`defline_set::scope_keys`)
     /// that only records that the range skips have (`later_searched_holds`).
     only_skipped: rustc_hash::FxHashSet<u64>,
@@ -2902,6 +2923,7 @@ impl QueryScopes {
             batch_keys: None,
             batch_starts: None,
             batch_firsts: Vec::new(),
+            numbered: true,
             only_skipped: Default::default(),
             whole_run: None,
             read_ahead: false,
@@ -3309,6 +3331,7 @@ impl QueryScopes {
         }
         let scope = &mut self.adding;
         let before = scope.records;
+        self.numbered &= before == first_searched;
         let mut message: Option<String> = None;
         // Whether a refusal of the batch is of a record that is not a repeat NCBI's set-up
         // follows (`SetUpRead::InFirst`, `SetUpRead::PastFirst`): such a refusal stays.
@@ -3340,6 +3363,7 @@ impl QueryScopes {
             let meets = believed
                 .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
+            self.numbered &= is_searched && !matches!(meets, None | Some(Meets::Repeat { .. }));
             if let Some(batch_reads) = reads
                 .as_mut()
                 .filter(|batch_reads| read_meets != Meets::New || !batch_reads.is_empty())
@@ -3697,6 +3721,12 @@ impl QueryScopes {
     pub(crate) fn read_records_of(&self, query: usize) -> usize {
         let next = (self.batch_firsts).partition_point(|&(first, _)| first <= query);
         (self.batch_firsts.get(next)).map_or(self.input_records, |&(_, record)| record)
+    }
+
+    /// Whether a find of the run's scope gives the searched query by its number, with the ids that
+    /// its record gives (`numbered`): a reader of the found query then reads no other record.
+    pub(crate) fn numbers_queries(&self) -> bool {
+        self.numbered && self.whole_run.is_none()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785

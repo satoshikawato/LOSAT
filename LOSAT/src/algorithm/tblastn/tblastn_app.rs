@@ -1917,6 +1917,9 @@ impl SubjectFound {
         };
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
+            if !self.finds.asked_by(writers) {
+                return Ok(());
+            }
             let run = SeenRun {
                 can_show: true,
                 known: known.clone(),

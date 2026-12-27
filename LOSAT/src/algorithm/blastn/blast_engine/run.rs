@@ -9582,6 +9582,12 @@ fn batch_reported_subjects(
         })
 }
 
+/// Whether the reports of `format` look a reported sequence up in NCBI's scope by its display id
+/// (`report::query_bioseq::FoundWriter::display_lookup`): the description lines and SAM.
+fn looks_display_ids_up(format: BlastnOutputFormat) -> bool {
+    format.is_pairwise() || matches!(format, BlastnOutputFormat::Sam(_))
+}
+
 /// The query record `record` whose Bioseq the checks of a batch's finds read
 /// (`check_batch_found_queries`, `check_batch_subject_finds`), as NCBI's scope holds it
 /// (`QueryRecordRef::of`): whole where `-query_loc` cut it (line RG-XT item qloc-ownid), else of
@@ -10079,19 +10085,25 @@ fn check_batch_subject_finds(
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
-        crate::report::query_bioseq::check_replaced_queries(
-            query_bioseqs,
-            finds.records(parsed),
-            (scopes, start),
-            &run,
-            program,
-        )?;
+        let asked = finds.asked_by(writers);
+        if asked {
+            crate::report::query_bioseq::check_replaced_queries(
+                query_bioseqs,
+                finds.records(parsed),
+                (scopes, start),
+                &run,
+                program,
+            )?;
+        }
         crate::report::query_bioseq::check_dusted_archive(
             query_bioseqs,
             parsed.iter().flatten().map(Arc::as_ref),
             &run,
             program,
         )?;
+        if !asked {
+            return Ok(());
+        }
         check_subject_find_pairs(
             (finds, parsed),
             batch_hit_lists,
@@ -10425,6 +10437,9 @@ impl SubjectFindRun {
             || args.culling_limit_value() > 0
             || args.best_hit().is_some();
         let hitlist = args.report_counts.hitlist_size;
+        let displays = output_formats
+            .iter()
+            .any(|&format| looks_display_ids_up(format));
         let reported = batch_hit_lists
             .iter()
             .enumerate()
@@ -10450,7 +10465,7 @@ impl SubjectFindRun {
         let parsed = self.parsed.get().map(Vec::as_slice);
         self.lookups
             .borrow_mut()
-            .note(query_bioseqs, parsed, reported);
+            .note(query_bioseqs, parsed, reported, displays);
     }
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
@@ -10575,7 +10590,11 @@ fn check_batch_finds(
     ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<Option<anyhow::Error>> {
-    if query_scopes.is_some() && args.dust.is_enabled() {
+    // DUST's binds decide what the lookups by a display id find, and an archive's messages.
+    let binds = |&format: &BlastnOutputFormat| {
+        looks_display_ids_up(format) || matches!(format, BlastnOutputFormat::Archive)
+    };
+    if query_scopes.is_some() && args.dust.is_enabled() && output_formats.iter().any(binds) {
         // `query_masks` of `coordination` puts the other masks into one list with DUST's.
         let unsure =
             args.lcase_masking || args.repeat_filter.is_some() || args.window_masker.is_some();

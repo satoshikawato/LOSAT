@@ -1498,6 +1498,9 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes.run());
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
+        if !finds.asked_by(writers) {
+            return Ok(());
+        }
         let run = SeenRun {
             can_show: true,
             known: known.clone(),
@@ -2496,7 +2499,14 @@ impl<'a> SubjectRecords<'a> {
             })
         });
         seen.with_first_reports(std::mem::take(by_id));
-        lookups.note(seen, self.parsed.get().map(Vec::as_slice), reported);
+        // No report of BLASTX writes what a display id finds.
+        let displays = false;
+        lookups.note(
+            seen,
+            self.parsed.get().map(Vec::as_slice),
+            reported,
+            displays,
+        );
     }
 
     /// Takes the run's first reports back from the notes of a checked batch (`note_reports`).

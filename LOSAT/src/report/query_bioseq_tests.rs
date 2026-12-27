@@ -443,7 +443,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(disp.display_other_id().is_some());
     seen.note_described(
         (0, 4),
-        (&disp, disp.reported_keys()),
+        (disp.display_other_id(), disp.reported_keys()),
         span.clone(),
         (records(&queries), None),
         true,
@@ -470,7 +470,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let several = subject("gi|780|lcl|qd2");
     seen.note_described(
         (0, 5),
-        (&several, several.reported_keys()),
+        (several.display_other_id(), several.reported_keys()),
         span.clone(),
         (records(&queries), None),
         true,
@@ -487,7 +487,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(seen
         .note_described(
             (0, 6),
-            (&own, own.reported_keys()),
+            (own.display_other_id(), own.reported_keys()),
             span.clone(),
             (records(&queries), None),
             true,
@@ -508,7 +508,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(seen
         .note_described(
             (0, 7),
-            (&disp, disp.reported_keys()),
+            (disp.display_other_id(), disp.reported_keys()),
             span,
             (records(&queries), None),
             true,
@@ -566,7 +566,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     let mut seen = FoundShown::default();
     seen.note_described(
         (0, 4),
-        (&disp, disp.reported_keys()),
+        (disp.display_other_id(), disp.reported_keys()),
         span.clone(),
         (records(&queries), skipped),
         false,
@@ -580,7 +580,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     let again = subject("gi|91009|lcl|kcd8");
     seen.note_described(
         (0, 5),
-        (&again, again.reported_keys()),
+        (again.display_other_id(), again.reported_keys()),
         span.clone(),
         (records(&queries), skipped),
         false,
@@ -595,7 +595,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     let searched = subject("gi|91010|lcl|kcd9");
     seen.note_described(
         (0, 6),
-        (&searched, searched.reported_keys()),
+        (searched.display_other_id(), searched.reported_keys()),
         span.clone(),
         (records(&queries), skipped),
         false,
@@ -611,7 +611,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     assert_eq!(
         unheld.note_described(
             (0, 4),
-            (&disp, disp.reported_keys()),
+            (disp.display_other_id(), disp.reported_keys()),
             span.clone(),
             (records(&queries), None),
             false,
@@ -622,7 +622,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
     assert_eq!(
         unheld.note_described(
             (1, 4),
-            (&disp, disp.reported_keys()),
+            (disp.display_other_id(), disp.reported_keys()),
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), skipped),
             false,
@@ -675,7 +675,8 @@ fn a_repeated_id_names_the_first_record_of_the_input_skipped_or_searched() {
             let query = searched - 1;
             noted = Some(if reported.display_other_id().is_some() {
                 let keys = reported.reported_keys();
-                seen.note_described((query, 4), (reported, keys), run, held, false, to)
+                let display = reported.display_other_id();
+                seen.note_described((query, 4), (display, keys), run, held, false, to)
                     .map(|()| seen.described_query(query, 4).map(FoundBioseq::length))
             } else {
                 let keys = (reported.reported_keys(), reported.alignment_id());
@@ -820,7 +821,7 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
     assert_eq!(
         seen.note_described(
             (0, 4),
-            (&disp, disp.reported_keys()),
+            (disp.display_other_id(), disp.reported_keys()),
             (run.clone(), run.clone()),
             (batch(1), None),
             true,
@@ -2263,7 +2264,7 @@ fn the_pairwise_report_writes_blastn_finds() {
     let disp = subject("gi|91008|lcl|kcd8");
     seen.note_described(
         (0, 4),
-        (&disp, disp.reported_keys()),
+        (disp.display_other_id(), disp.reported_keys()),
         span,
         (records(&queries), None),
         false,
@@ -4041,7 +4042,7 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
         assert_eq!(
             seen.note_described(
                 (query, 4),
-                (&disp, disp.reported_keys()),
+                (disp.display_other_id(), disp.reported_keys()),
                 (span, run()),
                 (records(&queries), None),
                 true,
@@ -7255,7 +7256,7 @@ fn described_over_batches(
         if !ahead {
             // The records' ids are made at the first batch that holds a query found.
             let made = found(&scopes).then_some(&parsed[..]);
-            lookups.note(&mut seen, made, reported.iter().copied());
+            lookups.note(&mut seen, made, reported.iter().copied(), true);
             if made.is_none() {
                 shown.extend(reported.iter().map(|_| '='));
                 continue;
@@ -7426,6 +7427,103 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
         for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
             let shown = described_over_batches(batches, (false, true), lookup);
             assert_eq!(shown, wanted, "{batches}");
+        }
+    }
+}
+
+// Line RG-XT item qloc-ownid, P4 of the finds: the run's scope tells a find of one query by its
+// number, so the lookup reads no query again into holders, and asks no masked query's ids where the
+// id matches that one query weakly; a find of several versions reads both.
+#[test]
+fn a_display_id_that_one_query_has_reads_no_other_query() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let named = id("gb|KCW91004.1|");
+    let writers = blastn_writers(FoundWriter::Pairwise);
+    for (queries, wanted, holders) in [
+        (["gb|KCW91004.1|", "lcl|r"], 0, false),
+        (["lcl|r", "gb|KCW91004.1|"], 1, false),
+        (["gb|KCW91004.2|", "gb|KCW91004.1|"], 0, true),
+    ] {
+        let fasta = queries.map(|id| format!(">{id} q\nACGTACGT\n")).concat();
+        let read = parsed_queries(fasta.as_bytes());
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        scopes.add_batch(&read, &[false; 2], 0).unwrap();
+        let record = |h: usize| read.get(h).map(QueryRecordRef::of);
+        let run = one_batch_run(&record, &writers);
+        let mut seen = FoundShown::default();
+        seen.note_dusted(0, [wanted == 0, wanted == 1], (false, false));
+        let looked = Looked {
+            lines: Described::Yes,
+            ..Looked::NONE
+        };
+        let keys = sequence.reported_keys();
+        seen.first_reports.note_described(keys, 1, looked);
+        let hsps = ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        };
+        check(
+            &mut seen,
+            &sequence,
+            Named::Record(&named),
+            (1, 0),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        )
+        .unwrap();
+        let made: Vec<usize> = seen.made.keys().copied().collect();
+        assert!(seen.described_query(1, 0).is_some(), "{queries:?}");
+        assert_eq!(made, [wanted], "{queries:?}");
+        assert_eq!(!seen.holders.is_empty(), holders, "{queries:?}");
+        assert_eq!(seen.dusted.read > 0, holders, "{queries:?}");
+    }
+}
+
+// Line RG-XT item qloc-ownid, P4 of the finds: the reports that look no display id up check no pair
+// of a record found by it alone (`SubjectFinds::asked_by`); a record found by its Seq-align id, and
+// the writers that look a display id up, they check.
+#[test]
+fn only_the_writers_that_look_a_display_id_up_ask_for_its_finds() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let sam = FoundWriter::Sam {
+        target_letters: false,
+        subject_reference: false,
+    };
+    for (record, asked) in [
+        ("gi|91011|gb|KCW91004|", false),
+        ("gb|KCW91004|", true),
+        ("lcl|none", false),
+    ] {
+        let sequence = subject(record);
+        let read = parsed_queries(b">gb|KCW91004.1| q\nACGTACGT\n");
+        let scope = IdScope::new();
+        scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+        let believed = read[0].believed().unwrap();
+        scope.add_record(&believed.ids, mark(b"ACGTACGT"), "query");
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        scopes.add_batch(&read, &[false], 0).unwrap();
+        let table = blastn_writers(FoundWriter::Table(None));
+        let finds = SubjectFinds::resolve(
+            &scope,
+            scopes.of_query(0),
+            scopes.read_items(true),
+            [(0, &sequence)],
+            &|h: usize| read.get(h).map(QueryRecordRef::of),
+            &table,
+            "BLASTN",
+        )
+        .unwrap();
+        let found = !finds.finds().is_empty();
+        assert_eq!(found, record != "lcl|none", "{record}");
+        assert_eq!(finds.asked_by(&table), asked, "{record}");
+        for looks_up in [FoundWriter::Pairwise, FoundWriter::Anchored, sam] {
+            assert_eq!(finds.asked_by(&blastn_writers(looks_up)), found, "{record}");
         }
     }
 }

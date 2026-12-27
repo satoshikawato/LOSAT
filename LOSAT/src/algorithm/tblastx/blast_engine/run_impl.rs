@@ -4489,6 +4489,9 @@ fn check_found_records(
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
+        if !finds.asked_by(writers) {
+            return Ok(());
+        }
         let run = crate::report::query_bioseq::SeenRun {
             can_show: true,
             known: known.clone(),
@@ -4604,7 +4607,11 @@ fn check_batch_found(
         let parsed = parsed.get().map(Vec::as_slice);
         let mut seen = reports.seen.borrow_mut();
         let mut lookups = reports.lookups.borrow_mut();
-        lookups.note(&mut seen, parsed, reported);
+        let displays = outputs.iter().any(|format| {
+            crate::blastinput::app::parse_formatting_string(format.outfmt)
+                .is_ok_and(|choice| choice.number == crate::blastinput::app::output_format::SAM)
+        });
+        lookups.note(&mut seen, parsed, reported, displays);
     }
     if !finds.finds().is_empty() {
         check_found_records(

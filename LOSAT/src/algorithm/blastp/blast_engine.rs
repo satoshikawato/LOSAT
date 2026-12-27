@@ -12845,6 +12845,9 @@ fn check_subject_finds(
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
+        if !finds.asked_by(writers) {
+            return Ok(());
+        }
         let run = crate::report::query_bioseq::SeenRun {
             // psiblast's and deltablast's next or saved PSSM reads the letters of the query that
             // the scope finds for a `-subject` record, as NCBI's (line RG-XT item X7-2d, probe

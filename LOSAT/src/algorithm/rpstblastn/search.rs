@@ -565,6 +565,7 @@ impl TranslatedRpsSearch {
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
+                eff_lengths: (db_length, db_count),
                 evalue: options.evalue,
                 prelim_evalue,
                 cbs,
@@ -601,6 +602,9 @@ impl TranslatedRpsSearch {
             };
             drop(run);
             drop(masks);
+            let moved_lengths = traced.moved_lengths();
+            // The run's queries of the batches before.
+            let mut before = 0;
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
             // volume's refusal before the cutoffs, which the first batch that searches it meets
             // (`searching` holds only batches with a valid frame), the first refusal of its
@@ -616,6 +620,13 @@ impl TranslatedRpsSearch {
                     }
                 };
                 let k_marks: Vec<Option<u32>> = lists.iter().map(|traced| traced.k_mark).collect();
+                // The query with the effective lengths of the batch's traceback set-up at the moved
+                // Lambda (`RpsVolumeResults::moved_lengths`).
+                let queries = before..before + lists.len();
+                before = queries.end;
+                let moved = (moved_lengths.iter())
+                    .find(|moved| queries.contains(&moved.query))
+                    .map(|moved| (moved.query - queries.start, moved));
                 let mut lists: Vec<Option<BlastpHitList>> = lists
                     .into_iter()
                     .map(|traced| {
@@ -631,6 +642,18 @@ impl TranslatedRpsSearch {
                 let state = &mut states[batch];
                 if position == 0 {
                     std::mem::swap(&mut state.hit_lists, &mut lists);
+                    // The reports print those of the first unit; `parameters` stay as the later
+                    // units' searches read them.
+                    if let Some((query, moved)) = moved {
+                        let mut reported = state
+                            .parameters
+                            .clone()
+                            .expect("a searching batch has its score blocks");
+                        let context = &mut reported[query * NUM_FRAMES + moved.context];
+                        context.search_space = moved.lengths.eff_searchsp;
+                        context.length_adjustment = moved.lengths.length_adjustment;
+                        state.reported = Some(reported);
+                    }
                     // The K of the footers: volume 0's marks and `.aux` Ks, as rpsblast's
                     // (`thread_results[0]`).
                     if cbs > 0 {
@@ -779,7 +802,8 @@ struct WindowBatch {
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
     /// The first unit's (the merged result's statistics), kept where a later unit's effective
-    /// lengths replace them in `parameters`.
+    /// lengths replace them in `parameters`, or with those that its traceback's set-up moved
+    /// (`RpsVolumeResults::moved_lengths`).
     reported: Option<Vec<ContextParameters>>,
     /// Whether a volume searched the batch.
     searched: bool,
